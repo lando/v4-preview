@@ -43,13 +43,14 @@ type CaseFields = Partial<
   >
 >;
 
-const hostPort = 40_000 + Math.floor(Math.random() * 20_000);
-const ipv6 = (bindAddress: string): CaseFields => ({
+// Below Linux's ephemeral range (32768+), so no outgoing connection holds the port; each engine
+// cell gets its own port in case the other cell's containers outlive a failed cleanup.
+const hostPortBase = 20_000 + Math.floor(Math.random() * 12_000);
+const ipv6 = (bindAddress: string, hostPort: number): CaseFields => ({
   endpoints: [{ kind: "published", protocol: "tcp", port: 8080, publication: { bindAddress, hostPort } }],
 });
 
 const cases = {
-  ipv6: ipv6("0:0:0:0:0:0:0:1"),
   health: {
     healthcheck: {
       kind: "command",
@@ -79,7 +80,7 @@ const cases = {
   process: { user: "65534:65534", workingDirectory: PortablePath.make("/tmp") },
   stop: { extensions: { compose: { stop_signal: "SIGINT", stop_grace_period: 7 } } },
 } satisfies Record<string, CaseFields>;
-type Case = keyof typeof cases;
+type Case = "ipv6" | keyof typeof cases;
 
 const field = (value: unknown, ...path: string[]): unknown =>
   path.reduce<unknown>(
@@ -89,8 +90,8 @@ const field = (value: unknown, ...path: string[]): unknown =>
   );
 
 // Only Docker declares `healthcheck.start_interval`; Podman's compat create drops `StartInterval`.
-const evidence: Record<Case, (inspect: unknown, kind: "lando" | "docker") => void> = {
-  ipv6: (inspect) =>
+const evidence: Record<Case, (inspect: unknown, kind: "lando" | "docker", hostPort: number) => void> = {
+  ipv6: (inspect, _kind, hostPort) =>
     expect(field(inspect, "HostConfig", "PortBindings", "8080/tcp")).toEqual([
       { HostIp: "::1", HostPort: String(hostPort) },
     ]),
@@ -163,16 +164,19 @@ for (const target of [
         extensions: {},
         ...overrides,
       });
-      const corpus: Record<Case, CaseFields> =
-        target.kind === "docker"
+      const hostPort = hostPortBase + (target.kind === "docker" ? 1 : 0);
+      const corpus: Record<Case, CaseFields> = {
+        ipv6: ipv6("0:0:0:0:0:0:0:1", hostPort),
+        ...cases,
+        ...(target.kind === "docker"
           ? {
-              ...cases,
               health: {
                 ...cases.health,
                 extensions: { compose: { healthcheck: { start_interval: "1.001s" } } },
               },
             }
-          : cases;
+          : {}),
+      };
       const created: AppPlan = {
         valueModel: 1,
         id: AppId.make(slug),
@@ -189,7 +193,7 @@ for (const target of [
         fileSync: [],
         extensions: {},
       };
-      const names = Object.keys(cases) as Case[];
+      const names = Object.keys(corpus) as Case[];
       const inspectAll = Effect.forEach(names, (name) =>
         request({ method: "GET", path: `/containers/${serviceContainerName(created, name)}/json` }).pipe(
           Effect.map((response) => {
@@ -226,7 +230,7 @@ for (const target of [
               Object.fromEntries(names.map((name) => [name, { action: "created" }])),
             );
             const before = yield* inspectAll;
-            for (const [name, inspect] of before) evidence[name](inspect, target.kind);
+            for (const [name, inspect] of before) evidence[name](inspect, target.kind, hostPort);
 
             const identity = (inspect: unknown) => ({
               id: field(inspect, "Id"),
@@ -234,7 +238,7 @@ for (const target of [
             });
             const compressed = {
               ...created,
-              services: { ...created.services, ipv6: service("ipv6", ipv6("::1")) },
+              services: { ...created.services, ipv6: service("ipv6", ipv6("::1", hostPort)) },
             };
             for (const replan of [created, compressed]) {
               const again = yield* bringUp(replan, { api, ctx, dialect, ...helper });

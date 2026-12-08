@@ -490,6 +490,30 @@ test.each([
 });
 
 test.each([
+  { case: "a Lando probe", probe: { command: "true", intervalSeconds: 0.0005 }, field: "intervalSeconds" },
+  { case: "a Compose probe", probe: { test: "true", interval: "500us" }, field: "interval" },
+])(
+  "lint and planning report $case loaded whole at the field the loaded data spells",
+  async ({ probe, field }) => {
+    // Given a healthcheck object read from a file, so the Landofile spells no timing field itself
+    await withApp(
+      emitYamlDocument({
+        services: { web: { type: "validation", healthcheck: "{{ load('./healthcheck.json') }}" } },
+      }),
+      async (root) => {
+        await writeFile(join(root, "healthcheck.json"), JSON.stringify(probe));
+        // When
+        const { lint } = await compareIssues(root, [["services", "web", "healthcheck", field]]);
+        // Then
+        expect(lint.violations).toContainEqual(
+          expect.objectContaining({ rule: "landofile.healthcheck", reason: "duration-out-of-range" }),
+        );
+      },
+    );
+  },
+);
+
+test.each([
   {
     case: "zero durations",
     healthcheck: { test: "true", interval: "0s", start_period: "0s", start_interval: "0s" },
