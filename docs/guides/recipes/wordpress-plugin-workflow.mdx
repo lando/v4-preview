@@ -38,13 +38,13 @@ A passing run prints `OK` and the number of tests.
 
 ## Update the site
 
-Every `lando start` brings the WordPress site in line with `.lando.yml` and the plugin's `composer.json`. To apply those edits without restarting:
+Every `lando start` brings the WordPress site in line with `.lando.yml` and the plugin's `composer.json`. To apply edits to `recipe.options.wordpress` or the plugin's `composer.json` without restarting, run:
 
 ```sh
 lando wordpress-plugin-sync
 ```
 
-When nothing changed, it reports that the WordPress site is up to date. Keep the `recipe:` block in the Landofile. The slug, type, and WordPress version live there.
+When nothing changed, it reports that the WordPress site is up to date. Changes to the slug, type, published URL, or database apply on the next `lando start` or `lando restart`. Keep the `recipe:` block in the Landofile. The slug, type, and WordPress version live there.
 
 ## Read the debug log
 
@@ -90,17 +90,19 @@ These checks initialize a plugin app and inspect the nested mount and tooling. T
       <UseFixture name="example-plugin" />
       <Run command="lando init . --recipe wordpress-plugin --name=wp-plugin-workflow --yes --answer=slug=example" />
     </Step>
-    <Step name="start-and-test">
+    <Step name="start">
       <Run command="lando start" />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
-      <Verify command="lando phpunit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
-      <Verify command="lando wordpress-plugin-sync" expect={{ stdout: { regex: "is up to date" } }} />
     </Step>
     <Hidden reason="The reader path adds PHPUnit as a dev dependency before lando phpunit">
       <Step name="add-phpunit">
         <Run command="lando composer require --dev phpunit/phpunit" />
       </Step>
     </Hidden>
+    <Step name="test-and-sync">
+      <Verify command="lando phpunit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
+      <Verify command="lando wordpress-plugin-sync" expect={{ stdout: { regex: "is up to date" } }} />
+    </Step>
     <Hidden reason="The sync enables WP_DEBUG_LOG, and WordPress writes notices to the site volume">
       <Step name="debug-log">
         <Verify command={`lando wp eval 'error_log("wordpress-plugin-debug-probe");'`} />
