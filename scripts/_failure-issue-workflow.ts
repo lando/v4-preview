@@ -112,6 +112,9 @@ const renderFailureIssueStep = (issue: FailureIssue): string => {
           post "$BODY_FILE" || post "$SUMMARY_FILE"`;
 };
 
+/** The job id every workflow gives its failure reporter. */
+export const FAILURE_REPORT_JOB_ID = "report-failure";
+
 type FailureReportJob = {
   readonly needs: readonly string[];
   /** The job's `if:` expression; it must include `!cancelled()`. */
@@ -120,7 +123,7 @@ type FailureReportJob = {
 };
 
 /** The `report-failure` job: the only job in its workflow granted `issues: write`. */
-export const renderFailureReportJob = (job: FailureReportJob): string => `  report-failure:
+export const renderFailureReportJob = (job: FailureReportJob): string => `  ${FAILURE_REPORT_JOB_ID}:
     needs: [${job.needs.join(", ")}]
     if: \${{ ${job.condition} }}
     runs-on: ubuntu-24.04
