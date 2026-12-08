@@ -155,7 +155,7 @@ If the first check still prints the old values after a restart, the drop-in didn
     </Step>
   </Scenario>
 
-  <Scenario id="wordpress-upload-limits" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="With no mounts WordPress reports a 100 MB upload limit and Apache passes a 20 MB upload to PHP">
+  <Scenario id="wordpress-upload-limits" layer="e2e" timeout={600000} render={false} reason="With no mounts WordPress reports a 100 MB upload limit and Apache passes a 20 MB upload to PHP">
     <Step name="app">
       <UseFixture name="upload-limits" />
       <Run command="lando init . --recipe wordpress --name=php-upload-limits-wp --yes" />
