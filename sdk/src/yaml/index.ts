@@ -1,6 +1,34 @@
 export { emitYamlDocument } from "./document.ts";
 export { YamlEmitError } from "./error.ts";
 export { stripYamlLineComment } from "./line-comment.ts";
+export {
+  CONFIG_YAML_POLICY,
+  LANDOFILE_YAML_POLICY,
+  RECIPE_YAML_POLICY,
+  type YamlAlias,
+  type YamlBlockItem,
+  type YamlDocument,
+  type YamlEntry,
+  type YamlItem,
+  type YamlJson,
+  type YamlLine,
+  type YamlMapping,
+  type YamlNode,
+  type YamlPosition,
+  type YamlProblem,
+  YamlReadError,
+  type YamlReadLimits,
+  type YamlReadPolicy,
+  type YamlScalar,
+  type YamlSequence,
+  type YamlSpan,
+  type YamlTagged,
+  type YamlValueHooks,
+  readYamlDocument,
+  yamlChild,
+  yamlDocumentValue,
+  yamlLine,
+} from "./reader.ts";
 export { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "./scalar.ts";
 export {
   type YamlPlainScalarProblem,

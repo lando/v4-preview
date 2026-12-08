@@ -1227,7 +1227,6 @@
       "declaredConfigTranslateSourceIds",
       "decodeLandofileAuthoringLayer",
       "decodeLandofileLayer",
-      "detectLandofileTags",
       "directivePathProblem",
       "eligibleBindingPath",
       "emitLandofileYaml",
@@ -2612,7 +2611,11 @@
       "persistVerifiedStream"
     ],
     "./yaml": [
+      "CONFIG_YAML_POLICY",
+      "LANDOFILE_YAML_POLICY",
+      "RECIPE_YAML_POLICY",
       "YamlEmitError",
+      "YamlReadError",
       "YamlScalarSyntaxError",
       "decimalNumberText",
       "decodeYamlDoubleQuoted",
@@ -2623,9 +2626,13 @@
       "numberText",
       "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "readYamlDocument",
       "resolveYamlPlainKey",
       "resolveYamlPlainScalar",
       "stripYamlLineComment",
+      "yamlChild",
+      "yamlDocumentValue",
+      "yamlLine",
       "yamlMappingKeyText",
       "yamlScalarText"
     ]

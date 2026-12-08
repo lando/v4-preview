@@ -912,6 +912,7 @@ const cases = [
   { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
   { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },
+  { lines: ["x-list:", "  -", "    a: 1"], line: 3, column: 3, remediation: /after the -/ },
   { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
   { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
 ];
