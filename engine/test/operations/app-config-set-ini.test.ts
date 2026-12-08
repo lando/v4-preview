@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StateStore } from "@lando/sdk/services";
+import { makeLandoPaths } from "@lando/paths";
+import { PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { appConfigSet } from "../../src/operations/app-config-write.ts";
@@ -31,6 +33,8 @@ const set = (key: string, value: string) =>
           },
         }),
       ),
+      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
+      Effect.provide(PrivateFileAccessService.layer),
       Effect.result,
     ),
   );

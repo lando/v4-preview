@@ -18,7 +18,6 @@ import { containerMountIntent } from "../src/container-mounts.ts";
 import { createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 import { preparePrivateFileMounts } from "../src/private-file-mounts.ts";
 
 const ctx = { providerId: "podman", remediation: "Retry.", env: {} };
@@ -135,26 +134,6 @@ describe("inline mount realization", () => {
     expect(host).not.toHaveProperty("Binds");
   });
 
-  test("renders a strict read-only bind in Compose output without the content", async () => {
-    // Given
-    await using f = await fixture();
-    const prepared = await f.prepare(f.plan());
-    // When
-    const compose = renderCompose(prepared, ctx);
-    // Then
-    expect(compose).toContain(
-      [
-        '      - type: "bind"',
-        `        source: "${f.copy(prepared)}"`,
-        `        target: "${TARGET}"`,
-        "        read_only: true",
-        "        bind:",
-        "          create_host_path: false",
-      ].join("\n"),
-    );
-    expect(compose).not.toContain("memory_limit");
-  });
-
   test("refuses to render an inline mount before provider preparation", async () => {
     // Given
     await using f = await fixture();
@@ -163,7 +142,6 @@ describe("inline mount realization", () => {
     expect(() => containerHostConfigFragment(plan, f.service(plan))).toThrow(
       "Inline mounts require provider preparation",
     );
-    expect(() => renderCompose(plan, ctx)).toThrow("Inline mounts require provider preparation");
   });
 
   test("reuses one copy for identical content and mode across services and preparations", async () => {

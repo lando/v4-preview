@@ -369,6 +369,17 @@
     "justification": "Authored support files select rendering by suffix and can use an options-only when condition instead of template or engine keys. Inherited-file drops remain valid."
   },
   {
+    "fingerprint": "sha256:1fd3d5d289b206bfaa04156dcacabf3494e15310c648000a49f1f057dcb6ab99",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
     "changeKind": "unsupported-keyword",
     "locations": [
@@ -910,6 +921,17 @@
     "justification": "Unreleased. Router routes are reported in a required `routes` list beside `connections`; `connections` holds listeners and publications only. A wildcard route is a `hostMatch: pattern` entry with no `url`. Scratch route entries use the same address fields (`host`, `protocol`, `pathPrefix`, `hostMatch`) in place of `hostname` and `scheme`. No persisted store embeds these shapes."
   },
   {
+    "fingerprint": "sha256:420aa24bd0efe2bc3998014ac568d6c1cc6b6cb481a5f24770fe2ed7bacf6396",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:43430e15d11d83ee90f5aa79ac01074420307ccec3d6137498ccc0d0c8a1ccb6",
     "changeKind": "surface-removed",
     "locations": [
@@ -1033,6 +1055,17 @@
       }
     ],
     "justification": "Unreleased. Service schedule lists now merge across Landofile layers by job name, so the published keyed-merge identity set gains schedule-name. Every rule a reader saw before is still emitted unchanged; only the schedule collection's x-lando-merge moves from replace to this new keyed identity."
+  },
+  {
+    "fingerprint": "sha256:48ade7fc2cec0ce04bb8a44db289b085be0efbd6ed1e519b804779ff16598747",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
@@ -1227,6 +1260,17 @@
       }
     ],
     "justification": "Unreleased. The warning-code catalog gains LANDO_DOTENV_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a scratch or global app that declares a dotenv file emits the new one."
+  },
+  {
+    "fingerprint": "sha256:596c9c3f1c96d337bd9bfcf252f595d3021ebcb9b8254532cc17c05f5ddc5fc0",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "schema:ServiceFeatureValidationResult",
+        "path": "$.handledServiceFields.items"
+      }
+    ],
+    "justification": "Unreleased. ServiceFeatureValidationResult.handledServiceFields admits ini, so a service feature can claim the new ServiceConfig.ini settings map. Output widening of a claim list; existing claims are unchanged."
   },
   {
     "fingerprint": "sha256:59c994b5b481c17140a74e2b23d892da1fdfee735540d31c06bb69bd33f482fc",
@@ -1467,6 +1511,37 @@
     "justification": "Unreleased. The config-lint rule registry gains `service.system-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a database service whose `creds.database` names a system database of its family reports the new error."
   },
   {
+    "fingerprint": "sha256:6f8fc6647690bf210852bd37bb88c3ea6cc20974833804862ea35c9d29fac168",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:7011e277a9e5b210dc44dd4c1f32e1e3ddc9a78b63a348bbbe3c04993570a994",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1527,6 +1602,33 @@
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
+    "fingerprint": "sha256:7a9a16f0eba7630281714f33d649b077e85ece672bc237a9c8fff4e8f386f7bc",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:7ce09687f75f10beea8373a799c3b28d6861be65ca2e4411b2d60919678f458e",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1547,6 +1649,17 @@
       }
     ],
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:7e3d71b0feaa72b353f7ae25e5d8da20466b513b1ffe1cc7a6f048626887548b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:7ea55a763d764d6001e62ea90d6a82e09dd5190bed3334141626826e46629c9d",
@@ -1580,6 +1693,17 @@
       }
     ],
     "justification": "The encode context's service map permits optional createHostPath on expanded bind mounts without changing service identifiers or other fields."
+  },
+  {
+    "fingerprint": "sha256:804f68b2e278fb75cc3aeeca15f63be76f14cfea5e0826f6eb000c18bba11a5c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:80ce43f5ab53c23244335339251c77d96777eb85d536c575c997e26d7544885d",
@@ -1655,6 +1779,17 @@
       }
     ],
     "justification": "The warning catalog adds LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED for a storage reset's best-effort receipt retirement. Existing codes remain valid and the event and command envelope still accept arbitrary publisher codes."
+  },
+  {
+    "fingerprint": "sha256:87807359ba6587b7900dd33c507013778d045a6a8222f31f13ed5fc166616e01",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:8afda96ad879c592d1ae958873d15511acc571a429edf87462b60320dfcaa3ae",
@@ -2304,6 +2439,455 @@
     "justification": "The config lint finding carried by doctor adds optional duplicate YAML key positions. No existing detail variant or required field changes."
   },
   {
+    "fingerprint": "sha256:a070c9ba354804f7b0f65ee89ec3f7e91bbddeb96758f8dd1683fe35482699c1",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MountPlan",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. MountPlan gains an inline member, a read-only file whose content the plan carries, so every surface that embeds a ServicePlan (app plans, applied plans, lifecycle event plans, dataset contexts) widens by one union arm. Existing bind, volume and tmpfs members are unchanged; only service features produce inline mounts, and authored Landofile mounts still reject them. Applied-state v18 reads v17 records unchanged, and redacted projections replace inline content with its byte length.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 18
+      }
+    ]
+  },
+  {
     "fingerprint": "sha256:a117b14845933c1e37facf38d742760622d03faebe5eb217e9d8e08acc3c197e",
     "changeKind": "unsupported-keyword",
     "locations": [
@@ -2329,6 +2913,33 @@
       }
     ],
     "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
+  },
+  {
+    "fingerprint": "sha256:a3dc1425b8532068852f77655de2af6355e976a194c6c960389d4e594482e465",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:a46a1b83694b995b98e10dbd776fdf8e3fde12c851242d772b913cd6b0917ee3",
@@ -2752,6 +3363,17 @@
       }
     ],
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
+  },
+  {
+    "fingerprint": "sha256:c88ef284318fe1f65fac0a97897e6a36e655d3d324a8e2ffb0707473a57cac53",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
@@ -3267,6 +3889,33 @@
       }
     ],
     "justification": "Recipe description reports applicable messages in its readiness preview. It no longer exposes a separate list of executable hooks."
+  },
+  {
+    "fingerprint": "sha256:d122b3a54a8864dbd42e2919dbb1571c4f86f468c46f9ccd1983a30891620934",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:d1dea99d326baf6fa7debf3634089eaf6cc886dfa0551ff1ac097cdd25bac24d",
