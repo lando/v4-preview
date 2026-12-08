@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type DataPlaneApiClient, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { makeRedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import {
@@ -817,6 +818,35 @@ describe("provider data plane", () => {
       },
     });
   });
+
+  test.each([
+    [libpodLifecycleDialect, { Type: "k8s-file", Config: { "max-size": "30m" } }],
+    [dockerLifecycleDialect, { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } }],
+  ] as const)(
+    "caps the log of a streamed helper and leaves a read-back helper's log to the engine (%j)",
+    async (dialect, logConfig) => {
+      // Given
+      const bodies: unknown[] = [];
+      const engine = new FakeEngine();
+      engine.observers.set("container.create", (request) => bodies.push(request.body));
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        dialect,
+        api: engine.api,
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+      const spec = { image: "alpine:3.20", command: ["true"], remove: true };
+      // When
+      await Effect.runPromise(Effect.scoped(provider.runStream(spec).pipe(Stream.runDrain)));
+      await Effect.runPromise(Effect.scoped(provider.run({ ...spec, captureStdout: true })));
+      // Then
+      const [streamed, readBack] = bodies;
+      expect(streamed).toHaveProperty("HostConfig.LogConfig", logConfig);
+      expect(readBack).toHaveProperty("HostConfig");
+      expect(readBack).not.toHaveProperty("HostConfig.LogConfig");
+    },
+  );
 
   test("adopts an existing ephemeral volume without treating submitted labels as observed", async () => {
     // Given: the daemon reports that the declared volume already exists.

@@ -5,6 +5,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { requireBorrowableMounts } from "./borrowed-mounts.ts";
 import { boundedDiagnostic, makeCompletionDiagnosticContext } from "./completion-diagnostic.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
+import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
 import {
@@ -160,6 +161,7 @@ export interface DataPlaneApiClient {
 }
 
 export interface ProviderDataPlaneOptions {
+  readonly dialect?: LifecycleDialect;
   readonly providerId: string;
   readonly endpointNamespace?: string;
   /**
@@ -715,9 +717,17 @@ const ensureStaleHelperSweep = (options: ProviderDataPlaneOptions): Effect.Effec
 
 type WitnessMountSource = NonNullable<EphemeralRunSpec["mountsFrom"]>;
 
+/**
+ * `bounded` applies the dialect's log cap. `engine-default` leaves log storage to the engine,
+ * for a helper whose output is read back from its stored log after exit: a capped log would
+ * hand the caller truncated output.
+ */
+type EphemeralLogStorage = "bounded" | "engine-default";
+
 const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")(function* (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
+  logStorage: EphemeralLogStorage,
   witnessSource?: WitnessMountSource,
 ) {
   const source = spec.mountsFrom;
@@ -764,6 +774,10 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
     })),
   ];
   const attachStdin = spec.stdinStream !== undefined;
+  const logConfig =
+    logStorage === "bounded"
+      ? { LogConfig: (options.dialect ?? libpodLifecycleDialect).defaultLogConfig }
+      : {};
   yield* ensureStaleHelperSweep(options);
   // Stamp the creating process before the POST so cleanup can prove when it exits, and mark
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
@@ -789,6 +803,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
             ...(spec.user === undefined ? {} : { User: spec.user }),
             ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
             HostConfig: {
+              ...logConfig,
               ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
               Binds: binds,
               ...(mounts.length === 0 ? {} : { Mounts: mounts }),
@@ -801,6 +816,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
             User: "0:0",
             Entrypoint: [],
             HostConfig: {
+              ...logConfig,
               VolumesFrom: [`${witnessSource.containerId}:${witnessSource.readOnly ? "ro" : "rw"}`],
               NetworkMode: "none",
               ReadonlyRootfs: true,
@@ -1051,7 +1067,7 @@ const runBytes = (
   witnessSource?: WitnessMountSource,
 ) =>
   Effect.acquireUseRelease(
-    createEphemeralContainer(options, spec, witnessSource),
+    createEphemeralContainer(options, spec, "engine-default", witnessSource),
     (name) =>
       Effect.gen(function* () {
         const stdinFiber = yield* Effect.forkScoped(attachEphemeralStdin(options, name, spec));
@@ -1097,7 +1113,7 @@ const runByteStream = (
   return Stream.scoped(
     Stream.fromEffect(
       Effect.acquireRelease(
-        createEphemeralContainer(options, { ...spec, captureStdout: true }),
+        createEphemeralContainer(options, { ...spec, captureStdout: true }, "bounded"),
         (name, exit) =>
           defectCleanup(
             releaseEphemeralContainer({
@@ -1206,12 +1222,16 @@ interface NativeSnapshotCommit {
 
 const snapshotCommitHelper = (options: ProviderDataPlaneOptions, spec: NativeSnapshotCommit) =>
   Effect.acquireUseRelease(
-    createEphemeralContainer(options, {
-      image: dataHelperImage.ref,
-      command: volumeSnapshotCaptureCommand(),
-      mounts: [archiveMount(volumeName(spec.store))],
-      remove: true,
-    }),
+    createEphemeralContainer(
+      options,
+      {
+        image: dataHelperImage.ref,
+        command: volumeSnapshotCaptureCommand(),
+        mounts: [archiveMount(volumeName(spec.store))],
+        remove: true,
+      },
+      "bounded",
+    ),
     (name) =>
       Effect.gen(function* () {
         const start = yield* request(options, "snapshotVolume", {
