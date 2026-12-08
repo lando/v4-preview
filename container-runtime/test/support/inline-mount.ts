@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Result, Schema } from "effect";
 import { libpodWaitDialect } from "../../src/dialect.ts";
 import { containerHostConfigFragment } from "../../src/plan.ts";
 import { preparePrivateFileMounts } from "../../src/private-file-mounts.ts";
@@ -89,7 +89,10 @@ export const runInlineMount = async (input: {
           "inline-probe",
           content,
         ],
-        HostConfig: { NetworkMode: "none", ...containerHostConfigFragment(prepared, service) },
+        HostConfig: {
+          NetworkMode: "none",
+          ...Result.getOrThrow(containerHostConfigFragment(prepared, service)),
+        },
       },
     });
     const id = createdId(response.body).Id;
