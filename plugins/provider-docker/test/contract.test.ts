@@ -28,6 +28,7 @@ import {
   type DockerApiClient,
   type DockerHttpRequest,
   type DockerHttpResponse,
+  PLAIN_DOCKER_TRANSPORT,
   linuxDockerCapabilities,
   makeDockerApiClient,
   persistAppliedPlan,
@@ -1110,7 +1111,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     });
 
     try {
-      const client = makeDockerApiClient(`npipe:${socketPath}`);
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
       if (client.stream === undefined) throw new Error("Docker client stream transport is unavailable");
       const body = await Effect.runPromise(
         client.stream({ method: "GET", path: "/logs" }).pipe(

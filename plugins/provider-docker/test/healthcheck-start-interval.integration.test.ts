@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -91,7 +91,7 @@ describe("docker healthcheck start_interval", () => {
   test.skipIf(dockerHost === undefined)(
     "Docker Engine API 1.44+ honors healthcheck start_interval",
     async () => {
-      const api = makeDockerApiClient(dockerHost ?? "");
+      const api = makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT });
       const request = api.request;
       if (request === undefined) throw new TypeError("Expected a Docker request client");
       const inspect = async (name: ServiceName): Promise<HealthInspect> => {
