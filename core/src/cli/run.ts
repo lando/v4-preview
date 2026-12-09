@@ -2,6 +2,7 @@ import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/w
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
+import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { ToolingInputError } from "@lando/sdk/errors";
 import { Effect, Layer } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
@@ -200,7 +201,8 @@ const runCompiledCli = async (
   }
 
   setActiveTrace(undefined);
-  const configGlobals = invocation.configGlobals ?? (await readConfigCliGlobals(context.env));
+  const configGlobals =
+    invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
   const catalog = createPluginCommandCatalog({
     signal,
@@ -410,7 +412,7 @@ const runCompiledCli = async (
         return;
       }
       await emitDiagnosticLine(
-        commandErrorMessage({ error, additionalErrors: [] }, entry.spec.id, undefined, context.env),
+        commandErrorMessage({ error, additionalErrors: [] }, entry.spec.id, undefined, context),
         context,
       );
       context.setExitCode(1);
@@ -592,6 +594,7 @@ export interface RunCliOptions {
   readonly context?: CliInvocationContext;
   /** Global settings the entry already read for this invocation, so dispatch shares that snapshot. */
   readonly configGlobals?: ConfigCliGlobals;
+  readonly entryConfig?: ColdConfigSnapshot;
 }
 
 export const runCli = (options: RunCliOptions): Promise<void> =>
@@ -606,13 +609,17 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   };
   let context = supplied;
   try {
+    const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
+    const env = { ...supplied.env };
+    const { coldConfig } = acquireColdConfig({ env, coldConfig: entryConfig });
+    context = { ...supplied, env, coldConfig };
     if (options.hostProxy !== undefined) {
-      context = { ...supplied, cwd: await hostProxyCallCwd(options.hostProxy) };
+      context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
     await runDiscoveryOperation(
       options.discovery ?? {
         cwd: context.cwd,
-        resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
+        resolver: makeAppDiscoveryResolver(undefined, undefined, context),
       },
       () =>
         runCompiledCli(options.argv, {

@@ -262,6 +262,41 @@ describe("exhaustive level-none fast paths", () => {
     }
   });
 
+  test("config get and uninstall planning each read every global config file once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-cli-config-"));
+    try {
+      await mkdir(join(root, "config.d"));
+      await writeFile(join(root, "config.yml"), "color: always\n");
+      const data = join(root, "data");
+      await writeFile(
+        join(root, "config.d", "team.yml"),
+        `color: never\nuserDataRoot: ${JSON.stringify(data)}\n`,
+      );
+      const preload = join(dirname(canaryProbe), "count-config-reads.cjs");
+      const command = [process.execPath, "--preload", preload, binaryEntry];
+      const env = {
+        HOME: root,
+        LANDO_USER_CONF_ROOT: root,
+        LANDO_USER_DATA_ROOT: undefined,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      };
+      const result = await runCommand([...command, "config", "get", "color"], env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toBe("never");
+      expect(JSON.parse(result.stderr)).toEqual([1, 1]);
+      const plan = await runCommand([...command, "uninstall", "--dry-run", "--format=json"], env);
+      expect(plan.exitCode).toBe(0);
+      expect(JSON.parse(plan.stdout).result).toMatchObject({
+        dryRun: true,
+        steps: expect.arrayContaining([expect.objectContaining({ id: "user-data-root", target: data })]),
+      });
+      expect(JSON.parse(plan.stderr)).toEqual([1, 1]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("outside an app, the global alias policy decides the alias tokens the fast path intercepts", async () => {
     const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
     const run = (argv: readonly string[]) =>

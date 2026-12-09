@@ -6,8 +6,10 @@ import { StateStore } from "@lando/sdk/services";
 import { isNewerVersionStoreError } from "@lando/state-store";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
+import type { CliInvocationContext } from "../runtime/invocation-context";
 import { formatBugReport } from "./bug-report.ts";
 import { renderUpdateResult } from "./command-specs/meta/update.ts";
+import { readConfigCliGlobals } from "./config-cli-globals.ts";
 import { staticCommandTailSplit } from "./failure-payload-stdout";
 import { extractFormatFlags, resolveResultFormat, supportsResultFormat } from "./format-flags.ts";
 import { runWithRendererHandling } from "./renderer-boundary.ts";
@@ -16,6 +18,7 @@ import { resolveCliRendererMode } from "./renderer-mode-resolution.ts";
 export const surfaceDeferredUpdateReceipts = async (
   argv: ReadonlyArray<string>,
   roots: LandoRoots,
+  { env, coldConfig }: Pick<CliInvocationContext, "env" | "coldConfig">,
 ): Promise<boolean> => {
   const split = staticCommandTailSplit(argv);
   const flags =
@@ -25,7 +28,11 @@ export const surfaceDeferredUpdateReceipts = async (
   if (flags.some((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="))) return false;
   const formatFlags = extractFormatFlags(globals);
   if (formatFlags.jsonList) return false;
-  const renderer = await resolveCliRendererMode({ argv: globals, env: process.env });
+  const renderer = await resolveCliRendererMode({
+    argv: globals,
+    env,
+    loadConfigRenderer: async () => (await readConfigCliGlobals(env, coldConfig)).renderer,
+  });
   const { format } = resolveResultFormat({ argv: globals, rendererMode: renderer.mode });
   // meta:update declares no opt-in format. Leave the receipt for a later run
   // rather than remapping it into a format the user did not ask for; the
@@ -75,7 +82,8 @@ export const surfaceDeferredUpdateReceipts = async (
       formatBugReport({
         ...failure,
         redactor,
-        context: { commandId: "meta:update" },
+        sourceEnv: env,
+        context: { commandId: "meta:update", coldConfig },
         rendererMode: renderer.mode,
       }),
     formatErrorAlreadyRedacted: true,

@@ -20,7 +20,7 @@ import { WorkerInput } from "./worker-config";
 import { watchWorkerDirectory } from "./worker-directory";
 
 export const runHostProxyWorkerProcess = async (
-  context: CliInvocationContext = processInvocationContext(),
+  { coldConfig: _entryConfig, ...context }: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
   const env = { ...context.env };
   ensureHostProxyNoProxy("127.0.0.1", env);

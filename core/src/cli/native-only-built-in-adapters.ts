@@ -84,7 +84,11 @@ export const runNativeOnlyBuiltIn = async (
               });
             }),
             makeLandoRuntime(
-              cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } }, context?.env),
+              cliRuntimeOptions(
+                { bootstrap: "minimal", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
             ),
             (result) => renderInitCompletion(result, reviewed),
             { signal, ...(context === undefined ? {} : { context }) },

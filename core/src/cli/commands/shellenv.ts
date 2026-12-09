@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, win32 } from "node:path";
-import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
+import { type PathInputs, makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 
 export type ShellenvShell = "posix" | "powershell";
 
-export const shellenvDataRoot = (env: NodeJS.ProcessEnv = process.env): string =>
-  resolveLandoRoots({ env }, ["userDataRoot"]).userDataRoot;
+export const shellenvDataRoot = (inputs: PathInputs = {}): string =>
+  resolveLandoRoots(inputs, ["userDataRoot"]).userDataRoot;
 
 export const defaultShellenvShell = (
   platform: NodeJS.Platform = process.platform,
@@ -131,7 +131,7 @@ export const shellenvBinDir = (
   userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
-  const paths = makeLandoPaths({ userDataRoot });
+  const paths = makeLandoPaths({ userDataRoot, sources: { user: false, env: false } });
   const file = paths.installRecordFile;
   try {
     const recordStat = lstatSync(file, { throwIfNoEntry: false });
