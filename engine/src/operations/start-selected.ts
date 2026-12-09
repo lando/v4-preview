@@ -29,6 +29,7 @@ import { markStartMutation } from "./start-incomplete-notice.ts";
 import { announceAppLaunch, preflightAppLaunch, publishAppLaunchComplete } from "./start-internal.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
+import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import { type ResetApplyOptions, withStorageResetExecution } from "./storage-reset-execution.ts";
 
 /**
@@ -257,5 +258,8 @@ export function launchAdmittedSelectedStart(
   managed: StartManagedScope | undefined,
   execution?: SelectedStartExecution,
 ) {
-  return launchSelectedStart(admitted, options, managed, execution);
+  return withStepRelayHandoff(
+    admitted.target.app,
+    launchSelectedStart(admitted, options, managed, execution),
+  );
 }

@@ -1,26 +1,43 @@
 import { isAbsolute, join, relative } from "node:path";
+import { RedactionService } from "@lando/redaction/service";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type LandofileEventName,
   type MountPlan,
   ServiceName,
   type ServicePlan,
   clonedServiceParent,
+  isDownRunStatus,
 } from "@lando/sdk/schema";
 import {
   type BuildOrchestrator,
   EnvironmentValueResolver,
+  EventService,
+  PathsService,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  ShellRunner,
+  StateStore,
   type ToolingEngineResult,
   type ToolingInvocation,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
+import { userAppRef } from "../landofile/app-resolution.ts";
 import { HostMountPoints, prepareHostMountPoints } from "../lifecycle/host-mount-points.ts";
 import { resolveCertsDir } from "../lifecycle/service-certificate-paths.ts";
+import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { volumeCreationRecorder } from "../lifecycle/volume-initialization.ts";
 import { ephemeralStepsUnsupported } from "../planner/resource-capabilities.ts";
+import { planAppKind } from "../providers/app-placement.ts";
 import { OperationBuildsRef, withBuildProvider } from "../services/build-orchestrator.ts";
 import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
+import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
+import { cleanupAppWorkers } from "./destroy-provider.ts";
+import { GPG_HOME_SEED_SCRIPT } from "./start-gpg-agent.ts";
+import { prepareStartOverlays, projectDebuggerOverlay, withStartOverlays } from "./start-overlays.ts";
+import { StepRelayHandoffRef } from "./step-relay-handoff.ts";
 
 const within = (directory: string, path: string): boolean => {
   const child = relative(directory, path);
@@ -83,6 +100,118 @@ const ephemeralServicePlan = Effect.fnUntraced(function* (
   return { ...plan, services: { ...plan.services, ...services } };
 });
 
+/** Whether any service of the app is up; inspection that cannot tell counts as up, keeping its relays. */
+const appHasLiveService = (plan: AppPlan, provider: RuntimeProviderShape) =>
+  Effect.forEach(Object.values(plan.services), (service) =>
+    provider.inspect({ app: plan.id, service: service.name, plan }).pipe(
+      Effect.map((observed) => !isDownRunStatus(observed.status)),
+      Effect.orElseSucceed(() => true),
+    ),
+  ).pipe(Effect.map((up) => up.includes(true)));
+
+/** A one-off has no service container to seed after apply, so its command seeds GNUPGHOME first. */
+const withGpgHomeSeed = (invocation: ToolingInvocation): ToolingInvocation => ({
+  ...invocation,
+  commands: invocation.commands.map((command) => [
+    "sh",
+    "-c",
+    `${GPG_HOME_SEED_SCRIPT}; exec "$@"`,
+    "lando-gpg-home",
+    ...command,
+  ]),
+});
+
+/**
+ * Runs the one-off with the start overlays a started service gets (GPG agent, SSH agent,
+ * host-proxy, debugger), validated as start validates them, from the app's own relay workers.
+ * Relays the step started for a stopped app are stopped again afterwards, except after a
+ * successful `pre-start`, whose launch adopts them (and stops them if it fails before that). A
+ * host without the app runtime services (an embedding host or a test) runs it without overlays.
+ */
+const withStepOverlays = Effect.fnUntraced(function* <E, R>(
+  input: { readonly plan: AppPlan; readonly event: LandofileEventName },
+  plan: AppPlan,
+  serviceName: string | undefined,
+  provider: RuntimeProviderShape,
+  invocation: ToolingInvocation,
+  run: (plan: AppPlan, invocation: ToolingInvocation) => Effect.Effect<ToolingEngineResult, E, R>,
+) {
+  const services = Option.all({
+    paths: yield* Effect.serviceOption(PathsService),
+    privateFileAccess: yield* Effect.serviceOption(PrivateFileAccessService),
+    events: yield* Effect.serviceOption(EventService),
+    shell: yield* Effect.serviceOption(ShellRunner),
+    redaction: yield* Effect.serviceOption(RedactionService),
+  });
+  if (Option.isNone(services) || planAppKind(plan) !== "user") return yield* run(plan, invocation);
+  const app = userAppRef(plan);
+  const target = { plan, root: app.root, app };
+  const live = yield* appHasLiveService(input.plan, provider);
+  const handoff = yield* StepRelayHandoffRef;
+  const overlaid = Effect.gen(function* () {
+    const prepared = yield* prepareStartOverlays(target, provider);
+    return yield* withStartOverlays(target, prepared, {
+      provider,
+      workerPlan: input.plan,
+      reusePolicy: "exact",
+      use: (overlay) => {
+        const runtime = projectDebuggerOverlay(overlay, prepared);
+        const seedsGpg = gpgAgentEligibleServices(runtime).some((service) => service.name === serviceName);
+        return run(runtime, seedsGpg ? withGpgHomeSeed(invocation) : invocation);
+      },
+    });
+  });
+  const stop = cleanupAppWorkers(app, "stop");
+  const handedOff = (result: ToolingEngineResult) =>
+    input.event === "pre-start" && result.exitCode === 0 && handoff !== undefined;
+  // A failed step keeps its own failure; a cleanup failure after the step is the step's.
+  return yield* overlaid.pipe(
+    Effect.onError(() => (live ? Effect.void : stop.pipe(Effect.ignore))),
+    Effect.tap((result) => {
+      if (live) return Effect.void;
+      if (!handedOff(result)) return stop;
+      return Effect.sync(() => {
+        if (handoff !== undefined) handoff.started = true;
+      });
+    }),
+    Effect.provideService(PathsService, services.value.paths),
+    Effect.provideService(PrivateFileAccessService, services.value.privateFileAccess),
+    Effect.provideService(EventService, services.value.events),
+    Effect.provideService(ShellRunner, services.value.shell),
+    Effect.provideService(RedactionService, services.value.redaction),
+  );
+});
+
+/**
+ * Runs the one-off under the physical-volume coordination apply uses, over only the stores the
+ * service mounts, so another process's prune, destroy, or apply cannot race its volume creation
+ * or copy-up. Stop and destroy lock the whole event plan's volumes up front when it has an ephemeral
+ * step, so under them the nested coordination takes none. A host without a state store (a test)
+ * runs it uncoordinated.
+ */
+const withServiceVolumeCoordination = Effect.fnUntraced(function* <A, E, R>(
+  plan: AppPlan,
+  service: ServicePlan | undefined,
+  provider: RuntimeProviderShape,
+  body: Effect.Effect<A, E, R>,
+) {
+  const stateStore = yield* Effect.serviceOption(StateStore);
+  if (service === undefined || Option.isNone(stateStore)) return yield* body;
+  const mounted = plan.services[service.name] ?? service;
+  const stores = new Set(mounted.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
+  return yield* withPlanVolumeCoordination({
+    plan: {
+      ...plan,
+      services: { [mounted.name]: mounted },
+      stores: plan.stores.filter((store) => stores.has(store.name)),
+    },
+    provider,
+    stateStore: stateStore.value,
+    cachePolicy: "apply",
+    body: ({ verify }) => verify.pipe(Effect.andThen(body)),
+  });
+});
+
 /**
  * Runs compiled event invocations each in a one-off container of its service, in order, stopping
  * at the first non-zero exit like exec does. Nothing starts the service or its peers.
@@ -92,6 +221,7 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
   readonly tool: string;
   readonly invocations: ReadonlyArray<ToolingInvocation>;
   readonly builds: Option.Option<BuildOrchestrator["Service"]>;
+  readonly event: LandofileEventName;
 }) {
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry))
@@ -117,12 +247,21 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
       service === undefined
         ? input.plan
         : yield* ephemeralServicePlan(input.plan, service, input.builds, provider);
-    const result = yield* runEphemeralToolingInvocation(
-      invocation,
+    const result = yield* withStepOverlays(
+      input,
       plan,
+      service?.name,
       provider,
-      run,
-      yield* volumeCreationRecorder(provider, plan),
+      invocation,
+      (overlaid, overlaidInvocation) =>
+        withServiceVolumeCoordination(
+          overlaid,
+          service,
+          provider,
+          Effect.flatMap(volumeCreationRecorder(provider, overlaid), (recorder) =>
+            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, recorder),
+          ),
+        ),
     );
     combined = {
       ...result,

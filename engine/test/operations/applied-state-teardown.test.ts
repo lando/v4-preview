@@ -27,9 +27,10 @@ import {
   type VolumeInfo,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { AppliedOrphanGroup, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   AppPlanner,
+  BuildOrchestrator,
   EventService,
   InteractionService,
   LandofileService,
@@ -40,12 +41,14 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { heldVolumeLocks } from "@lando/state-store/volume-lock";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
   withResolvedCwd,
 } from "../../src/landofile/app-resolution.ts";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import {
   serviceCertificatePaths,
   serviceCertificatesOwnerDir,
@@ -246,6 +249,8 @@ const makeLayer = (input: {
   readonly inspectStatus?: "running" | "exited";
   /** The runtime reports idle and refuses inspection until teardown prepares it. */
   readonly idleRuntime?: boolean;
+  /** The provider runs ephemeral one-offs, recording the physical-volume locks held during each. */
+  readonly ephemeralRuns?: string[][];
 }) => {
   const destroyCalls: AppPlan[] = [];
   const mutationOrder: string[] = [];
@@ -299,6 +304,18 @@ const makeLayer = (input: {
                     remediation: "Start the runtime.",
                   }),
                 ),
+        }),
+    ...(input.ephemeralRuns === undefined
+      ? {}
+      : {
+          capabilities: { ...TestRuntimeProvider.capabilities, ephemeralServiceRun: true },
+          runEphemeralService: () =>
+            Stream.unwrap(
+              Effect.map(heldVolumeLocks, (held) => {
+                input.ephemeralRuns?.push([...held.keys()]);
+                return Stream.make<ReadonlyArray<ExecChunk>>({ exitCode: 0 });
+              }),
+            ),
         }),
     id: input.providerId ?? "lando",
     list: (filter: ListFilter) =>
@@ -1516,6 +1533,59 @@ describe("Landofile events on applied-state teardown", () => {
       expect(harness.destroyCalls).toEqual([appliedPlan]);
     });
   });
+
+  test.each([
+    ["stop", "post-stop"],
+    ["destroy", "pre-destroy"],
+  ] as const)(
+    "%s locks a volume its ephemeral %s step mounts that the applied plan lacks, with its own",
+    async (operation, event) => {
+      await withTempRoot(async (root) => {
+        // Given web mounts the data volume it was started with, and the Landofile has since added
+        // a volume whose lock key sorts below it, mounted by an ephemeral step's service
+        const volume = (store: string) => ({
+          type: "volume" as const,
+          store,
+          target: PortablePath.make(`/${store}`),
+          readOnly: false,
+        });
+        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan => ({
+          ...plan,
+          stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
+          services: { [web.name]: { ...web, mounts: stores.map(volume) } },
+        });
+        const appliedPlan = withVolumes(planAt(root), ["data"]);
+        const desiredPlan = withProjectEvents(withVolumes(planAt(root), ["aaa", "data"]), {
+          [event]: [{ cmd: "cleanup", service: String(web.name), ephemeral: true }],
+        });
+        const ephemeralRuns: string[][] = [];
+        const harness = makeLayer({ appliedPlan, desiredPlan, ephemeralRuns });
+        const runtime = Layer.mergeAll(
+          eventRuntime([]),
+          Layer.succeed(
+            BuildOrchestrator,
+            BuildOrchestrator.of({ build: (plan) => Effect.succeed(plan), buildApp: () => Effect.void }),
+          ),
+          Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
+        );
+
+        // When
+        const result = await Effect.runPromise(
+          withResolvedCwd(
+            root,
+            teardown(operation).pipe(Effect.provide(Layer.merge(runtime, harness.layer))),
+          ),
+        );
+
+        // Then the one-off ran with both volumes already locked, rather than dying on lock order
+        expect(result.landofileEvents).toEqual({ status: "ran" });
+        expect(ephemeralRuns).toHaveLength(1);
+        expect(ephemeralRuns[0]).toHaveLength(2);
+        expect(ephemeralRuns[0]?.some((key) => key.includes("aaa"))).toBe(true);
+        expect(ephemeralRuns[0]?.some((key) => key.includes("data"))).toBe(true);
+      });
+    },
+  );
 
   test.each(["stop", "destroy"] as const)(
     "%s runs a task: step whose tooling comes from the current Landofile, before the provider teardown",

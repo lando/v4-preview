@@ -241,6 +241,7 @@ const runInvocation = Effect.fnUntraced(function* (
       tool,
       invocations: compiled.invocations,
       builds: options.builds,
+      event: options.event,
     }).pipe(Effect.provideService(RuntimeProviderRegistry, runtime.registry));
   // An event step is an inline invocation of an already-running lifecycle, so it executes
   // the compiled steps directly and never re-fires the task's own pre/post brackets.

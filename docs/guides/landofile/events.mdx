@@ -214,13 +214,13 @@ What the temporary container sees:
 - Your project files from the host. When the service's app mount uses file sync, the step reads and writes the host directory, because the sync volume is still empty before the first start.
 - The service's named volumes. Lando creates a missing one on the first start, as `lando start` would.
 - The service's image. On the first start, or after its build changed, Lando builds that one service's image before the step runs, and the start reuses it. `lando rebuild` refreshes the image once and uses it for both.
+- The forwarded SSH and GPG agents and the `lando` command inside the container, when the service has them, so a `composer install` or `npm ci` that fetches private repositories over SSH works as it would in the started service. When the app is stopped, Lando stops the agent relays again after the step; after a `pre-start` step, the start that follows keeps using them.
 
 What it does not have:
 
 - The service's own process. A command that talks to it, such as a database dump from a stopped `database`, still fails. Put that in `post-start` or `pre-stop`.
 - The other services, the app's network, published ports, and routes.
 - Steps from `services.<name>.build.app`, which run in the service container after it starts.
-- SSH and GPG agent forwarding and the `lando` command inside the container.
 - What the service's `build.prepare` steps produce. An ephemeral `pre-start` step runs before the service's `build.prepare` job, so it does not see what the prepare steps produce; use `post-start` for steps that need them.
 
 `ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
