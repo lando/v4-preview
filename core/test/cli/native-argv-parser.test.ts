@@ -585,6 +585,8 @@ describe("native argv parser seam", () => {
       "skip-file-sync": true,
     });
     expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=pwsh"]))).toBe("powershell");
+    expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=fish"]))).toBe("fish");
+    expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=tcsh"]))).toBe("csh");
     expect(
       uninstallOptionsFromInput(compiledInput("meta:uninstall", ["--dry-run", "--purge"])),
     ).toMatchObject({

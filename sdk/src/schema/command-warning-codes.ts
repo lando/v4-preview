@@ -585,6 +585,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_SHELL_PROFILE_NOT_WRITTEN: {
+    summary: "Setup left the shell profile unchanged and added no PATH block for this data root.",
+    remediation:
+      "Fix or remove the reported shellenv block, or set LANDO_SHELL_PROFILE to another file, then rerun `lando setup`.",
+    context: {
+      path: "Shell profile setup would write.",
+      reason:
+        "Why setup wrote nothing: malformed (markers do not pair up), unrecognized (a block names no readable data root), foreign (only other data roots' blocks), or other-syntax (this data root's block is in another shell's syntax).",
+    },
+    owner: "@lando/core",
+  },
   LANDO_SHUTDOWN_STATE_UNKNOWN: {
     summary: "Container inspection failed while Lando was observing shutdown.",
     remediation: "Follow the inspection diagnostic before relying on the service's shutdown state.",
