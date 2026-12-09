@@ -523,8 +523,15 @@ class YamlDocumentReader {
         continue;
       }
       const spaces = /^ */.exec(row)?.[0].length ?? 0;
-      if (row[spaces] === "\t" && spaces < (contentIndent ?? line.indent + 1)) {
+      const requiredIndent = contentIndent ?? line.indent + 1;
+      if (row[spaces] === "\t" && spaces < requiredIndent) {
         if (row.trimStart().startsWith("#")) break;
+        if (!row.trim()) {
+          let next = nextLineIndex + 1;
+          while (next < this.rawLines.length && !this.rawLines[next]?.trim()) next++;
+          const following = this.rawLines[next];
+          if (following === undefined || !following.startsWith(" ".repeat(requiredIndent))) break;
+        }
         return fail({ code: "tab", at: { line: nextLineIndex + 1, column: spaces + 1 } });
       }
       if (spaces <= line.indent) break;

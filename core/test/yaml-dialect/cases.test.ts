@@ -389,6 +389,17 @@ const CASES: ReadonlyArray<DialectCase> = [
     expect: ok({ x: "a\n\t\nb\n" }),
   },
   { name: "a tab-only row before the scalar's indent", input: "x: |\n  a\n\t\n  b\n", expect: err("\t") },
+  {
+    name: "a tab separating a literal scalar from a key",
+    input: "x: |\n  a\n\t\ny: 1",
+    expect: ok({ x: "a\n", y: 1 }),
+  },
+  { name: "a tab separating a folded scalar from EOF", input: "x: >\n  a\n\t", expect: ok({ x: "a\n" }) },
+  {
+    name: "keep chomping stops at a tab-only separator",
+    input: "x: |+\n  a\n\t\n\ny: 1",
+    expect: ok({ x: "a\n", y: 1 }),
+  },
 ];
 
 const expectationFor = (

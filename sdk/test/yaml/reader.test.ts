@@ -31,6 +31,20 @@ test("a padded item ends after its last scalar data, including keep-chomp blank 
   expect(yamlLine(doc, 1)).toEqual({ number: 1, start: 1, contentEnd: 7, end: 9 });
 });
 
+test.each(["|", ">"])("%s ends before a tab-only separator at a dedent or EOF", (header) => {
+  for (const tail of ["\ny: 1", ""]) {
+    const text = `x: ${header}\n  a\n\t${tail}`;
+    const doc = readYamlDocument(text, plain);
+    expect(yamlDocumentValue(doc)).toEqual(tail ? { x: "a\n", y: 1 } : { x: "a\n" });
+    expect(yamlChild(doc.root, "x")?.value.end).toBe(text.indexOf("\t"));
+  }
+});
+
+test("keep chomping retains blank lines before the tab-only separator but none after it", () => {
+  const text = "x: |+\n  a\n\n\t\n\n\ny: 1";
+  expect(yamlDocumentValue(readYamlDocument(text, plain))).toEqual({ x: "a\n\n", y: 1 });
+});
+
 test("explicit long keys and next-line flow lists retain both physical comment sites", () => {
   const key = "k".repeat(1025);
   const text = `? ${key}\n: # key line\n  [one, two] # value line\n`;
@@ -80,6 +94,7 @@ const problem = (text: string, limits?: YamlReadLimits) => {
 test.each([
   ["a: True\n#\r", "line-break", 2, 2],
   ["a:\n \tb: 0", "tab", 2, 2],
+  ["x: |\n  a\n \t\n\n    b", "tab", 3, 2],
   ["x: [True,,b]", "flow", 1, 4],
   ["k:\n  malformed", "line", 2, 3],
   ["a: x\n  b: y", "indentation", 2, 3],
