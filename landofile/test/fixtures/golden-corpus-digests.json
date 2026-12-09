@@ -706,6 +706,10 @@
       "digest": "f0049e28195bfe88781ce531c40ed08c23b7e2ff0d623e2120948eb34fea7948"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-destroy-order",
+      "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
+    },
+    {
       "fixture": "docs/guides/events/fixtures/events-failure",
       "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },

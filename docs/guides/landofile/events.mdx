@@ -105,6 +105,18 @@ recursion checks.
     </Step>
   </Scenario>
 
+  <Scenario id="destroy-runs-stop-events" render={false} reason="Destroy runs the stop events inside its own, in lifecycle order">
+    <Step name="destroy-in-order">
+      <UseFixture name="events-destroy-order" />
+      <Run command="lando start" />
+      <Run command="lando destroy -y" />
+      <Verify file="events-destroy-order/markers.txt" expect={{ regex: "^pre-destroy\\npre-stop\\npost-stop\\npost-destroy\\n$" }} />
+    </Step>
+    <Step name="cleanup-destroy-order">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="host-step-bun-shell-syntax" render={false} reason="A POSIX-only host lifecycle step fails lint and planning before any step runs">
     <Step name="reject-host-step">
       <UseFixture name="events-host-shell" />
@@ -141,7 +153,9 @@ for (const services of [[web, app], [app, web]]) {
 
 ## Available events
 
-You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre-stop`, `post-stop`, `pre-restart`, `post-restart`, `pre-rebuild`, `post-rebuild`, `pre-destroy`, and `post-destroy`. Steps run in declaration order. `lando restart` fires `pre-restart`, then the stop and start event trees, then `post-restart`.
+You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre-stop`, `post-stop`, `pre-restart`, `post-restart`, `pre-rebuild`, `post-rebuild`, `pre-destroy`, and `post-destroy`. Steps run in declaration order. `lando restart` fires `pre-restart`, then the stop and start event trees, then `post-restart`. `lando destroy` brings the app down like `lando stop`, so it fires `pre-destroy`, then `pre-stop`, removes the app, then fires `post-stop` and `post-destroy`.
+
+Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop` steps should not run before a destroy, or a step is listed under both `pre-stop` and `pre-destroy` and should run once, keep it in one of them.
 
 Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike lifecycle events, a bare command in a tooling bracket follows the task's resolved container service, including a flag-selected service. Earlier Lando 4 versions used the primary service for those commands. Name the primary service on a step to preserve that behavior. See [Run steps before and after a tooling task](../events/task-events.mdx).
 
@@ -168,13 +182,13 @@ A failed `post-start`, `post-stop`, or `post-destroy` step produces a warning wi
 
 If that root has no Landofile, Lando prints an info notice and skips the Landofile and host-event steps. If the Landofile cannot load, or describes a different app, app root, or provider, Lando prints a warning, coded `LANDO_EVENTS_SKIPPED` in `--format=json`, and skips those steps. This also applies when you target an app with `--root`. The operation can still stop or destroy the recorded app, subject to the data-removal check below. Ownership checks and recovery of an unfinished start still fail when Lando cannot establish that cleanup is safe.
 
-**Check backup hooks before removing data.** If a Landofile is present but unusable, or a `pre-destroy` step's service is not running, a `pre-destroy` backup step might not run. With `lando destroy --volumes`, `--purge`, or `--purge-caches`, Lando asks before proceeding without those steps. Fix the Landofile, or start the service, to run them. Pass `--yes` only if you intend to remove data without them. A non-interactive run without `--yes` fails with `LandofileEventsSkippedError` before changing the app. This extra confirmation does not apply when the root has no Landofile.
+**Check backup hooks before removing data.** If a Landofile is present but unusable, or a `pre-destroy` or `pre-stop` step's service is not running, a backup step in those events might not run. With `lando destroy --volumes`, `--purge`, or `--purge-caches`, Lando asks before proceeding without those steps. Fix the Landofile, or start the service, to run them. Pass `--yes` only if you intend to remove data without them. Without a terminal to ask in, `lando destroy` refuses before this check with `CommandConfirmationError` unless you pass `--yes`; a library caller that removes data without `yes` and cannot be asked gets `LandofileEventsSkippedError` before the app changes. This extra confirmation does not apply when the root has no Landofile.
 
 For scripts, inspect the result of `lando stop --format=json` or `lando destroy --format=json`. When the operation tears down an app whose steps could have run, [`landofileEvents`](../../reference/schemas/landofile-events-outcome.mdx) contains:
 
 - `{ status: "ran" }` when Lando used the event plan and no step failed. Individual steps can still be skipped.
 - `{ status: "skipped", reason }` when it could not.
-- `{ status: "failed", event, stepFailure }` when teardown completed but a `post-stop` or `post-destroy` step failed. `stepFailure` carries the error's `_tag`, redacted `message`, and `remediation`.
+- `{ status: "failed", event, stepFailure }` when teardown completed but a `post-stop` or `post-destroy` step failed. `stepFailure` carries the error's `_tag`, redacted `message`, and `remediation`. When `lando destroy` sees both fail, `event` is `post-stop` and `additionalFailures` lists the `post-destroy` failure.
 
 The field can be absent for a no-op or cleanup without an applied app.
 
