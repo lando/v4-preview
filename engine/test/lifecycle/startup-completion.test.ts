@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { ProxyApplyError, ProxySetupError } from "@lando/sdk/errors";
 import { type AppPlan, FileSyncSessionRef, ServiceName } from "@lando/sdk/schema";
-import { BuildOrchestrator, type RuntimeProviderShape } from "@lando/sdk/services";
+import { BuildOrchestrator, GlobalAppService, type RuntimeProviderShape } from "@lando/sdk/services";
 import { TestFileSyncEngine, TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Layer } from "effect";
 import { prepareRouteUrlBindings } from "../../src/lifecycle/route-url-bindings.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
 import { provideFileSyncEngine } from "../file-sync-engine.ts";
@@ -12,6 +12,22 @@ import { plan, web } from "../operations/start-progress-topology-support.ts";
 import { publicUrlRouter, urlReadingPlan } from "./route-url-fixture.ts";
 
 const policies = ["user-start", "selected", "ensure-global", "scratch"] as const;
+
+/** The global app, placing `app` on the router's provider. */
+const routerRuntime = (app: AppPlan) =>
+  Layer.succeed(
+    GlobalAppService,
+    GlobalAppService.of({
+      id: "global",
+      providerId: Effect.succeed(app.provider),
+      root: Effect.die("unused"),
+      paths: Effect.die("unused"),
+      ensureRoot: Effect.void,
+      ensureUserLandofile: Effect.die("unused"),
+      ensureRunning: () => Effect.die("unused"),
+      regenerateDist: () => Effect.die("unused"),
+    }),
+  );
 
 test("scratch with bound URLs fails with the router's own publication failure as its cause", async () => {
   const failure = new ProxyApplyError({
@@ -144,6 +160,10 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
           calls.push("routes");
           return { app: plan.id, appliedRoutes: [], authorities: [] };
         }),
+      reconcileAppNetworks: Effect.sync(() => {
+        calls.push("router-networks");
+        return { failed: [] };
+      }),
     };
     const events = { publish: () => Effect.void };
     const readiness = { provider, plan: fullPlan, services: [web.name] };
@@ -200,6 +220,7 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
     // When completion runs against the real readiness runner and file-sync owner.
     const rows = await Effect.runPromise(
       completion.pipe(
+        Effect.provide(routerRuntime(fullPlan)),
         provideFileSyncEngine({
           ...TestFileSyncEngine,
           id: "mutagen",
@@ -214,13 +235,14 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
       ),
     );
     // Then each policy has exactly its required ordering and one selected readiness probe.
+    const attached = "router-networks";
     const expected = {
-      "user-start": ["build", "route-setup", "routes", "readiness"],
-      "forced-user-start": ["forced-build", "route-setup", "routes", "readiness"],
-      selected: ["file-sync", "build", "route-setup", "routes", "readiness"],
-      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", "readiness"],
+      "user-start": ["build", "route-setup", "routes", attached, "readiness"],
+      "forced-user-start": ["forced-build", "route-setup", "routes", attached, "readiness"],
+      selected: ["file-sync", "build", "route-setup", "routes", attached, "readiness"],
+      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", attached, "readiness"],
       "ensure-global": ["readiness"],
-      scratch: ["route-setup", "routes", "readiness"],
+      scratch: ["route-setup", "routes", attached, "readiness"],
     };
     expect(calls).toEqual(expected[policy]);
     expect(rows.map((row) => [row.name, row.state])).toEqual([["web", "ready"]]);

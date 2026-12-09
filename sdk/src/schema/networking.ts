@@ -455,6 +455,10 @@ export const ProviderCapabilities = Schema.Struct({
     description:
       "Whether the provider realizes authored network attachments and aliases; omission means unsupported.",
   }),
+  appNetworkAttach: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether the provider can join a running service to another app's private network with DNS aliases, and leave it again, without recreating either; omission means unsupported.",
+  }),
   persistentStorage: Schema.Boolean,
   bindMounts: Schema.Boolean,
   bindMountPerformance: Schema.Literals(["native", "slow", "none"]),

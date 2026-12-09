@@ -69,6 +69,7 @@ export const memberCalls = {
   disposeFileSyncTargets: (p) => required(p.disposeFileSyncTargets)(plan),
   apply: (p) => p.apply(plan, { reconcile: true }),
   restart: (p) => p.restart(target),
+  reconcileAppNetworks: (p) => required(p.reconcileAppNetworks)(target, [plan], ["site.lndo.site"]),
   resume: (p) => required(p.resume)(target, identity),
   suspend: (p) => required(p.suspend)(target, identity),
   waitForExit: (p) => p.waitForExit(target),
