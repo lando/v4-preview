@@ -82,22 +82,22 @@ document after exit. The next stall will carry evidence this one could not.
 
 ## Why the job is not quarantined
 
-`guide-scenarios-windows-arm64` is a
-[required status check](./ci.md#branch-protection). Two shortcuts were
+`guide-scenarios-windows-arm64` feeds the required `ci` check
+([branch protection](./ci.md#branch-protection)). Two shortcuts were
 considered and rejected:
 
 - `continue-on-error: true` would also swallow genuine Windows ARM guide
   failures. Four of the 89 completed runs in the window were real failures.
-- Dropping the required check weakens the gate for every future run, not just
+- Leaving the job out of `ci` weakens the gate for every future run, not just
   the stalled ones.
 
 Quarantine is conditional on the cause being the runner, and the cause is not
 attributable yet, precisely because the step emitted nothing. Revisit after the
 first instrumented stall.
 
-`timeout-minutes: 30` stays unchanged on purpose. The healthy maximum is 10.0
-minutes, so the cap is not the defect, and raising it would turn a 30 minute
-red into a longer one.
+`timeout-minutes: 30` stays unchanged on purpose. In that window the healthy
+maximum was 10.0 minutes, so the cap was not the defect, and raising it would
+turn a 30 minute red into a longer one.
 
 ## Read the next stall
 
@@ -129,15 +129,21 @@ than on a fast run (`storage:reset-one-service-storage` took 67 seconds against
 | Completed runs | 15 |
 | Job duration | median 28.4 min, p90 30.3 min |
 | Cancelled at cap | 2 |
-| Failed after 29 minutes | 3 |
+| Failed (one scenario at its 60-second deadline) | 3 |
 
 The healthy runs no longer finish in 10 minutes. The job's work grew until it
 sat within a few minutes of the cap on a normal day, so ordinary runner
 variance tipped it over. Windows x64 (p90 27.3 minutes over 60 runs) and macOS
 Intel (p90 29.3 minutes over 19 runs) sat just as close.
 
-All three now run as two legs; see
-[the guide scenario jobs](./ci.md#guide-e2e-smoke-subset). In the sampled
-logs, the heavier leg carries 50.5 to 50.9% of a cell's test time, which puts
-a windows-arm64 leg near 16 minutes at the old p90. `timeout-minutes` stays 30,
-so a genuine stall still fails at the cap.
+Windows x64 and macOS Intel now run as two legs and windows-arm64 as three; see
+[the guide scenario jobs](./ci.md#guide-e2e-smoke-subset). The old p90 is held
+down by the cap, so the real one is higher: the slow run above extrapolates to
+about 33 minutes of scenario time, about 11 minutes per windows-arm64 leg.
+`timeout-minutes` stays 30, so a genuine stall still fails at the cap.
+
+The three failed runs are a different problem. Each failed one scenario,
+`embedding-runtime:scratch-runtime-cwd`, at Bun's 60-second per-test deadline
+about four minutes into the step, then ran to completion. Legs do not make one
+test faster, so splitting the job does not fix those
+([#3323](https://github.com/lando/v4-preview/issues/3323)).

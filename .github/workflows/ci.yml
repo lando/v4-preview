@@ -1143,7 +1143,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -1197,7 +1197,7 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/2
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3
 
       - name: Report job timing
         if: always()

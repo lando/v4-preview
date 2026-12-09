@@ -889,8 +889,8 @@ ${landoManagedPodmanTeardownCommands}
           retention-days: 7`;
 
 // Bun's --shard deals the selected files round-robin in path order, so the legs partition the
-// selection. Windows keeps the directory glob: its ~860-file non-live list overflows the
-// 32,767-character Windows command line even when halved.
+// selection. Each leg passes the cell's whole selection (the directory glob, or macOS Intel's
+// --non-live list) and Bun picks its share.
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
   const shards = platform.guideScenarioShards;

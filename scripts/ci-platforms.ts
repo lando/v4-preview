@@ -92,7 +92,7 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 35,
     providerTimeoutMinutes: 20,
     liveProviderIntegration: false,
-    guideScenarioShards: 2,
+    guideScenarioShards: 3,
   },
 ];
 
