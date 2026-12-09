@@ -52,12 +52,7 @@ export const sourceCoordinates = (source: SourceText, path: readonly (string | n
   for (const segment of path) {
     const child = yamlChild(node, segment);
     if (!child) return {};
-    offset =
-      "keySpan" in child
-        ? child.keySpan.start
-        : node.kind === "sequence" && node.style === "block" && typeof segment === "number"
-          ? node.items[segment]?.marker.start
-          : undefined;
+    offset = "keySpan" in child ? child.keySpan.start : child.marker?.start;
     node = child.value;
   }
   if (offset === undefined) return {};

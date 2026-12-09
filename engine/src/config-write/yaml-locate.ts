@@ -37,7 +37,7 @@ export interface LocatedEntry {
   readonly marker?: YamlSpan;
 }
 
-// Last byte boundary of the first line's tokens, excluding any trailing comment.
+// A multiline value's span includes later lines; a header splice must stop before its comment.
 const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
   switch (node.kind) {
     case "mapping": {
@@ -111,14 +111,20 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
   };
 };
 
-export interface LocatedEdit {
-  readonly entry?: LocatedEntry | undefined;
-  readonly parent?: LocatedEntry | undefined;
-  readonly remaining: ValidationIssuePath;
+type LocatedEdit = {
   readonly entries: readonly LocatedEntry[];
   readonly indent: number;
-  readonly emptyFlowParent?: "key" | "item";
-}
+} & (
+  | { readonly entry: LocatedEntry; readonly parent: LocatedEntry | undefined }
+  | ({
+      readonly entry: undefined;
+      readonly key: string;
+      readonly prefix: ValidationIssuePath;
+    } & (
+      | { readonly emptyFlowParent: false; readonly parent: LocatedEntry | undefined }
+      | { readonly emptyFlowParent: "key" | "item"; readonly parent: LocatedEntry }
+    ))
+);
 
 export const flowList = (node: YamlNode): boolean =>
   (node.kind === "sequence" && node.style === "flow") || (node.kind === "json" && Array.isArray(node.value));
@@ -168,7 +174,15 @@ export const locateYamlEdit = (
           ...at,
           segment,
         ]);
-      return Result.succeed({ parent, entries, indent, remaining: segments.slice(i) });
+      return Result.succeed({
+        entry: undefined,
+        parent,
+        entries,
+        indent,
+        key: segment,
+        prefix: [...at, segment],
+        emptyFlowParent: false,
+      });
     }
     const path = [...at, segment];
     const node = entry.member.value;
@@ -176,15 +190,18 @@ export const locateYamlEdit = (
     if (node.anchor || node.kind === "alias")
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
-    if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent, remaining: [] });
+    if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent });
     const flowMapping = node.kind === "json" || (node.kind === "mapping" && node.style === "flow");
-    // Only the compact `{}` placeholder (including the one unset emits) expands in place.
-    if (flowMapping && doc.text.slice(node.start, node.end) === "{}" && typeof segments[i + 1] === "string") {
+    const nextKey = segments[i + 1];
+    // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
+    if (flowMapping && doc.text.slice(node.start, node.end) === "{}" && typeof nextKey === "string") {
       const item = "marker" in entry.member;
       return Result.succeed({
+        entry: undefined,
         parent: entry,
         entries: [],
-        remaining: segments.slice(i + 1),
+        key: nextKey,
+        prefix: [...path, nextKey],
         indent: item ? entry.valueStart - entry.line.start : indent + 2,
         emptyFlowParent: item ? "item" : "key",
       });

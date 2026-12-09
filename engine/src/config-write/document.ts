@@ -1,14 +1,13 @@
 import { dirname } from "node:path";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { isPlainRecord, parseLandofile } from "@lando/sdk/landofile";
+import { parseLandofile } from "@lando/sdk/landofile";
 import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { CONFIG_YAML_POLICY, LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
-import { writeValidationErrorFromIssues } from "./write-core.ts";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -18,19 +17,7 @@ export interface DocumentSyntax<E, R> {
 export const configYamlSyntax = { policy: CONFIG_YAML_POLICY, parse: parseMinimalYaml };
 export const landofileSyntax = (file: string, cwd = dirname(file)) => ({
   policy: LANDOFILE_YAML_POLICY,
-  parse: (content: string) =>
-    parseLandofile({ file, cwd, content }).pipe(
-      Effect.flatMap((tree) =>
-        isPlainRecord(tree)
-          ? Effect.succeed(tree)
-          : Effect.fail(
-              writeValidationErrorFromIssues({
-                file,
-                issues: [validationIssue([], "Expected a Landofile mapping.")],
-              }),
-            ),
-      ),
-    ),
+  parse: (content: string) => parseLandofile({ file, cwd, content }),
 });
 
 export interface ConfigDocument<

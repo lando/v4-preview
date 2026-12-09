@@ -54,7 +54,7 @@ export const spliceYamlEdit = (
   const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
   const located = locateYamlEdit(doc, segments);
   if (Result.isFailure(located)) return Result.fail(located.failure);
-  const { entry, parent, remaining, entries, indent, emptyFlowParent } = located.success;
+  const { entry, parent, entries, indent } = located.success;
   const { text: source } = doc;
   const firstLine = yamlLine(doc, 0);
   const ending = source.slice(firstLine.contentEnd, firstLine.end) || "\n";
@@ -84,18 +84,15 @@ export const spliceYamlEdit = (
   };
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(source);
-    const first = remaining[0];
-    const prefix = segments.slice(0, segments.length - remaining.length + 1);
-    if (typeof first !== "string")
-      return unsupported("sparse-index", "Sparse or missing list indices cannot be edited safely.", prefix);
-    const emitted = fragment(first, getAtPath(input.next, prefix), indent, ending);
+    const { key, prefix, parent, emptyFlowParent } = located.success;
+    const emitted = fragment(key, getAtPath(input.next, prefix), indent, ending);
     if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
-    if (emptyFlowParent === "item" && parent !== undefined) {
+    if (emptyFlowParent === "item") {
       const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
       const comment = source.slice(parent.valueEnd, parent.line.contentEnd);
       return splice(parent.valueStart, parent.line.contentEnd, [firstLine + comment, ...rest].join(ending));
     }
-    if (emptyFlowParent === "key" && parent !== undefined) return blockUnder(parent, emitted.success);
+    if (emptyFlowParent === "key") return blockUnder(parent, emitted.success);
     const offset = entries.at(-1)?.regionEnd ?? parent?.line.end ?? source.length;
     return insertLine(offset, emitted.success);
   }
@@ -116,7 +113,6 @@ export const spliceYamlEdit = (
         const offset = node.start + 1 + inner.length - Number(hasTrailingComma);
         return splice(offset, offset, `, ${inline}`);
       }
-      // Empty lists and structured additions use block form in both dialects.
       if (typeof segments.at(-1) === "number")
         return unsupported("flow-collection", "Flow collections on the edited path.", segments);
       const block = fragment("value", list, entry.indent, ending);

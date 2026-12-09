@@ -1,6 +1,6 @@
 import { type ValidationIssuePath, formatValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import type { DocumentSyntax } from "./document";
+import { type DocumentSyntax, resolveDocumentEffect } from "./document";
 import { appendedListPath, getAtPath } from "./dot-path";
 import type { UnsupportedEdit } from "./unsupported-edit";
 import { writeValidationErrorFromIssues } from "./write-core";
@@ -29,8 +29,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   },
 ) {
   const verify = Effect.fnUntraced(function* (text: string) {
-    const parsing = input.syntax.parse(text);
-    const parsed = yield* Effect.result(Effect.isEffect(parsing) ? parsing : Effect.succeed(parsing));
+    const parsed = yield* Effect.result(resolveDocumentEffect(input.syntax.parse(text)));
     return Result.isSuccess(parsed) && authoredTreesEqual(parsed.success, input.next);
   });
   const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;

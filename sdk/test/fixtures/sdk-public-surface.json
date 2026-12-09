@@ -2628,7 +2628,6 @@
       "readYamlDocument",
       "resolveYamlPlainKey",
       "resolveYamlPlainScalar",
-      "stripYamlLineComment",
       "yamlChild",
       "yamlDocumentValue",
       "yamlLine",

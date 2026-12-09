@@ -31,7 +31,7 @@ const include = (form: string) =>
     : "toolingIncludes:\n  ns:\n    file: ./tasks.yml\n    vars:\n      KEEP: include\n      DROP: include\n";
 
 test.each(["constructor", "toString", "valueOf", "build"])(
-  "a local description preserves the flattened included command for task %s (#3032)",
+  "a local description preserves the flattened included command for task %s",
   async (name) => {
     await withApp(
       {

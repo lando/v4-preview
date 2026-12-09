@@ -110,7 +110,6 @@ const fromProblem = (
             1,
             "Apply the directive to a mapping member, or override the containing collection.",
           );
-        case "unknown":
         case "position":
           return located(
             "YAML tags are supported only as !override or !reset on mapping member values.",

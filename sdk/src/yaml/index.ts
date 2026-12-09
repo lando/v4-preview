@@ -1,6 +1,5 @@
 export { emitYamlDocument } from "./document.ts";
 export { YamlEmitError } from "./error.ts";
-export { stripYamlLineComment } from "./line-comment.ts";
 export {
   CONFIG_YAML_POLICY,
   LANDOFILE_YAML_POLICY,

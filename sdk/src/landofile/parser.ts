@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 
-import type { LandofileParseError } from "../errors/index.ts";
-import { LandofileParseError as LandofileParseErrorClass } from "../errors/index.ts";
+import { LandofileParseError } from "../errors/index.ts";
 import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "../yaml/reader.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type ParseCoordinates, yamlParseFailure } from "./parse-diagnostic.ts";
@@ -20,7 +19,7 @@ export interface ParseOptions {
   };
 }
 
-const parseYaml = ({ content, file, limits }: ParseOptions): unknown => {
+const parseYaml = ({ content, file, limits }: ParseOptions): Record<string, unknown> => {
   const document = readYamlDocument(content, LANDOFILE_YAML_POLICY, {
     ...(limits?.maxContentBytes === undefined ? {} : { maxBytes: limits.maxContentBytes }),
     ...(limits?.maxDepth === undefined ? {} : { maxDepth: limits.maxDepth }),
@@ -31,7 +30,7 @@ const parseYaml = ({ content, file, limits }: ParseOptions): unknown => {
   const check = (value: unknown, member: boolean): void => {
     if (isMergeDirective(value)) {
       if (!member)
-        throw new LandofileParseErrorClass({
+        throw new LandofileParseError({
           filePath: file,
           line: undefined,
           column: undefined,
@@ -50,7 +49,9 @@ const parseYaml = ({ content, file, limits }: ParseOptions): unknown => {
   return resolved;
 };
 
-export const parseLandofile = (options: ParseOptions): Effect.Effect<unknown, LandofileParseError> =>
+export const parseLandofile = (
+  options: ParseOptions,
+): Effect.Effect<Record<string, unknown>, LandofileParseError> =>
   Effect.try({
     try: () => parseYaml(options),
     catch: (cause) => yamlParseFailure(cause, options.file, options.content, options.coordinates),

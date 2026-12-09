@@ -84,7 +84,7 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
   readonly frontMatter?: BunShellScriptFrontMatter;
   /** The parsed block, when YAML parsing succeeded, for aggregating independent findings. */
   readonly yaml?: {
-    readonly document: unknown;
+    readonly document: Record<string, unknown>;
     readonly coordinates: ReturnType<typeof frontMatterCoordinates>;
   };
   readonly problems: readonly BunShellFrontMatterProblem[];
@@ -160,18 +160,17 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
   const parsed = parsedResult.success;
   const coordinates = frontMatterCoordinates(contentYaml);
   const problems: BunShellFrontMatterProblem[] = [];
-  if (typeof parsed === "object" && parsed !== null) {
-    for (const unsupported of Object.keys(parsed).filter((key) => UNSUPPORTED_KEYS.has(key))) {
-      const error = new NotImplementedError({
-        message: `.bun.sh front-matter field "${unsupported}:" at ${scriptPath} is not supported.`,
-        commandId: "landofile.parse",
-        remediation: "Remove the field from the .bun.sh front-matter; this surface is not supported.",
-      });
-      problems.push({
-        ...problem(error, [unsupported], "unsupported-key"),
-        ...coordinates([unsupported]),
-      });
-    }
+  for (const unsupported of Object.keys(parsed)) {
+    if (!UNSUPPORTED_KEYS.has(unsupported)) continue;
+    const error = new NotImplementedError({
+      message: `.bun.sh front-matter field "${unsupported}:" at ${scriptPath} is not supported.`,
+      commandId: "landofile.parse",
+      remediation: "Remove the field from the .bun.sh front-matter; this surface is not supported.",
+    });
+    problems.push({
+      ...problem(error, [unsupported], "unsupported-key"),
+      ...coordinates([unsupported]),
+    });
   }
   const decoded = yield* Schema.decodeUnknownEffect(BunShellScriptFrontMatter)(parsed, {
     onExcessProperty: "error",

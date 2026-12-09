@@ -55,14 +55,11 @@ test("escaped authoring roots round-trip without accumulating escapes on rewrite
 });
 
 test("a malformed trust file fails with the located YAML problem", async () => {
-  // Given a trust file whose list entry is indented under nothing
   const root = await mkdtemp(join(tmpdir(), "lando-trust-malformed-"));
   const path = join(root, "plugin-trust.yml");
   await Bun.write(path, 'trustedPlugins:\n  - "@acme/one"\n    extra: value\n');
   try {
-    // When the store reads it
     const error = await Effect.runPromise(Effect.flip(makePluginTrustStore(path).read));
-    // Then the failure names the line and column and the trust-file remediation
     expect(error).toMatchObject({
       _tag: "ConfigError",
       message: expect.stringMatching(

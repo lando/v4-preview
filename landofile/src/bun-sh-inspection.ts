@@ -5,7 +5,6 @@ import {
   NotImplementedError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
 import { BunShellScriptFrontMatter } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import type {
@@ -19,13 +18,12 @@ import { normalizeBunShellScript } from "./bun-sh-metadata.ts";
 
 /** Drop each invalid top-level key so the remaining fields can be normalized together. */
 const semanticProblems = (input: {
-  readonly document: unknown;
+  readonly document: Record<string, unknown>;
   readonly scriptPath: string;
   readonly relativePath: string;
   readonly coordinates: ReturnType<typeof bunShellFrontMatterCoordinates>;
   readonly covered: readonly BunShellScriptProblem[];
 }): readonly BunShellScriptProblem[] => {
-  if (!isPlainRecord(input.document)) return [];
   const coveredKeys = new Set(
     input.covered.flatMap((problem) => (typeof problem.path[0] === "string" ? [problem.path[0]] : [])),
   );
