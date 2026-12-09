@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { captureColdConfig, makeLandoPaths } from "@lando/paths";
+import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -438,7 +438,7 @@ test("keep-data retires the install without consulting protected paths", async (
 test("explicit uninstall roots win over the invocation's config snapshot", async () => {
   using roots = rootsForTest();
   using snapshotRoots = rootsForTest();
-  const coldConfig = captureColdConfig({
+  const { coldConfig } = acquireColdConfig({
     env: {
       LANDO_USER_DATA_ROOT: snapshotRoots.userDataRoot,
       LANDO_USER_CACHE_ROOT: snapshotRoots.userCacheRoot,

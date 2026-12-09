@@ -6,7 +6,7 @@ import { CliInvocation } from "../../runtime/invocation-context";
 
 export const resolvePluginToolingCacheRoot = Effect.fnUntraced(function* (cacheRoot: string | undefined) {
   const { env, coldConfig } = yield* CliInvocation;
-  return cacheRoot ?? (coldConfig?.roots() ?? resolveLandoRoots({ env })).userCacheRoot;
+  return cacheRoot ?? resolveLandoRoots({ env, coldConfig }).userCacheRoot;
 });
 
 export const resolvePluginsRoot = Effect.fnUntraced(function* (

@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveCliTelemetryState } from "../../src/runtime/cli-options.ts";
+import { acquireColdConfig } from "@lando/paths";
+import { cliRuntimeOptions, resolveCliTelemetryState } from "../../src/runtime/cli-options.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -29,6 +30,15 @@ test("a config.yml opt-out is honored when the conf root is unambiguous", () => 
     enabled: false,
     source: "config",
   });
+});
+
+test("a runtime's host telemetry opt-out wins over the invoking CLI's config", () => {
+  const env = { LANDO_USER_CONF_ROOT: confRootWithOptOut("telemetry:\n  enabled: true\n") };
+  const { coldConfig } = acquireColdConfig({ env });
+  expect(
+    cliRuntimeOptions({ bootstrap: "minimal", config: { telemetry: { enabled: false } } }, env, coldConfig)
+      .telemetry,
+  ).toBe(false);
 });
 
 test("conflicting conf-root variables that hide config.yml keep telemetry off", () => {

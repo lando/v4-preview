@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type ColdConfigSnapshot, captureColdConfig } from "@lando/paths";
+import { type ColdConfigSnapshot, type ConfigRequest, acquireColdConfig } from "@lando/paths";
 import { configRecord } from "@lando/paths/config-sources";
 import type { ColorMode, LogLevel } from "@lando/sdk/schema";
 
 import type { BootstrapLevel } from "./bootstrap.ts";
+import { runtimeConfigInputs } from "./config-inputs.ts";
 import type { LandoRuntimeOptions, LibraryRendererMode } from "./runtime-options.ts";
 
 export type CliTelemetrySource = "flag" | "env" | "config" | "default";
@@ -85,7 +86,9 @@ export const effectiveBootstrapForCommand = (
     : declared;
 };
 
-const configuredNotifyCommands = ({ setting }: ColdConfigSnapshot): ReadonlyArray<string> | undefined => {
+const configuredNotifyCommands = ({
+  setting,
+}: ReturnType<typeof acquireColdConfig>): ReadonlyArray<string> | undefined => {
   const enabled = setting(["notify", "enabled"]);
   const commands = setting(["notify", "commands"]);
   const notify = setting(["notify"]);
@@ -109,7 +112,7 @@ export const resolveEffectiveCliBootstrap = (
   snapshot?: ColdConfigSnapshot,
 ): BootstrapLevel => {
   try {
-    const commands = configuredNotifyCommands(snapshot ?? captureColdConfig({ env }));
+    const commands = configuredNotifyCommands(acquireColdConfig({ env, coldConfig: snapshot }));
     // meta:update normally promotes for its default notification, but not when
     // the notification policy cannot be read: keep the declared repair path.
     return commands === undefined ? declared : effectiveBootstrapForCommand(commandId, declared, commands);
@@ -118,15 +121,11 @@ export const resolveEffectiveCliBootstrap = (
   }
 };
 
-export const resolveCliTelemetryState = (
-  flagEnabled?: boolean,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  snapshot?: ColdConfigSnapshot,
-): CliTelemetryState => {
+const telemetryFromSources = (flagEnabled: boolean | undefined, inputs: ConfigRequest): CliTelemetryState => {
   if (flagEnabled !== undefined) return { enabled: flagEnabled, source: "flag" };
 
   try {
-    const { setting } = snapshot ?? captureColdConfig({ env });
+    const { setting } = acquireColdConfig(inputs);
     const enabled = setting(["telemetry", "enabled"]);
     switch (enabled._tag) {
       case "known":
@@ -147,6 +146,12 @@ export const resolveCliTelemetryState = (
   }
 };
 
+export const resolveCliTelemetryState = (
+  flagEnabled?: boolean,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  coldConfig?: ColdConfigSnapshot,
+): CliTelemetryState => telemetryFromSources(flagEnabled, { env, coldConfig });
+
 export const resolveCliTelemetryEnabled = (): boolean => resolveCliTelemetryState().enabled;
 
 export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
@@ -163,7 +168,7 @@ export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
   telemetry:
     options.bootstrap === "none"
       ? (options.telemetry ?? false)
-      : resolveCliTelemetryState(options.telemetry, env, snapshot).enabled,
+      : telemetryFromSources(options.telemetry, runtimeConfigInputs(options, env, snapshot)).enabled,
   logLevel: options.logLevel ?? activeLogLevel(),
   renderer: options.renderer ?? activeRendererMode(),
 });

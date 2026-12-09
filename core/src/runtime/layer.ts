@@ -22,13 +22,14 @@ import {
   normalizeLibraryRendererMode,
   normalizePluginPolicy,
   resolveRuntimeLogging,
-  rootOverridesFromConfig,
+  runtimeConfigInputs,
 } from "@lando/engine/runtime/runtime-options";
 import type { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
-import type { GlobalConfigSnapshot, GlobalConfigSources } from "@lando/engine/services/config";
+import { GlobalConfigSnapshot, type GlobalConfigSources } from "@lando/engine/services/config";
 import type { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import type { EventDeliveryMetrics, EventDispatchControl } from "@lando/engine/services/event-service";
 import type { ManagedFileServiceFactory } from "@lando/managed-file/service";
+import { acquireColdConfig } from "@lando/paths";
 import type { RedactionService } from "@lando/redaction/service";
 import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type {
@@ -72,7 +73,7 @@ import type {
 } from "@lando/sdk/services";
 import { InteractionService as InteractionServiceTag, RuntimeCwd } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { type Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
 import type { BuiltInCommandCatalog } from "../cli/built-in-command-catalog-service";
@@ -260,6 +261,7 @@ export const prepareRuntime = (
     return Result.fail(hostLayersResult.failure);
   }
   const logging = resolveRuntimeLogging(decoded.success);
+  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
   return Result.succeed({
     options: decoded.success,
     bootstrap: decoded.success.bootstrap ?? "app",
@@ -289,21 +291,19 @@ export const prepareRuntime = (
       pluginManifests: pluginPolicy.manifests,
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
-      configInputs: {
-        env: { ...invocation.env },
-        host: decoded.success.config,
-        sources: {
-          user: decoded.success.configSources?.user ?? true,
-          env: decoded.success.configSources?.env ?? true,
-        },
-        rootOverrides: rootOverridesFromConfig(decoded.success.config),
-        ...(invocation.coldConfig &&
-        decoded.success.config === undefined &&
-        decoded.success.configSources === undefined
-          ? { ...invocation.coldConfig.inputs, coldConfig: invocation.coldConfig }
-          : {}),
-        ...(snapshot === undefined ? {} : { ...snapshot.inputs, snapshot }),
-      },
+      configInputs:
+        snapshot === undefined
+          ? requested
+          : {
+              ...snapshot.inputs,
+              ...requested,
+              host: requested.host ?? snapshot.inputs.host,
+              sources:
+                decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
+              ...(requested.host === undefined ? {} : { rootOverrides: {} }),
+              coldConfig: snapshot.coldConfig,
+              snapshot,
+            },
     },
   });
 };
@@ -376,13 +376,17 @@ const makeProviderInventory = (
         invocation === processInvocationDefaults ? processInvocationContext() : invocation;
       const prepared = prepareRuntime(options, snapshot, effectiveInvocation);
       if (Result.isFailure(prepared)) return yield* Effect.fail(prepared.failure);
+      const configInputs = prepared.success.inputs.configInputs;
+      const inherited = snapshot && Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
+      const acquisition = inherited && acquireColdConfig(configInputs);
       const minimalContext =
-        snapshot === undefined
-          ? undefined
-          : Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
+        inherited && Context.get(inherited, GlobalConfigSnapshot).coldConfig === acquisition?.coldConfig
+          ? inherited
+          : undefined;
       const { makeProviderInventoryLayer } = yield* Effect.promise(() => import("./layers/provider.ts"));
       return makeProviderInventoryLayer({
         ...prepared.success.inputs,
+        ...(acquisition && { configInputs: { ...configInputs, coldConfig: acquisition.coldConfig } }),
         ...(minimalContext === undefined ? {} : { minimalContext }),
       });
     }),

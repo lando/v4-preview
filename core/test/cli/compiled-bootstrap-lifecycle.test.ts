@@ -1,15 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { acquireColdConfig } from "@lando/paths";
+import * as configSources from "@lando/paths/config-sources";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { Effect, Schema } from "effect";
+import { Telemetry } from "@lando/sdk/services";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import {
   clearActiveCommandInvocation,
   resetActiveCommandInvocation,
+  resolveCompiledCommandRuntime,
   runCompiledCommand,
   setActiveCommandId,
   setActiveRendererMode,
   setActiveResultFormat,
 } from "../../src/cli/compiled-runtime.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 import { makeRecordingHarness } from "./pre-command-failure-fixture.ts";
 
 const resultSchema = Schema.Struct({ ok: Schema.Boolean });
@@ -33,6 +42,36 @@ afterEach(() => {
 });
 
 describe("compiled bootstrap lifecycle", () => {
+  test("default promotion uses the invocation telemetry policy without reading config again", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-promoted-mcp-"));
+    try {
+      await Bun.write(join(root, "config.yml"), 'notify:\n  commands: ["meta:mcp"]\n');
+      const env = {
+        LANDO_USER_CONF_ROOT: root,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_CONFIG__TELEMETRY__ENABLED: "false",
+      };
+      using reads = spyOn(configSources, "readGlobalConfigSources");
+      const { coldConfig } = acquireColdConfig({ env });
+      const invocation = { ...processInvocationContext(), cwd: root, env, coldConfig };
+      const runtime = await withEnvVar("LANDO_USER_CONF_ROOT", root, async () =>
+        resolveCompiledCommandRuntime("meta:mcp", "plugins", Layer.empty, undefined, invocation),
+      );
+      const services = await Effect.runPromise(
+        Effect.scoped(Layer.build(runtime)).pipe(Effect.provideService(CliInvocation, invocation)),
+      );
+      expect(Option.getOrUndefined(Context.getOption(services, Telemetry))?.enabled).toBe(false);
+      expect(
+        reads.mock.calls.filter(
+          ([request]) => request.sources.user && request.env.LANDO_USER_CONF_ROOT === root,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("compiled dispatch emits the canonical minimal sequence", async () => {
     const compiled = makeRecordingHarness();
     setActiveCommandId("meta:config");

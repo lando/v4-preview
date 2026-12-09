@@ -85,10 +85,9 @@ export const buildBugReport = (input: {
   let cacheDir = ctx.cacheRoot;
   if (cacheDir === undefined) {
     try {
-      cacheDir = (
-        ctx.coldConfig?.roots(["userCacheRoot"]) ??
-        resolveLandoRoots({ env: input.sourceEnv ?? process.env }, ["userCacheRoot"])
-      ).userCacheRoot;
+      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+        "userCacheRoot",
+      ]).userCacheRoot;
     } catch (error) {
       if (
         !(

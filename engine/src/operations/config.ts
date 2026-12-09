@@ -501,7 +501,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const key = options.key ?? options.path;
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
-      ? readRawConfig(options.configPath, inputs.coldConfig?.layers)
+      ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
     const value =
       key === undefined

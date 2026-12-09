@@ -32,43 +32,37 @@ import { createHash } from "node:crypto";
 // canonical shapes live in `@lando/sdk/services`; this module owns only the
 // runtime resolvers and re-exports the types for `@lando/paths` consumers.
 import type { HostPlatform } from "@lando/sdk/schema";
-import type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
+import type { LandoPaths, LandoRoots } from "@lando/sdk/services";
 
 import {
+  type ConfigRequest,
+  type PathInputs,
+  acquireColdConfig,
+  pathConfigRequest,
+} from "./config-acquisition.ts";
+import {
   type ConfigLayer,
-  type ConfigSourceInputs,
   InvalidConfigRoot,
   type MergedConfigSources,
   RejectedEnvRoot,
-  coldSettings,
   mergeGlobalConfigSources,
-  readGlobalConfigSources,
   usableRoot,
 } from "./config-sources.ts";
 import { rejectedEnvSettingAffects } from "./overlay.ts";
 import { joinFor, normalizeHostPlatform } from "./paths-platform.ts";
 
 export type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
+export {
+  type ColdConfigSnapshot,
+  type ConfigRequest,
+  type PathInputs,
+  acquireColdConfig,
+} from "./config-acquisition.ts";
 export { isPathWithin } from "./containment.ts";
 export { expandHostHomePath, normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
 export { sameRealpath } from "./realpath-equivalence.ts";
 
 // --- root resolution ---------------------------------------------------------
-
-const resolveLandoRootsForPlatform = (
-  overrides: PathInputs,
-  platform: HostPlatform,
-  required?: readonly (keyof LandoRoots)[],
-): LandoRoots => {
-  const layers = readGlobalConfigSources({
-    env: overrides.env ?? process.env,
-    sources: overrides.sources ?? { user: true, env: true },
-    host: overrides.host,
-    rootOverrides: { ...overrides, platform },
-    platform,
-  });
-  return resolveLandoRootsFromSources(layers, required);
-};
 
 export const resolveLandoRootsFromSources = (
   layers: readonly ConfigLayer[],
@@ -121,65 +115,24 @@ const checkedRootReader = <K extends keyof LandoRoots>(
   };
 };
 
-export type PathInputs = RootOverrides & Pick<Partial<ConfigSourceInputs>, "host" | "sources">;
-
-const discoveryFromLayers = (
-  layers: readonly ConfigLayer[],
-  merged: MergedConfigSources,
-  platform: HostPlatform,
-) => {
-  const userConfRoot = checkedRootReader(layers, merged, ["userConfRoot"])("userConfRoot");
-  return { userConfRoot, configFile: joinFor(platform)(userConfRoot, "config.yml") };
-};
-
-/** One acquisition for an invocation. Root refusal is evaluated only when a consumer needs that root. */
-export const captureColdConfig = (overrides: PathInputs = {}) => {
-  const env = { ...(overrides.env ?? process.env) };
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  const inputs: ConfigSourceInputs = {
-    env,
-    platform,
-    rootOverrides: overrides,
-    host: overrides.host,
-    sources: overrides.sources ?? { user: true, env: true },
-  };
-  const layers = readGlobalConfigSources(inputs);
-  const merged = mergeGlobalConfigSources(layers);
-  const roots = (required?: readonly (keyof LandoRoots)[]) =>
-    resolveLandoRootsFromSources(layers, required, merged);
-  return {
-    layers,
-    inputs,
-    env,
-    setting: coldSettings(layers, merged),
-    discovery: () => discoveryFromLayers(layers, merged, platform),
-    roots,
-    paths: (required?: readonly (keyof LandoRoots)[]) => makeLandoPathsFromRoots(roots(required), platform),
-  };
-};
-export type ColdConfigSnapshot = ReturnType<typeof captureColdConfig>;
-
 /** Locate configuration for inspection or repair without selecting other roots or reading user files. */
 export const resolveConfigDiscovery = (
-  overrides: PathInputs = {},
+  request: ConfigRequest = {},
 ): { readonly userConfRoot: string; readonly configFile: string } => {
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  const layers = readGlobalConfigSources({
-    env: overrides.env ?? process.env,
-    sources: { user: false, env: overrides.sources?.env ?? true },
-    host: overrides.host,
-    rootOverrides: { ...overrides, platform },
-    platform,
+  const { layers, merged, platform } = acquireColdConfig({
+    ...request,
+    sources: { user: false, env: request.sources?.env ?? true },
   });
-  return discoveryFromLayers(layers, mergeGlobalConfigSources(layers), platform);
+  const userConfRoot = checkedRootReader(layers, merged, ["userConfRoot"])("userConfRoot");
+  return { userConfRoot, configFile: joinFor(platform)(userConfRoot, "config.yml") };
 };
 
 export const resolveLandoRoots = (
   overrides: PathInputs = {},
   required?: readonly (keyof LandoRoots)[],
 ): LandoRoots => {
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  return resolveLandoRootsForPlatform(overrides, platform, required);
+  const { layers, merged } = acquireColdConfig(pathConfigRequest(overrides));
+  return resolveLandoRootsFromSources(layers, required, merged);
 };
 
 // --- app-name sanitization + app-root fingerprint ----------------------------
@@ -275,8 +228,8 @@ export const makeLandoPaths = (
   overrides: PathInputs = {},
   required?: readonly (keyof LandoRoots)[],
 ): LandoPaths => {
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  const roots = resolveLandoRootsForPlatform(overrides, platform, required);
+  const { layers, merged, platform } = acquireColdConfig(pathConfigRequest(overrides));
+  const roots = resolveLandoRootsFromSources(layers, required, merged);
   return makeLandoPathsFromRoots(roots, platform);
 };
 

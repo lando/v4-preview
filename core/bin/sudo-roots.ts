@@ -1,7 +1,7 @@
 /**
  * The roots the sudo guard must protect. Cold path: `@lando/paths` is Effect-free.
  */
-import { captureColdConfig } from "@lando/paths";
+import { type ColdConfigSnapshot, resolveConfigDiscovery, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 
 /** Config the dispatcher reports as a structured error once a command needs the roots. */
@@ -12,16 +12,16 @@ export const isRootRefusal = (error: unknown): boolean =>
 
 export const sudoGuardRoots = (
   env: Readonly<Record<string, string | undefined>>,
-  config = captureColdConfig({ env }),
+  coldConfig?: ColdConfigSnapshot,
 ): ReadonlyArray<string> => {
   try {
-    const roots = config.roots();
+    const roots = resolveLandoRoots({ env, coldConfig });
     return [roots.userDataRoot, roots.userConfRoot, roots.userCacheRoot];
   } catch (error) {
     if (!isRootRefusal(error)) throw error;
     // Commands refuse the uncertain roots themselves; config repair can still write the config folder.
     try {
-      return [config.discovery().userConfRoot];
+      return [resolveConfigDiscovery({ env, coldConfig }).userConfRoot];
     } catch (discoveryError) {
       if (isRootRefusal(discoveryError)) return [];
       throw discoveryError;

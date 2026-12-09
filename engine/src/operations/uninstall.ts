@@ -318,16 +318,8 @@ const installedBinaryStep = (recordFile: string, destination?: string): Uninstal
 
 type LocatedUninstall = UninstallOptions & { readonly paths: LandoPaths };
 
-const uninstallPaths = (options: UninstallOptions, coldConfig?: ColdConfigSnapshot) => {
-  const required = ["userDataRoot", "userCacheRoot"] as const;
-  const explicitRoots =
-    options.userDataRoot !== undefined ||
-    options.userCacheRoot !== undefined ||
-    options.userConfRoot !== undefined;
-  return coldConfig === undefined || explicitRoots
-    ? makeLandoPaths(options, required)
-    : coldConfig.paths(required);
-};
+const uninstallPaths = (options: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
+  makeLandoPaths({ ...options, coldConfig }, ["userDataRoot", "userCacheRoot"]);
 
 const uninstallShellProfiles = (options: LocatedUninstall): ReadonlyArray<string> => {
   const recordFile = options.paths.installRecordFile;

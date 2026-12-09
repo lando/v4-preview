@@ -38,11 +38,7 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
   run: (input) =>
     Effect.flatMap(CliInvocation, (invocation) =>
       Effect.try({
-        try: () =>
-          renderShellenv(
-            shellenvShellFromInput(input),
-            invocation.coldConfig?.roots(["userDataRoot"]).userDataRoot ?? shellenvDataRoot(invocation.env),
-          ),
+        try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation)),
         catch: (error) => {
           if (error instanceof ShellenvInstallRecordError) return error;
           return configRootFailure(error);

@@ -1,5 +1,5 @@
 import { dirname, join, resolve } from "node:path";
-import { type ColdConfigSnapshot, type PathInputs, isPathWithin, makeLandoPaths } from "@lando/paths";
+import { type PathInputs, isPathWithin, makeLandoPaths } from "@lando/paths";
 
 export const LANDOFILE_BASENAMES = [
   ".lando.base",
@@ -53,13 +53,13 @@ export interface AppDiscoveryResolver {
 export const makeAppDiscoveryResolver = (
   access?: TraversalAccess,
   walk = walkAppDirectories,
-  pathInputs?: PathInputs | ColdConfigSnapshot,
+  pathInputs?: PathInputs,
 ): AppDiscoveryResolver => {
   let paths: ReturnType<typeof makeLandoPaths> | undefined;
   const filesystem = access ?? {
     exists: (path: string) => Bun.file(path).exists(),
     excluded: (directory: string) => {
-      paths ??= pathInputs && "paths" in pathInputs ? pathInputs.paths() : makeLandoPaths(pathInputs);
+      paths ??= makeLandoPaths(pathInputs);
       return directory === paths.globalAppRoot || isPathWithin(paths.scratchDir, directory);
     },
   };

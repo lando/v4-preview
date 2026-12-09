@@ -10,7 +10,7 @@ import {
 } from "@lando/engine/plugins/manifest-resolution";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { captureColdConfig } from "@lando/paths";
+import { makeLandoPaths } from "@lando/paths";
 import { type ConfigError, PluginDescriptorMismatchError } from "@lando/sdk/errors";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
@@ -46,9 +46,8 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
   ConfigError
 > {
   const invocation = yield* CliInvocation;
-  const config = invocation.coldConfig ?? captureColdConfig({ env: invocation.env });
   const paths = yield* withConfigRootResolution(() =>
-    config.paths(["userConfRoot", "userDataRoot", "systemPluginRoot"]),
+    makeLandoPaths(invocation, ["userConfRoot", "userDataRoot", "systemPluginRoot"]),
   );
   const cwd = yield* discoveryCwd();
   const selected = yield* resolvePluginManifests({

@@ -1,11 +1,10 @@
 import {
   type ColdConfigSnapshot,
+  acquireColdConfig,
   makeLandoPathsFromRoots,
-  normalizeHostPlatform,
   resolveHostHome,
   resolveLandoRootsFromSources,
 } from "@lando/paths";
-import * as ConfigSources from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import type { GlobalConfig, LandoCommandWarning } from "@lando/sdk/schema";
 import { ConfigService, type LandoPaths, PathsService } from "@lando/sdk/services";
@@ -25,6 +24,7 @@ export class GlobalConfigSnapshot extends Context.Service<
   GlobalConfigSnapshot,
   {
     readonly config: GlobalConfig;
+    readonly coldConfig: ColdConfigSnapshot;
     readonly inputs: ConfigDecoderInputs;
     readonly paths: LandoPaths;
     readonly warnings: readonly LandoCommandWarning[];
@@ -63,10 +63,14 @@ const snapshotContext = (snapshot: typeof GlobalConfigSnapshot.Service) =>
 
 export const layerFromSources = Layer.effectContext(
   Effect.gen(function* () {
-    const captured = yield* GlobalConfigSources;
-    if (captured.snapshot !== undefined) return snapshotContext(captured.snapshot);
-    const sources = yield* Effect.try({
-      try: () => captured.coldConfig?.layers ?? ConfigSources.readGlobalConfigSources(captured),
+    const { snapshot: prior, coldConfig: candidate, ...captured } = yield* GlobalConfigSources;
+    const {
+      layers: sources,
+      merged,
+      platform,
+      coldConfig,
+    } = yield* Effect.try({
+      try: () => acquireColdConfig({ ...captured, coldConfig: candidate ?? prior?.coldConfig }),
       catch: (cause) =>
         cause instanceof ConfigError
           ? cause
@@ -76,24 +80,20 @@ export const layerFromSources = Layer.effectContext(
               remediation: "Run `lando config validate` and repair the reported keys, then retry.",
             }),
     });
+    if (prior?.coldConfig === coldConfig) return snapshotContext(prior);
     const decoded = decodeGlobalConfigSources(sources, {
       excessKeys: "warn",
       ...(yield* configCommandIds(sources, captured, "warn")),
     });
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
     const { config: loaded, warnings } = decoded.success;
-    const platform =
-      captured.platform ??
-      normalizeHostPlatform({
-        platform: captured.rootOverrides?.platform,
-        env: captured.rootOverrides?.platform === undefined ? captured.env : captured.rootOverrides.env,
-      });
     let warningsPending = true;
     const snapshot = GlobalConfigSnapshot.of({
       config: loaded,
+      coldConfig,
       inputs: captured,
       paths: yield* withConfigRootResolution(() =>
-        makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources), platform),
+        makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources, undefined, merged), platform),
       ),
       warnings,
       takeWarnings: Effect.sync(() => {
@@ -106,7 +106,7 @@ export const layerFromSources = Layer.effectContext(
   }),
 );
 
-export const layerWith = (inputs: ConfigDecoderInputs) =>
+export const layerWith = (inputs: typeof GlobalConfigSources.Service) =>
   layerFromSources.pipe(Layer.provideMerge(Layer.succeed(GlobalConfigSources, inputs)));
 
 export const layer = Layer.suspend(() =>

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { acquireColdConfig } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { runCli } from "../../src/cli/index.ts";
 
@@ -21,9 +22,10 @@ test("the next runCli sees edited config when the caller reuses the same context
       io,
       setExitCode: (code: number) => statuses.push(code),
     };
+    const reused = { ...context, coldConfig: acquireColdConfig(context).coldConfig };
     for (const color of ["always", "never"]) {
       await writeFile(join(root, "config.yml"), `color: ${color}\n`);
-      await runCli({ argv: ["config", "get", "color"], rootUrl: "", context });
+      await runCli({ argv: ["config", "get", "color"], rootUrl: "", context: reused });
     }
     expect(statuses).toEqual([0, 0]);
     expect(io.stdout().trim().split(/\s+/)).toEqual(["always", "never"]);

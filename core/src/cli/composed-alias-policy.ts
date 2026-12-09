@@ -47,7 +47,7 @@ export const readComposedAliasPolicy = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   // Template engines come from bundled plugin modules; importing them registers nothing.
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
-  const paths = invocation.coldConfig?.paths() ?? makeLandoPaths({ env: invocation.env });
+  const paths = makeLandoPaths(invocation);
   const guard = Layer.effect(
     ManagedFileTransactionGuard,
     Effect.map(PrivateFileAccessService, (privateFileAccess) =>

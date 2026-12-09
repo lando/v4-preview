@@ -26,7 +26,10 @@ import { activeRendererMode } from "./renderer-mode-state";
 import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-base";
 import { activeTrace } from "./trace-selection";
 
-type CompiledRuntimeFactory = (bootstrap: BootstrapLevel) => ReturnType<typeof makeLandoRuntime>;
+type CompiledRuntimeFactory = (
+  bootstrap: BootstrapLevel,
+  context?: CliInvocationContext,
+) => ReturnType<typeof makeLandoRuntime>;
 
 const makeCompiledRuntime = (bootstrap: BootstrapLevel, context?: CliInvocationContext) =>
   makeLandoRuntime(
@@ -73,11 +76,15 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
     invocation.flags["dry-run"] === true
   ) {
     return makeLandoRuntime(
-      cliRuntimeOptions({
-        bootstrap: "plugins",
-        plugins: { policy: "bundled-only" },
-        telemetry: false,
-      }),
+      cliRuntimeOptions(
+        {
+          bootstrap: "plugins",
+          plugins: { policy: "bundled-only" },
+          telemetry: false,
+        },
+        context?.env,
+        context?.coldConfig,
+      ),
     );
   }
   const effectiveBootstrap = resolveEffectiveCliBootstrap(
@@ -86,7 +93,9 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
     context?.env,
     context?.coldConfig,
   );
-  return effectiveBootstrap === declaredBootstrap ? runtime : runtimeForBootstrap(effectiveBootstrap);
+  return effectiveBootstrap === declaredBootstrap
+    ? runtime
+    : runtimeForBootstrap(effectiveBootstrap, context);
 };
 
 export const compiledCommandTransportOptions = (
@@ -137,7 +146,7 @@ export const runCompiledCommand = <A, E, R, RE>(
           commandId,
           spec.bootstrap,
           runtime,
-          options.runtimeForBootstrap ?? ((bootstrap) => makeCompiledRuntime(bootstrap, options.context)),
+          options.runtimeForBootstrap,
           options.context,
         );
   const redactionTokens = options.redactionTokens ?? spec?.redactionTokens;

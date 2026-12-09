@@ -1,11 +1,12 @@
 import { readdir, rmdir } from "node:fs/promises";
 import { UpdateResultSchema, makeUpdateHandoff } from "@lando/engine/operations/update";
 import { CORE_VERSION } from "@lando/engine/version";
-import { type ColdConfigSnapshot, type LandoRoots, updateHandoffDir } from "@lando/paths";
+import { type LandoRoots, updateHandoffDir } from "@lando/paths";
 import { StateStore } from "@lando/sdk/services";
 import { isNewerVersionStoreError } from "@lando/state-store";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
+import type { CliInvocationContext } from "../runtime/invocation-context";
 import { formatBugReport } from "./bug-report.ts";
 import { renderUpdateResult } from "./command-specs/meta/update.ts";
 import { readConfigCliGlobals } from "./config-cli-globals.ts";
@@ -17,7 +18,7 @@ import { resolveCliRendererMode } from "./renderer-mode-resolution.ts";
 export const surfaceDeferredUpdateReceipts = async (
   argv: ReadonlyArray<string>,
   roots: LandoRoots,
-  coldConfig: ColdConfigSnapshot,
+  { env, coldConfig }: Pick<CliInvocationContext, "env" | "coldConfig">,
 ): Promise<boolean> => {
   const split = staticCommandTailSplit(argv);
   const flags =
@@ -29,8 +30,8 @@ export const surfaceDeferredUpdateReceipts = async (
   if (formatFlags.jsonList) return false;
   const renderer = await resolveCliRendererMode({
     argv: globals,
-    env: coldConfig.env,
-    loadConfigRenderer: async () => (await readConfigCliGlobals(coldConfig.env, coldConfig)).renderer,
+    env,
+    loadConfigRenderer: async () => (await readConfigCliGlobals(env, coldConfig)).renderer,
   });
   const { format } = resolveResultFormat({ argv: globals, rendererMode: renderer.mode });
   // meta:update declares no opt-in format. Leave the receipt for a later run
@@ -81,6 +82,7 @@ export const surfaceDeferredUpdateReceipts = async (
       formatBugReport({
         ...failure,
         redactor,
+        sourceEnv: env,
         context: { commandId: "meta:update", coldConfig },
         rendererMode: renderer.mode,
       }),

@@ -24,10 +24,10 @@ export interface ReadCliAppCommandCacheOptions extends ReadAppCommandCacheOption
 export const commandIndexRoots = Effect.fnUntraced(function* (
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
-  config?: ColdConfigSnapshot,
+  coldConfig?: ColdConfigSnapshot,
 ): Effect.fn.Return<LandoRoots | undefined, ConfigError> {
   const resolved = yield* Effect.result(
-    withConfigRootResolution(() => config?.roots() ?? resolveLandoRoots({ env })),
+    withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig })),
   );
   if (Result.isSuccess(resolved)) return resolved.success;
   // Discovery normally skips Lando-managed directories, which needs the roots; skipping nothing is the safe side.
@@ -46,9 +46,7 @@ export const readCliAppCommandCache = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   const cwd = options.cwd ?? invocation.cwd;
   const env = options.env ?? invocation.env;
-  const roots =
-    options.roots ??
-    (yield* commandIndexRoots(cwd, env, options.env === undefined ? invocation.coldConfig : undefined));
+  const roots = options.roots ?? (yield* commandIndexRoots(cwd, env, invocation.coldConfig));
   if (roots === undefined) return { status: "missing" };
   const scoped = {
     ...options,

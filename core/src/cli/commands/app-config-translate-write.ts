@@ -96,7 +96,7 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
     ]),
   );
   const { env, coldConfig } = yield* CliInvocation;
-  const roots = yield* withConfigRootResolution(() => coldConfig?.roots() ?? resolveLandoRoots({ env }));
+  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
   const transactions = makeManagedFileTransactions({
     journalRoot: () => roots.userDataRoot,
     privateFileAccess,
