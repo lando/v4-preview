@@ -317,15 +317,7 @@ const empty = (offset: number): YamlMapping => ({
 });
 const isItem = (body: string) => /^-(?: |$)/.test(body);
 
-export const readYamlDocument = (
-  text: string,
-  policy: YamlReadPolicy,
-  limits?: YamlReadLimits,
-): YamlDocument => {
-  const maxBytes = limits?.maxBytes ?? 1024 * 1024;
-  const maxDepth = limits?.maxDepth ?? 64;
-  const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes > maxBytes) fail({ code: "size", bytes, limit: maxBytes });
+const keyPatterns = (policy: YamlReadPolicy) => {
   const { source: key, flags } = policy.plainKey;
   if (!key.startsWith("^") || !key.endsWith("$") || /[gy]/.test(flags))
     throw new TypeError("plainKey must be anchored and non-stateful");
@@ -336,10 +328,16 @@ export const readYamlDocument = (
   ].join("|");
   const entryPattern = new RegExp(`^(${grammar}):(?=\\s|#|$)`, flags);
   const compactPattern = new RegExp(`^(${grammar}):`, flags);
+  return { entryPattern, compactPattern };
+};
+function scanLines(
+  text: string,
+  policy: YamlReadPolicy,
+  { entryPattern, compactPattern }: ReturnType<typeof keyPatterns>,
+) {
   const rawLines = text.split(/\r?\n/);
   const lineStarts: number[] = [];
   const lines: Line[] = [];
-  const source = { text, lineStarts };
   let lineOffset = 0;
   for (const [i, rawLine] of rawLines.entries()) {
     const bom = i === 0 && rawLine.startsWith("\ufeff") ? 1 : 0;
@@ -347,16 +345,20 @@ export const readYamlDocument = (
     const raw = rawLine.slice(bom);
     lineStarts.push(start);
     lineOffset += rawLine.length + (text[lineOffset + rawLine.length] === "\r" ? 2 : 1);
-    const tab =
-      policy.tabs === "all"
-        ? raw.indexOf("\t")
-        : raw.trim() && !raw.trimStart().startsWith("#")
-          ? (/^ *\t/.exec(raw)?.[0].indexOf("\t") ?? -1)
-          : -1;
-    if (tab >= 0) fail({ code: "tab", at: { line: i + 1, column: tab + 1 } });
-    const indent = /^ */.exec(raw)?.[0].length ?? 0;
-    const contentStart = raw.length - raw.trimStart().length;
-    const body = raw.slice(contentStart);
+    const tab = raw.indexOf("\t");
+    if (tab >= 0 && policy.tabs === "all") fail({ code: "tab", at: { line: i + 1, column: tab + 1 } });
+    const body = raw.trimStart();
+    if (!body || body.startsWith("#")) continue;
+    const contentStart = raw.length - body.length;
+    if (tab >= 0 && tab < contentStart && /^ *\t/.test(raw))
+      fail({ code: "tab", at: { line: i + 1, column: tab + 1 } });
+    let indent = 0;
+    while (raw.charCodeAt(indent) === 32) indent++;
+    const line = { body: body.trimEnd(), number: i + 1, indent, start: start + contentStart };
+    if (!body.includes("#")) {
+      lines.push(line);
+      continue;
+    }
     const marker = /^- \s*/.exec(body)?.[0] ?? "";
     const rest = body.slice(marker.length);
     const explicit = rest.startsWith("? ") ? 2 : 0;
@@ -368,48 +370,79 @@ export const readYamlDocument = (
     const tag = /^(!\S+)\s+/.exec(body.slice(prefix));
     if (tag?.[1] && Object.hasOwn(policy.tags, tag[1])) prefix += tag[0].length;
     const stripped = (body.slice(0, prefix) + stripYamlLineComment(body.slice(prefix))).trimEnd();
-    if (stripped && !stripped.startsWith("#"))
-      lines.push({ body: stripped, number: i + 1, indent, start: start + contentStart });
+    line.body = stripped;
+    lines.push(line);
   }
-  const at = (offset: number) => position(source, offset);
-  const checkDepth = (depth: number, start: number) => {
-    if (depth > maxDepth) fail({ code: "depth", at: at(start), limit: maxDepth });
-  };
-  const anchors = new Map<string, YamlNode>();
-  const names = new Set<string>();
-  const reserve = (name: string, start: number): Anchor => {
-    if (names.has(name)) fail({ code: "anchor", form: "duplicate", name, at: at(start) });
-    names.add(name);
+  return { lineStarts, lines, rawLines };
+}
+interface ScalarSite {
+  readonly depth: number;
+  readonly parentKey?: string;
+  readonly flow?: boolean;
+  readonly anchored?: boolean;
+}
+class Reader {
+  readonly anchors = new Map<string, YamlNode>();
+  readonly names = new Set<string>();
+  readonly entryPattern: RegExp;
+  readonly compactPattern: RegExp;
+  readonly lineStarts: number[];
+  readonly lines: Line[];
+  readonly rawLines: string[];
+  index = 0;
+  constructor(
+    readonly text: string,
+    readonly policy: YamlReadPolicy,
+    readonly maxDepth: number,
+    readonly maxBytes: number,
+  ) {
+    const patterns = keyPatterns(policy);
+    this.entryPattern = patterns.entryPattern;
+    this.compactPattern = patterns.compactPattern;
+    const source = scanLines(text, policy, patterns);
+    this.lineStarts = source.lineStarts;
+    this.lines = source.lines;
+    this.rawLines = source.rawLines;
+  }
+  at(offset: number) {
+    return position(this, offset);
+  }
+  checkDepth(depth: number, start: number) {
+    if (depth > this.maxDepth) fail({ code: "depth", at: this.at(start), limit: this.maxDepth });
+  }
+  reserve(name: string, start: number): Anchor {
+    if (this.names.has(name)) fail({ code: "anchor", form: "duplicate", name, at: this.at(start) });
+    this.names.add(name);
     return { name, start, end: start + 1 + name.length };
-  };
-  const bind = (node: YamlNode, anchor: Anchor | undefined): YamlNode => {
+  }
+  bind(node: YamlNode, anchor: Anchor | undefined): YamlNode {
     if (!anchor) return node;
     const anchored = { ...node, anchor, start: anchor.start };
-    anchors.set(anchor.name, anchored);
+    this.anchors.set(anchor.name, anchored);
     return anchored;
-  };
-  const decode = <T>(start: number, fn: () => T): T => {
+  }
+  decode<T>(start: number, fn: () => T): T {
     try {
       return fn();
     } catch (e) {
       if (!(e instanceof YamlScalarSyntaxError)) throw e;
       if (e.message === "Malformed quoted YAML value.")
-        return fail({ code: "quoted", at: at(start + e.offset), token: at(start) });
+        return fail({ code: "quoted", at: this.at(start + e.offset), token: this.at(start) });
       return fail({
         code: "scalar",
-        at: at(start + e.offset),
+        at: this.at(start + e.offset),
         message: e.message,
         remediation: e.remediation,
       });
     }
-  };
-  const json = (raw: string, start: number, depth: number): YamlJson => {
+  }
+  json(raw: string, start: number, depth: number): YamlJson {
     let value: unknown;
     try {
       value = JSON.parse(raw);
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e;
-      return fail({ code: "flow", at: at(start) });
+      return fail({ code: "flow", at: this.at(start) });
     }
     // On valid JSON only a quoted object key can be followed by a colon.
     const scopes: (Map<string, number> | undefined)[] = [];
@@ -417,55 +450,51 @@ export const readYamlDocument = (
       const offset = start + t.index;
       if (t[0] === "{" || t[0] === "[") {
         scopes.push(t[0] === "{" ? new Map() : undefined);
-        checkDepth(depth + scopes.length, offset);
+        this.checkDepth(depth + scopes.length, offset);
       } else if (t[0] === "}" || t[0] === "]") scopes.pop();
       else if (t[1] && t[2]) {
         const name: string = JSON.parse(t[1]);
         const scope = scopes.at(-1);
         const first = scope?.get(name);
-        if (first !== undefined) fail({ code: "duplicate-key", key: name, at: at(offset), first: at(first) });
+        if (first !== undefined)
+          fail({ code: "duplicate-key", key: name, at: this.at(offset), first: this.at(first) });
         scope?.set(name, offset);
       }
     }
     return { kind: "json", value, start, end: start + raw.length };
-  };
-  interface ScalarSite {
-    readonly depth: number;
-    readonly parentKey?: string;
-    readonly flow?: boolean;
-    readonly anchored?: boolean;
   }
-  const scalar = (raw: string, start: number, site: ScalarSite): YamlNode => {
+  scalar(raw: string, start: number, site: ScalarSite): YamlNode {
     const extent = span(start, start + raw.length);
-    if (policy.references) {
+    if (this.policy.references) {
       const alias = aliasPattern.exec(raw)?.[1];
       if (alias) return { kind: "alias", name: alias, aliasSpan: extent, ...extent };
       const match = anchorPattern.exec(raw);
       if (match?.[1]) {
-        if (site.anchored) return fail({ code: "anchor", form: "second", name: match[1], at: at(start) });
-        const anchor = reserve(match[1], start);
+        if (site.anchored)
+          return fail({ code: "anchor", form: "second", name: match[1], at: this.at(start) });
+        const anchor = this.reserve(match[1], start);
         const rest = match[2] ?? "";
-        return bind(scalar(rest, extent.end - rest.length, { ...site, anchored: true }), anchor);
+        return this.bind(this.scalar(rest, extent.end - rest.length, { ...site, anchored: true }), anchor);
       }
     }
-    if (raw.startsWith("!") && Object.keys(policy.tags).length)
-      return fail({ code: "tag", name: raw.split(/\s/, 1)[0] ?? raw, form: "position", at: at(start) });
+    if (raw.startsWith("!") && Object.keys(this.policy.tags).length)
+      return fail({ code: "tag", name: raw.split(/\s/, 1)[0] ?? raw, form: "position", at: this.at(start) });
     if (raw.startsWith("[") || raw.startsWith("{")) {
-      if (policy.flow === "json") return json(raw, start, site.depth);
-      if (!raw.endsWith(raw.startsWith("[") ? "]" : "}")) return fail({ code: "flow", at: at(start) });
+      if (this.policy.flow === "json") return this.json(raw, start, site.depth);
+      if (!raw.endsWith(raw.startsWith("[") ? "]" : "}")) return fail({ code: "flow", at: this.at(start) });
       const inner = raw.slice(1, -1);
       if (raw.startsWith("{")) {
-        if (inner.trim() || policy.flow === "sequences")
+        if (inner.trim() || this.policy.flow === "sequences")
           return fail({
             code: "flow-mapping",
             form: "value",
             span: extent,
             parentKey: site.parentKey,
-            at: at(start),
+            at: this.at(start),
           });
         return { kind: "mapping", style: "flow", entries: [], ...extent };
       }
-      checkDepth(site.depth + 1, start);
+      this.checkDepth(site.depth + 1, start);
       const items: YamlItem[] = [];
       if (inner.trim()) {
         const { parts, malformed, mappingOffset } = splitInlineArray(inner);
@@ -475,13 +504,13 @@ export const readYamlDocument = (
             form: "pair",
             span: extent,
             parentKey: undefined,
-            at: at(start + 1 + mappingOffset),
+            at: this.at(start + 1 + mappingOffset),
           });
-        if (malformed) return fail({ code: "flow", at: at(start) });
+        if (malformed) return fail({ code: "flow", at: this.at(start) });
         let cursor = start + 1;
         for (const part of parts) {
           items.push({
-            value: scalar(part.trim(), cursor + part.length - part.trimStart().length, {
+            value: this.scalar(part.trim(), cursor + part.length - part.trimStart().length, {
               depth: site.depth + 1,
               flow: true,
             }),
@@ -495,37 +524,37 @@ export const readYamlDocument = (
       return {
         kind: "scalar",
         style: raw.startsWith('"') ? "double" : "single",
-        value: decode(start, () => decodeYamlQuotedScalar(raw)),
+        value: this.decode(start, () => decodeYamlQuotedScalar(raw)),
         ...extent,
       };
     }
     if (/^[|>]/.test(raw)) {
-      if (!policy.blockScalars) return fail({ code: "block-scalar", form: "unsupported", at: at(start) });
+      if (!this.policy.blockScalars)
+        return fail({ code: "block-scalar", form: "unsupported", at: this.at(start) });
       if (/^[|>](?:[+-]?[1-9]|[1-9][+-])$/.test(raw))
-        return fail({ code: "block-scalar", form: "indentation-indicator", at: at(start) });
+        return fail({ code: "block-scalar", form: "indentation-indicator", at: this.at(start) });
     }
     const problem = plainYamlScalarProblem(raw, site.flow ? "flow" : "block");
     if (problem)
       return fail({
         code: "scalar",
-        at: at(start + problem.offset),
+        at: this.at(start + problem.offset),
         message: problem.message,
         remediation: problem.remediation,
       });
     return {
       kind: "scalar",
       style: "plain",
-      value: decode(start, () => resolveYamlPlainScalar(raw)),
+      value: this.decode(start, () => resolveYamlPlainScalar(raw)),
       ...extent,
     };
-  };
-  let index = 0;
-  const blockScalar = (line: Line, raw: string, start: number): YamlScalar => {
+  }
+  blockScalar(line: Line, raw: string, start: number): YamlScalar {
     let i = line.number;
     let indent: number | undefined;
     const data: string[] = [];
-    for (; i < rawLines.length; i++) {
-      const row = rawLines[i] ?? "";
+    for (; i < this.rawLines.length; i++) {
+      const row = this.rawLines[i] ?? "";
       if (!row.trim()) {
         data.push("");
         continue;
@@ -536,21 +565,24 @@ export const readYamlDocument = (
       if (spaces < indent) return fail({ code: "indentation", at: { line: i + 1, column: spaces + 1 } });
       data.push(row.slice(indent));
     }
-    const finalBreak = data.length > 0 && (i < rawLines.length || rawLines.at(-1) === "");
-    if (i === rawLines.length && rawLines.at(-1) === "") data.pop();
+    const finalBreak = data.length > 0 && (i < this.rawLines.length || this.rawLines.at(-1) === "");
+    if (i === this.rawLines.length && this.rawLines.at(-1) === "") data.pop();
     let blanks = 0;
     while (data.at(-1) === "") {
       data.pop();
       blanks++;
     }
-    const content = span(lineStarts[line.number] ?? text.length, lineStarts[i] ?? text.length);
+    const content = span(
+      this.lineStarts[line.number] ?? this.text.length,
+      this.lineStarts[i] ?? this.text.length,
+    );
     const body = raw.startsWith("|") ? data.join("\n") : fold(data);
     const suffix = raw.endsWith("+")
       ? "\n".repeat(blanks + (data.length && finalBreak ? 1 : 0))
       : data.length && finalBreak && !raw.endsWith("-")
         ? "\n"
         : "";
-    while ((lines[index]?.number ?? Number.POSITIVE_INFINITY) <= i) index++;
+    while ((this.lines[this.index]?.number ?? Number.POSITIVE_INFINITY) <= i) this.index++;
     return {
       kind: "scalar",
       style: raw.startsWith("|") ? "literal" : "folded",
@@ -560,79 +592,79 @@ export const readYamlDocument = (
       start,
       end: content.end,
     };
-  };
-  const child = (line: Line, depth: number, parentKey?: string): YamlNode => {
+  }
+  child(line: Line, depth: number, parentKey?: string): YamlNode {
     if (line.body.startsWith("[") || line.body.startsWith("{")) {
-      index++;
-      return scalar(line.body, line.start, { depth, ...(parentKey === undefined ? {} : { parentKey }) });
+      this.index++;
+      return this.scalar(line.body, line.start, { depth, ...(parentKey === undefined ? {} : { parentKey }) });
     }
-    return isItem(line.body) ? sequence(line, depth + 1) : mapping(line.indent, depth + 1);
-  };
-  const member = (keyLine: Line, depth: number, seen: Map<string, number>): YamlEntry => {
+    return isItem(line.body) ? this.sequence(line, depth + 1) : this.mapping(line.indent, depth + 1);
+  }
+  member(keyLine: Line, depth: number, seen: Map<string, number>): YamlEntry {
     let line = keyLine;
     let rawKey: string | undefined;
     let colon: number;
     let explicit: YamlSpan | undefined;
     if (keyLine.body.startsWith("? ")) {
       const key = keyLine.body.slice(2);
-      const next = lines[index];
+      const next = this.lines[this.index];
       if (
         key.length <= YAML_IMPLICIT_KEY_LIMIT ||
-        entryPattern.exec(`${key}:`)?.[1] !== key ||
+        this.entryPattern.exec(`${key}:`)?.[1] !== key ||
         !next ||
         next.number !== keyLine.number + 1 ||
         next.indent !== keyLine.indent ||
         !/^:(?: |$)/.test(next.body)
       )
-        return fail({ code: "line", at: at(keyLine.start) });
+        return fail({ code: "line", at: this.at(keyLine.start) });
       explicit = span(keyLine.start, keyLine.start + 2);
       line = next;
-      index++;
+      this.index++;
       rawKey = key;
       colon = line.start + 1;
     } else {
-      rawKey = (entryPattern.exec(line.body) ?? compactPattern.exec(line.body))?.[1];
-      if (rawKey === undefined) return fail({ code: "line", at: at(line.start) });
+      rawKey = (this.entryPattern.exec(line.body) ?? this.compactPattern.exec(line.body))?.[1];
+      if (rawKey === undefined) return fail({ code: "line", at: this.at(line.start) });
       colon = line.start + rawKey.length + 1;
     }
     const keyStart = explicit?.end ?? keyLine.start;
     const keySpan = span(keyStart, keyStart + rawKey.length);
     const rawValue = line.body.slice(colon - line.start);
-    if (rawValue && !/^\s/.test(rawValue)) return fail({ code: "colon-space", at: at(colon) });
+    if (rawValue && !/^\s/.test(rawValue)) return fail({ code: "colon-space", at: this.at(colon) });
     const quoted = rawKey.startsWith('"') || rawKey.startsWith("'");
-    const key = decode(keyStart, () =>
+    const key = this.decode(keyStart, () =>
       quoted ? decodeYamlQuotedScalar(rawKey) : resolveYamlPlainKey(rawKey),
     );
-    const merge = rawKey === "<<" && policy.references;
+    const merge = rawKey === "<<" && this.policy.references;
     if (!merge) {
       const first = seen.get(key);
       if (first !== undefined)
-        return fail({ code: "duplicate-key", key, first: at(first), at: at(keyStart) });
+        return fail({ code: "duplicate-key", key, first: this.at(first), at: this.at(keyStart) });
       seen.set(key, keyStart);
     }
     let raw = rawValue.trimStart();
     let start = line.start + line.body.length - raw.length;
-    const anchorMatch = policy.references ? anchorPattern.exec(raw) : null;
-    const anchor = anchorMatch?.[1] ? reserve(anchorMatch[1], start) : undefined;
+    const anchorMatch = this.policy.references ? anchorPattern.exec(raw) : null;
+    const anchor = anchorMatch?.[1] ? this.reserve(anchorMatch[1], start) : undefined;
     if (anchor) {
       raw = anchorMatch?.[2] ?? "";
       start = line.start + line.body.length - raw.length;
     }
     const name = /^!\S+/.exec(raw)?.[0] ?? "";
-    const mode = policy.tags[name];
+    const mode = this.policy.tags[name];
     const tagSpan = span(start, start + name.length);
     if (mode) {
       raw = raw.slice(name.length).trimStart();
       start = line.start + line.body.length - raw.length;
     }
     const tagFailure = (form: "second" | "payload-missing" | "payload-populated", offset: number): never =>
-      fail({ code: "tag", name, form, at: at(offset), member: at(colon) });
+      fail({ code: "tag", name, form, at: this.at(offset), member: this.at(colon) });
     if (mode && raw.startsWith("!")) tagFailure("second", start);
     let payload: YamlNode | undefined;
-    if (policy.blockScalars && blockHeader.test(raw)) payload = blockScalar(line, raw, start);
+    if (this.policy.blockScalars && blockHeader.test(raw)) payload = this.blockScalar(line, raw, start);
     else if (raw === "") {
-      const next = lines[index];
-      if (next && next.indent > line.indent) payload = child(next, depth, key);
+      const next = this.lines[this.index];
+      if (next && next.indent > line.indent) payload = this.child(next, depth, key);
       else if (mode === "wrap") tagFailure("payload-missing", tagSpan.start);
       else if (!mode) payload = empty(anchor?.end ?? colon);
     } else if (mode === "discard") {
@@ -640,16 +672,16 @@ export const readYamlDocument = (
         tagFailure("payload-populated", start);
       payload =
         raw.startsWith("[") || raw.startsWith("{")
-          ? scalar(raw, start, { depth })
+          ? this.scalar(raw, start, { depth })
           : { kind: "scalar", style: "plain", value: raw, start, end: start + raw.length };
-    } else payload = scalar(raw, start, { depth, parentKey: key, anchored: !!anchor && !mode });
+    } else payload = this.scalar(raw, start, { depth, parentKey: key, anchored: !!anchor && !mode });
     if (
       mode === "discard" &&
       ((payload?.kind === "mapping" && payload.entries.length) ||
         (payload?.kind === "sequence" && payload.items.length))
     )
       tagFailure("payload-populated", payload.start);
-    const value = bind(
+    const value = this.bind(
       mode
         ? {
             kind: "tagged",
@@ -664,48 +696,55 @@ export const readYamlDocument = (
       anchor,
     );
     return { key, keySpan, colon, ...(explicit ? { explicit } : {}), merge, value };
-  };
-  const mapping = (indent: number, depth: number, first?: Line): YamlMapping => {
+  }
+  mapping(indent: number, depth: number, first?: Line): YamlMapping {
     const entries: YamlEntry[] = [];
     const seen = new Map<string, number>();
-    const start = first?.start ?? lines[index]?.start ?? lineStarts[0] ?? 0;
-    if (first || lines[index]) checkDepth(depth, start);
-    if (first) entries.push(member(first, depth, seen));
-    while (index < lines.length) {
-      const line = lines[index];
+    const start = first?.start ?? this.lines[this.index]?.start ?? this.lineStarts[0] ?? 0;
+    if (first || this.lines[this.index]) this.checkDepth(depth, start);
+    if (first) entries.push(this.member(first, depth, seen));
+    while (this.index < this.lines.length) {
+      const line = this.lines[this.index];
       if (!line || line.indent < indent) break;
-      if (line.indent > indent) return fail({ code: "indentation", at: at(line.start) });
+      if (line.indent > indent) return fail({ code: "indentation", at: this.at(line.start) });
       if (isItem(line.body)) break;
-      index++;
-      entries.push(member(line, depth, seen));
+      this.index++;
+      entries.push(this.member(line, depth, seen));
     }
     return { kind: "mapping", style: "block", entries, start, end: entries.at(-1)?.value.end ?? start };
-  };
-  const sequence = (first: Line, depth: number): YamlSequence => {
-    checkDepth(depth, first.start);
+  }
+  sequence(first: Line, depth: number): YamlSequence {
+    this.checkDepth(depth, first.start);
     const items: YamlBlockItem[] = [];
-    while (index < lines.length) {
-      const line = lines[index];
+    while (this.index < this.lines.length) {
+      const line = this.lines[this.index];
       if (!line || line.indent < first.indent) break;
-      if (line.indent > first.indent) return fail({ code: "indentation", at: at(line.start) });
+      if (line.indent > first.indent) return fail({ code: "indentation", at: this.at(line.start) });
       if (!isItem(line.body)) break;
-      index++;
+      this.index++;
       const raw = line.body.slice(1).trimStart();
-      if (!raw) return fail({ code: "empty-item", at: at(line.start) });
+      if (!raw) return fail({ code: "empty-item", at: this.at(line.start) });
       const start = line.start + line.body.length - raw.length;
       const marker = span(line.start, start);
-      if (/^-(?:\s|$)/.test(raw)) return fail({ code: "nested-sequence", at: at(start) });
-      const anchor = policy.references ? anchorPattern.exec(raw) : null;
+      if (/^-(?:\s|$)/.test(raw)) return fail({ code: "nested-sequence", at: this.at(start) });
+      const anchor = this.policy.references ? anchorPattern.exec(raw) : null;
       let value: YamlNode;
       if (anchor?.[1] && !anchor[2]) {
-        const property = reserve(anchor[1], start);
-        const next = lines[index];
-        value = bind(next && next.indent > line.indent ? child(next, depth) : empty(property.end), property);
-      } else if (policy.blockScalars && blockHeader.test(raw)) value = blockScalar(line, raw, start);
-      else if (entryPattern.test(raw) || (raw.startsWith("? ") && raw.length > YAML_IMPLICIT_KEY_LIMIT)) {
+        const property = this.reserve(anchor[1], start);
+        const next = this.lines[this.index];
+        value = this.bind(
+          next && next.indent > line.indent ? this.child(next, depth) : empty(property.end),
+          property,
+        );
+      } else if (this.policy.blockScalars && blockHeader.test(raw))
+        value = this.blockScalar(line, raw, start);
+      else if (
+        this.entryPattern.test(raw) ||
+        (raw.startsWith("? ") && raw.length > YAML_IMPLICIT_KEY_LIMIT)
+      ) {
         const indent = line.indent + marker.end - marker.start;
-        value = mapping(indent, depth + 1, { ...line, start, indent, body: raw });
-      } else value = scalar(raw, start, { depth });
+        value = this.mapping(indent, depth + 1, { ...line, start, indent, body: raw });
+      } else value = this.scalar(raw, start, { depth });
       items.push({ marker, value });
     }
     return {
@@ -715,16 +754,41 @@ export const readYamlDocument = (
       start: first.start,
       end: items.at(-1)?.value.end ?? first.start,
     };
-  };
-  const first = lines[0];
-  if (first?.body.startsWith("!") && Object.keys(policy.tags).length)
-    return fail({ code: "tag", name: first.body.split(/\s/, 1)[0] ?? "", form: "root", at: at(first.start) });
-  const root = mapping(0, 1);
-  const extra = lines[index];
-  if (extra) return fail({ code: extra.body === "-" ? "empty-item" : "line", at: at(extra.start) });
-  return { text, root, lineStarts, anchors, limits: { maxBytes, maxDepth } };
-};
-
+  }
+  document(): YamlDocument {
+    const first = this.lines[0];
+    if (first?.body.startsWith("!") && Object.keys(this.policy.tags).length)
+      return fail({
+        code: "tag",
+        name: first.body.split(/\s/, 1)[0] ?? "",
+        form: "root",
+        at: this.at(first.start),
+      });
+    const root = this.mapping(0, 1);
+    const extra = this.lines[this.index];
+    if (extra) return fail({ code: extra.body === "-" ? "empty-item" : "line", at: this.at(extra.start) });
+    return {
+      text: this.text,
+      root,
+      lineStarts: this.lineStarts,
+      anchors: this.anchors,
+      limits: { maxBytes: this.maxBytes, maxDepth: this.maxDepth },
+    };
+  }
+}
+export function readYamlDocument(
+  text: string,
+  policy: YamlReadPolicy,
+  limits?: YamlReadLimits,
+): YamlDocument {
+  const maxBytes = limits?.maxBytes ?? 1024 * 1024;
+  // UTF-8 needs at most three bytes per UTF-16 code unit.
+  if (text.length * 3 > maxBytes) {
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes > maxBytes) fail({ code: "size", bytes, limit: maxBytes });
+  }
+  return new Reader(text, policy, limits?.maxDepth ?? 64, maxBytes).document();
+}
 function fold(content: readonly string[]): string {
   let body = "";
   for (let i = 0; i < content.length; i++) {
