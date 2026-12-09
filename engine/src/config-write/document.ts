@@ -59,9 +59,11 @@ export type ConfigDocument<
 export const resolveDocumentEffect = <A, E, R>(value: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.isEffect(value) ? value : Effect.succeed(value);
 
-export const validateRevision = <D, E, R>(
+type Revision = { readonly text: string; readonly tree: unknown };
+
+const validateRevision = <D, E, R>(
   validation: Validation<D, E, R>,
-  revision: { readonly text: string; readonly tree: unknown },
+  revision: Revision,
   role: "candidate" | "baseline",
 ) =>
   Effect.suspend(() => {
@@ -69,8 +71,6 @@ export const validateRevision = <D, E, R>(
     const decode = role === "baseline" ? (validation.decodeBaseline ?? validation.decode) : validation.decode;
     return resolveDocumentEffect(decode(revision.tree));
   });
-
-type Revision = { readonly text: string; readonly tree: unknown };
 
 export const validateWrite = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,

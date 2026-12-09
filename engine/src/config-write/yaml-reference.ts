@@ -94,7 +94,7 @@ export const mergeSource = (
   for (const entry of mapping.entries) {
     if (!entry.merge) continue;
     const list = entry.value.kind === "sequence";
-    const sources = entry.value.kind === "sequence" ? entry.value.items : [entry];
+    const sources = list ? entry.value.items : [entry];
     for (const [index, { value }] of sources.entries()) {
       const root = { ...mapping, entries: [{ ...entry, value }] };
       if (Object.hasOwn(yamlDocumentValue({ ...doc, root }), key))

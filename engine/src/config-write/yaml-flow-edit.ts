@@ -32,25 +32,22 @@ export const editFlowList = (
     const comma = doc.text.indexOf(",", node.end);
     return change(node.start, comma >= 0 && comma < flow.end ? comma + 1 : node.end, "");
   }
-  if ((value === null || typeof value !== "object") && flow.items.length) {
+  const lastItem = flow.items.at(-1)?.value;
+  if ((value === null || typeof value !== "object") && lastItem) {
     const emitted = fragment("value", value, 0, ending);
     if (Result.isFailure(emitted)) return refuse(emitted.failure);
     let text = emitted.success.slice("value: ".length);
-    if (!node) {
-      const previous = flow.items.at(-1)?.value;
-      if (previous) return change(previous.end, previous.end, `, ${text}`);
-    } else {
-      if (typeof value === "string" && node.kind === "scalar") {
-        if (node.style === "double") text = quoteYamlScalar(value);
-        if (node.style === "single") {
-          // A single-quoted scalar cannot encode control characters on one line.
-          text = /[\p{Cc}\u2028\u2029\ufeff\ufffe\uffff]/u.test(value)
-            ? quoteYamlScalar(value)
-            : `'${value.replaceAll("'", "''")}'`;
-        }
+    if (!node) return change(lastItem.end, lastItem.end, `, ${text}`);
+    if (typeof value === "string" && node.kind === "scalar") {
+      if (node.style === "double") text = quoteYamlScalar(value);
+      if (node.style === "single") {
+        // A single-quoted scalar cannot encode control characters on one line.
+        text = /[\p{Cc}\u2028\u2029\ufeff\ufffe\uffff]/u.test(value)
+          ? quoteYamlScalar(value)
+          : `'${value.replaceAll("'", "''")}'`;
       }
-      return change(node.anchor?.valueStart ?? node.start, node.end, text);
     }
+    return change(node.anchor?.valueStart ?? node.start, node.end, text);
   }
   if (!("keySpan" in holder.member))
     return unsupported("flow-collection", "Cannot expand a nested flow collection.", path);

@@ -14,11 +14,11 @@ import {
   validateWrite,
 } from "./document.ts";
 import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
-import { type Resolved, selectedEntryRefusal } from "./selected-entry.ts";
+import { selectedEntryRefusal } from "./selected-entry.ts";
 import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
-import { reservedMergeSegment, setCandidates, writeIntent } from "./write-intent";
+import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
   type DecodeAttempt,
   failureRemediation,
@@ -54,17 +54,14 @@ export const runSetVerb = Effect.fnUntraced(function* <
   },
 ) {
   const parsedPath = parseConfigPath(input.key, input.file, "set");
-  const refusal = Result.isSuccess(parsedPath)
-    ? (reservedMergeSegment(parsedPath.success, input) ?? input.checkPath?.(parsedPath.success))
-    : undefined;
+  const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.syntax.parse(source));
   yield* Effect.fromResult(parsedPath);
   const target = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
-  const at = Effect.fnUntraced(function* (destination: Resolved, preview: boolean) {
-    const { path } = destination;
+  const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
     const denied = input.checkPath?.(path);
     if (denied) return yield* Effect.fail(denied);
     const candidates = yield* Effect.fromResult(
@@ -86,10 +83,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
           continue;
         }
       }
-      for (const affected of paths) {
-        const denied = reservedMergeSegment(affected, input) ?? input.checkPath?.(affected);
-        if (denied) return yield* Effect.fail(denied);
-      }
+      const pathRefusal = writePathRefusal(paths, input);
+      if (pathRefusal) return yield* Effect.fail(pathRefusal);
       const text = changed
         ? yield* prepareConfigEdit({
             ...input,
@@ -151,10 +146,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
       }),
     );
   });
-  const result = yield* at(target, false);
+  const result = yield* setPath(target.path, false);
   if (Result.isSuccess(result)) return result.success;
   const { definitionPath: path } = result.failure;
-  const trial = path && (yield* captureCommandWarnings(Effect.result(at({ ...target, path }, true))));
+  const trial = path && (yield* captureCommandWarnings(Effect.result(setPath(path, true))));
   const suggestion =
     path && trial && Result.isSuccess(trial.value) && Result.isSuccess(trial.value.success)
       ? replacementSuggestion(input.configCommand, path, input.type ?? "infer")
@@ -189,9 +184,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   },
 ) {
   const parsedPath = parseConfigPath(input.key, input.file);
-  const refusal = Result.isSuccess(parsedPath)
-    ? (reservedMergeSegment(parsedPath.success, input) ?? input.checkPath?.(parsedPath.success))
-    : undefined;
+  const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.syntax.parse(source));
@@ -209,10 +202,8 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
             { operation: "unset" },
           ),
         );
-  for (const affected of mutation.paths) {
-    const denied = reservedMergeSegment(affected, input) ?? input.checkPath?.(affected);
-    if (denied) return yield* Effect.fail(denied);
-  }
+  const pathRefusal = writePathRefusal(mutation.paths, input);
+  if (pathRefusal) return yield* Effect.fail(pathRefusal);
   const rename =
     target._tag === "Resolved"
       ? selectedEntryRefusal(target, { next: mutation.next, operation: "unset" }, input)

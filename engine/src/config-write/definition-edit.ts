@@ -1,4 +1,4 @@
-import { landofileValueHooks } from "@lando/sdk/landofile";
+import { isPlainRecord, landofileValueHooks } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import {
   LANDOFILE_YAML_POLICY,
@@ -113,19 +113,15 @@ export const changedLocations = (
       changedLocations(before[i], after[i], edited, [...path, i]),
     ).flat();
   if (
-    before &&
-    after &&
-    typeof before === "object" &&
-    typeof after === "object" &&
-    !Array.isArray(before) &&
-    !Array.isArray(after) &&
+    isPlainRecord(before) &&
+    isPlainRecord(after) &&
     !Object.getOwnPropertySymbols(before).length &&
     !Object.getOwnPropertySymbols(after).length
   ) {
     return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) =>
       changedLocations(
-        Object.hasOwn(before, key) ? Reflect.get(before, key) : undefined,
-        Object.hasOwn(after, key) ? Reflect.get(after, key) : undefined,
+        Object.hasOwn(before, key) ? before[key] : undefined,
+        Object.hasOwn(after, key) ? after[key] : undefined,
         edited,
         [...path, key],
       ),

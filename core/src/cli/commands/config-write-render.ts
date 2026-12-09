@@ -40,12 +40,11 @@ export const renderConfigWriteResult = (input: {
 }): string | undefined => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
-  const also = input.affectedPaths?.filter((path) => path !== key) ?? [];
-  const reach =
-    (input.affectedPaths?.length ?? 0) > 1
-      ? input.affectedPaths?.includes(key ?? "")
-        ? `\nAlso changes ${also.join(", ")}.`
-        : `\nChanged paths: ${also.join(", ")}.`
+  const paths = input.affectedPaths ?? [];
+  const additionalPaths = paths.filter((path) => path !== key);
+  const pathSummary =
+    paths.length > 1
+      ? `\n${paths.includes(key ?? "") ? "Also changes" : "Changed paths:"} ${additionalPaths.join(", ")}.`
       : "";
   switch (input.subcommand) {
     case "set": {
@@ -54,12 +53,12 @@ export const renderConfigWriteResult = (input: {
       if (input.changed === false) return `${file}: ${key} is already set to ${value} (no change).`;
       return (
         (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
-        reach
+        pathSummary
       );
     }
     case "unset":
       if (input.changed !== true) return `${file}: ${key} was not present (no change).`;
-      return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + reach;
+      return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
     case "edit": {
       const saved =
         input.changed === false
