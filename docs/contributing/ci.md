@@ -627,6 +627,18 @@ Replace both example paths with your compiled binaries. The runner starts fresh 
 
 The JSON identifies each binary by path, byte size, and SHA-256 after timing finishes. It also records the runner's Bun version, host OS, architecture and kernel, and before/after CPU load and available Linux cgroup or pressure readings. Record the Bun compiler version used to build each binary separately; the runner cannot infer that provenance. Processes use isolated Lando roots without warmups or retries. The OS page cache remains unmanaged, so these are not cold-disk measurements. Inspect load and pressure evidence before attributing a difference to code.
 
+### Compare a change on a noisy host
+
+If a stored baseline fails on your machine, time the base and candidate in alternating order instead. Build `core/dist/lando` in both worktrees. From the candidate worktree, replace `../base` with the path to the base worktree:
+
+```bash
+bun run bench:paired --base '["../base/core/dist/lando","shellenv"]' \
+  --candidate '["./core/dist/lando","shellenv"]' \
+  --expect-stdout LANDO_USER_DATA_ROOT --budget-ms 5 --control
+```
+
+Each side gets fresh Lando roots and a new process per run. Use JSON argv to time the executable directly; a command string includes shell startup. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
+
 ## Workflow performance history
 
 The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, no-op start (`noop-start`), and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build.
