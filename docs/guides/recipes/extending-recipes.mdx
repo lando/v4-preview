@@ -51,7 +51,7 @@ How the pieces combine:
 - `messages` prints the parent's next steps before the child's. A message doesn't run a command.
 - Scalar metadata (`title`, `description`, `version`, and the rest) comes from the child.
 
-`extends` accepts a bundled id, a relative path to another local recipe, or a remote reference like `github:acme/lando-recipes/drupal@v2.1.0`. A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A local parent may use `recipe.ts`. Lando asks before it evaluates that TypeScript on your host. A remote parent must use `recipe.yml`.
+`extends` accepts a bundled id, a relative path to another local recipe, or a remote reference like `github:acme/lando-recipes/drupal@v2.1.0`. A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A local parent may use `recipe.ts`. Lando asks before it evaluates that TypeScript on your host. A remote parent must use `recipe.yml`. If a remote parent on a branch or tag can't be refreshed because of a temporary network failure, Lando uses the commit it cached earlier and reports warning `LANDO_RECIPE_SOURCE_STALE`.
 
 ## Describe the combined recipe
 

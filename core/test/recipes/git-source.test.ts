@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { RecipeSourceError } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 
@@ -14,6 +15,7 @@ import {
   makeTestProcessRunner,
   withRecipeSources,
 } from "../_support/recipe-source-session.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const VALID_RECIPE = `id: remote-recipe
 title: Remote Recipe
@@ -134,7 +136,7 @@ describe("resolveGitRecipeSource", () => {
           return stateStore;
         },
       );
-      const warnings: string[] = [];
+      const warnings: LandoCommandWarning[] = [];
       const fail = transient
         ? new SourceAcquisitionError({
             kind: "fetch-failed",
@@ -155,13 +157,20 @@ describe("resolveGitRecipeSource", () => {
             url,
             sources: session,
             ref: "main",
-            onWarn: (message) => {
-              warnings.push(message);
+            onWarn: (warning) => {
+              warnings.push(warning);
             },
           });
           if (transient) {
             expect((await result).commitSha).toBe(commitSha);
-            expect(warnings.some((warning) => warning.includes(commitSha))).toBe(true);
+            expect(warnings).toEqual([
+              {
+                code: "LANDO_RECIPE_SOURCE_STALE",
+                message: `Could not refresh git recipe ${url}@main; using cached commit ${commitSha}.`,
+                remediation: expect.any(String),
+                context: { source: url, ref: "main", commit: commitSha },
+              },
+            ]);
           } else {
             await expect(result).rejects.toMatchObject({ kind: "clone-failed" });
             expect(warnings).toEqual([]);
@@ -187,6 +196,25 @@ describe("resolveGitRecipeSource", () => {
             "auth",
           );
         },
+      );
+    });
+  });
+
+  test("reports a missing host Git as missing-executable, not a clone failure", async () => {
+    await withTempRoot(async (dir) => {
+      await withEnvVar("PATH", join(dir, "no-git-on-path"), () =>
+        withRecipeSources(
+          {
+            root: join(dir, "sources"),
+            git: makeGitTransport(makeTestProcessRunner()),
+          },
+          async ({ session }) => {
+            await expectRecipeSourceError(
+              resolveGitRecipeSource({ url: "git@example.test:recipes.git", sources: session }),
+              "missing-executable",
+            );
+          },
+        ),
       );
     });
   });

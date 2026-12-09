@@ -401,6 +401,27 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RECIPE_CHECKSUM_UNVERIFIED: {
+    summary: "Lando downloaded a tarball recipe without a --checksum to verify it against.",
+    remediation: "Pass `--checksum=<sha256>` to verify the archive on future runs.",
+    context: {
+      source: "Tarball URL, without credentials or query string.",
+      sha256: "SHA-256 digest of the downloaded archive.",
+    },
+    owner: "@lando/core",
+  },
+  LANDO_RECIPE_SOURCE_STALE: {
+    summary:
+      "Lando could not refresh a git recipe or `extends:` parent on a branch or tag and used the commit it cached earlier.",
+    remediation:
+      "Check your connection to the Git server and rerun to pick up newer commits. Pin a full commit SHA for a reproducible recipe.",
+    context: {
+      source: "Git URL, without credentials or query string.",
+      ref: "Branch or tag Lando tried to refresh, or HEAD for the default branch.",
+      commit: "Cached commit SHA Lando used instead.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:

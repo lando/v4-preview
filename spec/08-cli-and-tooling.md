@@ -848,7 +848,7 @@ Recipe references use the `SourceLocator` grammar (§23.3). This table states wh
 | `archive:<url>` | Archive as source-store entry `<userCacheRoot>/sources/archive/<sha256>/`; `--checksum` is the expected digest |
 | `plugin:<plugin>/<id>`, `index:<name>` | A recipe directory a plugin ships as data, or a pinned reviewed-index entry (§23.3, §23.14). The `registry:` scheme, `RecipeRegistryResponse`, and `DEFAULT_RECIPE_REGISTRY_URL` are removed |
 
-Resolution goes through the §12.8 source store under the user cache root, never the durable data root; recipe and parent files are copied out at init, so recipe entries are protected from `meta:sources:gc` by recent use only. A cached full commit SHA, or a `--checksum` whose archive entry is already cached, is reused without network access; a branch, tag, or default-branch request is fetched again on each resolution and falls back to the cached commit for the same source and ref only where a warning can be shown (`lando init`, for its git recipe and for every remote git `extends:` parent it resolves) and only after a temporary network or server failure (§12.8.4); otherwise the failure stands.
+Resolution goes through the §12.8 source store under the user cache root, never the durable data root; recipe and parent files are copied out at init, so recipe entries are protected from `meta:sources:gc` by recent use only. A cached full commit SHA, or a `--checksum` whose archive entry is already cached, is reused without network access; a branch, tag, or default-branch request is fetched again on each resolution and falls back to the cached commit for the same source and ref only where a warning can be shown (`lando init`, for its git recipe and for every remote git `extends:` parent it resolves) and only after a temporary network or server failure (§12.8.4), reported as command warning `LANDO_RECIPE_SOURCE_STALE` with the `source`, `ref`, and cached `commit`; otherwise the failure stands. A tarball recipe resolved without `--checksum` reports `LANDO_RECIPE_CHECKSUM_UNVERIFIED` with the `source` and the archive's `sha256`.
 
 #### 8.8.5 Prompt types
 
@@ -997,7 +997,7 @@ Recipe and init failures preserve these schema-backed `_tag` values:
 | `_tag` | Boundary |
 |---|---|
 | `InitTargetExistsError` | Landofile destination already exists |
-| `RecipeSourceError` | Source acquisition failed; `kind` names the cause (`invalid-locator`, `clone-failed`, `auth`, `subpath-invalid`, `subpath-missing`, `cache`, `download-failed`, `checksum-mismatch`, `checksum-unverified`, `extract-failed`, `package-not-found`, `version-not-found`, `integrity-mismatch`, `integrity-missing`, `recipe-not-found`, `index-mismatch`) |
+| `RecipeSourceError` | Source acquisition failed; `kind` names the cause (`invalid-locator`, `clone-failed`, `auth`, `subpath-invalid`, `subpath-missing`, `cache`, `download-failed`, `checksum-mismatch`, `checksum-unverified`, `extract-failed`, `package-not-found`, `version-not-found`, `integrity-mismatch`, `integrity-missing`, `recipe-not-found`, `index-mismatch`, `missing-executable` for a source that needs host Git when Git is not installed) |
 | `RecipeManifestNotFoundError` | Resolved source has no `recipe.yml` or `recipe.ts` |
 | `RecipeManifestParseError` | Manifest text or module fails to parse, has a disallowed import, or lacks a default export |
 | `RecipeManifestValidationError` | Decoded manifest, authoring, Landofile, or auxiliary output invalid; carries `issues` |
