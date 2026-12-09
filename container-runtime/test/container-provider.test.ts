@@ -290,6 +290,24 @@ describe("assembleContainerRuntimeProvider", () => {
     ]);
   });
 
+  test.each([
+    { case: "keeps planned network names", transform: false, renamed: false },
+    { case: "flags network names a plan transform renames at start", transform: true, renamed: true },
+  ])("describeCreateConfig $case", ({ transform, renamed }) => {
+    // Given a provider whose apply does or does not rename networks for its machine
+    const plan = makePlan("describe-app", "web");
+    const assembled = assemble(undefined, transform ? { lifecycle: { transformPlan: Effect.succeed } } : {});
+    // When
+    const web = plan.services[ServiceName.make("web")];
+    if (web === undefined) throw new TypeError("Expected the web service");
+    const described = assembled.operations.describeCreateConfig?.(plan, web);
+    // Then the logical names are never presented as the names the container joins
+    expect(described?.status).toBe("described");
+    expect(described?.status === "described" && described.completedAtStart.includes("network-names")).toBe(
+      renamed,
+    );
+  });
+
   test("wires resolveBringDownPlan, transformPlan, wrap, and afterBringDown in order on bringDown", async () => {
     const plan = makePlan("teardown-app", "web");
     const trace: string[] = [];
@@ -440,6 +458,52 @@ describe("assembleContainerRuntimeProvider", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("apply refuses a plan whose second service cannot be lowered before any lifecycle or engine work", async () => {
+    // Given
+    const valid = makePlan("preflight-app", "web");
+    const web = valid.services[ServiceName.make("web")];
+    if (web === undefined) throw new TypeError("Missing fixture service");
+    const worker = { ...web, name: ServiceName.make("worker"), extensions: { compose: { cap_add: 42 } } };
+    const plan: AppliedAppPlan = { ...valid, services: { ...valid.services, [worker.name]: worker } };
+    const requests: EngineHttpRequest[] = [];
+    const trace: string[] = [];
+    const record = (step: string) =>
+      Effect.sync(() => {
+        trace.push(step);
+      });
+    const assembled = assemble(
+      {
+        request: (request) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return { status: 500, body: "{}" };
+          }),
+      },
+      {
+        lifecycle: {
+          prepareApplyPlan: () => record("prepareApplyPlan"),
+          wrap: (_appId, _op, body) => record("wrap").pipe(Effect.andThen(body)),
+          transformPlan: (incoming) => record("transformPlan").pipe(Effect.as(incoming)),
+        },
+      },
+    );
+
+    // When
+    const failure = await Effect.runPromise(
+      Effect.flip(assembled.operations.apply(plan, { reconcile: false })),
+    );
+
+    // Then
+    expect(failure).toMatchObject({
+      _tag: "ProviderConfigError",
+      providerId: "test-provider",
+      operation: "compose.preflight",
+      message: expect.stringMatching(/^Service worker: /u),
+    });
+    expect(trace).toEqual([]);
+    expect(requests).toEqual([]);
   });
 
   test("routes exec and execStream through serviceOverrides", async () => {

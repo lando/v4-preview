@@ -107,7 +107,7 @@ export const makeGlobalLifecycleFixture = (
         if (disposition === "stop") {
           if (current.status !== "running")
             return { service: row.service, containerId, action: "already-stopped" as const };
-          const { health: _health, healthCheckedAt: _checkedAt, ...fields } = current;
+          const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...fields } = current;
           containers.set(row.service, { ...fields, status: "exited", publications: { status: "missing" } });
           stopped.push(String(row.service));
           return { service: row.service, containerId, action: "stopped" as const };
@@ -122,7 +122,6 @@ export const makeGlobalLifecycleFixture = (
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.succeed(provider.capabilities),
     appliedStateInventory: () => provider.appliedStateInventory,
     appliedPlansFor: () => Effect.sync(plans),
     readAppliedPlanStrict: ({ id, provider }) =>

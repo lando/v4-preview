@@ -3,12 +3,12 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, type ProviderCapabilities, ServiceName } from "@lando/core/schema";
-import { AppPlanner, PathsService } from "@lando/core/services";
+import { PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { literalLandofile } from "../_support/value-contracts.ts";
 
@@ -36,9 +36,7 @@ const withTempCwd = async <A>(run: () => Promise<A>): Promise<A> => {
 
 const plan = (landofile: typeof LandofileShape.Type) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalLandofile(landofile, process.cwd()), composeServiceFieldCapabilities),
-    ).pipe(
+    planWithCapabilities(literalLandofile(landofile, process.cwd()), composeServiceFieldCapabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(
           Layer.provide(

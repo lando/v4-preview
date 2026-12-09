@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { RecipeManifestParseError, RecipeManifestValidationError } from "@lando/sdk/errors";
-import { parseLandofile } from "@lando/sdk/landofile";
 import { Cause, Effect, Exit } from "effect";
 
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
@@ -406,72 +405,28 @@ files:
     }
   });
 
-  test("simple inline flow mapping is rejected with a block rewrite in the message", async () => {
-    const yaml = `id: flow
-title: Flow
-description: rejects flow mappings
-version: 0.0.1
-meta: {a: 1, b: 2}
-`;
-    const exit = await runParse("test://flow-simple", yaml);
-    const error = expectFailure(exit);
-    expect(error).toBeInstanceOf(RecipeManifestParseError);
-    if (error instanceof RecipeManifestParseError) {
-      expect(error.message).toContain("Inline objects are not supported");
-      expect(error.message).toContain(
-        ["Rewrite the flow mapping as a block mapping:", "meta:", "  a: 1", "  b: 2"].join("\n"),
-      );
-    }
+  test.each([
+    ["{", "mapping"],
+    ["[", "array"],
+  ])("names the unterminated %s collection", async (opener, kind) => {
+    const failure = expectFailure(await runParse("recipe.yml", `x: ${opener}`));
+    expect(failure).toMatchObject({ message: expect.stringContaining(kind), line: 1, column: 4 });
   });
 
-  test.each(["a.b", "a/b", "@key", "__proto__"])(
-    "uses generic advice when a flow member %s cannot be rewritten for both parsers",
-    async (key) => {
-      const error = expectFailure(await runParse("test://flow-key", `meta: {${key}: "8.3"}`));
-      expect(error).toBeInstanceOf(RecipeManifestParseError);
-      if (!(error instanceof RecipeManifestParseError)) throw new Error("Expected recipe parse error");
-      expect(error.message).toContain(
-        "Rewrite the flow mapping as an indented block mapping; use a block sequence for mapping items.",
-      );
-      expect(error.message).not.toContain(`\n  ${key}:`);
+  test.each(["{a: private-value}", "{a: [private-value, two]}"])(
+    "gives value-free advice for %s",
+    async (mapping) => {
+      const error = expectFailure(await runParse("recipe.yml", `meta: ${mapping}`));
+      expect(error.remediation).not.toContain("private-value");
+      expect(error).toMatchObject({
+        _tag: "RecipeManifestParseError",
+        line: 1,
+        column: 7,
+        message: expect.not.stringContaining("private-value"),
+        remediation: expect.stringContaining("block mapping"),
+      });
     },
   );
-
-  test.each(['meta: {version: "8.3", enabled: true}', "healthcheck: {disable: true}"])(
-    "reparses concrete advice through both actual parsers: %s",
-    (content) => {
-      const source = "test://flow-rewrite";
-      const result = Effect.runSync(Effect.result(parseRecipeYaml({ source, content })));
-      if (result._tag !== "Failure") throw new Error("Expected rejected flow mapping");
-      const rewrite = result.failure.message.split("\n").slice(1).join("\n");
-      const expected = content.startsWith("meta")
-        ? { meta: { version: "8.3", enabled: true } }
-        : { healthcheck: { disable: true } };
-      expect(Effect.runSync(parseRecipeYaml({ source, content: rewrite }))).toEqual(expected);
-      expect(Effect.runSync(parseLandofile({ file: source, content: rewrite, cwd: "/app" }))).toEqual(
-        expected,
-      );
-    },
-  );
-
-  test("nested inline flow mapping is rejected with a generic block suggestion", async () => {
-    const yaml = `id: flow-nested
-title: Flow nested
-description: rejects nested flow mappings
-version: 0.0.1
-meta: {a: [1, 2]}
-`;
-    const exit = await runParse("test://flow-nested", yaml);
-    const error = expectFailure(exit);
-    expect(error).toBeInstanceOf(RecipeManifestParseError);
-    if (error instanceof RecipeManifestParseError) {
-      expect(error.message).toContain("Inline objects are not supported");
-      expect(error.message).toContain(
-        "Rewrite the flow mapping as an indented block mapping; use a block sequence for mapping items.",
-      );
-      expect(error.message).not.toContain("\n  a:");
-    }
-  });
 });
 
 describe("Derived RecipeManifest validation — bundled node-postgres recipe", () => {

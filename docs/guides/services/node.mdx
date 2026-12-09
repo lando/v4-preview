@@ -430,6 +430,65 @@ lando help pnpm --format=json
 
 The `result.target.runs` entry names the service and the program.
 
+These commands work before the service's own `command` can. Say `app` runs
+`command: npm run dev` and a fresh checkout has no dependencies installed yet,
+so `npm run dev` can't start. Run the install first anyway:
+
+```sh
+lando npm install
+lando start
+```
+
+When `app` is stopped, `lando npm install` starts it
+[parked](./park-a-service.mdx): the container is up with your project mounted,
+but `npm run dev` isn't running. Lando prints a notice on stderr that `app`
+started parked. `lando start` then replaces the container with one that runs
+your command. If `app` is already running, the command runs there and changes
+nothing about it. With `--format=json`, the result lists the service under
+both `started` and `parked` when the command parked it.
+
+  <Scenario id="package-manager-before-command" render={false} reason="A package-manager command parks a stopped Node service whose command cannot run yet, and lando start unparks it">
+    <Step name="install-before-start">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-park", private: true, scripts: { dev: "node server.js" } })));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"npm install\\n"/);
+expect(lastRun.stdout).toMatch(/"started":\["app"\],"parked":\["app"\]/);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":\s*"app"[^}]*"status":\s*"running",\s*"parked":\s*true/);`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="start-runs-the-command">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"parked":\s*true/);
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"started":|"parked":/);`} displayCode={`lando start`} />
+    </Step>
+    <Step name="notice-on-stderr">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stderr).toContain("Started app parked: its own process is not running. Run \`lando start\` to run it, which discards files written outside the app and its storage.");`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="authored-task-starts-normally">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\ntooling:\n  npm:\n    service: app\n    cmd: [npm]\n    wrapper: true\n"));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"started":\["app"\]/);
+expect(lastRun.stdout).not.toMatch(/"parked":/);
+lastRun = yield* context.runCli("lando destroy -y");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando npm install`} />
+    </Step>
+  </Scenario>
+
 The list follows `package.json`. Change the manager there and the next `lando`
 command you run shows the new set, with no refresh step. A custom `image:` or
 replacement Compose build gets no commands, because that image owns its
@@ -472,6 +531,11 @@ tooling:
 ```
 
 `lando exec worker -- npm install` also works without any tooling.
+
+A task you define yourself replaces the one Lando adds, including its
+`whenStopped: park`. Add `whenStopped: park` to your task if it should work
+before the service's `command` can; see
+[Let a tool run before its service can start](./park-a-service.mdx#let-a-tool-run-before-its-service-can-start).
 
 ### Share package downloads across apps
 

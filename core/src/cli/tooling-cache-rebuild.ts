@@ -74,7 +74,9 @@ const withSlowRebuildNotice = <A, E, R>(
               // Routing can start before the configured renderer is applied, so a config-selected
               // json renderer is checked here, only once a rebuild is already slow. An unreadable
               // config skips this cosmetic line; the rebuild and the command report that error.
-              Effect.andThen(Effect.tryPromise(() => readConfigCliGlobals(invocation.env))),
+              Effect.andThen(
+                Effect.tryPromise(() => readConfigCliGlobals(invocation.env, invocation.coldConfig)),
+              ),
               Effect.flatMap((config) =>
                 config.renderer === "json"
                   ? Effect.void
@@ -107,7 +109,7 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
   const rebuild = withDiscoveryCwd(
     cwd,
-    refreshAppCache({ capabilities: "declared", cwd, env, ...cacheRoot }),
+    refreshAppCache({ capabilities: "declared-first", cwd, env, ...cacheRoot }),
   ).pipe(
     Effect.provide(
       makeLandoRuntime({

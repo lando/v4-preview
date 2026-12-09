@@ -120,10 +120,11 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
   toolingForConnection: mssqlToolingForConnection,
   resolve: (input) => {
     const arch = input.host?.arch ?? process.arch;
+    const { placement } = input;
     if (
-      input.capabilities !== undefined &&
+      placement !== undefined &&
       !hostRunsMssqlWithoutEmulation(arch) &&
-      input.capabilities.architectureEmulation !== true
+      placement.capabilities.architectureEmulation !== true
     ) {
       return Effect.fail(
         new CapabilityError({
@@ -131,7 +132,7 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
           service: input.name,
           key: "type",
           capability: "architectureEmulation",
-          providerId: input.provider ?? "unknown",
+          providerId: placement.provider,
           remediation: "Use an amd64 host or a provider with architecture emulation.",
         }),
       );

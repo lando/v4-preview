@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 
 import { compareArtifactSets, skippedFamilyNotices } from "../../../scripts/check-schema-compatibility.ts";
 import {
@@ -11,8 +8,7 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "../../../scripts/schema-compatibility/classifier.ts";
-import { parseCompatibilityExceptions } from "../../../scripts/schema-compatibility/exceptions.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { draftedChanges, justify } from "./fixtures/exception-drafts.ts";
 
 const objectSchema = (
   properties: Readonly<Record<string, JsonSchema>>,
@@ -38,33 +34,6 @@ const reviewed = (
     justification,
   };
 };
-
-test("unsorted exceptions name the fix command, which produces byte-stable fingerprint order", async () => {
-  const first = {
-    fingerprint: `sha256:${"0".repeat(64)}`,
-    changeKind: "property-added",
-    locations: [{ surface: "schema:Config", path: "$.port" }],
-    justification: "The port is optional.",
-  };
-  const last = { ...first, fingerprint: `sha256:${"f".repeat(64)}`, justification: "Reviewed separately." };
-  const unsorted = JSON.stringify([last, first]);
-  expect(() => parseCompatibilityExceptions(unsorted, "fixture")).toThrow("bun run fix:compat-exceptions");
-
-  const root = await mkdtemp(join(tmpdir(), "lando-sort-exceptions-"));
-  try {
-    const path = join(root, "sdk/compatibility-exceptions.json");
-    await Bun.write(path, unsorted);
-    const script = resolve(import.meta.dir, "../../../scripts/schema-compatibility/exceptions.ts");
-    const expected = `${JSON.stringify([first, last], null, 2)}\n`;
-    for (let run = 0; run < 2; run++) {
-      const result = Bun.spawnSync([process.execPath, script], { cwd: root });
-      expect(result.exitCode, result.stderr.toString()).toBe(0);
-      expect(await Bun.file(path).text()).toBe(expected);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 describe("schema compatibility classifier", () => {
   test.each([false, true, { type: "string" }] satisfies readonly (boolean | JsonSchema)[])(
@@ -326,17 +295,14 @@ describe("schema compatibility classifier", () => {
       );
     const unreviewed = compareArtifactSets(artifacts(before), artifacts(after), { exceptions: [] });
 
-    // When the printed suggestion lists two of them and is recorded.
-    const [suggestion] = suggestCompatibilityExceptions(
-      unreviewed.filter((entry) => entry.surface !== "schema:Varnish"),
-      [],
-    );
-    if (suggestion === undefined) throw new Error("expected a suggestion");
-    const exceptions = [{ ...suggestion, justification: "Ports accept numeric strings." }];
+    // When the fixer drafts two of them and a reviewer justifies the draft.
+    const [drafted] = draftedChanges(unreviewed.filter((entry) => entry.surface !== "schema:Varnish"));
+    if (drafted === undefined) throw new Error("expected a drafted change");
+    const exceptions = justify([drafted], "Ports accept numeric strings.");
     const findings = compareArtifactSets(artifacts(before), artifacts(after), { exceptions });
 
     // Then one entry accepts both listed surfaces, and the unlisted one still needs review.
-    expect(suggestion.locations).toEqual([
+    expect(drafted.locations).toEqual([
       { surface: "schema:Mailpit", path: "$.endpoints.items.port.anyOf" },
       { surface: "schema:Proxy", path: "$.endpoints.items.port.anyOf" },
     ]);
@@ -345,34 +311,6 @@ describe("schema compatibility classifier", () => {
       ["schema:Proxy", true],
       ["schema:Varnish", false],
     ]);
-  });
-
-  test("prints a ready-to-paste entry that merges new locations into an existing review", () => {
-    // Given a recorded review and an unreviewed second surface with the same change.
-    const findings = classifySchemaChange(
-      objectSchema({ name: { type: "string" }, port: { type: "number" } }),
-      objectSchema({ name: { type: "string" } }),
-      "output",
-    );
-    const existing = reviewed("command:app:info", findings, "The command never populated this field.");
-    const located = ["command:app:info", "command:app:list"].flatMap((surface) =>
-      acceptCompatibilityExceptions(surface, findings, [existing]).map((entry) => ({ ...entry, surface })),
-    );
-
-    // When suggestions are built for what remains unreviewed.
-    const suggestions = suggestCompatibilityExceptions(located, [existing]);
-
-    // Then the suggestion replaces the entry with both locations, and a new change needs a justification.
-    expect(suggestions).toEqual([
-      {
-        ...existing,
-        locations: [...existing.locations, { surface: "command:app:list", path: "$.port" }],
-      },
-    ]);
-    const fresh = suggestCompatibilityExceptions(located, []);
-    expect(fresh.map((entry) => entry.justification)).toEqual([""]);
-    expect(() => parseCompatibilityExceptions(JSON.stringify(fresh), "fixture")).toThrow();
-    expect(parseCompatibilityExceptions(JSON.stringify(suggestions), "fixture")).toEqual(suggestions);
   });
 
   test("counts every current surface skipped when a base artifact family is unavailable", () => {

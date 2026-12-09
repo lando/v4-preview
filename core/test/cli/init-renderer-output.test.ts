@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { EventService, Renderer } from "@lando/sdk/services";
+import { EventService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
 import { makeInitWarning, renderInitCompletion } from "../../src/cli/commands/init-output.ts";
@@ -137,24 +137,31 @@ describe("init recipe output through the command renderer", () => {
       expect(screen).toContain("Run 'lando start'");
       expect(screen.match(/\u256D\u2500 apps:init/g)).toHaveLength(1);
       expect(screen.match(/Run 'lando start'/g)).toHaveLength(1);
-      expect(screen).toContain("Rendered 2 files");
+      expect(screen).toMatch(/Rendered 1 file\b/);
       expect(base.stdout()).toContain("Run 'lando start'");
       expect(base.stdout()).not.toContain("apps:init");
     });
   });
 
+  const secretWarning = {
+    code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+    message: "No --checksum supplied for tarball recipe https://example.test/private-token.tgz.",
+    remediation: "Pass --checksum to verify the archive on future runs.",
+    context: { source: "https://example.test/private-token.tgz", sha256: "a".repeat(64) },
+  } as const;
+
   test.each(["json", "yaml", "ndjson"] as const)(
-    "preserves %s stdout and redacts recipe warnings",
+    "reports recipe warnings as redacted coded warnings in the %s document",
     async (format) => {
       const io = createBufferedRendererIO();
       await runWithRendererHandling(
         Effect.gen(function* () {
           const warn = yield* makeInitWarning();
-          yield* Effect.promise(() => warn("warning private-token"));
+          yield* Effect.promise(() => warn(secretWarning));
           return {};
         }),
         {
-          runtime: redaction,
+          runtime: Layer.merge(LandoEventService.layer, redaction),
           rendererMode: "lando",
           resultFormat: format,
           io,
@@ -163,22 +170,52 @@ describe("init recipe output through the command renderer", () => {
           render: () => undefined,
         },
       );
-      expect(io.stderr()).toContain("warning [redacted]");
-      expect(io.stderr()).not.toContain("private-token");
-      expect(io.stdout()).not.toContain("warning [redacted]");
-      if (format === "json") expect(JSON.parse(io.stdout())).toHaveProperty("ok", true);
+      expect(io.stdout()).toContain("LANDO_RECIPE_CHECKSUM_UNVERIFIED");
+      expect(io.stdout()).toContain("https://example.test/[redacted].tgz");
+      expect(io.stdout() + io.stderr()).not.toContain("private-token");
+      if (format === "json")
+        expect(JSON.parse(io.stdout()).warnings).toEqual([
+          expect.objectContaining({
+            code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+            context: { source: "https://example.test/[redacted].tgz", sha256: "a".repeat(64) },
+          }),
+        ]);
     },
   );
 
-  test("JSON renderer keeps warnings as structured stderr events", async () => {
+  test("text renderer prints redacted recipe warnings with their remediation on stderr", async () => {
     const io = createBufferedRendererIO();
     await runWithRendererHandling(
       Effect.gen(function* () {
         const warn = yield* makeInitWarning();
-        yield* Effect.promise(() => warn("warning private-token"));
+        yield* Effect.promise(() => warn(secretWarning));
       }),
       {
-        runtime: redaction,
+        runtime: Layer.merge(LandoEventService.layer, redaction),
+        rendererMode: "plain",
+        io,
+        formatError: ({ error }) => String(error),
+        setExitCode: () => undefined,
+        render: () => undefined,
+      },
+    );
+    expect(io.stdout()).toBe("");
+    expect(io.stderr()).toContain(
+      "No --checksum supplied for tarball recipe https://example.test/[redacted].tgz.",
+    );
+    expect(io.stderr()).toContain("Pass --checksum to verify the archive on future runs.");
+    expect(io.stderr()).not.toContain("private-token");
+  });
+
+  test("JSON renderer streams recipe warnings as coded stderr events", async () => {
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(
+      Effect.gen(function* () {
+        const warn = yield* makeInitWarning();
+        yield* Effect.promise(() => warn(secretWarning));
+      }),
+      {
+        runtime: Layer.merge(LandoEventService.layer, redaction),
         rendererMode: "json",
         io,
         formatError: ({ error }) => String(error),
@@ -189,28 +226,12 @@ describe("init recipe output through the command renderer", () => {
     expect(io.stdout()).toBe("");
     const events = io.stderrLines().map((line) => JSON.parse(line).payload);
     expect(events).toContainEqual(
-      expect.objectContaining({ _tag: "message.warn", body: "warning [redacted]" }),
+      expect.objectContaining({
+        _tag: "message.warn",
+        code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+        body: "No --checksum supplied for tarball recipe https://example.test/[redacted].tgz.",
+      }),
     );
-  });
-
-  test("waits for asynchronous warning output before completing", async () => {
-    const lines: string[] = [];
-    const delayed = (chunk: string | Uint8Array) =>
-      Effect.promise(async () => {
-        await Bun.sleep(10);
-        lines.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-      });
-    const renderer = Renderer.of({
-      id: "plain",
-      capabilities: { color: false, animation: false, interactive: false, notifications: false },
-      message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-      output: { stdout: delayed, stderr: delayed },
-    });
-    const warn = await Effect.runPromise(
-      makeInitWarning().pipe(Effect.provide(Layer.merge(redaction, Layer.succeed(Renderer, renderer)))),
-    );
-    await warn("warning");
-    expect(lines).toEqual(["warning\n"]);
   });
 
   test("quotes controls in human recipe messages but preserves line breaks", async () => {

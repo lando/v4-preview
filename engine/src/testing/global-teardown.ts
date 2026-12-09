@@ -332,7 +332,6 @@ export const globalTeardownHarness = async (
         readAppliedPlanStrict: ({ id }) =>
           Effect.map(provider.appliedPlans, (plans) => plans.find((plan) => plan.id === id)),
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (target) => {
           if (target !== undefined && typeof target !== "string") selectedRoots.push(target.root);
           return Effect.succeed(provider);

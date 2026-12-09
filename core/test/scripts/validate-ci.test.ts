@@ -10,6 +10,7 @@ test("the CI gate reports abandoned and failed jobs and exits nonzero", () => {
         CI_PROFILE: "providers",
         CI_BROAD: "false",
         CI_MERGE_QUEUE: "false",
+        CI_ARM64_PLANNING_CHANGES: "false",
         CI_NEEDS: JSON.stringify({
           "process-signal-tests-darwin": { result: "abandoned", outputs: {} },
           "docs-build": { result: "failure" },
@@ -23,11 +24,12 @@ test("the CI gate reports abandoned and failed jobs and exits nonzero", () => {
 });
 
 test.each([
-  ["true", 1],
-  ["false", 0],
+  ["true", "false", 1],
+  ["false", "true", 1],
+  ["false", "false", 0],
 ] as const)(
-  "the CI gate with CI_MERGE_QUEUE=%s exits %d for a skipped Linux arm64 guide run",
-  (mergeQueue, exitCode) => {
+  "the CI gate with merge queue=%s and arm64 planning changes=%s exits %d for a skipped Linux arm64 guide run",
+  (mergeQueue, arm64PlanningChanges, exitCode) => {
     const result = Bun.spawnSync(
       [process.execPath, resolve(import.meta.dirname, "../../../scripts/validate-ci.ts")],
       {
@@ -36,6 +38,7 @@ test.each([
           CI_PROFILE: "guides",
           CI_BROAD: "false",
           CI_MERGE_QUEUE: mergeQueue,
+          CI_ARM64_PLANNING_CHANGES: arm64PlanningChanges,
           CI_NEEDS: JSON.stringify({ "guide-scenarios-linux-arm64": { result: "skipped" } }),
         },
       },

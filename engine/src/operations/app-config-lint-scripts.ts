@@ -59,7 +59,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
         severity: "error",
         path: ["service"],
         source: { layer: "script", file: script.path, path: ["service"] },
-        ...bunShellFrontMatterCoordinates(read.success, ["service"]),
+        ...bunShellFrontMatterCoordinates(read.success)(["service"]),
         message: `.bun.sh service target ${script.service} is not supported.`,
         suggestion: "Use service: :host, or move this command to Landofile tooling to run it in a service.",
       });

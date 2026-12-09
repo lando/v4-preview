@@ -126,8 +126,8 @@ export const publicationFor = (connections: readonly ServiceConnection[], port: 
   const connection = connections
     .filter((item) => item.source === "publication")
     .find((item) => item.endpoint.port === port);
-  if (connection === undefined || connection.binding !== "assigned")
-    throw new Error(`Missing observed publication for ${port}`);
+  if (connection === undefined || connection.binding !== "assigned" || connection.url === undefined)
+    throw new Error(`Missing observed publication URL for ${port}`);
   expect(connection.host).toBe("localhost");
   expect(connection.state).toBe("active");
   expect(connection.port).toBeGreaterThan(0);

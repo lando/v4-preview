@@ -16,6 +16,8 @@ export const nodeManagerTooling = (service: string, manager: NodePackageManagerN
         cmd: [command],
         description: `Run ${command} inside the ${service} service.`,
         wrapper: true,
+        // Installing dependencies must work before the service's own command can.
+        whenStopped: "park",
       } satisfies ToolingTaskShape,
     ]),
   );

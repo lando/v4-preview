@@ -71,6 +71,7 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
+import type { ProviderServiceCreateConfig } from "../schema/service-create-config.ts";
 import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
@@ -110,6 +111,12 @@ export type ProviderError =
   | VolumeOperationError
   | ServiceCopyError
   | ArtifactTransferError;
+
+/** A provider and the capabilities that provider reported or declared. */
+export interface ProviderPlacement {
+  readonly provider: ProviderId;
+  readonly capabilities: ProviderCapabilities;
+}
 
 export type ProviderSelectionError =
   | NoProviderInstalledError
@@ -495,7 +502,6 @@ export class RuntimeProviderRegistry extends Context.Service<
   RuntimeProviderRegistry,
   {
     readonly list: Effect.Effect<ReadonlyArray<ProviderId>, ProviderUnavailableError>;
-    readonly capabilities: Effect.Effect<ProviderCapabilities, ProviderSelectionError>;
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,
@@ -678,6 +684,12 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * Describe, without values, the container create request `apply` would send for one service of
+     * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
+     * secret resolution, or writes. Absent means the provider cannot describe its requests.
+     */
+    readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,

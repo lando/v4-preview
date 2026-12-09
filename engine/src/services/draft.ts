@@ -78,7 +78,9 @@ type DraftExternalOptionalServicePlanKey =
   | "nonSqlCreds"
   | "sqlite"
   | "projectUser"
-  | "projectUserExplanation";
+  | "projectUserExplanation"
+  // Set by activation on the selected plan, never drafted from a Landofile.
+  | "parked";
 
 type OptionalServicePlanKey = {
   [K in keyof ServicePlan]-?: undefined extends ServicePlan[K] ? K : never;

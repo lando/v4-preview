@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import {
   type ConfigLayer,
   type ConfigSourceInputs,
@@ -14,7 +14,15 @@ import { Effect, Result } from "effect";
 import { decodeGlobalConfigSources } from "../../src/config/global-config.ts";
 import { layerWith } from "../../src/services/config.ts";
 
-const loadGlobalConfigSync = (inputs: ConfigSourceInputs) =>
+test("ConfigService with user sources disabled ignores a captured user file", () => {
+  const inputs = fixture();
+  writeFileSync(join(inputs.rootOverrides?.userConfRoot ?? "", "config.yml"), "router:\n  httpPort: 8111\n");
+  const { coldConfig } = acquireColdConfig(inputs);
+  const config = loadGlobalConfigSync({ ...inputs, sources: { user: false, env: true }, coldConfig });
+  expect(config.router?.httpPort).toBeUndefined();
+});
+
+const loadGlobalConfigSync = (inputs: Parameters<typeof layerWith>[0]) =>
   Effect.runSync(
     Effect.flatMap(ConfigService, (service) => service.load).pipe(Effect.provide(layerWith(inputs))),
   );

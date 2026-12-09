@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileValidationError } from "@lando/core/errors";
 import { LandofileShape, type ProviderCapabilities } from "@lando/core/schema";
-import { AppPlanner, PathsService } from "@lando/core/services";
+import { PathsService } from "@lando/core/services";
 import * as AppCacheService from "@lando/engine/cache/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -12,7 +12,7 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import { describeFailure } from "@lando/sdk/renderer";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { literalLandofile } from "../_support/value-contracts.ts";
 
@@ -55,16 +55,16 @@ const plannerLayer = AppPlannerLayer.layer.pipe(
 
 const plan = (landofile: typeof LandofileShape.Type) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalLandofile(landofile, process.cwd()), configCapabilities),
-    ).pipe(Effect.provide(plannerLayer)),
+    planWithCapabilities(literalLandofile(landofile, process.cwd()), configCapabilities).pipe(
+      Effect.provide(plannerLayer),
+    ),
   );
 
 const planExit = (landofile: typeof LandofileShape.Type) =>
   Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalLandofile(landofile, process.cwd()), configCapabilities),
-    ).pipe(Effect.provide(plannerLayer)),
+    planWithCapabilities(literalLandofile(landofile, process.cwd()), configCapabilities).pipe(
+      Effect.provide(plannerLayer),
+    ),
   );
 
 const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {

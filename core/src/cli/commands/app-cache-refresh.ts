@@ -17,13 +17,11 @@ import {
 } from "@lando/engine/planner/effective-tooling";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
 import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-shadows";
-import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
-import { normalizeHostPlatform } from "@lando/paths";
 import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
 import type {
@@ -41,10 +39,9 @@ import { createRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   LandofileService,
-  PathsService,
   PluginRegistry,
   type ProviderError,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -53,15 +50,12 @@ import { commandAliasRegistrationError } from "../command-alias-policy";
 import { BUILT_IN_COMMAND_IDS } from "../generated/command-ids";
 import { isToolingDiagnostic } from "../tooling-unavailable";
 
-/**
- * Where planning reads provider capabilities. `live` asks the plan's provider, for commands that
- * use it next. `declared` plans from its offline declaration, a conservative lower bound, and asks
- * the provider only when it declares nothing or the declaration refuses a capability.
- */
-export type AppCacheCapabilitySource = "declared" | "live";
-
 export interface AppCacheRefreshOptions {
-  readonly capabilities: AppCacheCapabilitySource;
+  /**
+   * `live` for commands that use the provider next. `declared-first` plans from the offline
+   * declaration, a conservative lower bound, and asks the provider only when that refuses.
+   */
+  readonly capabilities: "live" | "declared-first";
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly cacheRoot?: string;
@@ -153,29 +147,8 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  // The provider the planner picks for this app, never the host provider when the Landofile names one.
-  const providerId = landofile.document.provider ?? (yield* hostProviderId);
-  const liveCapabilities = Effect.flatMap(RuntimeProviderRegistry, (registry) =>
-    registry.select(providerId),
-  ).pipe(Effect.map((provider) => provider.capabilities));
-  const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
-  const declared =
-    options.capabilities === "declared"
-      ? pluginRegistry.declaredProviderCapabilities?.(providerId, paths?.platform ?? normalizeHostPlatform())
-      : undefined;
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
-  // A declaration may withhold what only the live provider can confirm, so its capability refusal
-  // stands only when that provider cannot be asked.
-  const plan = yield* declared === undefined
-    ? Effect.flatMap(liveCapabilities, (capabilities) => planner.plan(landofile, capabilities))
-    : planner.plan(landofile, declared).pipe(
-        Effect.catchTag(["CapabilityError", "PublicationUnsupportedError"], (refusal) =>
-          liveCapabilities.pipe(
-            Effect.catch(() => Effect.fail(refusal)),
-            Effect.flatMap((capabilities) => planner.plan(landofile, capabilities)),
-          ),
-        ),
-      );
+  const plan = yield* planner.plan(landofile, { capabilities: options.capabilities });
   yield* publishHostShellWarnings(plan);
   const manifests = yield* pluginRegistry.list;
   const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);

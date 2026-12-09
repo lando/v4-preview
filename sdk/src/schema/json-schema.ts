@@ -220,6 +220,7 @@ import {
   ServiceScopedLandofile,
   SourceCompiledLandofile,
 } from "./compiled-landofile.ts";
+import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import {
   AgentEnvConfig,
   AppEnvironmentDefaults,
@@ -416,6 +417,7 @@ import { McpCatalog, McpCatalogOptions, McpServeOptions, McpToolDescriptor } fro
 import {
   BindMountPlan,
   DataStorePlan,
+  InlineMountPlan,
   MountOrigin,
   MountPlan,
   StorageScope,
@@ -555,6 +557,12 @@ import { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./schedule.ts";
 import { ScratchForkExcludes, ScratchForkPattern } from "./scratch-fork-excludes.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import {
+  ProviderServiceCreateConfig,
+  ServiceCreateConfig,
+  ServiceCreateDescription,
+  ServiceCreateInvalid,
+} from "./service-create-config.ts";
 import {
   ServiceDataVersion,
   ServiceDataVersionFinding,
@@ -793,6 +801,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   BindMountPlan,
   VolumeMountPlan,
   TmpfsMountPlan,
+  InlineMountPlan,
   MountOrigin,
   StorageInput,
   CertsInput,
@@ -892,6 +901,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   ToolingArgShape,
   ToolingDefaultsShape,
   ToolingStepShape,
+  ToolingWhenStopped,
   ToolingTaskInput,
   ToolingTaskShape,
   ToolingIncludeShape,
@@ -998,6 +1008,10 @@ const basePublicSchemaRegistry = schemaRegistry({
   ProviderExtensionConfig,
   HostPlatform,
   ServiceInfo,
+  ServiceCreateConfig,
+  ServiceCreateDescription,
+  ServiceCreateInvalid,
+  ProviderServiceCreateConfig,
   ServiceContainerChange,
   ServiceInfoLogSource,
   ServiceShutdownObservation,
@@ -1316,10 +1330,11 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   MountObservation: "Runtime container mount observation evidence.",
   ObservedMount: "Provider-neutral observed container mount.",
   ServiceInfoMount: "User-facing mount observation and storage lifetime.",
-  MountPlan: "One planned container mount: a host bind, a named data store, or a tmpfs.",
+  MountPlan: "One planned container mount: a host bind, a named data store, a tmpfs, or an inline file.",
   BindMountPlan: "Planned host path bind, including the app-source mount and its excludes.",
   VolumeMountPlan: "Planned mount of a named data store.",
   TmpfsMountPlan: "Planned memory-backed filesystem that lives as long as the container.",
+  InlineMountPlan: "Planned read-only file whose content the plan carries; providers bind a private copy.",
   BindAddress: "Validated host IP address for explicit endpoint publication.",
   PortNumber: "Integer network port in the inclusive range 1 through 65535.",
   InternalEndpoint: "Service-facing endpoint that is never published on the host.",
@@ -1395,6 +1410,10 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   ServiceContainerChange:
     "What apply did to one service container, with the replacement reason and any anonymous volumes lost.",
   StartedService: "Service startup result with scoped connection evidence.",
+  ServiceCreateConfig: "Opt-in info view of the container create request the next start would send.",
+  ServiceCreateDescription: "Provider-derived container create request facts for one desired service.",
+  ServiceCreateInvalid: "Why a desired service's container create request cannot be lowered.",
+  ProviderServiceCreateConfig: "A provider's create request description or lowering refusal for one service.",
   PluginDoctorReport: "Public Lando schema contract for plugin-contributed doctor results.",
   PreparedFileSyncTarget: "Public Lando schema contract for a prepared file-sync target.",
   FileSyncInfo: "Planned and recorded applied project-file policy, separate from runtime health.",

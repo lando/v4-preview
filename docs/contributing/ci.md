@@ -36,7 +36,7 @@ Use only `pass`, `fail`, `not run`, `blocked`, or `not applicable` for outcomes.
 
 Keep host OS and architecture separate from the compile target: cross-compiling on Linux proves a target build, not native execution on that target. Portable static checks, builds, relocated-binary smoke, and scenario guides on all six targets do not establish full native unit-suite or live-provider coverage.
 
-Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. In the merge queue, `guides` and higher also run Linux arm64 guide scenarios. Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
+Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. In the merge queue and on PRs changing architecture-sensitive planning paths, `guides` and higher also run Linux arm64 guide scenarios. Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
 
 - [ ] Selected CI profile, selection reason, selected jobs, and required `ci` result recorded and passing.
 - [ ] Portable static gates, compiled builds, relocated-binary smoke, and scenario guides pass for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, and `windows-arm64`.
@@ -89,7 +89,7 @@ Mixed changes select the highest profile: `docs`, `guides`, `runtime`, then `pro
 
 The merge queue's `merge_group` event compares the merge group's base and head SHAs using the same path rules as `pull_request`, but caps `providers` at `runtime`, including when comparison history is unavailable. Lower profiles and broad coverage are unchanged. Live Linux x64 provider integration is the longest CI lane, so normal queue runs leave it to pull requests and pushes to `main`. The queue still checks combined changes through unit tests, guides, and schema compatibility. A live-only interaction between merged pull requests is caught by broad coverage on `main`.
 
-The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` whenever its profile is `guides` or `runtime`, so an arm64-only guide failure removes the entry from the queue instead of reaching `main`. Pull requests skip those two jobs, and the final `ci` check accepts that skip only outside the merge queue. The other arm64 and macOS guide platforms stay broad-only.
+The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` whenever its profile is `guides` or `runtime`, so an arm64-only guide failure removes the entry from the queue instead of reaching `main`. PRs at `guides` or higher run both jobs when changed paths affect architecture-sensitive planning: host-architecture-sensitive service types, planner and provider capability resolution, app cache refresh, related SDK and scenario provider code, or the SQL Server guide and its fixtures. If comparison history is unavailable, CI selects both jobs. The final `ci` check accepts skips only when those jobs are not selected. The other arm64 and macOS guide platforms stay broad-only.
 
 Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, and the native libc binding module `engine/src/runtime/libc.ts`. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
@@ -245,6 +245,8 @@ bun run test:affected
 
 The listing shows why each test or guide was selected and flags unmatched paths and uncertain imports. With no matches, it prints `selected=0` and `guides=0`. Add `--run` to execute the selection. A run that executes nothing, with no unit file and no guide variant, exits nonzero and prints the e2e command. A run that executes units or guide variants exits zero even when some selected variants could not run, and it never starts a `dev:guides` pass that would execute nothing. A partial run always ends with a `not run:` line naming every variant that did not run, and the e2e command when admission is missing.
 
+The listing also adds an advisory source-ownership section to stdout. For each changed path it reports the explicit feature and home guide from the already-loaded home-guide map, or `no explicit home-guide source owner`, even when the path selects unit tests. An unmapped path does not by itself establish a missing test or require a mapping. Guide and fixture selection reasons remain separate. Invalid-map diagnostics still fail selection; the advisory does not change selection or exit-code rules.
+
 By default, the selector compares the files on disk with the merge base of your branch and `origin/main`, including untracked files Git doesn't ignore. If Git fails, the selector prints the failed command and a fix. Use `--base <ref>` to compare against another base or repeat `--file <path>` to inspect specific repository paths:
 
 ```bash
@@ -253,7 +255,7 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
 
-Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
+Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
 A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
@@ -350,7 +352,7 @@ bun run codegen
 
 After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
 
-A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
+A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
 
 ```bash
 bun run codegen
@@ -362,16 +364,34 @@ The preset is a local aid. It claims no CI ownership; `check:test-ownership` adm
 
 The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
 
-Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings. For findings that need review, it prints ready-to-paste exceptions for `sdk/compatibility-exceptions.json`, grouping the locations that embed the same changed subschema. Fill in each entry's `justification` and add it, or replace the existing entry if the fingerprint already exists. The `fingerprint` identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions. The `locations` list the surfaces and paths that the exception accepts. A later change at the same path has a different fingerprint and needs its own review. Entries stop matching once their change is in the base ref and may be pruned then.
+Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. The checker resolves that ref to one commit, prints it in the summary line (`base=<ref>@<commit>`), and reads the base schemas, store versions, and exceptions there. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings.
 
-Insert exceptions in `fingerprint` order, or run `bun run fix:compat-exceptions` from the repo root. In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order. The fix command sorts only the JSON file.
+Each exception file in `sdk/compatibility-exceptions/` contains a `justification` and `changes`. Names must start with a lowercase letter or digit, contain only lowercase letters, digits, `.`, `_`, and `-`, and end in `.json`; any other `*.json` name fails the check. An approval matches the exact `fingerprint`, `changeKind`, `surface`, and `path`. The fingerprint identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions.
 
-An open PR that added entries before the registries were sorted can hit a one-time merge conflict. Start with the sorted files from `main`, then reapply only the exception entries and home-guide rows your branch added or edited. Place each guide row in feature order, then run:
+An approval accepts only changes made since the base. A location already approved at the base accepts nothing, even if you move it to another file or change its justification, so a merged exception never approves a later change. A file can contain both live and inherited locations. When a finding is the exact change at the exact location that a base file already approves, the gate reports `BLOCKED` and names that file; land its removal on the base branch before approving the finding again.
+
+When the gate reports findings that need review, run:
 
 ```bash
+git fetch origin main
+bun run codegen
+bun run fix:compat-exceptions
+```
+
+The fix command uses the same base as the check, so fetch it and regenerate the schemas first, as above. It writes one draft for changes that need review, excluding blocked findings and rejected reviews, with an empty `justification` and applicable `persistedState` references. Fill in only the justification: until then, the draft accepts nothing. Rerun the command after further schema edits to update the draft.
+
+The command deletes stale drafts and justified files whose path and parsed content match the base. It never edits a justified file. If a write target is no longer a draft or a delete target's content changes during the run, the command stops before applying any edits; rerun it.
+
+`REJECTED REVIEW` names an existing exception that a persisted-store check refused. Correct its `persistedState` or bump the store version, as the finding directs. Unused live exceptions, partly inherited files, and stale drafts warn rather than fail the gate. A pull request ahead of yours in the merge queue can make an exception unnecessary; you can delete it if it is no longer needed.
+
+In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order.
+
+An open PR that added entries to the old `sdk/compatibility-exceptions.json` hits a one-time merge conflict because that file is deleted. Resolve it by deleting the file, then run `bun run fix:compat-exceptions` and copy your justifications into the draft it writes:
+
+```bash
+git rm sdk/compatibility-exceptions.json
 bun run fix:compat-exceptions
 bun run check:schema-compatibility
-bun run check:guide-coverage
 ```
 
 A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.
@@ -531,7 +551,7 @@ Verify the host-architecture helper on Linux:
 bun test core/test/container-helper/helper.integration.test.ts
 ```
 
-In CI, the `container-helper` job sets up Lando with the Docker provider and no router, builds both architectures, runs the integration suite on x64, and uploads the `container-helper` artifact. The `container-helper-arm64` job downloads it and runs the same suite on `ubuntu-24.04-arm` without Lando or Docker setup. The arm64 helper check runs in broad CI and in merge-queue runs that select `guides` or a higher profile. A selected helper check must succeed; its expected exclusion from a smaller PR profile is not a failure. Every job that compiles `lando` or runs live provider tests downloads that artifact into `core/container-helper/dist`.
+In CI, the `container-helper` job sets up Lando with the Docker provider and no router, builds both architectures, runs the integration suite on x64, and uploads the `container-helper` artifact. The `container-helper-arm64` job downloads it and runs the same suite on `ubuntu-24.04-arm` without Lando or Docker setup. The arm64 helper check follows the same selection rule as the Linux arm64 guide scenarios (see [the CI tier table](#choose-the-ci-tier)). A selected helper check must succeed; a skip is accepted only when the selection excludes it. Every job that compiles `lando` or runs live provider tests downloads that artifact into `core/container-helper/dist`.
 
 ## Platform binary builds
 
@@ -606,6 +626,18 @@ bun run bench:opentui-startup -- --binary /path/to/candidate/lando --compare-bin
 Replace both example paths with your compiled binaries. The runner starts fresh processes in adjacent alternating pairs: candidate then reference, followed by reference then candidate. `--runs` counts samples **per binary** (20 by default). JSON reports every timed sample in order, each binary's p95, and signed candidate-minus-reference differences. Only the candidate must pass the existing strict 50 ms startup and first-output budgets. The reference's budget status is diagnostic; a reference that fails to run or produces no output invalidates the comparison. The candidate alone runs the TTY overhead gate after startup passes. A failed startup budget skips that TTY phase but still reports all scheduled startup samples.
 
 The JSON identifies each binary by path, byte size, and SHA-256 after timing finishes. It also records the runner's Bun version, host OS, architecture and kernel, and before/after CPU load and available Linux cgroup or pressure readings. Record the Bun compiler version used to build each binary separately; the runner cannot infer that provenance. Processes use isolated Lando roots without warmups or retries. The OS page cache remains unmanaged, so these are not cold-disk measurements. Inspect load and pressure evidence before attributing a difference to code.
+
+### Compare a change on a noisy host
+
+If a stored baseline fails on your machine, time the base and candidate in alternating order instead. Build `core/dist/lando` in both worktrees. From the candidate worktree, replace `../base` with the path to the base worktree:
+
+```bash
+bun run bench:paired --base '["../base/core/dist/lando","shellenv"]' \
+  --candidate '["./core/dist/lando","shellenv"]' \
+  --expect-stdout LANDO_USER_DATA_ROOT --budget-ms 5 --control
+```
+
+Each side gets fresh Lando roots and a new process per run. Commands are JSON argv arrays, so the timing covers the executable and not a shell. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
 
 ## Workflow performance history
 
@@ -855,11 +887,11 @@ In CI the gate is the `Check guide drift` step of the `guide-scenarios-<platform
 | Input | Where it comes from |
 | --- | --- |
 | Changed paths | The diff from the merge base of the two SHAs to the head SHA. Both sides of a rename count. Commits that landed on the base branch after the pull request branched are not part of it. |
-| Container-command baseline | The checked-out `scripts/guides/container-command-baseline.json` compared with the file at the base SHA itself, not the merge base, so an allowance from an older ancestor cannot excuse a new entry. The totals are compared, so an entry may move with its page when that page is removed; the total never grows. |
-| Home-guide map, guides, and fixtures | The checked-out tree. The SHAs select changed paths only. |
+| Container-command baseline | The checked-out `scripts/guides/container-command-baseline.json` compared with the file at the merge base of the two SHAs. Entries removed on the base branch after the branch point do not count as additions by this pull request. An allowance may move with its page when that page is removed. A different command is a new entry, even if the total entry count stays the same. |
+| Home-guide map, guides, and fixtures | The checked-out tree. The SHAs select changed paths and the historical baseline, not the checked-out content. |
 | Skip | Exactly one `Guide-Coverage-Skip: <reason>` line in the pull request body, with a reason of at least 24 characters. More than one line fails the gate as ambiguous. |
 
-The gate fails closed. If only one SHA variable is set, the gate says so and exits 1. If a SHA is not a commit in the checkout, the two commits share no ancestor, or a git command that lists the changes exits nonzero, the gate prints `GitChangeError` with the failed command and a fix, and exits 1. A failed read of the baseline at the base stops the gate the same way, with `GitChangeError`, the failed command, and a fix. The checkout needs full history (`fetch-depth: 0`). The body lookup is its own shell line, so a failed `gh pr view` fails the step before the gate runs instead of handing it an empty body.
+The gate fails closed. If only one SHA variable is set, the gate says so and exits 1. If a SHA is not a commit in the checkout, the two commits share no ancestor, or a git command that lists the changes exits nonzero, the gate prints `GitChangeError` with the failed command and a fix, and exits 1. A failed read of the baseline at the merge base stops the gate the same way, with `GitChangeError`, the failed command, and a fix. The checkout needs full history (`fetch-depth: 0`). The body lookup is its own shell line, so a failed `gh pr view` fails the step before the gate runs instead of handing it an empty body.
 
 Map diagnostics and baseline growth are printed first and fail the gate even when a valid skip is present. A skip exempts only features whose home guide was not touched. The output and the step summary name the comparison, each touched feature with its paths and guide, the skip reason, and the features the skip exempted.
 
@@ -870,11 +902,11 @@ git fetch origin main
 bun run check:guide-drift
 ```
 
-It compares the merge base of `HEAD` and `origin/main` with the files on disk. That is a net difference: staged and unstaged edits count, untracked files that git does not ignore count, and an edit you staged and then restored on disk does not. The baseline is compared with the tip of the base ref. Choose another base with `--base <ref>` or `GUIDE_DRIFT_BASE_REF`; these select the working-tree comparison, while the two SHA variables are separate and `--base` cannot be combined with them. A base ref that does not resolve fails the gate, so a bare run is never a silent pass. To preview a skip, set `GUIDE_DRIFT_PR_BODY` to the line you plan to put in the pull request body.
+It compares the merge base of `HEAD` and `origin/main` with the files on disk. That is a net difference: staged and unstaged edits count, untracked files that git does not ignore count, and an edit you staged and then restored on disk does not. The baseline uses that same merge base. Choose another base with `--base <ref>` or `GUIDE_DRIFT_BASE_REF`; these select the working-tree comparison, while the two SHA variables are separate and `--base` cannot be combined with them. A base ref that does not resolve fails the gate, so a bare run is never a silent pass. To preview a skip, set `GUIDE_DRIFT_PR_BODY` to the line you plan to put in the pull request body.
 
 ## Guide e2e smoke subset
 
-The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64; merge-queue runs of those profiles add Linux arm64. Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs. Each job runs the full `bun run codegen` (there is no standalone guide-scenario codegen step; `core/test/build/ci-workflow.test.ts` asserts one is absent), validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the source-mapped guide scenario wrapper so failures annotate the MDX source.
+The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. PRs changing architecture-sensitive planning paths and merge-queue runs of those profiles add Linux arm64 (see [the CI tier table](#choose-the-ci-tier)). Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs. Each job runs the full `bun run codegen` (there is no standalone guide-scenario codegen step; `core/test/build/ci-workflow.test.ts` asserts one is absent), validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the source-mapped guide scenario wrapper so failures annotate the MDX source.
 
 The wrapper runs scenario-layer files in isolated Bun worker processes, using the available CPU count up to eight workers by default. Set `--parallel=N` to choose a worker count. For ordinary (non-live) runs every worker shares one wrapper-owned Lando root tree, removed after the child is reaped (see [test root isolation](#test-root-isolation)). Tests within a worker remain serial by default (`--max-concurrency=1`). Runs with `LANDO_GUIDE_E2E=1` or a test-name pattern containing `[e2e]` force one worker and one test at a time, including when concurrency flags are supplied, because those scenarios share a real Podman socket.
 

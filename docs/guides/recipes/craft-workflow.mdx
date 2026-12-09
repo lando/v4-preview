@@ -16,7 +16,7 @@ cd craft-demo
 lando start
 ```
 
-The named init creates `craft-demo/` and writes `.lando.yml` and `.lando/php/craft.ini`, which raises PHP's memory limit to 512M for Craft's installer and web requests. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and the `web` webroot. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
+The named init creates `craft-demo/` and writes only `.lando.yml` there. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Craft's installer and web requests a 512M memory limit; [`ini:`](../services/php-settings.mdx) changes it. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and the `web` webroot. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
 
 When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `PRIMARY_SITE_URL`, the variable Craft reads for its site URL, carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
 
@@ -227,7 +227,7 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Craft CMS recipe](/recipes/craft/)
+- [Craft CMS recipe](../../../recipes/craft/README.mdx)
 - [Run the LAMP recipe](./lamp-workflow.mdx)
 - [Who owns your app files](../services/file-ownership.mdx)
 - [Customize PHP](../services/php-customization.mdx) for extra extensions

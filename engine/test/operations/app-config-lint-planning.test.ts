@@ -125,6 +125,7 @@ test.each(["healthcheck", "readiness"] as const)(
           configService: undefined,
           fileSystem: undefined,
           pathsService: undefined,
+          placement: () => Effect.succeed(undefined),
         });
       }).pipe(Effect.provide(Plugins.layer)),
     );

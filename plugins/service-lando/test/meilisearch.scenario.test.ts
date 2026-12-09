@@ -20,7 +20,7 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { services } from "../src/index.ts";
 import { emptyConfigServiceLayer } from "./support/agent-env-test-config.ts";
@@ -148,7 +148,7 @@ const makeProvider = (
 
 const planLandofile = (landofile: LandofileShape): Promise<CurrentExecutableAppPlan> =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compileTestLandofile(landofile), capabilities)).pipe(
+    planWithCapabilities(compileTestLandofile(landofile), capabilities).pipe(
       Effect.provide(
         Layer.merge(
           services,
@@ -180,7 +180,6 @@ const makeToolingLayer = (options: {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       select: () => Effect.succeed(options.provider),
     }),
   );

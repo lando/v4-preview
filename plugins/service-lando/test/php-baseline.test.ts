@@ -6,7 +6,6 @@ import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/serv
 import {
   PHP_BASELINE_INI_PATH,
   PHP_BASELINE_STEP_ID,
-  phpBaselineBuildStep,
   phpBaselineIniCommand,
   renderPhpBaselineIni,
 } from "../src/services/php-baseline.ts";
@@ -55,13 +54,17 @@ const buildStepsFor = (plan: ServicePlan) =>
 
 const baselineIni = renderPhpBaselineIni();
 
-describe("PHP security baseline table", () => {
-  test("renders table settings into a conf.d ini that cites the advisory", () => {
-    // Given / When: the stock baseline table is rendered.
-    // Then: only the header, advisory, and required setting are written.
+describe("PHP baseline ini", () => {
+  test("renders development-sized defaults, then security settings that cite their advisory", () => {
+    // Given / When: the stock baseline is rendered.
+    // Then: uploads up to 100 MB fit in a 128 MB request that a 512 MB memory limit can process,
+    // followed by the advisory-backed security setting.
     const [header, ...lines] = baselineIni.split("\n");
     expect(header).toMatch(/^; /u);
     expect(lines).toEqual([
+      "memory_limit = 512M",
+      "post_max_size = 128M",
+      "upload_max_filesize = 100M",
       "; Advisory: https://www.php.net/archive/2026.php#2026-10-23-1",
       "session.upload_progress.enabled = 0",
       "",
@@ -69,7 +72,7 @@ describe("PHP security baseline table", () => {
   });
 });
 
-describe("PHP security baseline plan", () => {
+describe("PHP baseline plan", () => {
   test.each(["apache", "fpm", "cli"] as const)(
     "writes 10-lando-baseline.ini on stock images via %s",
     async (via) => {
@@ -99,9 +102,5 @@ describe("PHP security baseline plan", () => {
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/php:8.2-custom" });
     expect(buildStepsFor(plan).some((step) => step.id === PHP_BASELINE_STEP_ID)).toBe(false);
     expect(JSON.stringify(buildStepsFor(plan))).not.toContain(PHP_BASELINE_INI_PATH);
-  });
-
-  test("emits no build step when the table is empty", () => {
-    expect(phpBaselineBuildStep([])).toBeUndefined();
   });
 });

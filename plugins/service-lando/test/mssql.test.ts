@@ -112,7 +112,9 @@ const resolveMssqlService = (
       appName: "myapp",
       metadata,
       host,
-      ...(capabilities === undefined ? {} : { capabilities }),
+      ...(capabilities === undefined
+        ? {}
+        : { placement: { provider: ProviderId.make("lando"), capabilities } }),
     }),
   );
 
@@ -359,8 +361,7 @@ describe("mssql ServiceType", () => {
           appName: "myapp",
           metadata,
           host: hostFacts("arm64"),
-          provider: ProviderId.make("lando"),
-          capabilities: providerCapabilities(false),
+          placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities(false) },
         })
         .pipe(Effect.result),
     );

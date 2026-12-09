@@ -3,8 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Plugins from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -22,9 +21,7 @@ test("the final plan keeps the canonical SQLite path on the declaring service", 
     });
 
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, root), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(literalTestLandofile(document, root), TestRuntimeProvider.capabilities).pipe(
         Effect.provide(
           Planner.layer.pipe(
             Layer.provide(Layer.mergeAll(Plugins.layer, BunFileSystem.layer, pathsServiceLayer())),

@@ -35,7 +35,8 @@
     "@lando/paths": "workspace:*",
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "isomorphic-git": "1.44.20"
   },
   "scripts": {
     "build": "tsc -b",

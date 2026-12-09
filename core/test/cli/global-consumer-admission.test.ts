@@ -187,9 +187,9 @@ const scratchLayerFor = async (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, capabilities) =>
+        plan: (landofile, options) =>
           landofile.document.name === "global"
-            ? planner.plan(landofile, capabilities)
+            ? planner.plan(landofile, options)
             : Effect.succeed({
                 ...f.plan,
                 id: AppId.make(landofile.document.name ?? "source"),

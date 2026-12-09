@@ -1,18 +1,18 @@
 import { dirname, join } from "node:path";
 import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write/mutation";
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
-import { emitConfigYaml, writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
+import { landofileSyntax } from "@lando/engine/config-write/verbs";
+import { writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
-import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { configEditRecoveryDir } from "@lando/paths";
 import { ConfigError, type GlobalAppError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import { Effect, Predicate, Result } from "effect";
+import { Effect, Result } from "effect";
 
 type GlobalConfigVerb = "set" | "unset" | "edit";
 
@@ -43,18 +43,6 @@ export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
       Effect.map((paths) => configEditRecoveryDir(paths.roots.userDataRoot, paths.platform)),
     ),
   }).lockedBy<GlobalAppError, GlobalMutationServices>(withGlobalMutation);
-
-export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {
-  if (content.trim() === "") return {};
-  const value = yield* parseLandofile({ file: filePath, content, cwd: dirname(filePath) });
-  if (Predicate.isObject(value) && !Array.isArray(value)) return value;
-  return yield* Effect.fail(
-    writeValidationErrorFromIssues({
-      file: filePath,
-      issues: [validationIssue([], "Expected a Landofile mapping.")],
-    }),
-  );
-});
 
 export const compileGlobalConfigDocument = Effect.fnUntraced(function* (filePath: string, edited?: string) {
   const root = dirname(filePath);
@@ -120,13 +108,6 @@ export const requireMutableGlobalLandofile = Effect.fnUntraced(function* (
     );
 });
 
-export const decodeGlobalConfigDocument = (filePath: string) => (next: unknown) =>
-  Effect.fromResult(emitConfigYaml({ file: filePath, value: next })).pipe(
-    Effect.flatMap((content) => compileGlobalConfigDocument(filePath, content)),
-    Effect.map(Result.succeed),
-    Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
-  );
-
 export const globalConfigDocument = <ERead, EWrite, RRead>(
   file: string,
   verb: GlobalConfigVerb,
@@ -144,10 +125,9 @@ export const globalConfigDocument = <ERead, EWrite, RRead>(
           }),
         )
       : Effect.succeed(attempt.text),
-  parse: (text: string) => parseGlobalTree(file, text),
+  syntax: landofileSyntax(file),
   configCommand: "lando global:config",
   schema: "LandofileShape" as const,
-  decode: decodeGlobalConfigDocument(file),
   validateText: (content: string) =>
     compileGlobalConfigDocument(file, content).pipe(
       Effect.map(Result.succeed),

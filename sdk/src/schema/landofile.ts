@@ -5,6 +5,7 @@ import { numberText } from "../yaml/index.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
+import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -28,6 +29,7 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
@@ -850,6 +852,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'PHP Xdebug selection: true installs with mode "debug", a comma-separated Xdebug 3 mode string, or false to skip install.',
     }),
+    ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",
@@ -1025,6 +1028,10 @@ export const ToolingStepShape = Schema.Struct({
   user: Schema.optionalKey(Schema.String).annotateKey({
     description: "User this step runs as; overrides the task user.",
   }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when this step's service is not running; overrides the task's `whenStopped`.",
+  }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment overlaid on the task environment for this step.",
   }),
@@ -1043,6 +1050,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * - `arguments: false` — reject caller-supplied positional arguments.
  * - `wrapper:` — mark a thin wrapper around one CLI tool.
  * - `dir:` — task working directory.
+ * - `whenStopped:` — `start` (default) or `park` a service that is not running.
  * - `env:` — task environment overrides.
  * - `vars:` — literals and `{ sh: <command> }` only; caller vars win.
  *
@@ -1094,6 +1102,10 @@ export const ToolingTaskShape = Schema.Struct({
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory used when the tooling task runs.",
+  }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when the task's service is not running: `start` (default) starts it with its prerequisites; `park` starts it parked, its container running Lando's holding process instead of the service's own, for tools that install or build what that process needs. A running service is used as it is.",
   }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment variables applied to this tooling task after app-wide tooling defaults.",

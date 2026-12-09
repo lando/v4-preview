@@ -34,6 +34,7 @@ export const providerMemberPolicy = {
   advisories: ["metadata", "none"],
   capabilities: ["metadata", "none"],
   healthyDependencyContinuation: ["metadata", "none"],
+  describeCreateConfig: ["metadata", "none"],
   isAvailable: ["lifecycle", "effect"],
   appliedPlans: ["metadata", "effect"],
   cleanupOwnedResources: ["lifecycle", "effect"],

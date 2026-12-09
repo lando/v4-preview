@@ -236,11 +236,11 @@ export const runGuideDriftGate = async (
     root,
     options.entries === undefined ? {} : { entries: options.entries },
   );
-  // The container-command baseline compares the checked-out tree with the base
-  // itself, never the merge base: an older ancestor's allowance cannot excuse growth.
+  // Use the same branch point as the changed paths so upstream baseline removals
+  // do not look like additions on a branch that has not incorporated them yet.
   let baseline: Awaited<ReturnType<typeof checkContainerCommandBaselineOnDisk>>;
   try {
-    baseline = await checkContainerCommandBaselineOnDisk(root, changes.base);
+    baseline = await checkContainerCommandBaselineOnDisk(root, changes.mergeBase);
   } catch (error) {
     if (!(error instanceof GitChangeError)) throw error;
     return gitFailure(error);

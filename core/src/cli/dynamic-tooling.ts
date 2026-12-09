@@ -20,7 +20,8 @@ import {
 } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
-import { Effect, Layer } from "effect";
+import { InteractionService } from "@lando/sdk/services";
+import { Effect, Layer, Option } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { selectionOwnershipHint } from "./cli-help";
@@ -43,6 +44,7 @@ import {
 } from "./exec-host-io";
 import { isMachineResultFormat } from "./format-flags";
 import type { LandoFlagMatch } from "./lando-flags";
+import { confirmThroughInteraction } from "./require-confirmation";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { type ToolingRoute, toolingRouteError } from "./tooling-router";
@@ -75,6 +77,18 @@ const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
 
 const assertNever = (value: never): never => value;
 
+/** A person at a terminal may let a tool start its stopped service parked; nobody else is asked. */
+const confirmParkedStart = (question: string) =>
+  Effect.serviceOption(InteractionService).pipe(
+    Effect.flatMap((interaction) =>
+      Option.isNone(interaction)
+        ? Effect.succeed(false)
+        : confirmThroughInteraction(interaction.value, question).pipe(
+            Effect.map((answer) => answer === "accepted"),
+          ),
+    ),
+  );
+
 const prepareDynamicToolingInvocation = (name: string, context?: CliInvocationContext): void => {
   const commandId = `app:${name}`;
   setActiveCommandId(commandId);
@@ -95,11 +109,8 @@ export const runDynamicTooling = async (
   const commandArgv = taskArgv[0] === "--" ? taskArgv.slice(1) : taskArgv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(
-    context,
-    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
-    attachToolingHostIo,
-  );
+  const human = !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json";
+  const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(context, human, attachToolingHostIo);
   const interactive = hostIo.tty === true;
   return runWithProcessAbortSignal(
     (signal) =>
@@ -112,13 +123,18 @@ export const runDynamicTooling = async (
             ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
             ...hostIo,
             signal,
+            ...(human ? { confirmParkedStart } : {}),
           }),
         ),
         makeLandoRuntime(
-          cliRuntimeOptions({
-            bootstrap: "app",
-            plugins: { policy: "discovery" },
-          }),
+          cliRuntimeOptions(
+            {
+              bootstrap: "app",
+              plugins: { policy: "discovery" },
+            },
+            context?.env,
+            context?.coldConfig,
+          ),
         ),
         renderRunToolingResult,
         {
@@ -195,8 +211,20 @@ const runDynamicBunShellTooling = async (
       return runCompiledCommand(
         effect,
         readsRouteFacts
-          ? makeLandoRuntime(cliRuntimeOptions({ bootstrap: "app", plugins: { policy: "discovery" } }))
-          : makeLandoRuntime(cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } })),
+          ? makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "app", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            )
+          : makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "minimal", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            ),
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,

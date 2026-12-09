@@ -252,10 +252,14 @@ const assigned = {
   alternateUrls: [],
   state: "active",
 } as const;
+const { url: _url, alternateUrls: _alternateUrls, ...address } = assigned;
+const parameters = { ...address, database: "..", user: "lando" } as const;
 
 test.each([
   { ...assigned, scope: "app", source: "listener", protocol: "tcp" },
   { ...assigned, scope: "host", source: "publication", protocol: "http" },
+  { ...parameters, scope: "app", source: "listener", protocol: "tcp" },
+  { ...parameters, scope: "host", source: "publication", protocol: "tcp" },
   {
     host: "127.0.0.1",
     endpoint: reference,
@@ -272,6 +276,20 @@ test.each([
 
 test.each([
   { ...assigned, scope: "host", source: "route", protocol: "http" },
+  { ...assigned, database: "..", user: "lando", scope: "host", source: "publication", protocol: "tcp" },
+  { ...address, user: "lando", scope: "host", source: "publication", protocol: "tcp" },
+  { ...address, scope: "app", source: "listener", protocol: "tcp" },
+  {
+    host: "127.0.0.1",
+    endpoint: reference,
+    scope: "host",
+    source: "publication",
+    protocol: "tcp",
+    binding: "pending",
+    state: "unknown",
+    database: "..",
+    user: "lando",
+  },
   {
     host: "localhost",
     endpoint: reference,

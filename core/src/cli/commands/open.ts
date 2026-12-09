@@ -189,16 +189,13 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
 
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
   const plan = yield* observedAppPlan(
     resolved?.plan ??
-      (yield* Effect.gen(function* () {
-        const landofile = yield* loadUserLandofile(landofileService);
-        const capabilities = yield* registry.capabilities;
-        return yield* planner.plan(landofile, capabilities);
-      })),
+      (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
+        AppPlanner.use((planner) => planner.plan(landofile)),
+      )),
   );
 
   const provider = yield* registry.select(plan);

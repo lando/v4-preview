@@ -73,10 +73,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const planner = yield* Effect.serviceOption(AppPlanner);
   const desiredPlan = Option.isNone(planner)
     ? undefined
-    : () =>
-        registry.capabilities.pipe(
-          Effect.flatMap((capabilities) => planner.value.plan(landofile, capabilities)),
-        );
+    : () => planner.value.plan(landofile).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
   return yield* executeDbCommand(
     {
       landofile: authored,

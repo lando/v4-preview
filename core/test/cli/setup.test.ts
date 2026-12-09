@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -342,7 +342,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -375,7 +374,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -404,7 +402,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     const denied = new PrivilegeCredentialsRequiredError({
@@ -461,7 +458,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     try {
@@ -506,9 +502,13 @@ describe("meta:setup command", () => {
           readonly report?: (userDataRoot: string) => string;
         } = {},
       ) => {
-        const base = await mkdtemp(join(tmpdir(), "lando-setup-repair-"));
+        const base = await realpath(await mkdtemp(join(tmpdir(), "lando-setup-repair-")));
+        await chmod(base, 0o700);
         const userDataRoot = join(base, "data");
-        await mkdir(join(userDataRoot, "setup"), { recursive: true });
+        for (const directory of [userDataRoot, join(userDataRoot, "setup")]) {
+          await mkdir(directory);
+          await chmod(directory, 0o755);
+        }
         const rootOwned = new Set([join(userDataRoot, "setup")]);
         const hardLink = join(userDataRoot, "linked");
         if (options.hardLink === true) await writeFile(hardLink, "");
@@ -523,10 +523,11 @@ describe("meta:setup command", () => {
             Effect.map(real.lstat(path), (stat) => {
               if (options.hardLink === true && path === hardLink) return { ...stat, uid: 0, nlink: 2 };
               if (rootOwned.has(path)) return { ...stat, uid: 0 };
-              // The host's temp tree may be group-writable (its umask is not 022), which the walker
-              // would refuse; the fixture's own roots are the user's, as they are on a 022 host.
-              return path === base || path.startsWith(`${base}/`)
-                ? { ...stat, mode: (stat.mode ?? 0) & ~0o022 }
+              // The planner checks every directory from `/` down to a root. The fixture owns `base`
+              // and below; the directories above it are the host's ($TMPDIR and its parents, which
+              // may be writable by a group), so setup sees them as on a stock host.
+              return path === "/" || base.startsWith(`${path}/`)
+                ? { ...stat, uid: 0, mode: (stat.mode ?? 0) & ~0o022 }
                 : stat;
             }),
         });
@@ -549,7 +550,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
         const run = (flags: Readonly<Record<string, unknown>>) =>
@@ -680,7 +680,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -723,7 +722,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -753,7 +751,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -826,7 +823,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -867,7 +863,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     const ca = { ...makeTestCertificateAuthority(), setup: () => Effect.succeed({ trustStores }) };
@@ -922,7 +917,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -991,7 +985,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(providerId)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const events = EventService.of({
@@ -1090,7 +1083,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1164,7 +1156,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1229,7 +1220,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1271,7 +1261,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1324,7 +1313,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1374,7 +1362,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const proxy = {
@@ -1443,7 +1430,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const ambiguous = new AmbiguousCertificateAuthoritiesError({
@@ -1735,7 +1721,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const failingProxy = {
@@ -1826,7 +1811,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const ca = CertificateAuthority.of({
@@ -1894,7 +1878,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -1932,7 +1915,6 @@ describe("meta:setup command", () => {
         const provider = { ...TestRuntimeProvider, id: "lando", setup: () => Effect.void };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
         let elevations = 0;
@@ -2019,7 +2001,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2106,7 +2087,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2155,7 +2135,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2222,7 +2201,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2353,7 +2331,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2491,7 +2468,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2531,7 +2507,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2675,7 +2650,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2730,7 +2704,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2784,7 +2757,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2825,7 +2797,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2905,7 +2876,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2942,7 +2912,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2969,7 +2938,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3011,7 +2979,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3038,7 +3005,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3067,7 +3033,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: (plan?: AppPlan | ProviderId) => {
         selectedProvider = typeof plan === "string" ? plan : plan?.provider;
         return Effect.succeed(provider);
@@ -3110,7 +3075,6 @@ describe("meta:setup command", () => {
     );
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -3187,7 +3151,6 @@ describe("meta:setup command", () => {
     );
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -3527,7 +3490,6 @@ describe("meta:setup command", () => {
           ProviderId.make("docker"),
           ProviderId.make("podman"),
         ]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (plan?: AppPlan | ProviderId) => {
           observed.providerId = typeof plan === "string" ? plan : plan?.provider;
           return Effect.succeed(provider);

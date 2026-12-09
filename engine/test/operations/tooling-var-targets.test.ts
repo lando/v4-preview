@@ -82,7 +82,6 @@ test.each([":host", "worker"])(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([plan.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

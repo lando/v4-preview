@@ -24,11 +24,12 @@ import { type AppPlan, LandofileShape, type LoadScopedLandofile } from "@lando/s
 import {
   AppPlanner,
   LandofileService,
+  type ProviderSelectionError,
   RuntimeCwd,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
   type StateStore,
 } from "@lando/sdk/services";
-import { Effect, Schema, Scope } from "effect";
+import { Effect, Predicate, Schema, Scope } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 
 type ResolvePlanServices = LandofileService | AppPlanner | RuntimeProviderRegistry | RuntimeCwd | StateStore;
@@ -59,16 +60,30 @@ const toAppResolveError = (cause: unknown): AppResolveError => {
   });
 };
 
+type UserAppPlanError = Effect.Error<ReturnType<AppPlanner["Service"]["plan"]>>;
+
+const isProviderSelectionError = (cause: UserAppPlanError): cause is ProviderSelectionError =>
+  Predicate.isTagged(cause, "ProviderUnavailableError") ||
+  Predicate.isTagged(cause, "NoProviderInstalledError") ||
+  Predicate.isTagged(cause, "ProviderConfigError");
+
+/** A loaded Landofile that fails to plan names its own failure, never a missing app. */
+const planFailure = (cause: UserAppPlanError): AppResolveError =>
+  new AppResolveError({
+    message: cause.message,
+    reason: isProviderSelectionError(cause) ? "provider-unavailable" : "plan-failed",
+    remediation: cause.remediation,
+    cause,
+  });
+
 const planResolvedLandofile = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   root: string,
 ): Effect.fn.Return<ResolvedLandofilePlan, unknown, ResolvePlanServices> {
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
-  const capabilities = yield* registry.capabilities;
   const plan = yield* withResolvedCwd(
     root,
-    Effect.suspend(() => planner.plan(landofile, capabilities)),
+    // A handle plans with what its provider can answer now; activation replans against it live.
+    AppPlanner.use((planner) => planner.plan(landofile)).pipe(mapFailures(planFailure)),
   );
   return { plan, landofile };
 }, mapFailures(toAppResolveError));
@@ -237,6 +252,12 @@ const selectorSource = (selector: NormalizedAppSelector): ResolvedAppTarget["sou
   }
 };
 
+const DESIRED_PLAN_UNAVAILABLE: ReadonlySet<AppResolveError["reason"]> = new Set([
+  "not-found",
+  "provider-unavailable",
+  "plan-failed",
+]);
+
 const resolveTarget = (
   selector: NormalizedAppSelector,
 ): Effect.Effect<ResolvedAppTarget, AppResolveError, ResolvePlanServices> =>
@@ -246,7 +267,8 @@ const resolveTarget = (
       return { ...targetFromResolved(resolved), ...(source === undefined ? {} : { source }) };
     }),
     Effect.catch((desiredError) => {
-      if (desiredError.reason !== "not-found") return Effect.fail(desiredError);
+      // An applied app stays reachable while its Landofile is missing or cannot plan.
+      if (!DESIRED_PLAN_UNAVAILABLE.has(desiredError.reason)) return Effect.fail(desiredError);
       const root = appliedFallbackRoot(selector);
       if (root === undefined) return Effect.fail(desiredError);
       return withResolvedCwd(root, resolveAppliedStateTarget).pipe(

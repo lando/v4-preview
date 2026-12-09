@@ -27,6 +27,8 @@ export interface ResolvedAppTarget {
   readonly root: AbsolutePath;
   readonly app: AppRef;
   readonly landofile?: LoadScopedLandofile;
+  /** Set when `plan` was planned against its provider's live capabilities, which activation needs. */
+  readonly capabilities?: "live";
 }
 
 export const userAppRef = (plan: AppPlan): AppRef => ({ kind: "user", id: plan.id, root: plan.root });

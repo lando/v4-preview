@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
+import { MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, type StateStoreError } from "@lando/sdk/errors";
 import { PathsService, type PluginTrustState, PluginTrustStore } from "@lando/sdk/services";
+import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Option } from "effect";
@@ -26,49 +28,40 @@ const configError = (path: string, message: string, cause?: unknown): ConfigErro
   });
 };
 
-const quoted = (value: string): string => JSON.stringify(value);
-
 const uniqueSorted = (values: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(values)].sort();
 
 const emitTrustYaml = (state: PluginTrustState): string =>
   [
     "trustedPlugins:",
-    ...uniqueSorted(state.trustedPlugins).map((plugin) => `  - ${quoted(plugin)}`),
+    ...uniqueSorted(state.trustedPlugins).map((plugin) => `  - ${quoteYamlScalar(plugin)}`),
     "trustedAuthoringRoots:",
-    ...uniqueSorted(state.trustedAuthoringRoots).map((root) => `  - ${quoted(root)}`),
+    ...uniqueSorted(state.trustedAuthoringRoots).map((root) => `  - ${quoteYamlScalar(root)}`),
     "",
   ].join("\n");
 
-const parseScalar = (value: string): string => {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-};
-
 const parseTrustYaml = (path: string, text: string): PluginTrustState => {
   const state = { trustedPlugins: [] as string[], trustedAuthoringRoots: [] as string[] };
-  let section: keyof PluginTrustState | undefined;
-  for (const [index, rawLine] of text.split(/\r?\n/u).entries()) {
-    const trimmed = rawLine.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) continue;
-    if (trimmed === "trustedPlugins:") {
-      section = "trustedPlugins";
+  let mapping: Record<string, unknown>;
+  try {
+    mapping = parseMinimalYaml(text);
+  } catch (cause) {
+    if (!(cause instanceof MinimalYamlError)) throw cause;
+    throw configError(path, `Malformed plugin trust YAML: ${cause.message}`, cause);
+  }
+  for (const [key, value] of Object.entries(mapping)) {
+    if (key !== "trustedPlugins" && key !== "trustedAuthoringRoots")
+      throw configError(path, `Malformed plugin trust YAML: unknown section ${JSON.stringify(key)}.`);
+    // A section with no items reads as an empty mapping.
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === 0
+    )
       continue;
-    }
-    if (trimmed === "trustedAuthoringRoots:") {
-      section = "trustedAuthoringRoots";
-      continue;
-    }
-    if (trimmed.startsWith("- ") && section !== undefined) {
-      state[section].push(parseScalar(trimmed.slice(2)));
-      continue;
-    }
-    throw configError(path, `Malformed plugin trust YAML at line ${index + 1}`);
+    if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string"))
+      throw configError(path, `Malformed plugin trust YAML: ${key} must be a list of strings.`);
+    state[key] = value;
   }
   return state;
 };

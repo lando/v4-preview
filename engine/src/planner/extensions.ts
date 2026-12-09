@@ -152,6 +152,7 @@ export const toAppFeatureDraft = ({
           return role === "app" ? [] : [intent];
         }
         case "tmpfs":
+        case "inline":
           return [mount];
         case "volume":
           return [];

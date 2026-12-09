@@ -7,7 +7,7 @@ import { makeTestTranslator } from "./fixtures/test-ports.ts";
 const translate = (text: string) =>
   Effect.runPromise(makeTestTranslator().translate(documentSet([document(".lando.yml", text)])));
 
-test.each(["postgres:15", "postgres:17", "postgres:18", "node:24", "node:26"])(
+test.each(["postgres:15", "postgres:17", "postgres:18", "postgres:19", "node:24", "node:26"])(
   "accepts the injected catalog version %s",
   async (type) => {
     // Given / When

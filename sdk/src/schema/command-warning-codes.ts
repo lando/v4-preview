@@ -170,6 +170,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Database service name.",
       family: "Database engine family.",
       reason: "Reason convergence failed.",
+      kind: "Failure kind when known: transient, credential-reference, credential-config, or volume-lock.",
       mutation: "Credential mutation that failed.",
       completed: "Comma-separated mutations already completed.",
     },
@@ -400,6 +401,27 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RECIPE_CHECKSUM_UNVERIFIED: {
+    summary: "Lando downloaded a tarball recipe without a --checksum to verify it against.",
+    remediation: "Pass `--checksum=<sha256>` to verify the archive on future runs.",
+    context: {
+      source: "Tarball URL, without credentials or query string.",
+      sha256: "SHA-256 digest of the downloaded archive.",
+    },
+    owner: "@lando/core",
+  },
+  LANDO_RECIPE_SOURCE_STALE: {
+    summary:
+      "Lando could not refresh a git recipe or `extends:` parent on a branch or tag and used the commit it cached earlier.",
+    remediation:
+      "Check your connection to the Git server and rerun to pick up newer commits. Pin a full commit SHA for a reproducible recipe.",
+    context: {
+      source: "Git URL, without credentials or query string.",
+      ref: "Branch or tag Lando tried to refresh, or HEAD for the default branch.",
+      commit: "Cached commit SHA Lando used instead.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:
@@ -531,6 +553,15 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Check the service's memory usage and container memory limit.",
     context: shutdownIdentity,
     owner: "@lando/core",
+  },
+  LANDO_SERVICE_PARKED: {
+    summary:
+      "A tooling step ran in a parked service, whose container holds Lando's process instead of the service's own.",
+    remediation: "Run `lando start` to run the service's own process.",
+    context: {
+      service: "Parked service the step ran in.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_SERVICE_RESTARTING: {
     summary: "A supervised service is restarting during its readiness check.",
@@ -682,7 +713,7 @@ type ContextVariants = {
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
-    "mutation" | "completed"
+    "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<

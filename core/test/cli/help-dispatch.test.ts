@@ -1,31 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
 
 import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const nonHiddenBuiltInCount = Object.values(COMMAND_REGISTRY_MANIFEST.commands).filter(
   (entry) => !entry.hidden,
 ).length;
 
-const runCli = async (argv: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    // Outside any app so app commandAliases and tooling can't change help dispatch.
-    cwd: tmpdir(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+// Outside any app so app commandAliases and tooling can't change help dispatch.
+const runCli = (argv: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: tmpdir() }, argv);
 
 describe("help dispatcher special", () => {
   test("scratch machine help advertises the attached-only bind and supported isolation modes", async () => {

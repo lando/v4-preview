@@ -9,8 +9,8 @@ import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { withFixture } from "./translate-lando3-fixture.ts";
@@ -25,6 +25,7 @@ test.each([
   ["postgres:15", "PGPORT", 5433],
   ["postgres:17", "PGPORT", 5433],
   ["postgres:18", "PGPORT", 5433],
+  ["postgres:19", "PGPORT", 5433],
   ["node:24", "PORT", 3000],
   ["node:26", "PORT", 3000],
   ["mssql:2022", "MSSQL_TCP_PORT", 1435],
@@ -58,12 +59,10 @@ test.each([
         root,
         () =>
           Effect.runPromise(
-            Effect.flatMap(AppPlanner, (planner) =>
-              planner.plan(compiled, {
-                ...TestRuntimeProvider.capabilities,
-                artifactBuild: true,
-              }),
-            ).pipe(
+            planWithCapabilities(compiled, {
+              ...TestRuntimeProvider.capabilities,
+              artifactBuild: true,
+            }).pipe(
               Effect.provide(
                 AppPlannerLayer.layer.pipe(
                   Layer.provide(

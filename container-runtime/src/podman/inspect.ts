@@ -21,6 +21,7 @@ import { redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import {
   type EngineContainerState,
   containerStartedAt,
+  parkedRunObservation,
   runObservationFromInspectState,
 } from "../run-observation.ts";
 import { inspectContainerLabels } from "./bring-up-recreate.ts";
@@ -162,7 +163,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
       labels,
     };
   }
-  const run = runObservationFromInspectState(decoded.State);
+  const run = parkedRunObservation(runObservationFromInspectState(decoded.State), labels);
   const startedAt = containerStartedAt(decoded.State);
   const stop = stopObservationFromInspect(decoded);
   return {

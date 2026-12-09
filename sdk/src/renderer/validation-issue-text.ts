@@ -47,6 +47,9 @@ export const formatStructuredIssue = (
   const source = Reflect.get(issue, "source");
   const sourceFile = sourceName(source);
   const line = Reflect.get(issue, "line");
+  const column = Reflect.get(issue, "column");
+  const position =
+    typeof line === "number" ? `:${line}${typeof column === "number" ? `:${column}` : ""}` : "";
   const sourcePath = typeof source === "object" && source !== null ? Reflect.get(source, "path") : undefined;
   const authored = issuePathText(sourcePath);
   const recipe =
@@ -54,9 +57,7 @@ export const formatStructuredIssue = (
       ? Reflect.get(source, "recipe")
       : undefined;
   const location =
-    typeof sourceFile === "string"
-      ? `${escapeDiagnosticText(redact(sourceFile))}${typeof line === "number" ? `:${line}` : ""}: `
-      : "";
+    typeof sourceFile === "string" ? `${escapeDiagnosticText(redact(sourceFile))}${position}: ` : "";
   const original =
     authored !== undefined && authored.length > 0 && authored !== where
       ? ` (authored ${escapeDiagnosticText(redact(authored))})`

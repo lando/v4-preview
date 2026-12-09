@@ -25,6 +25,22 @@
       "digest": "71432eed01bb2be44868429ead1be7a0e3b99990eb2c2a06c35ceda936360e4b"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-invalid",
+      "digest": "175d97e492e7a54943ac3a016b9fdd6d19bfafc761ff77842dca9a6250508155"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-labels",
+      "digest": "f921921e3d8146521bada87f7b45f24c1619828867514e87a93f786755d176b0"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-secret",
+      "digest": "2dd06c4bf6a2f5f72424adff06c0bf6ab9a308d53e110732426703f29162dd0a"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config",
+      "digest": "7b0e07d1afbb35e209ce4339487707f6b93219abe7c730122f993d3d0f95699e"
+    },
+    {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-demo",
       "digest": "08e9dfe0763459370ecdde3bf606a7f5f935e4801c222658b88b8237ec55100a"
     },
@@ -975,12 +991,8 @@
       }
     },
     {
-      "fixture": "docs/guides/jekyll-workflow/fixtures/park-builder",
-      "digest": "e3865d9d94bd35596147c95e1634edc7ff0cc7dd0933c7592df9381e4701a3d6"
-    },
-    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "d3019035a74d2d67e2bd5a41888bfebcb2568f3acbcbf3d827a833001393debc"
+      "digest": "fa948239492e630f53c64aa916a52d77fe93b2cc19e100a45f061bc6c9a5c937"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1283,7 +1295,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "5e42e2ecd4ebefeeb17dc586330347c3983d9b6e14f610448e6b87a253e229b9"
+      "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1386,6 +1398,14 @@
       "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
     },
     {
+      "fixture": "docs/guides/park-a-service/fixtures/park-demo",
+      "digest": "826c5a22da3cecbb2624bb4f8e3dce01e9fe724e29be77326f9e9efc61f120f6"
+    },
+    {
+      "fixture": "docs/guides/park-a-service/fixtures/park-dependent",
+      "digest": "caf99e385dfaaef0f081f610251a78fc4e52f86019dfe8c6f43784e0cc1b0ccb"
+    },
+    {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-app-step",
       "digest": "c54fde380023ae70fe8ecdac2e9bfbcc71cab8bdcbb7fbaa5f0ed6a22328a919"
     },
@@ -1478,6 +1498,21 @@
       "digest": "27fd3145b19886abc463f9f6ab2c842262a0e679bae6f5eefabe703e973a07a8"
     },
     {
+      "fixture": "docs/guides/php-settings/fixtures/nested-ini",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini-build",
+      "digest": "9ba0e617d20f16f5c078c6cb1f5942a46c3fcce1990318dcee16f94b928ba841"
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini",
+      "digest": "a9202755f3e4d2fe8ac8231b0330fed45966c112c7aabcbc1c930a56f39fa16b"
+    },
+    {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-81",
       "digest": "2e4033b02a8ec949b10a90bb8df60decb8c021911d1bf1e5a8fe80ec6a03e9f9"
     },
@@ -1540,6 +1575,10 @@
     {
       "fixture": "docs/guides/postgres-pgvector/fixtures/pgvector-demo",
       "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
+    },
+    {
+      "fixture": "docs/guides/postgres/fixtures/postgres-19",
+      "digest": "925d46c7b574ea9d3ac0669596775ebb065f5690d92a5a205c00b277c8c44659"
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-demo",
@@ -2118,6 +2157,10 @@
       "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
+      "digest": "24dc953b459b1ea0138d5340bb91552478ae642f46a25c1195b89f72bf8d765d"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },
@@ -2367,9 +2410,9 @@
         "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
       },
       "after": {
-        "digest": "f6891378083ccbdc6f5c5ff383bc0d80343ce63a6ab04cb138c2bca1db424a5a"
+        "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
       },
-      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level."
+      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level. The fixture now sets its 2G memory limit with ini: on appserver instead of mounting a php.ini drop-in, so the encoded document drops that one mounts entry and adds ini.memory_limit."
     },
     "docs/guides/migrating-recipes/fixtures/bare-recipe": {
       "before": {

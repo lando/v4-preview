@@ -154,6 +154,7 @@ const projectDetails = <A extends RefusalSummary>(
       ...(issue.kind === undefined ? {} : { kind: issue.kind }),
       ...(issue.reason === undefined ? {} : { reason: text(issue.reason) }),
       ...(issue.line === undefined ? {} : { line: issue.line }),
+      ...(issue.column === undefined ? {} : { column: issue.column }),
       ...(issue.suggestion === undefined ? {} : { suggestion: text(issue.suggestion) }),
       ...(issue.related === undefined ? {} : { related: issue.related.map(location) }),
     };

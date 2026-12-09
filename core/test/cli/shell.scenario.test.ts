@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { shellApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError, ShellRequiresTtyError } from "@lando/core/errors";
 import {
@@ -41,8 +41,8 @@ import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
+import { runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
 const providerId = ProviderId.make("lando");
 
 const capabilities: ProviderCapabilities = {
@@ -189,7 +189,6 @@ const layer = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
       }),
     ),
@@ -220,7 +219,6 @@ const layerWithPlan = (appPlan: AppPlan, provider: RuntimeProviderShape) =>
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, appPlan)),
       }),
     ),
@@ -310,7 +308,6 @@ describe("shellApp — shell modes", () => {
     const recorded = { ...currentTestPlan(plan), engineIdentity: engine("first") };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       readAppliedPlanStrict: () => Effect.succeed(recorded),
       select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
     });
@@ -1075,8 +1072,6 @@ describe("lando shell — CLI surface", () => {
 });
 
 describe("lando shell — CLI argv parsing", () => {
-  const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
   const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-shell-argv-")));
     try {
@@ -1087,19 +1082,7 @@ describe("lando shell — CLI argv parsing", () => {
     }
   };
 
-  const runCli = async (
-    args: ReadonlyArray<string>,
-    cwd: string,
-  ): Promise<{ readonly exitCode: number; readonly stderr: string }> => {
-    const proc = Bun.spawn({
-      cmd: [process.execPath, cliEntry, ...args],
-      cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    return { exitCode, stderr };
-  };
+  const runCli = (args: ReadonlyArray<string>, cwd: string) => runSource({ root: cwd }, args);
 
   test("rejects a bare positional service name instead of silently opening a host shell", async () => {
     await withTempApp(async (dir) => {

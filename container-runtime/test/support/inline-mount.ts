@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { DateTime, Effect, Result, Schema } from "effect";
+import { libpodWaitDialect } from "../../src/dialect.ts";
+import { containerHostConfigFragment } from "../../src/plan.ts";
+import { preparePrivateFileMounts } from "../../src/private-file-mounts.ts";
+import { waitNativeContainer } from "../../src/wait-for-exit.ts";
+import { ensureImage } from "./native-init.ts";
+import { NATIVE_INIT_IMAGE, nativeInitFixture } from "./native-init-fixture.ts";
+import { type NativeInitTransport, nativeInitClient } from "./native-init-transport.ts";
+
+const createdId = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ Id: Schema.String })));
+
+/** Exercise the private-copy bind through the selected Podman API, including machine file sharing. */
+export const runInlineMount = async (input: {
+  readonly transport: Extract<NativeInitTransport, { kind: "api" }>;
+  readonly sharedDirectory: string;
+}) => {
+  assert.equal(input.transport.provider, "podman", "Inline mount fixture requires a Podman API");
+  const api = nativeInitClient(input.transport);
+  const ctx = {
+    providerId: "lando",
+    remediation: "Inspect the selected Podman test endpoint.",
+    env: {},
+  };
+  const root = await mkdtemp(join(input.sharedDirectory, "lando-inline-mount-"));
+  try {
+    await using fixture = nativeInitFixture(api, `inline-${crypto.randomUUID()}`);
+    await ensureImage(fixture.call, input.transport.provider);
+    const name = ServiceName.make("probe");
+    const provider = ProviderId.make("lando");
+    const content = "inline fixture: café\nsecond line\n\n";
+    const target = PortablePath.make("/inline-config");
+    const metadata = {
+      resolvedAt: DateTime.makeUnsafe("2026-10-25T00:00:00Z"),
+      source: fixture.name,
+      runtime: 4 as const,
+    };
+    const plan: AppPlan = {
+      valueModel: 1,
+      id: AppId.make(fixture.name),
+      name: fixture.name,
+      slug: fixture.name,
+      root: AbsolutePath.make(root),
+      provider,
+      services: {
+        [name]: {
+          name,
+          type: "busybox",
+          provider,
+          artifact: { kind: "ref", ref: NATIVE_INIT_IMAGE },
+          environment: {},
+          mounts: [{ type: "inline", target, content, mode: 0o444, readOnly: true }],
+          endpoints: [],
+          routes: [],
+          hostAliases: [],
+          dependsOn: [],
+          extensions: {},
+          metadata,
+        },
+      },
+      stores: [],
+      routes: [],
+      fileSync: [],
+      extensions: {},
+      metadata,
+    };
+    const prepared = await Effect.runPromise(preparePrivateFileMounts(plan, ctx, root));
+    const service = prepared.services[name];
+    assert.ok(service);
+    const response = await fixture.call({
+      method: "POST",
+      path: `/containers/create?name=${fixture.name}`,
+      body: {
+        Image: NATIVE_INIT_IMAGE,
+        User: "0",
+        Cmd: [
+          "sh",
+          "-ec",
+          [
+            'printf "%s" "$1" | cmp - /inline-config || exit 10',
+            'test "$(stat -c %a /inline-config)" = 444 || exit 11',
+            "touch /tmp/write-control && chmod 444 /tmp/write-control && echo changed >> /tmp/write-control || exit 12",
+            "if echo changed >> /inline-config; then exit 13; fi",
+            'printf "%s" "$1" | cmp - /inline-config || exit 14',
+          ].join("\n"),
+          "inline-probe",
+          content,
+        ],
+        HostConfig: {
+          NetworkMode: "none",
+          ...Result.getOrThrow(containerHostConfigFragment(prepared, service)),
+        },
+      },
+    });
+    const id = createdId(response.body).Id;
+    await fixture.call({ method: "POST", path: `/containers/${id}/start` });
+    const result = await Effect.runPromise(
+      waitNativeContainer(id, { api, ctx, dialect: libpodWaitDialect, signal: AbortSignal.timeout(30_000) }),
+    );
+    assert.deepEqual(result, { _tag: "Returned", exitCode: 0 }, "Inline bind byte, mode and write check");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};

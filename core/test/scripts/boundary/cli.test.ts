@@ -44,6 +44,7 @@ describe("check-boundaries CLI", () => {
       "spec-reference",
       "state-store",
       "generated-output",
+      "cli-spawn-env",
     ];
 
     // When

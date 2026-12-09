@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
@@ -35,9 +35,9 @@ const planEffect = (appRoot: string, landofile: LandofileShape) => {
       ),
     ),
   );
-  return Effect.flatMap(AppPlanner, (service) =>
-    service.plan(literalTestLandofile(landofile, appRoot), capabilities),
-  ).pipe(Effect.provide(planner));
+  return planWithCapabilities(literalTestLandofile(landofile, appRoot), capabilities).pipe(
+    Effect.provide(planner),
+  );
 };
 
 const withAppRoot = async <T>(run: (appRoot: string) => Promise<T>): Promise<T> => {

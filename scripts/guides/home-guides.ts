@@ -277,7 +277,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/global-config.mdx",
     sources: [
       "paths/src/yaml-min.ts",
-      "paths/src/yaml-keys.ts",
       "paths/src/config-sources.ts",
       "engine/src/config/config-file-error.ts",
       "paths/src/overlay.ts",
@@ -296,9 +295,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-edit-regions",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "engine/src/config-write/definition-edit.ts",
+      "engine/src/config-write/write-intent.ts",
       "engine/src/config-write/unsupported-edit.ts",
-      "engine/src/config-write/yaml-lines.ts",
+      "engine/src/config-write/yaml-edit.ts",
+      "engine/src/config-write/yaml-flow-edit.ts",
+      "engine/src/config-write/yaml-fragment.ts",
       "engine/src/config-write/yaml-locate.ts",
+      "engine/src/config-write/yaml-reference.ts",
     ],
   },
   {
@@ -314,7 +318,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+    sources: ["sdk/src/yaml/reader.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
     feature: "landofile-scalar-rules",
@@ -337,6 +341,34 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
     ],
+  },
+  {
+    feature: "parked-services",
+    guide: "docs/guides/services/park-a-service.mdx",
+    sources: [
+      "engine/src/operations/parked-start.ts",
+      "engine/src/operations/selected-relaunch-dependencies.ts",
+      "engine/src/operations/tooling-selected-start.ts",
+      "engine/src/operations/tooling-start-advice.ts",
+      "container-runtime/src/parking.ts",
+      "core/container-helper/park_linux.go",
+    ],
+  },
+  {
+    feature: "php-settings",
+    guide: "docs/guides/services/php-settings.mdx",
+    sources: [
+      "plugins/service-lando/src/services/php-settings.ts",
+      "sdk/src/schema/settings.ts",
+      "sdk/src/settings/index.ts",
+      "sdk/src/settings/php-ini.ts",
+      "sdk/src/settings/render.ts",
+    ],
+  },
+  {
+    feature: "php-upload-limits",
+    guide: "docs/guides/services/php-upload-limits.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
   },
   {
     feature: "php-xdebug",
@@ -404,6 +436,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "recipe-composition",
     guide: "docs/guides/recipes/extending-recipes.mdx",
     sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
+  },
+  {
+    feature: "router-file-watcher-diagnostics",
+    guide: "docs/guides/global/doctor-walkthrough.mdx",
+    sources: [
+      "plugins/proxy-traefik/src/doctor-watcher.ts",
+      "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
   },
   {
     feature: "schedule",
@@ -748,6 +788,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/podman/inspect-stop.ts",
       "core/src/cli/commands/info-render.ts",
       "engine/src/operations/info.ts",
+      "engine/src/operations/info-create-config.ts",
+      "core/src/cli/commands/info-create-config-render.ts",
+      "container-runtime/src/service-create-description.ts",
     ],
   },
 ];

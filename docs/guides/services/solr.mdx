@@ -215,7 +215,7 @@ services:
     image: solr:9.6
 ```
 
-Because you supply the image, Lando plans no home store for the service. See [home and host mounts](../home-and-host/) if you want to keep one with `home.path`.
+Because you supply the image, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
 
 For Solr 10 with standalone cores, declare the cores directly:
 
@@ -236,6 +236,6 @@ lando exec search -- curl -sf 'http://localhost:8983/solr/admin/cores?action=STA
 
 The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `config.dir` works with this configuration too.
 
-Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](../solr10/).
+Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](./solr10.mdx).
 
 </Guide>

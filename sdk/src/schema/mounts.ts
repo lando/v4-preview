@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { Schema } from "effect";
+import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
 import { withDefaultKey } from "./default-key.ts";
 import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
@@ -89,7 +90,45 @@ export const TmpfsMountPlan = Schema.Struct({
 });
 export type TmpfsMountPlan = typeof TmpfsMountPlan.Type;
 
-export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan]);
+/** Largest inline mount content, measured in UTF-8 bytes. */
+const INLINE_MOUNT_MAX_BYTES = 64 * 1024;
+
+/** Permission bits an inline mount may carry: read and execute only, never write. */
+const INLINE_MOUNT_MODE_BITS = 0o555;
+
+const inlineContentBytes = (content: string): number => new TextEncoder().encode(content).length;
+
+/**
+ * A read-only file Lando writes from planned text. Providers bind an immutable,
+ * content-addressed private copy, which may be shared by every app with the
+ * same content and mode, so a writable copy is unrepresentable.
+ */
+export const InlineMountPlan = Schema.Struct({
+  type: Schema.Literal("inline").annotate({ description: "Mount kind." }),
+  target: PortablePath.annotate({ description: "File path inside the container." }),
+  content: Schema.String.pipe(
+    Schema.check(
+      Schema.makeFilter((content) => isWellFormedUtf16(content), {
+        message: "Inline mount content must be well-formed UTF-8 text",
+      }),
+      Schema.makeFilter((content) => inlineContentBytes(content) <= INLINE_MOUNT_MAX_BYTES, {
+        message: "Inline mount content must not exceed 64 KiB of UTF-8 text",
+      }),
+    ),
+  ).annotate({ description: "UTF-8 file content, at most 64 KiB." }),
+  mode: Schema.Int.pipe(
+    Schema.check(
+      Schema.makeFilter((mode) => mode >= 0o400 && (mode & ~INLINE_MOUNT_MODE_BITS) === 0, {
+        message: "Inline mount mode must be owner-readable permission bits with no write bits (0400-0555)",
+      }),
+    ),
+  ).annotate({ description: "File permission bits: owner-readable, never writable." }),
+  readOnly: Schema.Literal(true).annotate({ description: "Inline files are always read-only." }),
+  origin: originField,
+});
+export type InlineMountPlan = typeof InlineMountPlan.Type;
+
+export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan, InlineMountPlan]);
 export type MountPlan = typeof MountPlan.Type;
 
 // ==== Data stores =============================================================

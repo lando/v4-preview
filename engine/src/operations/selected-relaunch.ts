@@ -27,6 +27,7 @@ import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
+import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -103,13 +104,18 @@ const requireUnchangedAcceleratedSessions = Effect.fnUntraced(function* (
  * Resolves the applied plan a selected relaunch writes against, before init hooks run. Restart
  * requires one; rebuild may run without it. Admission reads placement before an accelerated-start
  * resume, so this reads it again. Placement consults applied plans only: named volumes that a
- * destroy kept are not an applied app, and the remedy for both is `lando start`.
+ * destroy kept are not an applied app, and the remedy for both is `lando start`. A parked
+ * dependency outside the selection is refused here too, before anything stops.
  */
 export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   selectedPlan: AppPlan,
-  operation: SelectedRelaunchOperation,
+  request: {
+    readonly operation: SelectedRelaunchOperation;
+    readonly provider: Pick<RuntimeProviderShape, "inspect">;
+  },
 ) {
+  const { operation, provider } = request;
   const appliedPlan = (yield* resolveAppPlacement(target.app, target.plan.provider)).plan;
   if (operation === "restart" && appliedPlan === undefined) {
     return yield* Effect.fail(
@@ -122,6 +128,7 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
     );
   }
   yield* requireUnchangedAcceleratedSessions(selectedPlan, appliedPlan, operation);
+  yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
   return appliedPlan;
 });
 

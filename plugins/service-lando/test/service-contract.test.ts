@@ -169,7 +169,6 @@ describe("service catalog per-type checklist × composition contract suite", () 
           service,
           appName: "myapp",
           appRoot: "/srv/apps/myapp",
-          provider: ProviderId.make("lando"),
           metadata: {
             resolvedAt: "2026-05-18T08:00:00Z",
             source: "@lando/service-lando/test/service-contract",

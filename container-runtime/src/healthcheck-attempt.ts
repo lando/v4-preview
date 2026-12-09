@@ -8,9 +8,7 @@ import {
   probeTargetError,
 } from "@lando/sdk/schema";
 import type { ApplyOptions } from "@lando/sdk/services";
-import { Effect } from "effect";
-import { ContainerPlanError } from "./container-plan-error.ts";
-import { containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
+import { Effect, Result } from "effect";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const unsupportedHealthcheckTarget = (
@@ -52,40 +50,23 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
         );
     }
     for (const role of ["healthcheck", "readiness"] as const) {
+      if (role === "healthcheck" && service.parked === true) continue;
       const probe = service[role];
       if (probe === undefined) continue;
       const invalid = probeTargetError(probe, service.name, role);
       if (invalid !== undefined) return yield* Effect.fail(invalid);
       if (probe.kind !== "none" && probe.executionTarget === "host" && executeReadinessAttempt === undefined)
         return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe));
-      if (probe.executionTarget !== "host")
-        yield* Effect.try({
-          try: () => compileServiceProbe(probe, plan, service),
-          catch: (cause) =>
-            new ProviderConfigError({
-              providerId: String(plan.provider),
-              operation: "readiness.preflight",
-              message: `Service ${service.name} has an invalid ${role} probe.`,
-              remediation:
-                cause instanceof Error ? cause.message : `Review the service's ${role} configuration.`,
-            }),
+      if (probe.executionTarget === "host") continue;
+      const compiled = compileServiceProbe(probe, plan, service);
+      if (Result.isFailure(compiled))
+        return yield* new ProviderConfigError({
+          providerId: String(plan.provider),
+          operation: "readiness.preflight",
+          message: `Service ${service.name} has an invalid ${role} probe.`,
+          remediation: compiled.failure.message,
         });
     }
-    yield* Effect.try({
-      try: () => {
-        nativeStartIntervalNs(service);
-        containerHealthcheck(service.healthcheck, plan, service);
-      },
-      catch: (cause) => {
-        if (!(cause instanceof ContainerPlanError)) throw cause;
-        return new ProviderConfigError({
-          providerId: String(plan.provider),
-          operation: "healthcheck.preflight",
-          message: `Service ${service.name} has a healthcheck timing the container engine cannot accept.`,
-          remediation: cause.message,
-        });
-      },
-    });
   }
 });
 

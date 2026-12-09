@@ -121,13 +121,32 @@ export const connectionUrl = (input: ConnectionAuthorityInput): string =>
 
 export const effectiveRoutePath = (prefix: string): string => (prefix === "" ? "/" : prefix);
 
+type ClientParameters = { readonly user: string; readonly database: string };
+
+/** How a client reaches a connection: by URI, or by separate parameters when no URI names it faithfully. */
+type ClientAddress = { readonly url: string; readonly alternateUrls: readonly string[] } | ClientParameters;
+
+/**
+ * A WHATWG URL parser (as in node-postgres and Prisma) must read back the same user and database
+ * path segment; it removes dot segments, percent-encoded spellings included, so such a URI would
+ * silently name another database.
+ */
+const namesExactly = (url: string, expected: ClientParameters): boolean => {
+  const parsed = URL.parse(url);
+  return (
+    parsed !== null &&
+    decodeURIComponent(parsed.username) === expected.user &&
+    decodeURIComponent(parsed.pathname) === `/${expected.database}`
+  );
+};
+
 export const clientConnectionUrls = (input: {
   readonly service: ServicePlan;
   readonly endpoint: EndpointRef;
   readonly protocol: ServiceConnection["protocol"];
   readonly host: string;
   readonly port: number;
-}): { readonly url: string; readonly alternateUrls: readonly string[] } => {
+}): ClientAddress => {
   const uri = (protocol: string) => connectionUrl({ ...input, protocol });
   const connection = input.service.connection;
   if (
@@ -136,9 +155,12 @@ export const clientConnectionUrls = (input: {
     connection?.family === "postgres" &&
     connection.port === input.endpoint.port
   ) {
-    const user = encodeURIComponent(connection.creds.user);
-    const database = encodeURIComponent(connection.creds.database);
-    return { url: `${uri("postgresql").replace("://", `://${user}@`)}/${database}`, alternateUrls: [] };
+    const { user, database } = connection.creds;
+    // A lone surrogate has no UTF-8 percent-encoding, so no URI can name it.
+    if (!user.isWellFormed() || !database.isWellFormed()) return { user, database };
+    const authority = uri("postgresql").replace("://", `://${encodeURIComponent(user)}@`);
+    const url = `${authority}/${encodeURIComponent(database)}`;
+    return namesExactly(url, { user, database }) ? { url, alternateUrls: [] } : { user, database };
   }
   const tcpPorts = input.service.endpoints.flatMap((endpoint) =>
     endpoint.protocol === "tcp" ? [endpoint.port] : [],

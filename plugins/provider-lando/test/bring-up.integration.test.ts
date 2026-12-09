@@ -626,7 +626,7 @@ describe("provider-lando bringUp", () => {
     ]);
   });
 
-  test("fails accelerated bind mounts without a mountKey before creating the container", async () => {
+  test("fails accelerated bind mounts without a mountKey before any engine request", async () => {
     const fake = makeFakeApi();
     const invalidNode: ServicePlan = {
       ...node,
@@ -649,13 +649,10 @@ describe("provider-lando bringUp", () => {
 
     const exit = await Effect.runPromiseExit(bringUp(invalidPlan, { api: fake.api }));
 
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(fake.calls.some((call) => call.path.startsWith("/containers/create"))).toBe(false);
-    expect(fake.networks.has("lando-bringupapp")).toBe(true);
-    expect(fake.networks.has("lando_bridge_network")).toBe(true);
-    expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/networks/"))).toBe(
-      false,
-    );
+    expect(Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined).toMatchObject({
+      value: { _tag: "ProviderConfigError", operation: "mounts.preflight" },
+    });
+    expect(fake.calls).toEqual([]);
   });
 
   test("preserves string command quoting by using shell form", async () => {

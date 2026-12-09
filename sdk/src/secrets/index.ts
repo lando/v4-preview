@@ -7,6 +7,7 @@
  * secret values out of user-visible output.
  */
 
+export { inlineMountContentMask } from "./inline-content.ts";
 export {
   type RedactionMatch,
   type TieredRedactionValues,

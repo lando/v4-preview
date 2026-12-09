@@ -42,11 +42,10 @@ import {
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Schema, Stream } from "effect";
-import { commandSupervisionStop, usesCommandSupervision } from "../command-supervision.ts";
+import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
+import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
-import { nativeStartIntervalNs } from "../create-values.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
@@ -59,7 +58,6 @@ import {
 import { completionIntentServices } from "../dependency-gates.ts";
 import { type LifecycleDialect, libpodLifecycleDialect } from "../dialect.ts";
 import type {
-  DockerFeatureApiVersion,
   EngineHttpApi,
   EngineHttpRequest,
   EngineHttpResponse,
@@ -71,7 +69,6 @@ import {
   requireAssignableEnvironmentNames,
   requireCurrentCreationPlan,
 } from "../environment-values.ts";
-import { prepareFileModeMounts } from "../file-mode-mounts.ts";
 import {
   interruptOnAbort,
   unsupportedHealthcheckTarget,
@@ -80,7 +77,7 @@ import {
 import { validateDockerfileUser } from "../image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
-import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
+import { PARKED_LABEL, PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
 import { SERVICE_LOG_TAIL_REPORT, redactedLogTail } from "../log-tail.ts";
@@ -92,17 +89,24 @@ import {
   verifiedNativeId,
 } from "../native-ownership.ts";
 import { NativeVolumeSchema } from "../native-volume-identity.ts";
+import { parkRefusal, parkSuggestion, parkedDependencyFinding } from "../parking.ts";
 import {
-  commonContainerLabels,
-  containerCreateBodyFragment,
-  containerHostConfigFragment,
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
-  projectUserNumericCreateUser,
   serviceContainerName,
 } from "../plan.ts";
+import { preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
 import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
+import {
+  type CreateUser,
+  createNetworks,
+  createUser,
+  lowerServiceCreate,
+  validateServiceCreates,
+} from "../service-create-lowering.ts";
+import { buildServiceCreateRequest } from "../service-create-request.ts";
+import type { ServiceLoweringError } from "../service-lowering-error.ts";
 import { compileServiceProbe } from "../service-probe.ts";
 import {
   type ServicePublishProbe,
@@ -133,12 +137,12 @@ import {
   preflightExternalNetwork,
 } from "./bring-up-networks.ts";
 import {
+  type BringUpRecreateReason,
   bringUpRecreateReasons,
   inspectBindSources,
   inspectContainerLabels,
   inspectNetworkNames,
 } from "./bring-up-recreate.ts";
-import { realizePodmanComposeKnobs } from "./compose-knobs.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import {
@@ -176,7 +180,16 @@ const applyRemediationFor = (plan: AppPlan): string =>
       ? SCRATCH_APPLY_REMEDIATION
       : APPLY_REMEDIATION;
 
-const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
+/** A user app's service whose own command exited can still be entered parked, if it can be parked. */
+const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan): string =>
+  plan.id === "global" ||
+  isScratchPlan(plan) ||
+  service.parked === true ||
+  parkRefusal(deps.options.completionPlan ?? plan, service) !== undefined
+    ? deps.remediation
+    : `Run \`lando logs -s ${service.name}\` to see why its command exited. ${parkSuggestion(service.name)} Then run \`lando start\` once it is fixed.`;
+
+export const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
     : isScratchPlan(plan)
@@ -481,73 +494,27 @@ const inspectContainer = Effect.fnUntraced(function* (
   };
 });
 
-const createContainerRequest = (
+/** In-apply lowering failure: provider entry already refused the incoming plan's own values. */
+const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: ServiceLoweringError) =>
+  podmanFailure(deps, {
+    service,
+    operation: error.fragment === "compose" ? "bringUp.knobs" : "bringUp.create",
+    message: error.message,
+    remediation: error.remediation,
+    details: { service: service.name, field: error.field, ...error.details },
+  });
+
+const recreateReasonsFor = (
   deps: BringUpDeps,
   plan: AppPlan,
   service: ServicePlan,
-  name: string,
-  endpoints: ReadonlyArray<EndpointPlan>,
-  createUser: string | undefined,
-  imageEntrypoint: ReadonlyArray<string> | null | undefined,
-) => {
-  const knobs = realizePodmanComposeKnobs(service, {
-    dialect: (deps.options.dialect ?? libpodLifecycleDialect).engine,
-    onInvalid: (message, details) => {
-      throw podmanFailure(deps, { service, operation: "bringUp.knobs", message, details });
-    },
-  });
-  const baseHostConfig = containerHostConfigFragment(plan, service, { endpoints });
-  const attachments = createBodyAttachments(deps, plan, service);
-  const gatewayPriority =
-    (deps.options.dialect ?? libpodLifecycleDialect).sharedNetworkAttachment === "connect-after-create" &&
-    attachments.length > 0;
-  const stop = usesCommandSupervision(service) ? commandSupervisionStop(service) : undefined;
-  const body = {
-    ...containerCreateBodyFragment(plan, service, {
-      name,
-      labels: commonContainerLabels(plan, service),
-      hostConfig: {
-        ...baseHostConfig,
-        ...knobs.hostConfig,
-      },
-      networkingConfig: {
-        EndpointsConfig: Object.fromEntries(
-          attachments.map(({ name, aliases }) => [
-            name,
-            {
-              Aliases: aliases,
-              ...(gatewayPriority ? { GwPriority: 1 } : {}),
-            },
-          ]),
-        ),
-      },
-      onMissingArtifact: (artifact) => {
-        throw podmanFailure(deps, {
-          service,
-          operation: "bringUp.artifact",
-          message: `provider-${deps.options.ctx.providerId} bringUp requires pre-built artifact references.`,
-          details: { artifact },
-        });
-      },
-      environment: deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
-      ...(createUser === undefined ? {} : { createUser }),
-      ...(imageEntrypoint === undefined ? {} : { imageEntrypoint }),
-    }),
-    ...knobs.topLevel,
-    ...(stop === undefined ? {} : { StopSignal: stop.signal.name, StopTimeout: stop.timeoutSeconds }),
-  };
-  const searchParams = new URLSearchParams({ name, ...knobs.query });
-  const path: EngineHttpRequest["path"] = `/containers/create?${searchParams.toString()}`;
-  const minimumApiVersions: ReadonlyArray<DockerFeatureApiVersion> = [
-    ...(gatewayPriority ? (["1.48"] as const) : []),
-    ...(nativeStartIntervalNs(service) === undefined ? [] : (["1.44"] as const)),
-  ];
-  return {
-    body,
-    path,
-    ...(minimumApiVersions.length === 0 ? {} : { minimumApiVersions }),
-  };
-};
+  inspected: InspectResult,
+): Effect.Effect<ReadonlyArray<BringUpRecreateReason>, ServiceStartError> =>
+  Effect.fromResult(
+    Result.mapError(bringUpRecreateReasons(plan, service, inspected), (error) =>
+      loweringStartFailure(deps, service, error),
+    ),
+  );
 
 const ensureNetwork = (
   deps: BringUpDeps,
@@ -738,32 +705,38 @@ export const isMissingImageCreateResponse = (response: EngineHttpResponse): bool
  * numeric user. Otherwise an authored `user:` wins, and without one the image's
  * own user is read without running anything.
  */
-const needsInheritedImageUser = (service: ServicePlan): boolean =>
-  service.projectUser !== undefined &&
-  projectUserNumericCreateUser(service) === undefined &&
-  !(service.user !== undefined && service.user.length > 0);
-
 const resolvedCreateUser = (
   deps: BringUpDeps,
-  service: ServicePlan,
+  user: CreateUser,
   imageUser: string | undefined,
 ): Effect.Effect<string | undefined, ProviderError> => {
-  if (service.projectUser === undefined) return Effect.succeed(undefined);
-  // A renumbered custom image replaces its authored numeric user with the host ids.
-  const numeric = projectUserNumericCreateUser(service);
-  if (numeric !== undefined) return Effect.succeed(numeric);
-  if (service.user !== undefined && service.user.length > 0) return Effect.succeed(service.user);
-  if (imageUser === undefined) return Effect.succeed("root");
-  return validateDockerfileUser(
-    imageUser === "" ? "root" : imageUser,
-    "service image user",
-    deps.options.ctx.providerId,
-    "bringUp.create",
-  );
+  switch (user.source) {
+    case "plan":
+      return Effect.succeed(user.user);
+    case "image":
+      if (!user.readAtStart) return Effect.succeed(undefined);
+      if (imageUser === undefined) return Effect.succeed("root");
+      return validateDockerfileUser(
+        imageUser === "" ? "root" : imageUser,
+        "service image user",
+        deps.options.ctx.providerId,
+        "bringUp.create",
+      );
+    default:
+      return user satisfies never;
+  }
+};
+
+const readsImageUser = (service: ServicePlan): boolean => {
+  const user = createUser(service);
+  return user.source === "image" && user.readAtStart;
 };
 
 const inheritsImageEntrypoint = (service: ServicePlan): boolean =>
-  usesCommandSupervision(service) && service.entrypoint === undefined;
+  Result.match(serviceProcessIntent(service, "prepared"), {
+    onFailure: () => false,
+    onSuccess: ({ entrypoint }) => entrypoint.source === "supervised" && entrypoint.wraps.source === "image",
+  });
 
 /** Image facts the create request needs, read once per attempt. */
 interface PreparedCreateImage {
@@ -774,8 +747,7 @@ const createImageConfig = (
   deps: BringUpDeps,
   service: ServicePlan,
 ): Effect.Effect<ImageConfig | undefined, ProviderError> => {
-  if (!needsInheritedImageUser(service) && !inheritsImageEntrypoint(service))
-    return Effect.succeed(undefined);
+  if (!readsImageUser(service) && !inheritsImageEntrypoint(service)) return Effect.succeed(undefined);
   if (service.artifact?.kind !== "ref" || deps.api.request === undefined) return Effect.succeed(undefined);
   return inspectImageConfig({
     baseRef: service.artifact.ref,
@@ -805,23 +777,30 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
   endpoints: ReadonlyArray<EndpointPlan>,
   prepared: PreparedCreateImage,
 ) {
+  const lowering = lowerServiceCreate(plan, service, deps.options.dialect ?? libpodLifecycleDialect, {
+    stage: "prepared",
+    endpoints,
+  });
+  if (Result.isFailure(lowering)) return yield* loweringStartFailure(deps, service, lowering.failure);
+  const lowered = lowering.success;
   const image = prepared.config;
-  const createUser = yield* resolvedCreateUser(
-    deps,
-    service,
-    needsInheritedImageUser(service) ? image?.user : undefined,
-  );
-  return yield* Effect.try({
+  const createUser = yield* resolvedCreateUser(deps, lowered.user, image?.user);
+  const built = yield* Effect.try({
     try: () =>
-      createContainerRequest(
-        deps,
-        plan,
-        service,
+      buildServiceCreateRequest(plan, service, lowered, {
         name,
-        endpoints,
-        createUser,
-        inheritsImageEntrypoint(service) ? image?.entrypoint : undefined,
-      ),
+        environment: deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
+        ...(createUser === undefined ? {} : { createUser }),
+        ...(image?.entrypoint === undefined ? {} : { imageEntrypoint: image.entrypoint }),
+        onMissingArtifact: (artifact) => {
+          throw podmanFailure(deps, {
+            service,
+            operation: "bringUp.artifact",
+            message: `provider-${deps.options.ctx.providerId} bringUp requires pre-built artifact references.`,
+            details: { artifact },
+          });
+        },
+      }),
     catch: (cause) =>
       cause instanceof ServiceStartError
         ? cause
@@ -832,6 +811,8 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
             cause,
           }),
   });
+  if (Result.isFailure(built)) return yield* loweringStartFailure(deps, service, built.failure);
+  return built.success;
 });
 
 /** True when another service waits on a non-started gate of `service` (healthy/completed). */
@@ -1010,19 +991,16 @@ const createContainer = Effect.fnUntraced(function* (
 const isAlreadyConnectedResponse = (response: EngineHttpResponse): boolean =>
   response.status === 403 && /already\s+(exists|connected)|endpoint.*exists|same name/iu.test(response.body);
 
-/** Docker accepts one network in the create body; the rest are connected after create. */
-const createBodyAttachments = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan) =>
-  (deps.options.dialect ?? libpodLifecycleDialect).sharedNetworkAttachment === "connect-after-create"
-    ? landoServiceNetworkAttachments(plan, service).slice(0, 1)
-    : landoServiceNetworkAttachments(plan, service);
-
 /** Existing Docker containers need an idempotent connect even when create would attach the shared network. */
-const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, created: boolean) =>
-  (deps.options.dialect ?? libpodLifecycleDialect).sharedNetworkAttachment === "connect-after-create"
-    ? landoServiceNetworkAttachments(plan, service).slice(
-        created || plan.networking?.perAppBridge !== null ? 1 : 0,
-      )
-    : [];
+const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, created: boolean) => {
+  const dialect = deps.options.dialect ?? libpodLifecycleDialect;
+  const { createBody, afterCreate } = createNetworks(plan, service, dialect);
+  return !created &&
+    dialect.sharedNetworkAttachment === "connect-after-create" &&
+    plan.networking?.perAppBridge === null
+    ? [...createBody, ...afterCreate]
+    : afterCreate;
+};
 
 const connectNetwork = (
   deps: BringUpDeps,
@@ -1214,7 +1192,7 @@ const startService = Effect.fnUntraced(function* (
     inspected.publishFingerprint.length > 0 &&
     inspected.publishFingerprint !== plannedFingerprint;
   const existedBefore = inspected.exists;
-  const recreateReasons = existedBefore ? bringUpRecreateReasons(plan, service, inspected) : [];
+  const recreateReasons = existedBefore ? yield* recreateReasonsFor(deps, plan, service, inspected) : [];
   const replacing =
     existedBefore && (needsDataRootLabel || deps.options.reconcile === true || recreateReasons.length > 0);
   if (!inspected.running || replacing) {
@@ -1451,6 +1429,8 @@ const startService = Effect.fnUntraced(function* (
         service,
         operation: "bringUp.start",
         message: `provider-${deps.options.ctx.providerId} container did not reach running state.`,
+        details: { startFailure: failure },
+        remediation: exitedOnStartRemediation(deps, plan, service),
       }),
     );
   }
@@ -1709,38 +1689,17 @@ const captureStartFailure = (
   );
 };
 
-// Reject invalid stop knobs before removing any stale containers.
-const validateCommandSupervision = (deps: BringUpDeps, plan: AppPlan): Effect.Effect<void, BringUpError> =>
-  Effect.forEach(
-    Object.values(plan.services),
-    (service) =>
-      !usesCommandSupervision(service)
-        ? Effect.void
-        : Effect.try({
-            try: () => {
-              commandSupervisionStop(service);
-            },
-            catch: (cause) =>
-              podmanFailure(deps, {
-                service,
-                operation: "bringUp.create",
-                message: `Service ${service.name} declares a graceful-stop value Lando cannot apply.`,
-                cause,
-              }),
-          }),
-    { discard: true },
-  );
-
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlan,
   options: BringUpOptions,
 ): Effect.fn.Return<ApplyResult, ProviderError> {
   yield* validateHealthcheckExecution(logicalPlan, options.executeReadinessAttempt);
+  yield* validateServiceCreates(logicalPlan, options.dialect ?? libpodLifecycleDialect);
   const api = options.api;
   if (api?.request === undefined) {
     return yield* Effect.fail(missingApi(options.ctx, "bringUp"));
   }
-  const prepared = yield* prepareFileModeMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps: BringUpDeps = {
     api,
@@ -1752,7 +1711,6 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
   };
-  yield* validateCommandSupervision(deps, plan);
 
   const networkNames = new Set(
     Object.values(plan.services).flatMap((service) =>
@@ -1790,7 +1748,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     const inspected = yield* inspectContainer(deps, containerName(plan, service));
     const replacing =
       inspected.exists &&
-      (options.reconcile === true || bringUpRecreateReasons(plan, service, inspected).length > 0);
+      (options.reconcile === true || (yield* recreateReasonsFor(deps, plan, service, inspected)).length > 0);
     if (!inspected.exists || replacing) {
       yield* prepareCreationEnvironment(deps, plan, service);
     }
@@ -1836,7 +1794,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         inspectedConsumers.get(consumer.name) ??
         (yield* inspectContainer(deps, containerName(plan, consumer)));
       inspectedConsumers.set(consumer.name, inspected);
-      if (!inspected.running || bringUpRecreateReasons(plan, consumer, inspected).length > 0) {
+      if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
         needed = true;
         break;
       }
@@ -1947,7 +1905,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       );
       // The exit watch and host probe follow this incarnation, as they do a started one.
       startedIds.set(service.name, nativeId);
-      return { _tag: "Running", service };
+      return inspected.labels?.[PARKED_LABEL] === "true" ? { _tag: "Parked" } : { _tag: "Running", service };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<
       HostProbeObservation,
@@ -1986,17 +1944,19 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       interruptOnAbort(
         options.executeReadinessAttempt !== undefined
           ? options.executeReadinessAttempt(service.name, probe)
-          : Effect.try({
-              try: () => compileServiceProbe(probe, gatePlan, service),
-              catch: () =>
-                new ServiceExecError({
-                  providerId: options.ctx.providerId,
-                  service: String(service.name),
-                  operation: "readiness",
-                  message: "The service readiness command could not be compiled.",
-                  remediation: "Supply a command and a declared listener in the application plan.",
-                }),
-            }).pipe(
+          : Effect.fromResult(
+              Result.mapError(
+                compileServiceProbe(probe, gatePlan, service),
+                () =>
+                  new ServiceExecError({
+                    providerId: options.ctx.providerId,
+                    service: String(service.name),
+                    operation: "readiness",
+                    message: "The service readiness command could not be compiled.",
+                    remediation: "Supply a command and a declared listener in the application plan.",
+                  }),
+              ),
+            ).pipe(
               Effect.flatMap((command) =>
                 command === undefined
                   ? Effect.fail(unsupportedHealthcheckTarget(service.name, probe))
@@ -2156,11 +2116,15 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         const action =
           diagnostic?.action ?? (diagnoseListener ? listenerAuthorityAction(dependency) : undefined);
         const unavailable = blocked.dependencyUnavailable;
+        const stoppedFinding =
+          blocked.dependencyParked === true
+            ? parkedDependencyFinding(blocked.dependency)
+            : `Dependency ${blocked.dependency} is not running, and this operation does not start it. `;
         const exitMessage =
           exit === undefined
             ? unavailable === undefined
               ? stopped
-                ? `Dependency ${blocked.dependency} is not running, and this operation does not start it. `
+                ? stoppedFinding
                 : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
             : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
@@ -2178,7 +2142,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                   },
                 }
               : stopped
-                ? { dependencyStopped: { service: blocked.dependency, gate: blocked.unmetGate } }
+                ? {
+                    dependencyStopped: {
+                      service: blocked.dependency,
+                      gate: blocked.unmetGate,
+                      ...(blocked.dependencyParked === true ? { parked: true } : {}),
+                    },
+                  }
                 : blocked.lastError === undefined
                   ? undefined
                   : { readinessFailure: blocked.lastError };

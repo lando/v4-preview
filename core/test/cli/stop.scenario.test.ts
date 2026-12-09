@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { renderStopAppResult, stopApp } from "@lando/core/cli/operations";
 import { FileSyncStopError, ProviderUnavailableError } from "@lando/core/errors";
 import type { FileSyncSessionInfo } from "@lando/core/schema";
@@ -35,6 +35,7 @@ import * as BunFileSystemLayer from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { DateTime, Effect, Layer, Stream } from "effect";
 import { layerTransactionGuard } from "../_support/landofile-layer.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const testStateStoreLayer = Layer.merge(
   layerTransactionGuard,
@@ -51,17 +52,9 @@ import type {
 import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -174,22 +167,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeStopLayer = (
   plannedApp: AppPlan = plan,
@@ -303,7 +282,6 @@ const makeStopLayer = (
               : { kind: "absent" as const },
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -581,7 +559,6 @@ describe("lando stop", () => {
               root === plan.root ? { kind: "applied" as const, plan } : { kind: "absent" as const },
             ),
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(fakeProvider),
         }),
       ),
@@ -863,7 +840,6 @@ describe("lando stop", () => {
               root === plan.root ? { kind: "applied" as const, plan } : { kind: "absent" as const },
             ),
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(fakeProvider),
         }),
       ),

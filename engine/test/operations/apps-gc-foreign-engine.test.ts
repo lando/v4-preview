@@ -97,7 +97,6 @@ const fixture = (
       : { kind: "observed", foreign: [] };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((entry) => entry.root === root)),
     appliedStateInventory: () => Effect.succeed({ plans, unreadable: [] }),

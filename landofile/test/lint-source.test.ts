@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sourceCoordinates } from "../src/lint-source.ts";
+import { sourceCoordinates } from "../src/source-coordinates.ts";
 
 const source = {
   form: "yaml" as const,
@@ -51,4 +51,29 @@ test("locates scalar-valued keys in a CRLF Landofile", () => {
     line: 12,
     column: 5,
   });
+});
+
+test("locates the marker of a compact item and the key of its first field separately", () => {
+  const doc = { form: "yaml" as const, content: "jobs:\n  -   name: report\n" };
+  expect(sourceCoordinates(doc, ["jobs", 0])).toEqual({ line: 2, column: 3 });
+  expect(sourceCoordinates(doc, ["jobs", 0, "name"])).toEqual({ line: 2, column: 7 });
+});
+
+test("does not locate mapping-like text inside a block scalar", () => {
+  expect(
+    sourceCoordinates({ form: "yaml", content: "notes: |\n  pretend: key\n" }, ["notes", "pretend"]),
+  ).toEqual({});
+});
+
+test.each([
+  ["alias", "setting"],
+  ["merged", "setting"],
+  ["flow", 0],
+] as const)("omits coordinates when %s.%s has no authored key or list marker", (key, child) => {
+  const doc = {
+    form: "yaml" as const,
+    content: "base: &base\n  setting: no\nalias: *base\nmerged:\n  <<: *base\nflow: [one]\n",
+  };
+  expect(sourceCoordinates(doc, ["base", "setting"])).toEqual({ line: 2, column: 3 });
+  expect(sourceCoordinates(doc, [key, child])).toEqual({});
 });

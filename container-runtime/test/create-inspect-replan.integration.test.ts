@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
@@ -6,10 +9,14 @@ import {
   HealthcheckInput,
   PortablePath,
   ProviderId,
+  type ServiceCreateDescription,
   ServiceName,
   type ServicePlan,
+  canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { DateTime, Effect, Schema, Stream } from "effect";
+import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
+import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
@@ -17,6 +24,8 @@ import { buildContainerRemoveRequest } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
+import { describeServiceCreate } from "../src/service-create-description.ts";
+import { parseStopSignal } from "../src/stop-signal.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
 
 const image = "docker.io/library/alpine:3.22";
@@ -39,7 +48,14 @@ if (authoredHealthcheck === false) throw new TypeError("Expected an enabled heal
 type CaseFields = Partial<
   Pick<
     ServicePlan,
-    "endpoints" | "healthcheck" | "environment" | "extensions" | "mounts" | "user" | "workingDirectory"
+    | "endpoints"
+    | "entrypoint"
+    | "healthcheck"
+    | "environment"
+    | "extensions"
+    | "mounts"
+    | "user"
+    | "workingDirectory"
   >
 >;
 
@@ -49,6 +65,14 @@ const hostPortBase = 20_000 + Math.floor(Math.random() * 12_000);
 const ipv6 = (bindAddress: string, hostPort: number): CaseFields => ({
   endpoints: [{ kind: "published", protocol: "tcp", port: 8080, publication: { bindAddress, hostPort } }],
 });
+
+// The last label collides with one Lando sets, so the created container carries Lando's value.
+const authoredLabels = {
+  "com.example.team": "fidelity",
+  "com.example.pair": "k=v",
+  "dev.lando.service": "x",
+};
+const supervised = { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" };
 
 const cases = {
   health: {
@@ -65,7 +89,7 @@ const cases = {
   },
   env: {
     environment: { "APP.NAME": "a=b", "my-var": "x=y=z" },
-    extensions: { compose: { labels: { "com.example.team": "fidelity", "com.example.pair": "k=v" } } },
+    extensions: { compose: { labels: authoredLabels } },
   },
   tmpfs: {
     mounts: [
@@ -79,8 +103,45 @@ const cases = {
   },
   process: { user: "65534:65534", workingDirectory: PortablePath.make("/tmp") },
   stop: { extensions: { compose: { stop_signal: "SIGINT", stop_grace_period: 7 } } },
+  supervisedPlan: { entrypoint: ["/usr/bin/env"], extensions: supervised },
+  supervisedImage: { extensions: supervised },
+  assigned: {
+    endpoints: [
+      { kind: "published", protocol: "tcp", port: 8081, publication: { bindAddress: "127.0.0.1" } },
+      { kind: "internal", protocol: "tcp", port: 9000 },
+    ],
+  },
 } satisfies Record<string, CaseFields>;
-type Case = "ipv6" | keyof typeof cases;
+type Case = "ipv6" | "storage" | keyof typeof cases;
+
+const MEMORY_LIMIT = 64 * 1024 * 1024;
+// Bind sources live under TMPDIR, which must be visible to the engine (the shared projects disk).
+const storage = (root: string, store: string): CaseFields => ({
+  mounts: [
+    {
+      type: "bind",
+      source: join(root, "dir"),
+      target: PortablePath.make("/srv/dir"),
+      readOnly: false,
+      realization: "passthrough",
+      origin: "authored",
+      relativeTo: "app",
+    },
+    { type: "volume", store, target: PortablePath.make("/srv/data"), readOnly: false },
+    {
+      type: "bind",
+      source: join(root, "app.ini"),
+      target: PortablePath.make("/etc/app.ini"),
+      readOnly: true,
+      realization: "passthrough",
+      createHostPath: false,
+      fileMode: 0o440,
+      origin: "authored",
+      relativeTo: "app",
+    },
+  ],
+  extensions: { compose: { deploy: { resources: { limits: { memory: "64m" } } } } },
+});
 
 const field = (value: unknown, ...path: string[]): unknown =>
   path.reduce<unknown>(
@@ -88,6 +149,154 @@ const field = (value: unknown, ...path: string[]): unknown =>
       typeof current === "object" && current !== null ? Reflect.get(current, key) : undefined,
     value,
   );
+
+const list = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
+const argv = (value: unknown): ReadonlyArray<string> =>
+  list(value).filter((item): item is string => typeof item === "string");
+const entries = (value: unknown): ReadonlyArray<readonly [string, unknown]> =>
+  typeof value === "object" && value !== null ? Object.entries(value) : [];
+const sorted = (values: ReadonlyArray<string>) => [...values].sort();
+const envNames = (env: unknown) => argv(env).map((entry) => entry.slice(0, entry.indexOf("=")));
+
+// Environment the engine adds to every container beyond the image's and the request's.
+const ENGINE_ENV: Record<"lando" | "docker", ReadonlySet<string>> = {
+  lando: new Set(["container", "HOSTNAME", "HOME"]),
+  docker: new Set(),
+};
+
+// Mount options Podman adds to every tmpfs it records.
+const ENGINE_TMPFS_OPTIONS: Record<"lando" | "docker", ReadonlySet<string>> = {
+  lando: new Set(["nodev", "nosuid", "rprivate", "tmpcopyup"]),
+  docker: new Set(),
+};
+
+interface ImageFacts {
+  readonly entrypoint: ReadonlyArray<string>;
+  readonly cmd: ReadonlyArray<string>;
+  readonly env: ReadonlyArray<string>;
+}
+
+/**
+ * The description in the inspected container's vocabulary. Facts the request leaves to the
+ * image or engine default are omitted on both sides; assigned host ports need a real allocation.
+ */
+const describedAsInspected = (described: ServiceCreateDescription, image: ImageFacts) => {
+  const entrypoint =
+    described.entrypointSource === "image"
+      ? image.entrypoint
+      : [
+          ...(described.entrypoint ?? []),
+          ...(described.supervision?.wraps === "image" ? image.entrypoint : []),
+        ];
+  const health = described.healthcheck;
+  return {
+    entrypoint,
+    cmd: described.command ?? image.cmd,
+    user: described.user ?? "",
+    ...(described.workingDir === undefined ? {} : { workingDir: described.workingDir }),
+    env: sorted(described.environment.map(({ name }) => name)),
+    userLabels: sorted(described.labels.user),
+    exposedPorts: sorted(described.exposedPorts),
+    ports: sorted(
+      described.ports.map(
+        ({ containerPort, protocol, bindAddress, hostPort }) =>
+          `${containerPort}/${protocol}@${bindAddress}:${hostPort}`,
+      ),
+    ),
+    tmpfs: described.tmpfs.map(({ target, options }) => ({ target, options: sorted(options.split(",")) })),
+    ...(health.source === "plan"
+      ? {
+          healthcheck: {
+            Interval: health.interval.nanoseconds,
+            Timeout: health.timeout.nanoseconds,
+            Retries: health.retries,
+            StartPeriod: health.startPeriod?.nanoseconds,
+            ...(health.startInterval === undefined
+              ? {}
+              : { StartInterval: health.startInterval.nanoseconds }),
+          },
+        }
+      : {}),
+    ...(described.stop.signal === undefined ? {} : { stopSignal: described.stop.signal }),
+    ...(described.stop.gracePeriodSeconds === undefined
+      ? {}
+      : { stopTimeout: described.stop.gracePeriodSeconds }),
+    init: described.init,
+    ...(described.resources?.memoryBytes === undefined ? {} : { memory: described.resources.memoryBytes }),
+    networks: Object.fromEntries(
+      described.networks.map(({ name, aliases }) => [name, expect.arrayContaining(aliases)]),
+    ),
+  };
+};
+
+const inspectedAsDescribed = (
+  inspect: unknown,
+  image: ImageFacts & { readonly pinnedHostPorts: ReadonlySet<number> },
+  kind: "lando" | "docker",
+  shape: ReturnType<typeof describedAsInspected>,
+) => {
+  const config = field(inspect, "Config");
+  const health = field(config, "Healthcheck");
+  const imageEnv = new Set(envNames(image.env));
+  return {
+    entrypoint: argv(field(config, "Entrypoint")),
+    cmd: argv(field(config, "Cmd")),
+    user: field(config, "User"),
+    ...("workingDir" in shape ? { workingDir: field(config, "WorkingDir") } : {}),
+    env: sorted(
+      envNames(field(config, "Env")).filter((name) => !imageEnv.has(name) && !ENGINE_ENV[kind].has(name)),
+    ),
+    userLabels: sorted(
+      entries(field(config, "Labels")).flatMap(([name, value]) =>
+        Reflect.get(authoredLabels, name) === value ? [name] : [],
+      ),
+    ),
+    exposedPorts: sorted(entries(field(config, "ExposedPorts")).map(([key]) => key)),
+    // Published bindings with the engine's real allocation; an unpinned one shows as assigned.
+    ports: sorted(
+      entries(field(inspect, "NetworkSettings", "Ports")).flatMap(([key, bindings]) =>
+        list(bindings).map((binding) => {
+          const hostPort = Number(field(binding, "HostPort"));
+          const allocated = image.pinnedHostPorts.has(hostPort)
+            ? hostPort
+            : hostPort > 0
+              ? "assigned-at-start"
+              : "unallocated";
+          return `${key}@${canonicalBindAddress(String(field(binding, "HostIp")))}:${allocated}`;
+        }),
+      ),
+    ),
+    tmpfs: entries(field(inspect, "HostConfig", "Tmpfs")).map(([target, options]) => ({
+      target,
+      options: sorted(String(options).split(",")).filter((option) => !ENGINE_TMPFS_OPTIONS[kind].has(option)),
+    })),
+    ...("healthcheck" in shape
+      ? {
+          healthcheck: {
+            Interval: field(health, "Interval"),
+            Timeout: field(health, "Timeout"),
+            Retries: field(health, "Retries"),
+            StartPeriod: field(health, "StartPeriod"),
+            ...(shape.healthcheck !== undefined && "StartInterval" in shape.healthcheck
+              ? { StartInterval: field(health, "StartInterval") }
+              : {}),
+          },
+        }
+      : {}),
+    ...("stopSignal" in shape
+      ? { stopSignal: parseStopSignal(String(field(config, "StopSignal")))?.name }
+      : {}),
+    ...("stopTimeout" in shape ? { stopTimeout: field(config, "StopTimeout") } : {}),
+    init: field(inspect, "HostConfig", "Init"),
+    ...("memory" in shape ? { memory: field(inspect, "HostConfig", "Memory") } : {}),
+    networks: Object.fromEntries(
+      entries(field(inspect, "NetworkSettings", "Networks")).map(([name, network]) => [
+        name,
+        [...argv(field(network, "Aliases")), ...argv(field(network, "DNSNames"))],
+      ]),
+    ),
+  };
+};
 
 // Only Docker declares `healthcheck.start_interval`; Podman's compat create drops `StartInterval`.
 const evidence: Record<Case, (inspect: unknown, kind: "lando" | "docker", hostPort: number) => void> = {
@@ -123,6 +332,28 @@ const evidence: Record<Case, (inspect: unknown, kind: "lando" | "docker", hostPo
   stop: (inspect, kind) => {
     expect(field(inspect, "Config", "StopSignal")).toBe(kind === "lando" ? "2" : "SIGINT");
     expect(field(inspect, "Config", "StopTimeout")).toBe(7);
+  },
+  supervisedPlan: (inspect) =>
+    expect(field(inspect, "Config", "Entrypoint")).toEqual([
+      CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE,
+      "service-run",
+      "--stop-signal",
+      "15",
+      "--stop-timeout",
+      "10",
+      "--",
+      "/usr/bin/env",
+    ]),
+  supervisedImage: (inspect) => expect(argv(field(inspect, "Config", "Entrypoint")).at(-1)).toBe("--"),
+  assigned: (inspect) =>
+    expect(Number(field(inspect, "NetworkSettings", "Ports", "8081/tcp", "0", "HostPort"))).toBeGreaterThan(
+      0,
+    ),
+  storage: (inspect) => {
+    expect(field(inspect, "HostConfig", "Memory")).toBe(MEMORY_LIMIT);
+    expect(list(field(inspect, "Mounts")).map((mount) => field(mount, "Destination"))).toEqual(
+      expect.arrayContaining(["/srv/dir", "/srv/data", "/etc/app.ini"]),
+    );
   },
 };
 
@@ -165,8 +396,12 @@ for (const target of [
         ...overrides,
       });
       const hostPort = hostPortBase + (target.kind === "docker" ? 1 : 0);
+      const root = await mkdtemp(join(tmpdir(), "lando-create-roundtrip-"));
+      await writeFile(join(root, "app.ini"), "mode=roundtrip\n");
+      const store = `${slug}-data`;
       const corpus: Record<Case, CaseFields> = {
         ipv6: ipv6("0:0:0:0:0:0:0:1", hostPort),
+        storage: storage(root, store),
         ...cases,
         ...(target.kind === "docker"
           ? {
@@ -189,10 +424,11 @@ for (const target of [
           Object.entries(corpus).map(([name, fields]) => [name, service(name, fields)]),
         ),
         routes: [],
-        stores: [],
+        stores: [{ name: store, scope: "app", kind: "data" }],
         fileSync: [],
         extensions: {},
       };
+      const apply = { api, ctx, dialect, userDataRoot: join(root, "data") };
       const names = Object.keys(corpus) as Case[];
       const inspectAll = Effect.forEach(names, (name) =>
         request({ method: "GET", path: `/containers/${serviceContainerName(created, name)}/json` }).pipe(
@@ -222,15 +458,50 @@ for (const target of [
                     Effect.orDie,
                   ),
                 { discard: true, concurrency: "unbounded" },
+              ).pipe(
+                Effect.andThen(
+                  request({ method: "DELETE", path: `/volumes/${encodeURIComponent(store)}` }).pipe(
+                    Effect.orDie,
+                  ),
+                ),
+                Effect.andThen(Effect.promise(() => rm(root, { recursive: true, force: true }))),
               ),
             );
 
-            const first = yield* bringUp(created, { api, ctx, dialect, ...helper });
+            const first = yield* bringUp(created, { ...apply, ...helper });
             expect(first.services).toEqual(
               Object.fromEntries(names.map((name) => [name, { action: "created" }])),
             );
             const before = yield* inspectAll;
             for (const [name, inspect] of before) evidence[name](inspect, target.kind, hostPort);
+
+            // Each description reports what the engine created from the request apply sent.
+            const imageConfig = field(
+              JSON.parse(
+                (yield* request({ method: "GET", path: `/images/${encodeURIComponent(image)}/json` })).body,
+              ),
+              "Config",
+            );
+            const imageFacts = {
+              entrypoint: argv(field(imageConfig, "Entrypoint")),
+              cmd: argv(field(imageConfig, "Cmd")),
+              env: argv(field(imageConfig, "Env")),
+              pinnedHostPorts: new Set([hostPort]),
+            };
+            for (const [name, inspect] of before) {
+              const service = created.services[ServiceName.make(name)];
+              if (service === undefined) throw new TypeError(`Missing corpus service ${name}`);
+              const described = describeServiceCreate(created, service, dialect);
+              if (described.status !== "described") throw new TypeError(`${name} was not described`);
+              const shape = describedAsInspected(described, imageFacts);
+              expect({
+                service: name,
+                ...inspectedAsDescribed(inspect, imageFacts, target.kind, shape),
+              }).toEqual({
+                service: name,
+                ...shape,
+              });
+            }
 
             const identity = (inspect: unknown) => ({
               id: field(inspect, "Id"),
@@ -241,7 +512,7 @@ for (const target of [
               services: { ...created.services, ipv6: service("ipv6", ipv6("::1", hostPort)) },
             };
             for (const replan of [created, compressed]) {
-              const again = yield* bringUp(replan, { api, ctx, dialect, ...helper });
+              const again = yield* bringUp(replan, { ...apply, ...helper });
               expect(again.services).toEqual(
                 Object.fromEntries(names.map((name) => [name, { action: "kept" }])),
               );

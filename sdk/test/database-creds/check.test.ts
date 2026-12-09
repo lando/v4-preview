@@ -6,6 +6,7 @@ import {
   classifyDatabaseClientResult,
   databaseClientEnvironment,
   databaseLocalCheck,
+  databaseServerStarting,
   mysqlFamilyToolArgv,
 } from "@lando/sdk/database-creds";
 import {
@@ -64,6 +65,155 @@ describe("database client result classification", () => {
         stderr: "ERROR 2013 (HY000): Lost connection to MySQL server during query",
       }),
     ).toBe("unverified");
+  });
+
+  test.each([
+    // The two inputs from issue #3070: a quoted login carrying database-missing wording.
+    [
+      "mysql",
+      "ERROR 1045 (28000): Access denied for user 'app to database x'@'localhost' (using password: YES)",
+      "rejected",
+    ],
+    [
+      "postgres",
+      'FATAL: password authentication failed for user "a" database "b" does not exist"',
+      "rejected",
+    ],
+    // A rejected login named after the database-missing condition, per family.
+    [
+      "mariadb",
+      "WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.\nERROR 1045 (28000): Access denied for user 'Unknown database x'@'127.0.0.1' (using password: YES)",
+      "rejected",
+    ],
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  password authentication failed for user "database "x" does not exist"',
+      "rejected",
+    ],
+    [
+      "mssql",
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'Cannot open database "x" requested by the login. The login failed.'..`,
+      "rejected",
+    ],
+    // A missing database named after the rejection condition, per family.
+    [
+      "mysql",
+      "ERROR 1049 (42000): Unknown database 'ERROR 1045 (28000): Access denied (using password: YES)'",
+      "database-missing",
+    ],
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  database "password authentication failed for user "x"" does not exist',
+      "database-missing",
+    ],
+    [
+      "mssql",
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "Login failed for user 'sa'" requested by the login. The login failed..`,
+      "database-missing",
+    ],
+    // psql 12-13 and psql 11 and older, as custom images may still ship them.
+    ["postgres", 'psql: error: FATAL:  password authentication failed for user "app"', "rejected"],
+    ["postgres", 'psql: FATAL:  database "app" does not exist', "database-missing"],
+    // A condition named only inside another diagnostic proves nothing.
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5499 failed: Connection refused for user "FATAL:  password authentication failed for user "',
+      "unverified",
+    ],
+    [
+      "mongodb",
+      "MongoNetworkError: connect ECONNREFUSED MongoServerError: Authentication failed.",
+      "unverified",
+    ],
+    [
+      "mssql",
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired for 'Login failed for user 'sa''.",
+      "unverified",
+    ],
+  ] as const)("classifies %s output from its diagnostic head: %s", (family, stderr, expected) => {
+    expect(classifyDatabaseClientResult(family, { exitCode: 1, stderr })).toBe(expected);
+  });
+
+  test.each([
+    [
+      "Msg 18456, Level 14, State 1, Server db, Line 1\nLogin failed for user 'Cannot open database'.",
+      "rejected",
+    ],
+    [
+      'Msg 4060, Level 11, State 1, Server db, Line 1\nCannot open database "Login failed for user" requested by the login. The login failed.',
+      "database-missing",
+    ],
+  ] as const)("classifies a sqlcmd server message by its number: %s", (stderr, expected) => {
+    expect(classifyDatabaseClientResult("mssql", { exitCode: 1, stderr })).toBe(expected);
+  });
+
+  // Message text follows the SQL Server templates for errors 922 and 18401.
+  test.each([
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time..",
+      true,
+      "unverified",
+    ],
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Database 'appdb' is being recovered. Waiting until recovery is finished..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..",
+      true,
+      "unverified",
+    ],
+    [
+      "Msg 922, Level 14, State 1, Server db, Line 1\nDatabase 'appdb' is being recovered. Waiting until recovery is finished.",
+      true,
+      "unverified",
+    ],
+    [
+      "2026-12-08 00:24:05.06 Logon       Error: 18401, Severity: 14, State: 1.\n2026-12-08 00:24:05.06 Logon       Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time. [CLIENT: 127.0.0.1]",
+      true,
+      "unverified",
+    ],
+    // A login or database named after a startup reason is still an ordinary diagnostic.
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'x'. Reason: Server is in script upgrade mode. Only administrator can connect at this time.'..",
+      false,
+      "rejected",
+    ],
+    [
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "Database 'x' is being recovered. Waiting until recovery is finished." requested by the login. The login failed..`,
+      false,
+      "database-missing",
+    ],
+  ] as const)("recognizes a SQL Server that is still starting: %s", (stderr, starting, state) => {
+    expect(databaseServerStarting("mssql", { exitCode: 1, stderr })).toBe(starting);
+    expect(classifyDatabaseClientResult("mssql", { exitCode: 1, stderr })).toBe(state);
+  });
+
+  test.each([
+    [
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  the database system is starting up',
+      true,
+    ],
+    [
+      'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is not yet accepting connections\nDETAIL:  Consistent recovery state has not been yet reached.',
+      true,
+    ],
+    ["FATAL:  the database system is in recovery mode", true],
+    // psql 12-13 and psql 11 and older print the server message right after their own prefix.
+    ["psql: error: FATAL:  the database system is starting up", true],
+    ["psql: FATAL:  the database system is starting up", true],
+    // A database named after the startup message is still a missing database.
+    [
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  database "the database system is starting up" does not exist',
+      false,
+    ],
+  ] as const)("recognizes a PostgreSQL server that is still starting: %s", (stderr, starting) => {
+    expect(databaseServerStarting("postgres", { exitCode: 2, stderr })).toBe(starting);
+    expect(classifyDatabaseClientResult("postgres", { exitCode: 2, stderr })).toBe(
+      starting ? "unverified" : "database-missing",
+    );
+  });
+
+  test("a captured wrong password is not a starting server", () => {
+    expect(databaseServerStarting("mssql", { exitCode: 1, stderr: fixture("mssql", "wrong-password") })).toBe(
+      false,
+    );
   });
 
   test("classifies the SQL Server startup log tail, not only sqlcmd stderr", () => {
@@ -203,7 +353,9 @@ describe("public credential check contracts", () => {
     // Given the public schemas, When each shape is decoded, Then the contract values exist at runtime.
     expect(Schema.is(DatabaseClientCheckState)("rejected")).toBe(true);
     expect(Schema.is(DatabaseClientCheckState)("probably")).toBe(false);
-    expect(classifyDatabaseClientResult("mariadb", { exitCode: 1, stderr: "ERROR 1045" })).toBe("rejected");
+    expect(
+      classifyDatabaseClientResult("mariadb", { exitCode: 1, stderr: fixture("mariadb", "wrong-password") }),
+    ).toBe("rejected");
     expect(Schema.decodeUnknownSync(DatabaseClientCheckResult)({ exitCode: 2, stderr: "denied" })).toEqual({
       exitCode: 2,
       stderr: "denied",

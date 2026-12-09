@@ -76,6 +76,7 @@ import type {
   ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
+  ServiceParkError,
   ServiceRestorePointError,
   ServiceStorageResetError,
   ShellExecError,
@@ -257,6 +258,13 @@ export interface StartAppOptions {
    */
   readonly services?: ReadonlyArray<ServiceName>;
   /**
+   * Park the named `services`: their containers run Lando's holding process in place of the
+   * service's own, so a shell or tool can run before the service's command works. Their
+   * prerequisites start normally. Requires a non-empty `services`; the next start that does not
+   * park a service runs its own process again.
+   */
+  readonly park?: boolean;
+  /**
    * App-handle start mode. Defaults to `false`. When omitted or `false`, the
    * handle keeps the started resources alive in a managed scope and tears them
    * down on `stop`/`restart`/`destroy` or runtime-scope close. When `true`, the
@@ -275,6 +283,7 @@ export type StartAppError =
   | CaError
   | FileSystemError
   | ServiceNotReadyError
+  | ServiceParkError
   | ServiceDataVersionError
   | ServiceRestorePointError
   | UserLandofileError
@@ -439,6 +448,8 @@ export type DestroyAppError =
 
 export interface InfoAppOptions {
   readonly deep?: boolean;
+  /** Describe the container create request the next `lando start` would send for each service. */
+  readonly createConfig?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly path?: string;
   readonly filters?: ReadonlyArray<string>;

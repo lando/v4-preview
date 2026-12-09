@@ -1,7 +1,6 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import { Predicate, Result, Schema } from "effect";
+import { Result, Schema } from "effect";
 import { type ValueType, parseTypedValue } from "./value-parse";
 
 export type { ValueType } from "./value-parse";
@@ -39,31 +38,6 @@ export const writeValidationErrorFromIssues = (input: {
     remediation:
       input.remediation ?? "Fix the reported issue(s), then retry the write. The file was left unchanged.",
   });
-
-export const emitConfigYaml = (input: {
-  readonly file: string;
-  readonly value: unknown;
-  readonly path?: string;
-}): Result.Result<string, LandofileWriteValidationError> => {
-  if (!Predicate.isObject(input.value)) {
-    return Result.fail(
-      writeValidationErrorFromIssues({
-        file: input.file,
-        issues: [validationIssue([], "The resulting config root must be a YAML map.")],
-        ...(input.path === undefined ? {} : { path: input.path }),
-      }),
-    );
-  }
-  const emitted = emitLandofileYamlEither(input.value);
-  if (Result.isSuccess(emitted)) return Result.succeed(emitted.success);
-  return Result.fail(
-    writeValidationErrorFromIssues({
-      file: input.file,
-      issues: [validationIssue([], emitted.failure.message)],
-      ...(input.path === undefined ? {} : { path: input.path }),
-    }),
-  );
-};
 
 export const ConfigWriteResultFields = {
   subcommand: Schema.optionalKey(Schema.String),

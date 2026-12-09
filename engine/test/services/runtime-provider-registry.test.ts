@@ -249,10 +249,10 @@ describe("RuntimeProviderRegistryLayer.layer", () => {
     }
   });
 
-  test("returns the active provider capabilities", async () => {
-    const capabilities = await runWithRegistry(
+  test("selects the active provider with its capabilities", async () => {
+    const { capabilities } = await runWithRegistry(
       "lando",
-      Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.capabilities),
+      Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select()),
     );
 
     expect(capabilities.serviceExec).toBe(true);

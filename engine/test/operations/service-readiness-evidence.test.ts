@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { ProviderUnavailableError, ServiceNotReadyError } from "@lando/sdk/errors";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Clock, DateTime, Effect, Stream } from "effect";
 import { inspectServiceRunning, waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
+import { failReadiness } from "../../src/operations/service-readiness-error.ts";
 import { startApp } from "../../src/operations/start.ts";
 import {
   failureOf,
@@ -22,6 +24,42 @@ const stopped = {
   exitCode: 17,
 };
 const target = { plan, service: web.name };
+
+test.each([
+  { line: "inotify_add_watch failed, errno 28\nKilled", watchLimit: true },
+  { line: "inotify_add_watch: No space left on device", watchLimit: true },
+  { line: "Error: ENOSPC: System limit for number of file watchers reached", watchLimit: true },
+  { line: "write failed: No space left on device", watchLimit: false },
+  { line: "inotify initialized\nwrite failed: ENOSPC", watchLimit: false },
+])("startup log diagnosis: $line", async ({ line, watchLimit }) => {
+  const provider = {
+    ...TestRuntimeProvider,
+    inspect: () => Effect.succeed(stopped),
+    logs: () => Stream.make({ service: web.name, stream: "stderr" as const, line }),
+  };
+  const error = await Effect.runPromise(Effect.flip(inspectServiceRunning({ ...target, provider })));
+  expect(error.remediation.includes("lando doctor --section filesystem-watch")).toBe(watchLimit);
+  expect(error.remediation.includes("fs.inotify.max_user_watches")).toBe(watchLimit);
+});
+
+test("readiness recognizes watch exhaustion before redacting a matching secret", async () => {
+  const provider = {
+    ...TestRuntimeProvider,
+    logs: () =>
+      Stream.make({ service: web.name, stream: "stderr" as const, line: "inotify_add_watch: ENOSPC" }),
+  };
+  const redactor = createStandaloneRedactor("secrets", { sourceEnv: { APP_PASSWORD: "ENOSPC" } });
+  const error = await Effect.runPromise(
+    Effect.flip(failReadiness({ ...target, provider }, { reason: "healthcheck-timeout" })).pipe(
+      Effect.provideService(RedactionService, {
+        ...makeRedactionService(),
+        forProfile: () => Effect.succeed(redactor),
+      }),
+    ),
+  );
+  expect(error.logTail?.lines).toEqual(["inotify_add_watch: [redacted]"]);
+  expect(error.remediation).toContain("lando doctor --section filesystem-watch");
+});
 
 test("readiness inspection transport failures are tagged, redacted, and retain applied resources", async () => {
   let cleanup = 0;

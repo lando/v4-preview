@@ -18,6 +18,13 @@ const path = (value: unknown): boolean =>
   value.every((part) => typeof part === "string" || (typeof part === "number" && Number.isFinite(part)));
 const optionalText = (value: Readonly<Record<string, unknown>>, key: string) =>
   !Object.hasOwn(value, key) || typeof value[key] === "string";
+const optionalCoordinate = (value: Readonly<Record<string, unknown>>, key: "line" | "column") => {
+  const coordinate = value[key];
+  return (
+    !Object.hasOwn(value, key) ||
+    (typeof coordinate === "number" && Number.isSafeInteger(coordinate) && coordinate > 0)
+  );
+};
 const file = { required: ["file"], optional: [] } as const;
 const bare = { required: [], optional: [] } as const;
 // Text fields each source arm carries besides `layer` and `path`; the type keeps every arm listed.
@@ -69,9 +76,10 @@ const issue = (value: unknown): boolean =>
     "reason",
     "related",
     "line",
+    "column",
   ]) &&
-  (!Object.hasOwn(value, "line") ||
-    (typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0)) &&
+  optionalCoordinate(value, "line") &&
+  optionalCoordinate(value, "column") &&
   path(value.path) &&
   typeof value.message === "string" &&
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&
