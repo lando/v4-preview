@@ -1,17 +1,34 @@
 import { expect, test } from "bun:test";
 import { createHash as createNodeHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { containerHostConfigFragment } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { GlobalConfig, LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider, planWithCapabilities, testCaPem } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
+import { type AppPlan, GlobalConfig, LandofileShape, ServiceName } from "@lando/sdk/schema";
+import {
+  type ArtifactBuildRequest,
+  BuildOrchestrator,
+  ConfigService,
+  PathsService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+  testCaPem,
+} from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
+import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 
 const PEM_INDEX = { global: 1, project: 0, inline: 2, outside: 3 } as const;
@@ -163,19 +180,11 @@ test("injects global, project, and inline CAs into lando-base services", async (
       serviceFeatureBuildSteps(edge.extensions).some((step) => step.id === "lando.security:trust-store"),
     ).toBe(false);
 
-    const bundleMount = web.mounts
-      .filter((mount) => mount.type === "bind")
-      .find((mount) => String(mount.target) === "/etc/lando/certs/ca-bundle.pem");
-    expect(bundleMount?.source).toEqual(expect.stringContaining(cacheRoot));
-    if (bundleMount?.source === undefined) throw new Error("expected CA bundle mount");
-    expect(await readFile(bundleMount.source, "utf-8")).toBe(`${globalPem}${projectPem}${inlinePem}`);
-
     expect(serviceFeatureBuildSteps(web.extensions)).toContainEqual({
       id: "lando.security:trust-store",
       phase: "build",
       user: "root",
-      command:
-        "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem",
+      command: expect.any(String),
       buildKeyInputs: { caDigests: [digest(globalPem), digest(projectPem), digest(inlinePem)].sort() },
       caFiles: expect.arrayContaining([
         expect.objectContaining({
@@ -194,6 +203,83 @@ test("injects global, project, and inline CAs into lando-base services", async (
         }),
       ]),
     });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("creates a CA-injected service from the image's combined bundle, with no host bind over it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-network-create-"));
+  const appRoot = join(root, "app");
+  const cacheRoot = join(root, "cache");
+  const bundleBind = (bind: unknown) => String(bind).includes(":/etc/lando/certs/ca-bundle.pem");
+  const binds = (plan: AppPlan) => {
+    const service = plan.services[ServiceName.make("web")];
+    if (service === undefined) throw new Error("expected the web service");
+    const binds = Result.getOrThrow(containerHostConfigFragment(plan, service)).Binds;
+    return Array.isArray(binds) ? binds : [];
+  };
+
+  try {
+    await mkdir(join(appRoot, "certs"), { recursive: true });
+    await writeFile(join(appRoot, "certs", "project.pem"), PEM("project"), "utf-8");
+    // Given a lando service with a project CA, planned by the real planner.
+    const desired = await plan({
+      appRoot,
+      cacheRoot,
+      config: Schema.decodeUnknownSync(GlobalConfig)({}),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({
+        name: "trust-create",
+        runtime: 4,
+        services: { web: { type: "node:22", security: { ca: ["./certs/project.pem"] } } },
+      }),
+    });
+    const builds: ArtifactBuildRequest[] = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      buildArtifact: (request) =>
+        Effect.sync(() => {
+          builds.push(request);
+          return { providerId: desired.provider, ref: "lando-built-web" };
+        }),
+    };
+    const dependencies = Layer.mergeAll(
+      LandoEventService.layer,
+      Layer.succeed(
+        PathsService,
+        makeLandoPaths({ platform: "linux", home: appRoot, env: {}, userCacheRoot: cacheRoot }),
+      ),
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([desired.provider]),
+          select: () => Effect.succeed(provider),
+        }),
+      ),
+      Layer.succeed(StateStore, makeTestStateStore().service),
+    );
+
+    // When the artifact build runs, as every start does before it creates containers.
+    const built = await Effect.runPromise(
+      Effect.flatMap(BuildOrchestrator, (orchestrator) => orchestrator.build(desired)).pipe(
+        Effect.provide(BuildOrchestratorLayer.layer.pipe(Layer.provide(dependencies))),
+      ),
+    );
+
+    // Then the image build writes the combined bundle, and neither the desired create request that
+    // `lando info --create-config` shows nor the one apply sends binds a host file over it.
+    expect(
+      builds.flatMap(({ plan }) =>
+        serviceFeatureBuildSteps(plan.services[ServiceName.make("web")]?.extensions ?? {}).map(
+          (step) => step.id,
+        ),
+      ),
+    ).toContain("lando.security:trust-store");
+    expect(built.services[ServiceName.make("web")]?.environment.SSL_CERT_FILE).toBe(
+      "/etc/lando/certs/ca-bundle.pem",
+    );
+    expect(binds(built).filter(bundleBind)).toEqual([]);
+    expect(binds(desired).filter(bundleBind)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

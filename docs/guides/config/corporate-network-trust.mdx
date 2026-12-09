@@ -115,6 +115,21 @@ LANDO_CA_BUNDLE=/etc/lando/certs/ca-bundle.pem
 LANDO_CA_DIR=/etc/lando/certs
 ```
 
+Injected CAs add to the public roots the image already trusts. They don't replace them. Building
+the service image installs each injected CA into the image's system trust store, then writes
+`/etc/lando/certs/ca-bundle.pem` with the public roots the image ships and each injected CA, once
+each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instead of its default
+roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
+`github.com` and also trust your CA.
+
+That build step needs a shell, `awk`, and either `update-ca-certificates` or `update-ca-trust` in
+the image. It reads the image's public roots from `/etc/ssl/certs/ca-certificates.crt` (Debian,
+Ubuntu, Alpine), `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or
+`/etc/ssl/ca-bundle.pem` (openSUSE). An image with none of those files ships no public roots, so
+its bundle holds only the injected CAs. If one of those files is present but can't be read, or the
+image has no trust-store tool, the build fails instead of writing a bundle that drops trust the
+image had.
+
 The bundled language service types consume that trust material as follows:
 
 | Runtime | Effective CA behavior when CA material injects |
@@ -150,8 +165,8 @@ Setup reports host-global configuration, not the CA set of any particular servic
 deliberately publishes no certificate count. Setup runs before any app plan, so it cannot know the
 CAs a service actually receives: the planner collapses duplicates by content digest, a single file
 may carry several certificate authorities, and `security.inheritNetworkCa: false` opts an individual
-service out. Read a service's effective trust material from its plan or from
-`/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
+service out. Read the CAs a service receives from its plan, and everything it trusts, public roots
+included, from `/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
 
 ## Configure a global proxy
 
@@ -232,6 +247,20 @@ Confirm the opt-out is valid config before you start the app.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkCa\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkProxy\":\\s*false" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="injected-ca-keeps-public-roots" layer="e2e" timeout={600000} render={false} reason="Regression: the bundle behind SSL_CERT_FILE and REQUESTS_CA_BUNDLE keeps the image's public roots beside the injected CA">
+    <Step name="start-with-project-ca">
+      <UseFixture name="ca-keeps-public-roots" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="check-default-trust">
+      <Verify command={`lando exec appserver --format=json -- python -c 'import os, ssl; names = [dict(rdn[0] for rdn in ca["subject"]).get("commonName") for ca in ssl.create_default_context().get_ca_certs()]; corporate = names.count("Lando Docs Example Root CA"); print("corporate=%d public=%d same-bundle=%s" % (corporate, len(names) - corporate, os.environ["REQUESTS_CA_BUNDLE"] == os.environ["SSL_CERT_FILE"]))'`} expect={{ stdout: { regex: "corporate=1 public=[1-9][0-9]+ same-bundle=True" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

@@ -470,7 +470,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       }
     });
   });
-  test("drops only the temporary CA bundle mount after successful and cached trust-store builds", async () => {
+  test("keeps the CA mounts and environment after successful and cached trust-store builds", async () => {
     await withTempUserRoots(async () => {
       // Given
       const digest = "a".repeat(64);
@@ -496,13 +496,6 @@ describe("BuildOrchestratorLayer.layer", () => {
             type: "bind",
             source: "/host/corp.pem",
             target: PortablePath.make(`/usr/local/share/ca-certificates/lando-${digest}.crt`),
-            readOnly: true,
-            realization: "passthrough",
-          },
-          {
-            type: "bind",
-            source: "/host/ca-bundle.pem",
-            target: PortablePath.make("/etc/lando/certs/ca-bundle.pem"),
             readOnly: true,
             realization: "passthrough",
           },

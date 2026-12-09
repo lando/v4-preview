@@ -7,24 +7,9 @@ import type {
   ProviderError,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { Effect, Predicate } from "effect";
+import { Effect } from "effect";
 
 import { artifactBuildStepsFor } from "./build-key.ts";
-
-const CA_BUNDLE_PATH = "/etc/lando/certs/ca-bundle.pem" as const;
-
-const hasTrustStoreBuild = (service: ServicePlan): boolean => {
-  const extension = service.extensions["@lando/core/service-features"];
-  if (!Predicate.isObject(extension) || !Array.isArray(extension.buildSteps)) return false;
-  return extension.buildSteps.some(
-    (step) =>
-      Predicate.isObject(step) &&
-      step.id === "lando.security:trust-store" &&
-      step.phase === "build" &&
-      Array.isArray(step.caFiles) &&
-      step.caFiles.length > 0,
-  );
-};
 
 interface ProviderBuildInput {
   readonly provider: RuntimeProviderShape;
@@ -88,12 +73,8 @@ export const runProviderBuild = Effect.fn("RuntimeProvider.buildArtifact")(funct
 
 /** Projects a realized artifact onto the service, keeping the caller's provenance and never inventing it. */
 export const serviceWithArtifact = (service: ServicePlan, artifact: RealizedArtifact): ServicePlan => {
-  const mounts = hasTrustStoreBuild(service)
-    ? service.mounts.filter((mount) => String(mount.target) !== CA_BUNDLE_PATH)
-    : service.mounts;
   return retainCreateArtifactIdentity(service, {
     ...service,
-    mounts,
     artifact: {
       kind: "ref",
       ref: artifact.ref,

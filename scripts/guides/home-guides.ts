@@ -537,6 +537,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/apache.ts"],
   },
   {
+    feature: "service-ca-trust",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["plugins/service-lando/src/features/security.ts"],
+  },
+  {
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
