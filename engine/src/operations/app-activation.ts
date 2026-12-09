@@ -344,7 +344,10 @@ function activate<A, E, R, TE, TR>(
                 appliedPlan =
                   request.operation === "start"
                     ? placement.plan
-                    : yield* preflightSelectedRelaunch(target, selectedPlan, request.operation);
+                    : yield* preflightSelectedRelaunch(target, selectedPlan, {
+                        operation: request.operation,
+                        provider,
+                      });
               }
               // Proof and holder evidence read the state a resume left, under this coordination's
               // exclusive volume locks, and refuse before an init event or any stop.

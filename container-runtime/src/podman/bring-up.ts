@@ -189,7 +189,7 @@ const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlan, service: Ser
     ? deps.remediation
     : `Run \`lando logs -s ${service.name}\` to see why its command exited. ${parkSuggestion(service.name)} Then run \`lando start\` once it is fixed.`;
 
-const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
+export const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
     : isScratchPlan(plan)
