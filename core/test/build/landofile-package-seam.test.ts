@@ -195,6 +195,7 @@ describe("Landofile package seam", () => {
         "isMergeDirective",
         "isPlainRecord",
         "landofileLayerRank",
+        "landofileValueHooks",
         "listLayerMergeRules",
         "mergeLandofiles",
         "mergeValues",
