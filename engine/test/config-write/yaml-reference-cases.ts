@@ -2,6 +2,13 @@ import { Arbitrary, Schema } from "effect";
 import type { RenderedDocument } from "./yaml-document-render";
 import type { EditExpectation } from "./yaml-edit-oracle";
 
+export const definitionCases = Arbitrary.all({
+  word: Arbitrary.schema(Schema.Literals(["blue", "green", "rose"])),
+  operation: Arbitrary.schema(Schema.Literals(["set", "unset"])),
+  ending: Arbitrary.schema(Schema.Literals(["\n", "\r\n"])),
+  override: Arbitrary.schema(Schema.Boolean),
+});
+
 /** The renderer records the item span as it prints it, independently of the reader's offsets. */
 export const flowAndMergeCases = Arbitrary.all({
   items: Arbitrary.array(Arbitrary.schema(Schema.Literals(["one", "a,b", "three"])), {

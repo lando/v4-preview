@@ -46,6 +46,15 @@ export interface LocatedEntry {
 
 // A multiline value's span includes later lines; a header splice must stop before its comment.
 const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
+  if (node.anchor) {
+    const first =
+      node.kind === "mapping"
+        ? node.entries[0]?.keySpan
+        : node.kind === "sequence" && node.style === "block"
+          ? node.items[0]?.marker
+          : undefined;
+    if (first && first.start >= yamlLine(doc, node.anchor.end).end) return node.anchor.end;
+  }
   switch (node.kind) {
     case "mapping": {
       const first = node.entries[0];
@@ -113,7 +122,7 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
     valueEnd,
     regionEnd,
     deletionEnd,
-    ...(marker ? { marker } : {}),
+    ...(marker && marker.start >= line.start ? { marker } : {}),
   };
 };
 
@@ -136,6 +145,7 @@ export const locateYamlEdit = (
   doc: YamlDocument,
   segments: ValidationIssuePath,
   operation: "set" | "unset" | "append",
+  definition = false,
 ): Result.Result<LocatedEdit | FlowListTarget, UnsupportedEdit> => {
   let scope: YamlNode = doc.root;
   let parent: LocatedEntry | undefined;
@@ -204,7 +214,8 @@ export const locateYamlEdit = (
     const path = [...at, segment];
     const node = entry.member.value;
     if (node.kind === "alias") return aliasRefusal(doc, node, { path, rest: segments.slice(i + 1) });
-    if (node.anchor) return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
+    if (node.anchor && !definition)
+      return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
     if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent });
     const flowMapping = node.kind === "mapping" && node.style === "flow";
@@ -213,14 +224,18 @@ export const locateYamlEdit = (
       const item = node.items[nextKey]?.value;
       if (item?.kind === "alias")
         return aliasRefusal(doc, item, { path: [...path, nextKey], rest: segments.slice(i + 2) });
-      if (item?.anchor)
+      if (item?.anchor && (!definition || operation !== "set"))
         return unsupported("anchor-or-alias", "An anchor is defined on the edited item.", [...path, nextKey]);
       if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in entry.member)
         return Result.succeed({ flow: node, holder: entry, index: nextKey });
       return unsupported("flow-collection", "Cannot edit a nested flow collection.", path);
     }
     // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
-    if (flowMapping && doc.text.slice(node.start, node.end) === "{}" && typeof nextKey === "string") {
+    if (
+      flowMapping &&
+      doc.text.slice(node.anchor?.end ?? node.start, node.end).trimStart() === "{}" &&
+      typeof nextKey === "string"
+    ) {
       const item = "marker" in entry.member;
       return Result.succeed({
         entry: undefined,
@@ -249,7 +264,7 @@ export const listItemsUnder = (
 
 export const nextLineComment = (doc: YamlDocument, entry: LocatedEntry) => {
   const node = entry.member.value;
-  if (node.start < entry.line.end) return "";
+  if ((node.anchor?.valueStart ?? node.start) < entry.line.end) return "";
   if ((node.kind === "mapping" || node.kind === "sequence") && node.style === "block") return "";
   const end = headerEnd(doc, node);
   const suffix = doc.text.slice(end, yamlLine(doc, end).contentEnd);

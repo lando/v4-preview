@@ -131,6 +131,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     key,
     value,
     filePath: store.file,
+    affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
   };
@@ -151,6 +152,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   );
   return {
     subcommand: "unset" as const,
+    affectedPaths: outcome.affectedPaths,
     key,
     filePath: store.file,
     changed: outcome.changed,

@@ -33,22 +33,33 @@ export const renderConfigWriteResult = (input: {
   readonly key?: string | undefined;
   readonly value?: unknown;
   readonly changed?: boolean | undefined;
+  readonly affectedPaths?: readonly string[] | undefined;
   readonly dryRun?: boolean | undefined;
   readonly merged?: boolean | undefined;
   readonly editSavedLabel: string;
 }): string | undefined => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
+  const also = input.affectedPaths?.filter((path) => path !== key) ?? [];
+  const reach =
+    (input.affectedPaths?.length ?? 0) > 1
+      ? input.affectedPaths?.includes(key ?? "")
+        ? `\nAlso changes ${also.join(", ")}.`
+        : `\nChanged paths: ${also.join(", ")}.`
+      : "";
   switch (input.subcommand) {
     case "set": {
       const redactor = createStandaloneRedactor("secrets", { redactionTokens: configRedactionTokens(input) });
       const value = displayValue(redactor.redactValue(input.value));
       if (input.changed === false) return `${file}: ${key} is already set to ${value} (no change).`;
-      return dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`;
+      return (
+        (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
+        reach
+      );
     }
     case "unset":
       if (input.changed !== true) return `${file}: ${key} was not present (no change).`;
-      return dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`;
+      return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + reach;
     case "edit": {
       const saved =
         input.changed === false

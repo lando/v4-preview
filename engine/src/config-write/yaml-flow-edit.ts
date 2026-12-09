@@ -49,7 +49,7 @@ export const editFlowList = (
             : `'${value.replaceAll("'", "''")}'`;
         }
       }
-      return change(node.start, node.end, text);
+      return change(node.anchor?.valueStart ?? node.start, node.end, text);
     }
   }
   if (!("keySpan" in holder.member))

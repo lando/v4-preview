@@ -49,24 +49,36 @@ export const aliasRefusal = (
   let target: YamlNode | undefined = alias;
   let path = edit.path;
   let name = alias.name;
+  let addressable = false;
   for (const segment of [...edit.rest, undefined]) {
     while (target?.kind === "alias") {
       name = target.name;
       const previous = doc.anchors.get(name);
       // Valid projected documents have only backward, terminating references.
       target = previous && previous.start < target.start ? previous : undefined;
-      if (target && target.kind !== "alias") path = definitionPath(doc.root, target, []) ?? path;
+      if (target && target.kind !== "alias") {
+        const found = definitionPath(doc.root, target, []);
+        addressable =
+          !!found &&
+          !found.includes("<<") &&
+          found.reduce<YamlNode | undefined>((node, key) => node && yamlChild(node, key)?.value, doc.root) ===
+            target;
+        path = found ?? path;
+      }
     }
     if (segment === undefined) break;
     path = [...path, segment];
     target = target && yamlChild(target, segment)?.value;
+    if (!target || segment === "<<") addressable = false;
   }
   const selector = formatValidationIssuePath(path);
   return Result.fail({
     reason: "anchor-or-alias",
     message: `The value at \`${selector}\` is shared by all aliases of &${name}.`,
     path: edit.path,
-    suggestion: (command) => `Use \`${command} edit\` to change the shared definition at \`${selector}\`.`,
+    ...(addressable ? { definitionPath: path } : {}),
+    suggestion: (command) =>
+      `Use \`${command} edit\` to change the shared definition &${name} at \`${selector}\`.`,
   });
 };
 

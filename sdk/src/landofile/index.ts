@@ -89,6 +89,7 @@ export {
 export {
   type LoadHint,
   type ParseOptions,
+  landofileValueHooks,
   parseLandofile,
 } from "./parser.ts";
 export {

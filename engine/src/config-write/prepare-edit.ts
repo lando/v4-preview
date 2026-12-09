@@ -11,10 +11,14 @@ import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
 const shellQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** A template command, never authored values: they may hold secrets. */
-const replacementSuggestion = (configCommand: string, path: ValidationIssuePath): string => {
+export const replacementSuggestion = (
+  configCommand: string,
+  path: ValidationIssuePath,
+  type = "yaml",
+): string => {
   const selector = formatValidationIssuePath(path);
-  const command = `${configCommand} set ${shellQuoted(selector)} "<value>" --type yaml`;
-  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new YAML value.`;
+  const command = `${configCommand} set ${shellQuoted(selector)} "<value>"${type === "infer" ? "" : ` --type ${type}`}`;
+  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new value.`;
 };
 
 export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
@@ -26,6 +30,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     readonly tree: Record<string, unknown>;
     readonly configCommand: string;
     readonly syntax: DocumentSyntax<E, R>;
+    readonly document?: ReturnType<typeof readEditDocument>;
   },
 ) {
   const verify = Effect.fnUntraced(function* (text: string) {
@@ -33,8 +38,8 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     return Result.isSuccess(parsed) && authoredTreesEqual(parsed.success, input.next);
   });
   const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;
-  const edit: YamlEdit = list === undefined ? input : { next: input.next, path: list, operation: "append" };
-  const document = readEditDocument(input.source, input.syntax.policy);
+  const edit: YamlEdit = list === undefined ? input : { ...input, path: list, operation: "append" };
+  const document = input.document ?? readEditDocument(input.source, input.syntax.policy);
   const spliced = Result.flatMap(document, (doc) => spliceYamlEdit(doc, edit));
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
   const canonical =

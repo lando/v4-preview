@@ -4,6 +4,7 @@ import { configYamlSyntax, landofileSyntax, resolveDocumentEffect } from "../../
 import { setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
 import type { UnsupportedEditReason } from "../../src/config-write/unsupported-edit";
+import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs";
 import {
   type DocumentModel,
   type Entry,
@@ -24,7 +25,7 @@ import {
   expectationFor,
   operationChoice,
 } from "./yaml-edit-oracle";
-import { flowAndMergeCases } from "./yaml-reference-cases";
+import { definitionCases, flowAndMergeCases } from "./yaml-reference-cases";
 
 // Fixed seeds keep every run on the same cases; a failure prints its shrunk input and replay token.
 const SEED = 2601;
@@ -317,6 +318,60 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
         flowAndMergeCases,
         ({ document, expected }) => verifiedEdit(document, expected).pipe(Effect.as(true)),
         { seed: SEED + 2, runs: RUNS },
+      ),
+    );
+    expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+  });
+
+  test("definition edits change alias chains and unshadowed merge values with exactly one source splice", async () => {
+    const result = await Effect.runPromise(
+      Arbitrary.checkEffect(
+        definitionCases,
+        ({ word, operation, ending, override }) =>
+          Effect.gen(function* () {
+            const line = `  color: ${word}${ending}`;
+            const source = [
+              "base: &base # defaults",
+              "  fixed: yes",
+              `  color: ${word}`,
+              "copy: &copy *base",
+              "last: *copy",
+              "web:",
+              "  <<: *copy",
+              ...(override ? ["  color: custom"] : []),
+              "",
+            ].join(ending);
+            let written = "";
+            const input = {
+              file,
+              configCommand,
+              syntax,
+              readText: Effect.succeed(source),
+              key: "base.color",
+              dryRun: false,
+              decode: () => Result.succeed(true),
+              writeText: (_file: string, text: string) =>
+                Effect.sync(() => {
+                  written = text;
+                }),
+            };
+            const receipt = yield* operation === "set"
+              ? runSetVerb({ ...input, raw: "yellow" })
+              : runUnsetVerb(input);
+            const expected = source.replace(line, operation === "set" ? `  color: yellow${ending}` : "");
+            if (
+              written !== expected ||
+              !Bun.deepEquals(receipt.affectedPaths, [
+                "base.color",
+                "copy.color",
+                "last.color",
+                ...(override ? [] : ["web.color"]),
+              ])
+            )
+              return yield* Effect.fail({ written, receipt, expected });
+            return true;
+          }),
+        { seed: SEED + 3, runs: RUNS },
       ),
     );
     expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");

@@ -554,7 +554,19 @@ In a one-line list such as `[web, worker]`, `set` changes a scalar at its index 
 
 If a mapping uses `<<: *base`, `set` edits its own key or adds a local override for an inherited key. Setting the current value leaves the file alone: the key still inherits future changes. `unset` refuses with `merged-key` if the merge source would still supply the key. If `environment` is inherited, Lando also refuses to set `environment.X` alone: YAML would replace the whole inherited mapping, not just `X`. Set `environment` to the complete mapping you want, or edit the merge source.
 
-An alias such as `web: *base` shares the entire value, rather than merging its fields. If you try to edit through the alias, Lando names the definition path and points you to `lando app:config edit`. Changing the definition by hand affects every alias of that anchor.
+An alias such as `web: *base` shares the entire value. To change it everywhere, set the key where the anchor is defined. For example, start with this `.lando.yml`:
+
+```yaml fixture="anchor-edit/.lando.yml"
+name: shared
+x-base: &base # web defaults
+  image: alpine
+services:
+  web: *base
+```
+
+Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed.
+
+If you try to set `services.web.image` through the alias, Lando suggests a command for the definition only if it can verify that change. If the definition has no ordinary key path, or the proposed change fails validation, use `lando app:config edit`. Don't put `["<<"]` in a write path. To override one inherited value, set the key on the mapping that uses `<<`.
 
 A refused edit leaves `.lando.yml` unchanged. With `--format=json`, the `LandofileWriteValidationError` issue has a `path` showing where Lando stopped and a `reason` such as `merged-key`, `flow-collection`, or `anchor-or-alias`. For some refusals, `suggestion` gives a command to replace a larger value as a whole, for example:
 
@@ -1409,6 +1421,18 @@ expect(saved).not.toContain("x-buffer");
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="edit-an-anchor-definition" render>
+    <Step name="load-the-shared-service">
+      <UseFixture name="anchor-edit" />
+    </Step>
+    <Step name="preview-the-shared-image">
+      <Run command="lando app:config set x-base.image caddy --dry-run" />
+    </Step>
+    <Step name="set-the-shared-image">
+      <Run command="lando app:config set x-base.image caddy" />
+      <Verify command="lando app:config get services.web.image --format=json" expect={{stdout:{regex:"\"value\":\\s*\"caddy\""}}} />
+    </Step>
+  </Scenario>
   <Scenario id="shared-value-edits" render={false} reason="Shared defaults stay shared unless a whole key is explicitly overridden">
     <Step name="edit-own-and-inherited-keys">
       <Run runtime="library" displayCode="lando app:config set services.web.image nginx --format=json" code={`const file = join(context.testDir, ".lando.yml");
@@ -1424,7 +1448,7 @@ for (const [cmd, reason, origin] of [
 ] as const) {
   const result = yield* context.runCli("lando app:config " + cmd + " --format=json");
   expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout).error.issues[0]).toMatchObject({reason,message:expect.stringContaining(origin),suggestion:expect.stringContaining("lando app:config edit")});
+  expect(JSON.parse(result.stdout).error.issues[0]).toMatchObject({reason,message:expect.stringContaining(origin),suggestion:expect.stringContaining(reason === "anchor-or-alias" ? "lando app:config set 'x-base.image'" : "lando app:config edit")});
   expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);
 }
 for (const image of ["nginx","caddy"]) {
@@ -1439,6 +1463,60 @@ expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(own);
 const expanded = yield* context.runCli(["lando","app:config","set","x-list[1]","{name: two}","--type","yaml","--format=json"]);
 expect(JSON.parse(expanded.stdout)).toMatchObject({ok:true,result:{changed:true}});
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(own.replace("  [one, two] # items","  - one # items\n  - name: two"));`} />
+    </Step>
+    <Step name="follow-the-verified-definition-suggestion">
+      <Run runtime="library" displayCode="lando app:config set x-base.image caddy --format=json" code={`const file = Bun.file(join(context.testDir, ".lando.yml"));
+const source = "name: shared\nx-base: &base # defaults\n  image: alpine\nx-copy: &copy *base\nservices:\n  web:\n    <<: *copy\n";
+yield* Effect.promise(() => Bun.write(file,source));
+const human = yield* context.runCli("lando app:config set x-base.image caddy --dry-run");
+expect(human.stdout).toContain("Also changes x-copy.image, services.web.image.");
+const refused = yield* context.runCli("lando app:config set x-copy.image caddy --type yaml --format=json");
+const suggestion = JSON.parse(refused.stdout).error.issues[0].suggestion;
+const cmd = suggestion.match(/lando app:config set '[^']+' "<value>" --type yaml/)?.[0];
+if (!cmd) throw new Error("No definition command");
+expect(suggestion).not.toMatch(/caddy|alpine/);
+for (const dry of [true,false]) {
+  const result = yield* context.runCli(cmd.replace('"<value>"',"caddy") + (dry ? " --dry-run" : "") + " --format=json");
+  expect(JSON.parse(result.stdout)).toMatchObject({ok:true,result:{changed:true,dryRun:dry,affectedPaths:["x-base.image","x-copy.image","services.web.image"]}});
+  expect(yield* Effect.promise(() => file.text())).toBe(dry ? source : source.replace("alpine","caddy"));
+}
+const invalid = yield* context.runCli("lando app:config set x-copy.image true --type boolean --format=json");
+expect(JSON.parse(invalid.stdout).error.issues[0].suggestion).toContain("lando app:config edit");
+const bad = yield* context.runCli("lando app:config set x-base.image true --type boolean --format=json");
+expect(JSON.parse(bad.stdout).error.issues).toContainEqual(expect.objectContaining({path:["services","web","image"]}));
+const unset = yield* context.runCli("lando app:config unset x-base.image --format=json");
+expect(JSON.parse(unset.stdout)).toMatchObject({ok:true,result:{affectedPaths:["x-base.image","x-copy.image","services.web.image"]}});
+expect(yield* Effect.promise(() => file.text())).toBe(source.replace("&base # defaults\n  image: alpine","&base {} # defaults"));`} />
+    </Step>
+    <Step name="refuse-ambiguous-definitions-and-literal-merge-selectors">
+      <Run runtime="library" displayCode="lando app:config set x-second caddy --format=json" code={`const file = Bun.file(join(context.testDir, ".lando.yml"));
+const source = "name: shared\nx-options:\n  <<:\n    image: &first alpine\n  <<:\n    image: &second nginx\nx-second: *second\n";
+yield* Effect.promise(() => Bun.write(file,source));
+const alias = yield* context.runCli("lando app:config set x-second caddy --format=json");
+const issue = JSON.parse(alias.stdout).error.issues[0];
+expect(issue.suggestion).toContain("lando app:config edit");
+expect(issue.suggestion).toContain("&second");
+expect(issue.suggestion).not.toContain("lando app:config set");
+for (const verb of ["set","unset"]) {
+  const result = yield* context.runCli(["lando","app:config",verb,'x-options["<<"].image',...(verb === "set" ? ["caddy"] : []),"--format=json"]);
+  expect(JSON.parse(result.stdout).error.issues[0].reason).toBe("tag-or-merge-key");
+}
+expect(yield* Effect.promise(() => file.text())).toBe(source);`} />
+    </Step>
+    <Step name="respect-required-inherited-and-selected-fields">
+      <Run runtime="library" displayCode="lando app:config unset x-defaults.name --format=json" code={`const file = Bun.file(join(context.testDir, ".lando.yml"));
+const source = "name: shared\nx-parent: &parent\n  color: blue\nx-defaults: &base\n  <<: *parent\n  color: green\nx-job: &job\n  name: weekly\n  run: echo weekly\n  every: 1h\nservices:\n  web:\n    image: alpine\n    schedule:\n      - *job\nx-jobs:\n  - label: &id weekly\n    name: *id\n";
+yield* Effect.promise(() => Bun.write(file,source));
+for (const [cmd,expected] of [
+  ["unset x-defaults.color",{reason:"merged-key",path:["x-defaults","color"]}],
+  ["unset x-job.every",{path:["services","web","schedule",0,"every"]}],
+  ["set 'x-jobs[name=weekly].label' daily",{reason:"selected-field-change",path:["x-jobs",0,"name"]}],
+] as const) {
+  const result = yield* context.runCli("lando app:config " + cmd + " --format=json");
+  expect(result.exitCode,cmd + ": " + result.stdout).toBe(1);
+  expect(JSON.parse(result.stdout).error.issues).toContainEqual(expect.objectContaining(expected));
+  expect(yield* Effect.promise(() => file.text())).toBe(source);
+}`} />
     </Step>
     <Step name="expand-a-list-item-without-losing-references">
       <Run runtime="library" displayCode="lando app:config set 'x-items[1]' '[two, three]' --type yaml --format=json" code={`const file = join(context.testDir, ".lando.yml");

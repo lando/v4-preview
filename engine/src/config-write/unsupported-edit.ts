@@ -21,6 +21,7 @@ export interface UnsupportedEdit {
   /** The path prefix where the editor stopped; empty for the document root or the whole document. */
   readonly path: ValidationIssuePath;
   readonly suggestion?: (configCommand: string) => string;
+  readonly definitionPath?: ValidationIssuePath;
 }
 
 export const unsupported = (

@@ -37,7 +37,7 @@ export interface YamlLine extends YamlSpan {
 }
 type Anchor = YamlSpan & { readonly name: string };
 interface NodeBase extends YamlSpan {
-  readonly anchor?: Anchor;
+  readonly anchor?: Anchor & { readonly valueStart: number };
 }
 export type YamlScalar = NodeBase & { readonly kind: "scalar" } & (
     | { readonly style: "plain" | "single" | "double"; readonly value: YamlPlainValue }
@@ -415,7 +415,7 @@ class YamlDocumentReader {
   }
   bind(node: YamlNode, anchor: Anchor | undefined): YamlNode {
     if (!anchor) return node;
-    const anchored = { ...node, anchor, start: anchor.start };
+    const anchored = { ...node, anchor: { ...anchor, valueStart: node.start }, start: anchor.start };
     this.anchors.set(anchor.name, anchored);
     return anchored;
   }

@@ -38,6 +38,83 @@ const fixture = () => {
 };
 
 describe("config write verbs", () => {
+  test("a scalar definition keeps its anchor, token spacing and comment", async () => {
+    const { io, writes } = fixture();
+    const source = "name: &label    old # label\r\ncopy: *label\r\n";
+    const result = await Effect.runPromise(
+      runSetVerb({ ...io, readText: Effect.succeed(source), key: "name", raw: "new", dryRun: false }),
+    );
+    expect(result.affectedPaths).toEqual(["name", "copy"]);
+    expect(writes).toEqual([{ file, text: source.replace("old", "new") }]);
+  });
+  test.each(["set", "unset"] as const)(
+    "%s refuses literal merge segments even when the key is absent",
+    async (verb) => {
+      const { io, writes } = fixture();
+      const input = { ...io, key: 'options["<<"].image', dryRun: false };
+      const result = await Effect.runPromise(
+        Effect.result(verb === "set" ? runSetVerb({ ...input, raw: "caddy" }) : runUnsetVerb(input)),
+      );
+      expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+        { reason: "tag-or-merge-key", path: ["options", "<<"] },
+      ]);
+      expect(writes).toEqual([]);
+    },
+  );
+
+  test.each(["set", "unset"] as const)("%s validates the required alias-derived field", async (verb) => {
+    const { io, writes } = fixture();
+    const input = {
+      ...io,
+      readText: Effect.succeed("defaults: &base\n  other: keep\n  name: demo\n<<: *base\n"),
+      key: "defaults.name",
+      dryRun: false,
+    };
+    const result = await Effect.runPromise(
+      Effect.result(
+        verb === "set" ? runSetVerb({ ...input, raw: "42", type: "number" }) : runUnsetVerb(input),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([{ path: ["name"] }]);
+    expect(writes).toEqual([]);
+  });
+
+  test("a pre-existing type issue at the alias blocks another invalid value", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          readText: Effect.succeed("name: demo\ndefaults: &defaults wrong\nport: &copy *defaults\n"),
+          key: "defaults",
+          raw: "also-wrong",
+          type: "string",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([{ path: ["port"] }]);
+    expect(writes).toEqual([]);
+  });
+
+  test("a selector cannot indirectly rename the field it selected", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          readText: Effect.succeed("name: demo\njobs:\n  - owner: &id weekly\n    name: *id\n"),
+          key: "jobs[name=weekly].owner",
+          raw: "daily",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+      { reason: "selected-field-change", path: ["jobs", 0, "name"] },
+    ]);
+    expect(writes).toEqual([]);
+  });
   test("unset of a required merged key reports its source, not a missing key", async () => {
     const { io, writes } = fixture();
     const result = await Effect.runPromise(
@@ -417,7 +494,7 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: false }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: false });
+    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: false, affectedPaths: ["port"] });
     expect(writes).toEqual([{ file, text: "name: app\nport: 90\n" }]);
     expect(calls).toEqual(["read", "write"]);
   });
@@ -430,7 +507,7 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: true }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: true });
+    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: true, affectedPaths: ["port"] });
     expect(writes).toEqual([]);
   });
 

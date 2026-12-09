@@ -2153,6 +2153,10 @@
       "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
+      "digest": "24dc953b459b1ea0138d5340bb91552478ae642f46a25c1195b89f72bf8d765d"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },

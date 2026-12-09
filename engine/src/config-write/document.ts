@@ -2,12 +2,19 @@ import { dirname } from "node:path";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { parseLandofile } from "@lando/sdk/landofile";
-import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import {
+  type CommandWarning,
+  type ValidationIssue,
+  type ValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
+import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
+import { blockingIssues } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -62,6 +69,39 @@ export const validateRevision = <D, E, R>(
     const decode = role === "baseline" ? (validation.decodeBaseline ?? validation.decode) : validation.decode;
     return resolveDocumentEffect(decode(revision.tree));
   });
+
+type Revision = { readonly text: string; readonly tree: unknown };
+
+export const validateWrite = Effect.fnUntraced(function* <
+  D extends Result.Result<unknown, readonly ValidationIssue[]>,
+  E,
+  R,
+>(
+  document: Validation<D, E, R>,
+  change: {
+    readonly original: Revision;
+    readonly candidate: Revision;
+    readonly paths: readonly ValidationIssuePath[];
+  },
+  baseline?: readonly ValidationIssue[],
+) {
+  const evaluated = yield* captureCommandWarnings(validateRevision(document, change.candidate, "candidate"));
+  const decoded = evaluated.value;
+  const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
+  let existing = baseline;
+  if (Result.isFailure(decoded) && existing === undefined) {
+    const { value } = yield* captureCommandWarnings(validateRevision(document, change.original, "baseline"));
+    existing = Result.isFailure(value) ? value.failure : [];
+  }
+  return {
+    decoded,
+    remainingIssues,
+    baseline: existing,
+    blocking: blockingIssues(remainingIssues, existing ?? [], change.paths),
+    warnings: evaluated.warnings,
+    omitted: evaluated.omitted,
+  };
+});
 
 export const persistMutation = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,

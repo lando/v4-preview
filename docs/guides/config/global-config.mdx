@@ -181,7 +181,7 @@ Lando warns once per command about an unknown key, with the closest match when i
 
 You can write a list as `[one, two]`, use `|` or `>` for multiline text, and reuse values with anchors, aliases, and `<<`. Write a populated mapping as an indented block, not an inline JSON object. The only syntax reserved for Landofiles is the `!override` and `!reset` tags.
 
-If validation finds a bad value supplied by an alias, the issue names the setting that received it. Edit the anchor definition in the file: `lando config set` and `unset` do not change values through an alias.
+If validation finds a bad value supplied by an alias, the issue names the setting that received it. Use `lando config set` at the definition to change the shared value. Preview with `--dry-run --format=json`: `affectedPaths` lists each affected setting. Neither `set` nor `unset` can change `hostEvents` indirectly through an anchor.
 
 Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. A backslash that starts no escape, as in `"C:\Users\me"`, is a parse error. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
 
@@ -383,6 +383,20 @@ yield* Effect.promise(() => Bun.write(file, source));
 const result = yield* context.runCli("lando config set 'notify.commands[1]' app:restart --format=json");
 expect(JSON.parse(result.stdout)).toMatchObject({ok:true,result:{changed:true}});
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source.replace("app:stop","app:restart"));`} />
+    </Step>
+    <Step name="edit-a-definition-and-respect-host-events">
+      <Run runtime="library" displayCode="lando config set serviceDefaults.labels.shared world --dry-run --format=json" code={`const file = Bun.file(join(context.testDir, "host", "config", "config.yml"));
+const header = "serviceDefaults:\n  labels:\n    shared: &word hello\n";
+const source = header + "    other: *word\n";
+yield* Effect.promise(() => Bun.write(file,source));
+const set = yield* context.runCli("lando config set serviceDefaults.labels.shared world --format=json");
+expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{affectedPaths:["serviceDefaults.labels.shared","serviceDefaults.labels.other"]}});
+expect(yield* Effect.promise(() => file.text())).toBe(source.replace("hello","world"));
+const guarded = header + 'hostEvents:\n  pre-start:\n    - cmd: *word\n      service: ":host"\n';
+yield* Effect.promise(() => Bun.write(file,guarded));
+const refused = yield* context.runCli("lando config set serviceDefaults.labels.shared world --format=json");
+expect(JSON.parse(refused.stdout).error.issues[0].path[0]).toBe("hostEvents");
+expect(yield* Effect.promise(() => file.text())).toBe(guarded);`} />
     </Step>
     <Step name="append-to-empty-list">
       <Run runtime="library" displayCode="lando config set 'notify.commands[+]' app:start --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
