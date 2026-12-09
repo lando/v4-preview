@@ -227,6 +227,13 @@ describe("convergence between parked and normal", () => {
     expect(reasons(normal, { ...held, parked: true })).toEqual(["unpark"]);
   });
 
+  test("reports a configuration change when parking a service that probes its own process", () => {
+    const readiness = { ...healthcheck, kind: "tcp", port: 4567 };
+    const normal = servicePlan({ mounts: [helperBind], healthcheck, readiness, readinessSource: "authored" });
+    const { healthcheck: _h, readiness: _r, readinessSource: _s, ...held } = normal;
+    expect(reasons({ ...held, parked: true }, normal)).toEqual(["config"]);
+  });
+
   test("reports a configuration change when more than the process mode changed", () => {
     const normal = servicePlan({ mounts: [helperBind], environment: { NODE_ENV: "development" } });
     const parked = servicePlan({ mounts: [helperBind], parked: true });

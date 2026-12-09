@@ -46,7 +46,7 @@ lando start
 
 `lando start -s web --park` starts `db` normally, because `web` depends on it, and starts `web` parked. `lando exec web -- ...` and `lando ssh --service web` work in a parked service just as in a running one. Until then, `lando info` lists `web` as running and parked. The last `lando start` replaces the parked `web` container with one that runs `bundle exec ruby app.rb`.
 
-Each start that replaces a container says why on stderr. Starting a parked service normally prints `Lando replaced web's container to run its own command.`, and parking a service that already has a container prints `Lando replaced web's container to park it.` With `--format=json`, that service's entry in `servicesStarted` has `container.reason` set to `unpark` or `park`. When you also changed the service's configuration, such as its environment, the reason is `config` and the message says `because its configuration changed`.
+Each start that replaces a container says why on stderr. Starting a parked service normally prints `Lando replaced web's container to run its own command.`, and parking a service that already has a container prints `Lando replaced web's container to park it.` With `--format=json`, that service's entry in `servicesStarted` has `container.reason` set to `unpark` or `park`. When you also changed the service's configuration, such as its environment, the reason is `config` and the message says `because its configuration changed`. Parking a service that declares a `healthcheck` or `readiness` reports `config` too, because the parked container drops both.
 
 Name every service to park with `-s` (or `--service`). `--park` parks only those services, never their prerequisites. Lando doesn't start the sidecars that belong to a parked service, such as a [schedule](./schedule.mdx) sidecar, so a parked start never brings one up to run jobs against code you are still installing. A sidecar that is already running keeps running.
 
@@ -154,7 +154,7 @@ lando --format=json bundle install
 
 Here `started` is `["db", "web"]` and `parked` is `["web"]`.
 
-`whenStopped` only matters when the service is stopped. A tool never parks a running service and never unparks a parked one: run `lando bundle install` after `lando start` and it runs in the running `web` as it is. Set `whenStopped` on a task, or on one step of a multi-step task to override the task's value. It isn't accepted in `toolingDefaults`, so every task that parks says so itself.
+`whenStopped` only matters when the service is stopped. A tool runs in a service that is already running as it is, parked or not: run `lando bundle install` after `lando start` and it runs in the running `web` as it is. A tool that has to start its stopped service starts that service's prerequisites normally, so a prerequisite you parked is replaced and runs its own command again. Set `whenStopped` on a task, or on one step of a multi-step task to override the task's value. It isn't accepted in `toolingDefaults`, so every task that parks says so itself.
 
   <Scenario id="tool-parks-its-service" render>
     <Step name="tool-before-start">
@@ -230,6 +230,23 @@ expect(lastRun.exitCode).toBe(0);`} displayCode={`lando --format=json ruby --ver
       <UseFixture name="park-demo" />
       <Run command={`lando app:config:set tooling.prepare '{service: web, whenStopped: start, cmds: [{cmd: bundle install, whenStopped: park}, ruby --version]}' --type yaml`} />
       <Verify command="lando --format=json prepare" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"started\":\\[\"db\",\"web\"\\],\"parked\":\\[\"web\"\\])(?=[\\s\\S]*\"code\":\"LANDO_SERVICE_PARKED\")" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tool-unparks-prerequisite" render={false} reason="A tool that starts its stopped service starts a parked prerequisite normally">
+    <Step name="park-prerequisite">
+      <UseFixture name="park-dependent" />
+      <Run command={`lando app:config:set tooling.work '{service: worker, cmd: [ruby], wrapper: true}' --type yaml`} />
+      <Run command="lando start -s app --park" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"[^}]*\"parked\":\\s*true" } }} />
+    </Step>
+    <Step name="tool-starts-worker">
+      <Verify command="lando --format=json work --version" expect={{ stdout: { regex: "\"started\":\\[\"app\",\"worker\"\\]", not: { regex: "\"parked\":" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -452,7 +469,7 @@ A `start` task still runs if it finds its service already parked, for example af
 | `lando start` | `--park` | Start the services named with `-s` parked. Prerequisites start normally. |
 | Tooling task or step | `whenStopped: start \| park` | What a tooling command does when its service is stopped. Default `start`. |
 | `lando start --format=json` | `result.servicesStarted[].parked` | `true` for a service this start parked. |
-| `lando start --format=json` | `result.servicesStarted[].container.reason` | `park` or `unpark` when the start replaced the container only to park the service or to run its own command again. |
+| `lando start --format=json` | `result.servicesStarted[].container.reason` | `park` or `unpark` when the start replaced the container only to park the service or to run its own command again. Parking a service that declares a `healthcheck` or `readiness` reports `config`. |
 | `lando info --format=json` | `result.services[].parked` | `true` for a running service whose container holds Lando's process. |
 | Tooling `--format=json` | `result.started`, `result.parked` | Services the tool started because its service was stopped, and which of them it parked. Omitted when empty. |
 | Warning | `LANDO_SERVICE_PARKED` | A `start` task ran in a parked service. |
