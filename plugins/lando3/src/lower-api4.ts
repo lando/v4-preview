@@ -20,8 +20,8 @@ import {
   droppedMoreHttpPorts,
   rejectedComposeKey,
   rewrittenServiceKey,
-  unsafeBuildSource,
   unsupportedBuildSsh,
+  unsupportedRemoteContext,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
 
@@ -75,15 +75,9 @@ export const lowerApi4Service = (
       }),
     );
   };
-  const unsafe = (relative: Lando3Path): void => {
+  const remoteContext = (relative: Lando3Path): void => {
     cursor.acceptNoOp(relative);
-    diagnostics.push(
-      unsafeBuildSource({
-        ctx,
-        relative,
-        detail: "Remote contexts are not allowed.",
-      }),
-    );
+    diagnostics.push(unsupportedRemoteContext({ ctx, relative }));
     blocked = true;
   };
   const image = service.image;
@@ -121,7 +115,7 @@ export const lowerApi4Service = (
       if (hasPlainObjectPrototype(item)) dropOwned(item, ["image", "context", index]);
       const source = hasPlainObjectPrototype(item) ? (item.source ?? item.src) : item;
       if (typeof source === "string" && (source.includes("://") || source.startsWith("git@")))
-        unsafe(["image", "context", index]);
+        remoteContext(["image", "context", index]);
       else drop(["image", "context", index]);
     });
     for (const key of ["tag", "buildx", "buildkit"]) if (image[key] !== undefined) drop(["image", key]);

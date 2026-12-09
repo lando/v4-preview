@@ -59,13 +59,17 @@ describe("API-4 service lowering", () => {
     expect(result.patch.command).toBe(command);
     expect(result.diagnostics).toEqual([]);
   });
-  test.each([true, "agent", ["~/.ssh/deploy_key"]])("blocks image ssh %j and names build.app", (ssh) => {
-    const result = lowerApi4Service({ image: { ssh } }, ctx);
-    expect(paths(result, "unsupported")).toEqual([path("image", "ssh")]);
-    expect(result.diagnostics[0]?.remediation).toContain("build.app");
-    expect(result.diagnostics[0]?.remediation).toMatch(/type: compose[^.]*gets no SSH agent/u);
-    expect(result.blocked).toBe(true);
-  });
+  test.each([true, "agent", ["~/.ssh/deploy_key"]])(
+    "blocks image ssh %j and names git sources and build.app",
+    (ssh) => {
+      const result = lowerApi4Service({ image: { ssh } }, ctx);
+      expect(paths(result, "unsupported")).toEqual([path("image", "ssh")]);
+      expect(result.diagnostics[0]?.remediation).toContain("sources:");
+      expect(result.diagnostics[0]?.remediation).toContain("build.app");
+      expect(result.diagnostics[0]?.remediation).toMatch(/type: compose[^.]*gets no SSH agent/u);
+      expect(result.blocked).toBe(true);
+    },
+  );
   test("accepts image ssh false without a diagnostic", () => {
     const result = lowerApi4Service({ image: { ssh: false } }, ctx);
     expect(result.diagnostics).toEqual([]);
@@ -79,6 +83,9 @@ describe("API-4 service lowering", () => {
         ctx,
       );
       expect(paths(result, "unsupported")).toEqual([path("image", "context", 0)]);
+      expect(result.diagnostics.find(({ kind }) => kind === "unsupported")?.remediation).toMatch(
+        /sources:[\s\S]*not a drop-in replacement/u,
+      );
       expect(paths(result, "dropped")).toEqual([path("image", "context", 1)]);
       expect(result.blocked).toBe(true);
     },

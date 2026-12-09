@@ -109,16 +109,12 @@ export const rejectedComposeKey = (
       "This field shapes container execution and has no Lando 4 equivalent, so the service is not converted. Author an equivalent service by hand.",
   });
 
-export const unsafeBuildSource = (
-  args: ServiceLocation & {
-    readonly detail: string;
-  },
-): ConfigTranslateDiagnostic =>
+export const unsupportedRemoteContext = (args: ServiceLocation): ConfigTranslateDiagnostic =>
   unsupportedServiceKey({
     ...args,
-    message: `The build source cannot be converted safely: ${args.detail}`,
+    message: "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts.",
     remediation:
-      "Use a local build source inside the app root, or add an image and configure the build by hand.",
+      "Use a local build source inside the app root, or add an image and configure the build by hand. If the image build needs a git repository, Lando can fetch it on your host and copy its files into the image: add it to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool). That copies a repository to an image directory; it is not a drop-in replacement for a remote Dockerfile build context.",
   });
 
 export const unsupportedBuildSsh = (args: ServiceLocation): ConfigTranslateDiagnostic =>
@@ -126,5 +122,5 @@ export const unsupportedBuildSsh = (args: ServiceLocation): ConfigTranslateDiagn
     ...args,
     message: "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails.",
     remediation:
-      "Move the private clone out of the image build and run it once the service is up. Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A Lando 3 l337 or raw Compose service converts to type: compose, which gets no SSH agent: clone the repository on your host into the app folder the service mounts.",
+      "Move the private clone out of the Dockerfile: add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service is up: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A Lando 3 l337 or raw Compose service converts to type: compose, which gets no SSH agent: clone the repository on your host into the app folder the service mounts.",
   });

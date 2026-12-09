@@ -25,6 +25,8 @@ const acquisitionLabel = (acquisition: ServiceBuildAcquisition): string => {
       return `${acquisition.name}@${acquisition.version}`;
     case "file":
       return acquisition.contextName;
+    case "git":
+      return `the git source for ${acquisition.destination}`;
     default: {
       const exhaustive: never = acquisition;
       return exhaustive;
@@ -111,6 +113,23 @@ export const acquireBuildInputs = Effect.fn("BuildOrchestrator.acquireBuildInput
             ),
           );
         files.push({ contextName, path, source: snapshot.path, sha256 });
+        break;
+      }
+      case "git": {
+        const { url, ref, contextName, destination } = acquisition;
+        const snapshot = yield* session
+          .acquireGit({ url, ...(ref === undefined ? {} : { ref }) })
+          .pipe(
+            mapFailures((failure) =>
+              error(
+                `Unable to fetch the git source for ${destination}: ${failure.message}`,
+                failure.kind === "fetch-failed" || failure.kind === "auth"
+                  ? "Lando fetches this repository on your host with your own git and SSH setup, without prompting. Check that git ls-remote with the same URL works in your terminal: load your key into your SSH agent and accept the host key first."
+                  : failure.remediation,
+              ),
+            ),
+          );
+        trees.push({ contextName, destination, root: snapshot.root, digest: snapshot.treeDigest });
         break;
       }
       default: {

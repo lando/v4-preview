@@ -65,6 +65,13 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-app-sources",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
       "invalid": {
         "status": "invalid",
@@ -78,6 +85,10 @@
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-dockerfile",
       "digest": "c1572f6d4aea916b3ae1b8277a373f7a0ba2bd4db1a2c88d779880a81488ec47"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-git-sources",
+      "digest": "3f0228e70dc16cda2980564a6e3cb110d0624f370904310031f950a6028eaf36"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",

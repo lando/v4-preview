@@ -430,6 +430,92 @@ test.each([
   },
 );
 
+test.each(["image", "Dockerfile"] as const)(
+  "copies a git source tree to its image directory before the step's RUN on a %s base",
+  async (base) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-image-git-")));
+    const context = await mkdtemp(join(tmpdir(), "lando-image-git-context-"));
+    try {
+      // Given a fetched repository tree and the step that declares it
+      const readme = new TextEncoder().encode("private tool\n");
+      const script = new TextEncoder().encode("#!/bin/sh\necho tool\n");
+      await writeFile(join(root, "README.md"), readme);
+      await mkdir(join(root, "bin"));
+      await writeFile(join(root, "bin", "tool"), script, { mode: 0o755 });
+      const digest = createSourceTreeDigest();
+      digest.entry("README.md", "file", false, readme);
+      digest.entry("bin", "dir", false, new Uint8Array());
+      digest.entry("bin/tool", "file", true, script);
+      await writeFile(join(context, "Dockerfile"), "FROM debian:12\n");
+      const acquisition = {
+        kind: "git",
+        url: "git@example.test:acme/tool.git",
+        ref: "v2.1.0",
+        contextName: "authored-git-1-1",
+        destination: "/opt/tool",
+      };
+      const postBodies: Uint8Array[] = [];
+      const api = {
+        request: (request: ContainerBuildHttpRequest) =>
+          Effect.promise(async () => {
+            if (request.method === "POST") postBodies.push(await collect(request.stdin));
+            return {
+              status: 200,
+              body: request.method === "GET" ? "{}" : '{"aux":{"ID":"sha256:base-image"}}',
+            };
+          }),
+      };
+
+      // When
+      await Effect.runPromise(
+        buildContainerArtifact(
+          {
+            app: appId,
+            service: serviceName,
+            plan: plan(
+              base === "image"
+                ? fileStepService([acquisition])
+                : {
+                    ...fileStepService([acquisition]),
+                    artifact: {
+                      kind: "build",
+                      context: AbsolutePath.make(context),
+                      spec: PortablePath.make("Dockerfile"),
+                    },
+                  },
+            ),
+            buildKey: "git-ref",
+            labels: { "dev.lando.test": "git" },
+            ref: "lando-build-docker-web-git-ref",
+            contextTrees: [
+              { contextName: "authored-git-1-1", destination: "/opt/tool", root, digest: digest.hex() },
+            ],
+          },
+          { providerId, api, sourceEnv: {} },
+        ),
+      );
+
+      // Then the tree is in the build context, modes kept, and copied before the step runs
+      // A Dockerfile base builds first; the tree belongs to the derived build on top of it.
+      expect(postBodies).toHaveLength(base === "image" ? 1 : 2);
+      const entries = tarEntries(postBodies.at(-1) ?? new Uint8Array());
+      const staged = (name: string) =>
+        entries.find((entry) => entry.name === `.lando-trees/authored-git-1-1/${name}`);
+      expect(staged("README.md")).toMatchObject({ mode: 0o644, content: Buffer.from(readme) });
+      expect(staged("bin/tool")).toMatchObject({ mode: 0o755, content: Buffer.from(script) });
+      const dockerfile = new TextDecoder().decode(
+        entries.find((entry) => entry.name === "Dockerfile")?.content,
+      );
+      const copy = 'COPY [".lando-trees/authored-git-1-1/","/opt/tool/"]';
+      expect(dockerfile.indexOf(copy)).toBeGreaterThan(-1);
+      expect(dockerfile.indexOf(copy)).toBeLessThan(dockerfile.indexOf("RUN "));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(context, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each([
   ["SHA-256 mismatch", /SHA-256 mismatch/u],
   ["no realized file", /do not match declared acquisitions/u],

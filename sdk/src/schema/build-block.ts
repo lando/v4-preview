@@ -1,13 +1,13 @@
 import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
 
-import { BuildScript } from "./artifacts.ts";
+import { ArtifactBuildScript, BuildScript } from "./artifacts.ts";
 import { executionSiteKey } from "./execution-site.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
 const anti = Schema.optionalKey(Schema.Never);
 
 const LandoBuildBlock = Schema.Struct({
-  artifact: Schema.optionalKey(BuildScript).annotate({
+  artifact: Schema.optionalKey(ArtifactBuildScript).annotate({
     description:
       "Build steps that produce or refresh the service image before the app is mounted; a string or list of shell steps.",
   }),
@@ -50,7 +50,7 @@ const ComposeBuildBlock = Schema.Struct({
 const BuildBlockCanonical = Schema.Union([LandoBuildBlock, ComposeBuildBlock]);
 
 const scriptFields = {
-  artifact: executionSiteKey(Schema.optionalKey(BuildScript), "build-artifact").annotate({
+  artifact: executionSiteKey(Schema.optionalKey(ArtifactBuildScript), "build-artifact").annotate({
     description:
       "Build steps that produce or refresh the service image before the app is mounted; a string or list of shell steps.",
   }),
