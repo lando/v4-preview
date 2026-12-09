@@ -13,7 +13,7 @@ import { withRoutesStartProgress } from "../operations/start-progress-phases.ts"
 import { withActivationObservations } from "../services/build-app-observation.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { type PreparedRouteUrls, verifyPublishedRouteUrls } from "./route-url-bindings.ts";
-import { answerAppHostnames } from "./router-networks.ts";
+import { reconcileRouterAppNetworks } from "./router-networks.ts";
 import { applyAppRoutes, publishAppRoutes } from "./routes.ts";
 import { completeGlobalGroups } from "./startup-completion-groups.ts";
 
@@ -26,8 +26,6 @@ type UserStart = Readiness & {
   readonly events: ProgressEmitter;
   readonly landofileRouter?: RouterConfig;
   readonly forceAppBuild?: boolean;
-  /** The plan applied before this start; a start that drops all its routes takes the router off the app network. */
-  readonly previousPlan?: AppPlan | undefined;
 };
 type Selected = Readiness & {
   readonly routeUrls?: PreparedRouteUrls | undefined;
@@ -43,8 +41,6 @@ type Selected = Readiness & {
   readonly events: ProgressEmitter;
   readonly landofileRouter?: RouterConfig;
   readonly forceAppBuild?: boolean;
-  /** The plan applied before this operation; a route table left with no routes takes the router off the app network. */
-  readonly previousPlan?: AppPlan | undefined;
 };
 type EnsureGlobal = Readiness & { readonly policy: "ensure-global" };
 type Scratch = Readiness & {
@@ -87,7 +83,11 @@ const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: U
   yield* request.plan.routes.length === 0
     ? routes
     : withRoutesStartProgress({ events: request.events, plan: request.plan, work: routes });
-  yield* answerAppHostnames(request.router, request.plan, request.events, request.previousPlan);
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.plan.id),
+    trigger: request.plan,
+    events: request.events,
+  });
   return yield* waitForServiceReadiness(request);
 });
 /**
@@ -138,8 +138,11 @@ const selected = Effect.fn("StartupCompletion.selected")(function* (request: Sel
   yield* routePlan.routes.length === 0
     ? routes
     : withRoutesStartProgress({ events: request.events, plan: routePlan, work: routes });
-  // The router answers every planned route's name, published now or not, so the attachment follows the whole table.
-  yield* answerAppHostnames(request.router, request.routePlan, request.events, request.previousPlan);
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.routePlan.id),
+    trigger: request.routePlan,
+    events: request.events,
+  });
   return yield* waitForServiceReadiness(request);
 });
 const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scratch) {
@@ -162,8 +165,12 @@ const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scrat
       ),
     );
     yield* verifyPublishedRouteUrls(request.routeUrls, authorities);
-    yield* answerAppHostnames(request.router, request.plan);
   }
+  // Route-free scratches still receive other apps' public names.
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.plan.id),
+    trigger: request.plan,
+  });
   return yield* waitForServiceReadiness(request);
 });
 

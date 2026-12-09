@@ -1,95 +1,110 @@
 import { expect, test } from "bun:test";
-import { AppPlan } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import type { PluginStateStore } from "@lando/sdk/plugins";
+import { Deferred, Effect, Fiber, Result, Semaphore } from "effect";
 
 import { deferredRouter } from "../src/deferred-router.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import type { ProxyGlobalApp } from "../src/proxy-types.ts";
+import { routeReloadLockKey } from "../src/route-reload-state.ts";
 import { makeHarness } from "./proxy-tls-harness.ts";
 
-const plan = (hostnames: ReadonlyArray<string>) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "shop",
-    name: "shop",
-    slug: "shop",
-    root: "/srv/shop",
-    provider: "lando",
-    services: {},
-    stores: [],
-    routes: hostnames.map((hostname) => ({
-      hostname,
-      scheme: "https",
-      service: "web",
-      backend: { service: "web", protocol: "http", port: 80 },
-    })),
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/srv/shop/.lando.yml", runtime: 4 },
-  });
+const clean = { failed: [] };
 
+/** A router whose route mutation lock is a real one-permit lock that records when it is held. */
 const router = (globalApp: Partial<ProxyGlobalApp>) => {
   const harness = makeHarness();
-  return makeTraefikRouterService({
+  const events: string[] = [];
+  const lock = Semaphore.makeUnsafe(1);
+  const stateStore: PluginStateStore = {
+    open: () => Effect.die("unused"),
+    withLock: (key, body) =>
+      lock.withPermits(1)(
+        Effect.sync(() => void events.push(`lock ${key === routeReloadLockKey() ? "router" : key}`)).pipe(
+          Effect.andThen(body),
+          Effect.ensuring(Effect.sync(() => void events.push("unlock"))),
+        ),
+      ),
+  };
+  const service = makeTraefikRouterService({
     ...harness.dependencies,
-    // Joining a network never takes the route mutation lock: a router start under that lock re-attaches apps.
-    stateStore: {
-      open: () => Effect.die("unused"),
-      withLock: () => Effect.die("app networks must not lock"),
-    },
+    stateStore,
     globalApp: { ...harness.dependencies.globalApp, ...globalApp },
   });
+  return { service, events };
 };
 
-const recording = () => {
+test("the router asks the global app for its traefik service under its mutation lock", async () => {
   const calls: string[] = [];
-  const globalApp: Partial<ProxyGlobalApp> = {
-    attachAppNetwork: (service, app, aliases) =>
+  const { service, events } = router({
+    reconcileAppNetworks: (name) =>
       Effect.sync(() => {
-        calls.push(`attach ${service} ${app.id} ${aliases.join(",")}`);
-        return true;
+        calls.push(`reconcile ${name}`);
+        return clean;
       }),
-    detachAppNetwork: (service, app) =>
-      Effect.sync(() => {
-        calls.push(`detach ${service} ${app.id}`);
-        return true;
-      }),
-  };
-  return { calls, globalApp };
-};
-
-test("the router answers an app's exact route hostnames on its network", async () => {
-  const { calls, globalApp } = recording();
-  const service = router(globalApp);
-  await Effect.runPromise(
-    service.attachAppNetwork?.(plan(["Shop.lndo.site", "*.shop.lndo.site", "api.shop.lndo.site"])) ??
-      Effect.die("missing"),
-  );
-  expect(calls).toEqual(["attach traefik shop shop.lndo.site,api.shop.lndo.site"]);
+  });
+  const result = await Effect.runPromise(service.reconcileAppNetworks ?? Effect.die("missing"));
+  expect(result).toEqual(clean);
+  expect(calls).toEqual(["reconcile traefik"]);
+  expect(events).toEqual(["lock router", "unlock"]);
 });
 
-test("an app with only wildcard routes, or leaving, takes the router off its network", async () => {
-  const { calls, globalApp } = recording();
-  const service = router(globalApp);
-  await Effect.runPromise(service.attachAppNetwork?.(plan(["*.shop.lndo.site"])) ?? Effect.die("missing"));
-  await Effect.runPromise(service.detachAppNetwork?.(plan(["shop.lndo.site"])) ?? Effect.die("missing"));
-  expect(calls).toEqual(["detach traefik shop", "detach traefik shop"]);
+test("interleaved reconciles each read the applied apps inside the lock, so the newest picture lands last", async () => {
+  // Given applied apps that change while the first reconcile holds the lock
+  let applied = ["shop"];
+  const landed: string[] = [];
+  const gate = Deferred.makeUnsafe<void>();
+  const started = Deferred.makeUnsafe<void>();
+  let first = true;
+  const { service } = router({
+    reconcileAppNetworks: () =>
+      Effect.gen(function* () {
+        const seen = applied.join(",");
+        if (first) {
+          first = false;
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(gate);
+        }
+        landed.push(seen);
+        return clean;
+      }),
+  });
+  const reconcile = service.reconcileAppNetworks ?? Effect.die("missing");
+
+  // When a second app is applied and reconciles while the first reconcile is still applying
+  const one = Effect.runFork(reconcile);
+  await Effect.runPromise(Deferred.await(started));
+  applied = ["shop", "blog"];
+  const two = Effect.runFork(reconcile);
+  await Effect.runPromise(Deferred.succeed(gate, undefined));
+  await Effect.runPromise(Fiber.join(one));
+  await Effect.runPromise(Fiber.join(two));
+
+  // Then the second read happens after the first apply, and the final membership includes both apps
+  expect(landed).toEqual(["shop", "shop,blog"]);
 });
 
 test("a global app that cannot join networks is a no-op, and a failure is a router error", async () => {
-  const quiet = router({});
-  await Effect.runPromise(quiet.attachAppNetwork?.(plan(["shop.lndo.site"])) ?? Effect.die("missing"));
-  const failing = router({ attachAppNetwork: () => Effect.fail(new Error("connect refused")) });
+  const quiet = router({}).service;
+  expect(await Effect.runPromise(quiet.reconcileAppNetworks ?? Effect.die("missing"))).toBeUndefined();
+  const failing = router({
+    reconcileAppNetworks: () => Effect.fail(new Error("runtime unreachable")),
+  }).service;
   const result = await Effect.runPromise(
-    Effect.result(failing.attachAppNetwork?.(plan(["shop.lndo.site"])) ?? Effect.die("missing")),
+    Effect.result(failing.reconcileAppNetworks ?? Effect.die("missing")),
   );
   expect(Result.isFailure(result) && result.failure._tag).toBe("ProxyError");
 });
 
-test("the deferred router the plugin layer installs forwards app network changes", async () => {
-  const { calls, globalApp } = recording();
-  const service = router(globalApp);
+test("the deferred router the plugin layer installs forwards the reconcile", async () => {
+  const calls: string[] = [];
+  const { service } = router({
+    reconcileAppNetworks: (name) =>
+      Effect.sync(() => {
+        calls.push(`reconcile ${name}`);
+        return clean;
+      }),
+  });
   const deferred = await Effect.runPromise(deferredRouter(service, Effect.succeed(service)));
-  await Effect.runPromise(deferred.attachAppNetwork?.(plan(["shop.lndo.site"])) ?? Effect.die("missing"));
-  await Effect.runPromise(deferred.detachAppNetwork?.(plan(["shop.lndo.site"])) ?? Effect.die("missing"));
-  expect(calls).toEqual(["attach traefik shop shop.lndo.site", "detach traefik shop"]);
+  await Effect.runPromise(deferred.reconcileAppNetworks ?? Effect.die("missing"));
+  expect(calls).toEqual(["reconcile traefik"]);
 });

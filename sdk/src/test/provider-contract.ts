@@ -145,9 +145,8 @@ export const runProviderContract = Effect.fnUntraced(function* (
     provider.capabilities,
   );
   yield* requireContract(
-    provider.capabilities.appNetworkAttach !== true ||
-      (typeof provider.attachAppNetwork === "function" && typeof provider.detachAppNetwork === "function"),
-    "appNetworkAttach requires attachAppNetwork and detachAppNetwork",
+    provider.capabilities.appNetworkAttach !== true || typeof provider.reconcileAppNetworks === "function",
+    "appNetworkAttach requires reconcileAppNetworks",
     provider.capabilities,
   );
   for (const key of REQUIRED_CAPABILITY_KEYS) {

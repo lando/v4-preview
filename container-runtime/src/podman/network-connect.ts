@@ -1,6 +1,10 @@
 import type { EngineHttpRequest, EngineHttpResponse } from "../engine-api.ts";
 
-/** Compat network connect, which both Docker and Podman accept: one container, its aliases on that network. */
+/**
+ * Compat network connect, which both Docker and Podman accept: one container and its aliases on that
+ * network. It never requests an address: engines persist a requested address on the container and
+ * ask for it again at every start, which another container may hold by then.
+ */
 export const networkConnectRequest = (
   network: string,
   container: string,

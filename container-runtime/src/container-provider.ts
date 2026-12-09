@@ -12,6 +12,7 @@ import type {
   ServicePlan,
 } from "@lando/sdk/schema";
 import type {
+  AppNetworkReconcile,
   ApplyOptions,
   ApplyResult,
   CommandSpec,
@@ -42,7 +43,7 @@ import { pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
-import { attachAppNetwork, detachAppNetwork } from "./podman/app-network-attachment.ts";
+import { reconcileAppNetworks } from "./podman/app-network-attachment.ts";
 import { type BringUpOptions, bringUp, scratchLabelsForPlan } from "./podman/bring-up.ts";
 import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
 import { exec, execStream } from "./podman/exec.ts";
@@ -382,34 +383,21 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ...(capabilities.appNetworkAttach !== true || api === undefined
       ? {}
       : {
-          attachAppNetwork: Effect.fnUntraced(function* (
+          reconcileAppNetworks: Effect.fnUntraced(function* (
             target: ServiceSelector,
-            app: AppPlan,
+            apps: ReadonlyArray<AppPlan>,
             aliases: ReadonlyArray<string>,
-          ): Effect.fn.Return<void, ProviderError> {
+          ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
             const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
             if (plan === undefined)
-              return yield* Effect.fail(appliedState.noPlanError(target.app, "attachAppNetwork"));
-            yield* attachAppNetwork(
+              return yield* Effect.fail(appliedState.noPlanError(target.app, "reconcileAppNetworks"));
+            const physicalApps = yield* Effect.forEach(apps, transformPlan);
+            return yield* reconcileAppNetworks(
               { api, ctx },
               yield* transformPlan(plan),
               target.service,
-              yield* transformPlan(app),
+              physicalApps,
               aliases,
-            );
-          }),
-          detachAppNetwork: Effect.fnUntraced(function* (
-            target: ServiceSelector,
-            app: AppPlan,
-          ): Effect.fn.Return<void, ProviderError> {
-            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
-            if (plan === undefined)
-              return yield* Effect.fail(appliedState.noPlanError(target.app, "detachAppNetwork"));
-            yield* detachAppNetwork(
-              { api, ctx },
-              yield* transformPlan(plan),
-              target.service,
-              yield* transformPlan(app),
             );
           }),
         }),

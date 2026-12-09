@@ -269,6 +269,12 @@ export interface ServiceSelector {
   readonly plan?: AppPlan;
 }
 
+/** What one app-network reconcile could not do; an empty list means every app network converged. */
+export interface AppNetworkReconcile {
+  /** App networks left as they were because the engine refused a step, with its redacted reason. */
+  readonly failed: ReadonlyArray<{ readonly network: string; readonly reason: string }>;
+}
+
 export interface ServiceExitResult {
   readonly exitCode: number;
 }
@@ -692,18 +698,19 @@ export class RuntimeProvider extends Context.Service<
     readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
     /**
-     * Join the selected service's container to `app`'s private network with exactly `aliases`,
-     * reconnecting only that one attachment when its aliases differ. Never recreates a container,
-     * never creates the network, and never touches a network the service's own plan attaches it to.
-     * A missing container or network is a no-op. Present only with `capabilities.appNetworkAttach`.
+     * Make the selected service's container a member of exactly the private networks of `apps`, each
+     * with exactly `aliases`, from one inspect of its container: join where missing, then reconnect
+     * an attachment whose aliases differ with a plain connect, so no address is persisted, then leave
+     * every other Lando app network it is on. Each network is handled on its own: a refused step is
+     * reported in the result and the rest still converge. Never recreates a container, never creates
+     * a network, and never touches a network the service's own plan attaches it to. A missing
+     * container or app network is skipped. Present only with `capabilities.appNetworkAttach`.
      */
-    readonly attachAppNetwork?: (
+    readonly reconcileAppNetworks?: (
       target: ServiceSelector,
-      app: AppPlan,
+      apps: ReadonlyArray<AppPlan>,
       aliases: ReadonlyArray<string>,
-    ) => Effect.Effect<void, ProviderError>;
-    /** Leave `app`'s private network; the inverse of `attachAppNetwork`, with the same guarantees. */
-    readonly detachAppNetwork?: (target: ServiceSelector, app: AppPlan) => Effect.Effect<void, ProviderError>;
+    ) => Effect.Effect<AppNetworkReconcile, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,
       identity: ServiceRuntimeIdentity,

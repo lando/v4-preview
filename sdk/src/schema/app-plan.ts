@@ -432,16 +432,20 @@ export const landoServiceNetworkAttachments = (
 };
 
 /**
- * DNS aliases the router carries on an app's private bridge so the app's own
- * containers reach it by the app's public names: the exact hostname of every
- * planned route, lower-cased and deduplicated in route order. A wildcard route
- * names no single host and contributes nothing.
+ * DNS aliases the router carries on every app's private bridge so Lando
+ * containers reach it by public names: the exact hostname of every planned
+ * route of the given plans, lower-cased and deduplicated in plan and route
+ * order. A wildcard route names no single host and contributes nothing.
  */
-export const landoRouterNetworkAliases = (plan: Pick<AppPlan, "routes">): ReadonlyArray<string> =>
+export const landoRouterNetworkAliases = (
+  plans: ReadonlyArray<Pick<AppPlan, "routes">>,
+): ReadonlyArray<string> =>
   Array.from(
     new Set(
-      plan.routes.flatMap((route) =>
-        isWildcardHostname(route.hostname) ? [] : [route.hostname.toLowerCase()],
+      plans.flatMap((plan) =>
+        plan.routes.flatMap((route) =>
+          isWildcardHostname(route.hostname) ? [] : [route.hostname.toLowerCase()],
+        ),
       ),
     ),
   );

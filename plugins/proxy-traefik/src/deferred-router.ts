@@ -66,10 +66,10 @@ export const deferredRouter = Effect.fnUntraced(function* (
         Effect.flatMap((router) => router.applyRoutes(routes, app)),
       ),
     removeRoutes: (app) => Effect.flatMap(resolve, (router) => router.removeRoutes(app)),
-    attachAppNetwork: (plan) =>
-      Effect.flatMap(resolve, (router) => router.attachAppNetwork?.(plan) ?? Effect.void),
-    detachAppNetwork: (plan) =>
-      Effect.flatMap(resolve, (router) => router.detachAppNetwork?.(plan) ?? Effect.void),
+    reconcileAppNetworks: Effect.flatMap(
+      resolve,
+      (router) => router.reconcileAppNetworks ?? Effect.succeed(undefined),
+    ),
     observeRoutes: (app, requested) =>
       Effect.flatMap(resolve, (router) => router.observeRoutes(app, requested)),
     status: Effect.flatMap(resolve, (router) => router.status),

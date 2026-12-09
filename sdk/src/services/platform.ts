@@ -36,6 +36,7 @@ import type {
 } from "../schema/index.ts";
 import type { AppId } from "../schema/primitives.ts";
 import type { HostChangeApplier, HostChangeProposal } from "./host-change.ts";
+import type { AppNetworkReconcile } from "./provider.ts";
 
 export class RouterService extends Context.Service<
   RouterService,
@@ -97,17 +98,14 @@ export class RouterService extends Context.Service<
     ) => Effect.Effect<ProxyApplyResult, ProxyApplyError>;
     readonly removeRoutes: (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
     /**
-     * Answer the plan's exact route hostnames (`landoRouterNetworkAliases`) on the app's private
-     * network, so the app's own containers reach the router by its public names. A plan with no
-     * exact hostname leaves that network instead. Never changes the router's own networks; an app on
-     * another provider, or a provider without `appNetworkAttach`, is left alone. Absent means the
-     * router never joins app networks. Unlike other mutating router paths it does not hold the router
-     * mutation lock: a router start under that lock re-attaches apps, and it changes only the router's
-     * network membership, never route files; a race with a router recreate ends in a warning.
+     * Answer every applied app's exact route hostnames (`landoRouterNetworkAliases`) on the private
+     * network of each applied app on the router's provider, and leave every other app network, so
+     * Lando containers reach the router by public names. The desired state is read under the router
+     * mutation lock, so concurrent callers cannot apply a stale one. Never changes the router's own
+     * networks. Undefined when the router is not running or its provider lacks `appNetworkAttach`.
+     * Absent means the router never joins app networks.
      */
-    readonly attachAppNetwork?: (plan: AppPlan) => Effect.Effect<void, ProxyError>;
-    /** Leave the app's private network; the inverse of `attachAppNetwork`. */
-    readonly detachAppNetwork?: (plan: AppPlan) => Effect.Effect<void, ProxyError>;
+    readonly reconcileAppNetworks?: Effect.Effect<AppNetworkReconcile | undefined, ProxyError>;
     readonly observeRoutes: (
       owner: AppRouteOwner,
       requestedRoutes: ReadonlyArray<RoutePlan>,

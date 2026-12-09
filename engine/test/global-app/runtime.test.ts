@@ -258,30 +258,53 @@ test.each([
 });
 
 test.each([
-  { mode: "supported", attached: true, detached: true },
-  { mode: "no-capability", attached: false, detached: false },
-  { mode: "other-provider", attached: false, detached: false },
-  { mode: "router-stopped", attached: false, detached: true },
+  { mode: "supported", reconciled: "shop,quiet <- shop.lndo.site" },
+  { mode: "no-names", reconciled: " <- " },
+  { mode: "no-capability", reconciled: undefined },
+  { mode: "router-stopped", reconciled: undefined },
 ] as const)(
-  "the global router joins an app network only when it can ($mode)",
-  async ({ mode, attached, detached }) => {
-    // Given a global router container and a routed app.
+  "the global router's app networks follow the applied apps on its provider ($mode)",
+  async ({ mode, reconciled }) => {
+    // Given a global router container and the apps its provider has applied
     const calls: string[] = [];
     const harness = makeHarness({ globalServiceIds: ["traefik"] });
     const base = harness.globalAdmission.globalPlan;
     const dataRoot = AbsolutePath.make(harness.userDataRoot);
     const plan = { ...base, identity: { ...planAppIdentity(base), dataRoot } };
-    const app = {
-      ...base,
-      id: AppId.make("shop"),
-      name: "shop",
-      provider: mode === "other-provider" ? ProviderId.make("docker") : plan.provider,
-    };
+    const service = ServiceName.make("traefik");
+    const { router: _globalRouter, ...appBase } = base;
+    const app = (id: string, hostnames: ReadonlyArray<string>, provider = plan.provider) => ({
+      ...appBase,
+      id: AppId.make(id),
+      name: id,
+      provider,
+      routes: hostnames.map((hostname) => ({
+        hostname,
+        priority: 2,
+        scheme: "http" as const,
+        service,
+        backend: { service, protocol: "http" as const, port: 80 },
+      })),
+    });
+    // A stopped app is applied too; the other provider's app and the global app never take part.
+    const applied =
+      mode === "no-names"
+        ? [plan, app("quiet", [])]
+        : [
+            plan,
+            app("shop", ["shop.lndo.site"]),
+            app("quiet", []),
+            app("elsewhere", ["x.lndo.site"], ProviderId.make("docker")),
+          ];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       id: plan.provider,
       capabilities: { ...TestRuntimeProvider.capabilities, appNetworkAttach: mode !== "no-capability" },
       getStatus: Effect.succeed({ state: "running" }),
+      appliedPlans: Effect.sync(() => {
+        calls.push("read applied");
+        return applied;
+      }),
       list: () =>
         Effect.succeed([
           {
@@ -295,15 +318,16 @@ test.each([
               [LANDO_DATA_ROOT_LABEL]: dataRoot,
             },
             providerId: plan.provider,
-            service: ServiceName.make("traefik"),
+            service,
             status: mode === "router-stopped" ? "exited" : "running",
             publications: { status: "unknown" as const },
           },
         ]),
-      attachAppNetwork: (target, joined, aliases) =>
-        Effect.sync(() => void calls.push(`attach ${target.service} ${joined.id} ${aliases.join(",")}`)),
-      detachAppNetwork: (target, left) =>
-        Effect.sync(() => void calls.push(`detach ${target.service} ${left.id}`)),
+      reconcileAppNetworks: (target, apps, aliases) =>
+        Effect.sync(() => {
+          calls.push(`${target.service}: ${apps.map(({ id }) => id).join(",")} <- ${aliases.join(",")}`);
+          return { failed: [] };
+        }),
     };
     const runtime = GlobalAppRuntime.layer.pipe(
       Layer.provide(
@@ -324,21 +348,13 @@ test.each([
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const global = yield* GlobalAppService;
-        if (global.attachAppNetwork === undefined || global.detachAppNetwork === undefined)
-          return yield* Effect.die("app network operations missing");
-        const traefik = ServiceName.make("traefik");
-        return {
-          attached: yield* global.attachAppNetwork(traefik, app, ["shop.lndo.site"]),
-          detached: yield* global.detachAppNetwork(traefik, app),
-        };
+        if (global.reconcileAppNetworks === undefined) return yield* Effect.die("reconcile missing");
+        return yield* global.reconcileAppNetworks(service);
       }).pipe(Effect.provide(runtime)),
     );
 
-    // Then
-    expect(result).toEqual({ attached, detached });
-    expect(calls).toEqual([
-      ...(attached ? ["attach traefik shop shop.lndo.site"] : []),
-      ...(detached ? ["detach traefik shop"] : []),
-    ]);
+    // Then the applied apps are read only when the router runs and can join networks
+    expect(result).toEqual(reconciled === undefined ? undefined : { failed: [] });
+    expect(calls).toEqual(reconciled === undefined ? [] : ["read applied", `traefik: ${reconciled}`]);
   },
 );

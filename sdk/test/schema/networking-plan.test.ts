@@ -296,16 +296,29 @@ describe("landoRouterNetworkAliases", () => {
       route("shop.lndo.site"),
       route("API.shop.lndo.site"),
     ];
-    expect(landoRouterNetworkAliases({ routes })).toEqual(["shop.lndo.site", "api.shop.lndo.site"]);
+    expect(landoRouterNetworkAliases([{ routes }])).toEqual(["shop.lndo.site", "api.shop.lndo.site"]);
   });
 
   test("a wildcard route names no host, so it contributes no alias", () => {
     const routes = [route("*.shop.lndo.site"), route("preview-*.shop.lndo.site"), route("shop.lndo.site")];
-    expect(landoRouterNetworkAliases({ routes })).toEqual(["shop.lndo.site"]);
-    expect(landoRouterNetworkAliases({ routes: [route("*.shop.lndo.site")] })).toEqual([]);
+    expect(landoRouterNetworkAliases([{ routes }])).toEqual(["shop.lndo.site"]);
+    expect(landoRouterNetworkAliases([{ routes: [route("*.shop.lndo.site")] }])).toEqual([]);
   });
 
-  test("a route-free plan has no router aliases", () => {
-    expect(landoRouterNetworkAliases({ routes: [] })).toEqual([]);
+  test("route-free plans add no router aliases", () => {
+    expect(landoRouterNetworkAliases([{ routes: [] }])).toEqual([]);
+    expect(landoRouterNetworkAliases([])).toEqual([]);
+  });
+
+  test("the union covers every plan's exact names once, in plan order", () => {
+    const shop = { routes: [route("shop.lndo.site"), route("api.shop.lndo.site")] };
+    const blog = {
+      routes: [route("Blog.lndo.site"), route("*.blog.lndo.site"), route("API.shop.lndo.site")],
+    };
+    expect(landoRouterNetworkAliases([shop, { routes: [] }, blog])).toEqual([
+      "shop.lndo.site",
+      "api.shop.lndo.site",
+      "blog.lndo.site",
+    ]);
   });
 });

@@ -228,7 +228,6 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               routeUrls,
               selectedPlan: runtimePlan,
               routePlan: record,
-              previousPlan: appliedPlan,
               builds,
               router,
               events,

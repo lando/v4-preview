@@ -5,10 +5,10 @@ import { TestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import { startApp } from "../../src/operations/start.ts";
-import { appliedPlanRecord, makeHarness, plan } from "./start-progress-topology-support.ts";
+import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-test("a start that removes every route takes the router off the app network it joined before", async () => {
-  // Given an app applied with an exact route hostname whose Landofile now publishes none
+test("a whole start brings the router's app-network membership up to date", async () => {
+  // Given an app with an exact route hostname
   const service = Object.values(plan.services)[0];
   if (service === undefined) throw new TypeError("fixture plan has no service");
   const routed: AppPlan = {
@@ -24,21 +24,25 @@ test("a start that removes every route takes the router off the app network it j
     ],
   };
   const calls: string[] = [];
-  const harness = makeHarness({ resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(routed)) });
+  const harness = makeHarness({ plannedApp: routed });
 
   // When the app starts
   await Effect.runPromise(
-    startApp({}, { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } }).pipe(
+    startApp(
+      {},
+      { plan: routed, root: routed.root, app: { kind: "user", id: routed.id, root: routed.root } },
+    ).pipe(
       Effect.provideService(RouterService, {
         ...TestRouterService,
-        attachAppNetwork: (app) => Effect.sync(() => void calls.push(`attach:${app.id}`)),
-        detachAppNetwork: (app) =>
-          Effect.sync(() => void calls.push(`detach:${app.id}:${app.routes.length}`)),
+        reconcileAppNetworks: Effect.sync(() => {
+          calls.push("reconcile");
+          return { failed: [] };
+        }),
       }),
       Effect.provide(harness.layer),
     ),
   );
 
-  // Then the router leaves the network the previously applied plan put it on
-  expect(calls).toEqual([`detach:${plan.id}:1`]);
+  // Then the router's app networks are reconciled once the app's routes are published
+  expect(calls).toEqual(["reconcile"]);
 });

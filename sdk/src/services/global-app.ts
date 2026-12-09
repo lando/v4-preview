@@ -9,13 +9,13 @@ import type {
 } from "../errors/index.ts";
 import type {
   AbsolutePath,
-  AppPlan,
   PortNumber,
   ProviderId,
   ServiceConfig,
   ServiceName,
   StartedService,
 } from "../schema/index.ts";
+import type { AppNetworkReconcile } from "./provider.ts";
 
 export interface GlobalAppPaths {
   readonly root: AbsolutePath;
@@ -65,23 +65,15 @@ export class GlobalAppService extends Context.Service<
     /** Restart an existing running global service so it reloads externally stored configuration. */
     readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, GlobalAppError>;
     /**
-     * Join a running global service to `app`'s private network with `aliases` through the provider's
-     * `attachAppNetwork`. Returns false without acting when the service is not running, `app` runs on
-     * another provider, or that provider lacks `appNetworkAttach`.
+     * Bring a running global service's membership of app networks in line with the applied apps on
+     * its provider, read fresh by this call: every applied app except the global app receives it,
+     * carrying the exact route hostnames of every applied routed app; with no such name it joins no
+     * app network. Returns undefined without acting when the service is not running or the provider
+     * lacks `appNetworkAttach`.
      */
-    readonly attachAppNetwork?: (
+    readonly reconcileAppNetworks?: (
       service: ServiceName,
-      app: AppPlan,
-      aliases: ReadonlyArray<string>,
-    ) => Effect.Effect<boolean, GlobalAppError>;
-    /**
-     * Leave `app`'s private network. Returns false without acting when the service has no container,
-     * `app` runs on another provider, or that provider lacks `appNetworkAttach`.
-     */
-    readonly detachAppNetwork?: (
-      service: ServiceName,
-      app: AppPlan,
-    ) => Effect.Effect<boolean, GlobalAppError>;
+    ) => Effect.Effect<AppNetworkReconcile | undefined, GlobalAppError>;
     readonly ensureRunning: (
       services: ReadonlyArray<string>,
     ) => Effect.Effect<

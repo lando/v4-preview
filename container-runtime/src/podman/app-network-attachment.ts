@@ -6,7 +6,7 @@ import {
   landoAppNetworkName,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import type { ProviderError } from "@lando/sdk/services";
+import type { AppNetworkReconcile, ProviderError } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 
 import { serviceContainerName } from "../container-name.ts";
@@ -32,7 +32,7 @@ import {
   networkDisconnectRequest,
 } from "./network-connect.ts";
 
-type AttachmentOperation = "attachAppNetwork" | "detachAppNetwork" | "bringDown.network";
+type AttachmentOperation = "reconcileAppNetworks" | "bringDown.network";
 
 interface AttachmentDeps {
   readonly api: EngineHttpApi;
@@ -81,80 +81,68 @@ const send = (deps: AttachmentDeps, operation: AttachmentOperation, request: Eng
         .request(request)
         .pipe(mapFailures((cause) => engineApiFailure(deps.ctx, operation, request, cause)));
 
-/**
- * The verified native ids an attachment change acts on: the service's own container and the app's
- * private network. Undefined when either is absent, the app has no private network, or the service's
- * own plan already attaches it there, because that attachment belongs to the service's lifecycle.
- */
-const resolveAttachment = Effect.fnUntraced(function* (
-  deps: AttachmentDeps,
-  plan: AppPlan,
-  service: ServiceName,
-  app: AppPlan,
-) {
-  const network = landoAppNetworkName(app);
-  const planned = plan.services[service];
-  if (network === undefined || planned === undefined) return undefined;
-  if (landoServiceNetworkAttachments(plan, planned).some((attachment) => attachment.name === network))
-    return undefined;
-  const containerId = yield* inspectOwnedNativeId(
-    deps.api,
-    {
-      kind: "container",
-      name: serviceContainerName(plan, service),
-      labels: containerOwnershipLabels(plan, service),
-    },
-    deps.ctx,
-  );
-  if (containerId === undefined) return undefined;
-  const networkId = yield* inspectOwnedNativeId(
-    deps.api,
-    {
-      kind: "network",
-      name: network,
-      labels: networkOwnershipLabels(app),
-      legacy: app.identity?.dataRoot === undefined ? "accept" : "reject",
-    },
-    deps.ctx,
-  );
-  if (networkId === undefined) return undefined;
-  return { network, networkId, containerId };
+/** One network the container is on, as the engine's container inspect reports it. */
+type Endpoint = {
+  readonly name: string;
+  readonly networkId: string | undefined;
+  readonly aliases: ReadonlyArray<string>;
+};
+
+const NetworkLabels = Schema.Struct({
+  Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
 });
 
-/** Aliases the container carries on the network, or undefined when it is not attached there. */
-const observedAliases = Effect.fnUntraced(function* (
-  deps: AttachmentDeps,
-  operation: AttachmentOperation,
-  target: { readonly network: string; readonly networkId: string; readonly containerId: string },
-) {
-  const response = yield* send(deps, operation, {
+const OPERATION = "reconcileAppNetworks";
+
+/** The container's network endpoints. An unreadable inspect fails rather than reading as "on no network". */
+const observeEndpoints = Effect.fnUntraced(function* (deps: AttachmentDeps, containerId: string) {
+  const response = yield* send(deps, OPERATION, {
     method: "GET",
-    path: `/containers/${encodeURIComponent(target.containerId)}/json`,
+    path: `/containers/${encodeURIComponent(containerId)}/json`,
   });
   if (response.status !== 200)
     return yield* failure(
       deps.ctx,
-      operation,
+      OPERATION,
       `provider-${deps.ctx.providerId} container inspect failed.`,
       response,
     );
-  // An unreadable inspect must not read as "not attached": the connect would then report "already
-  // connected" and leave stale aliases unnoticed.
   const decoded = Schema.decodeUnknownOption(ContainerNetworks)(
-    yield* parseEngineJson(response, deps.ctx, operation),
+    yield* parseEngineJson(response, deps.ctx, OPERATION),
   );
   if (Option.isNone(decoded))
     return yield* failure(
       deps.ctx,
-      operation,
+      OPERATION,
       `provider-${deps.ctx.providerId} returned an unreadable container network inspect.`,
       response,
     );
-  const networks = decoded.value.NetworkSettings?.Networks ?? {};
-  const entry = Object.entries(networks).find(
-    ([name, endpoint]) => name === target.network || endpoint.NetworkID === target.networkId,
+  return Object.entries(decoded.value.NetworkSettings?.Networks ?? {}).map(
+    ([name, endpoint]): Endpoint => ({
+      name,
+      networkId: endpoint.NetworkID ?? undefined,
+      aliases: endpoint.Aliases ?? [],
+    }),
   );
-  return entry === undefined ? undefined : (entry[1].Aliases ?? []);
+});
+
+/** The Lando app that owns a network the container is on, or undefined for a network Lando does not own. */
+const networkOwnerApp = Effect.fnUntraced(function* (deps: AttachmentDeps, reference: string) {
+  const response = yield* send(deps, OPERATION, {
+    method: "GET",
+    path: `/networks/${encodeURIComponent(reference)}`,
+  });
+  if (response.status === 404) return undefined;
+  if (response.status !== 200)
+    return yield* failure(
+      deps.ctx,
+      OPERATION,
+      `provider-${deps.ctx.providerId} network inspect failed.`,
+      response,
+    );
+  const parsed = yield* parseEngineJson(response, deps.ctx, OPERATION);
+  const decoded = Schema.decodeUnknownOption(NetworkLabels)(Array.isArray(parsed) ? parsed[0] : parsed);
+  return Option.isSome(decoded) ? decoded.value.Labels?.[APP_LABEL] : undefined;
 });
 
 const disconnect = Effect.fnUntraced(function* (
@@ -173,62 +161,131 @@ const disconnect = Effect.fnUntraced(function* (
     );
 });
 
-/**
- * Join `service` of `plan` to `app`'s private network with exactly `aliases`. An attachment that
- * already carries them is left alone; one with different aliases is reconnected, since engines
- * cannot edit aliases in place. The engine's own aliases (container name and short id) are not drift.
- *
- * On Podman the app bridge is created with route metric 50 and the shared network keeps netavark's
- * default of 100, so the joined container's default route moves to the newest app bridge until it
- * leaves. Netavark sets the bridge's rp_filter to loose (2) for this asymmetric case and backends
- * stay on-link, so routing still works; it does couple the router's egress to that app's lifetime.
- * Docker keeps the gateway on the router's create-time endpoint, which carries `GwPriority: 1`.
- */
-export const attachAppNetwork = Effect.fn("RuntimeProvider.attachAppNetwork")(function* (
+const connect = Effect.fnUntraced(function* (
   deps: AttachmentDeps,
-  plan: AppPlan,
-  service: ServiceName,
-  app: AppPlan,
+  networkId: string,
+  containerId: string,
   aliases: ReadonlyArray<string>,
-): Effect.fn.Return<void, ProviderError> {
-  const target = yield* resolveAttachment(deps, plan, service, app);
-  if (target === undefined) return;
-  const observed = yield* observedAliases(deps, "attachAppNetwork", target);
-  if (observed !== undefined) {
-    const containerName = serviceContainerName(plan, service);
-    const desired = new Set(aliases);
-    const current = new Set(observed);
-    const drift = observed.some(
-      (alias) => !desired.has(alias) && alias !== containerName && alias !== target.containerId.slice(0, 12),
-    );
-    if (!drift && aliases.every((alias) => current.has(alias))) return;
-    yield* disconnect(deps, "attachAppNetwork", target.networkId, target.containerId);
-  }
-  const response = yield* send(
-    deps,
-    "attachAppNetwork",
-    networkConnectRequest(target.networkId, target.containerId, aliases),
-  );
+) {
+  const response = yield* send(deps, OPERATION, networkConnectRequest(networkId, containerId, aliases));
   if (!isNetworkConnected(response))
     return yield* failure(
       deps.ctx,
-      "attachAppNetwork",
+      OPERATION,
       `provider-${deps.ctx.providerId} network connect failed with HTTP ${response.status}.`,
       response,
     );
 });
 
-/** Leave `app`'s private network; an absent container, network, or attachment is already the goal. */
-export const detachAppNetwork = Effect.fn("RuntimeProvider.detachAppNetwork")(function* (
+/**
+ * Make `service` of `plan` a member of exactly the private networks of `apps`, each with exactly
+ * `aliases`, from one inspect of its container, in three passes: join the networks it is missing,
+ * then reconnect those whose aliases differ (engines cannot edit aliases in place; the engine's own
+ * aliases, the container name and short id, are not drift), then leave every other Lando app network
+ * it is on. A reconnect is a plain connect, so the container may get a new address on that network
+ * and callers that cached the old one must resolve the name again; requesting the old address would
+ * persist it on the container, and another container may hold it by the next start. Each network is
+ * handled on its own: a refused step is reported as failed and the rest still converge. Networks the
+ * service's own plan attaches it to are never touched, so the router's shared-network endpoint and
+ * its backend connections survive. Only networks labelled as another app's are left, so an
+ * unlabelled legacy app bridge the router once joined stays until that app is destroyed, when
+ * bring-down disconnects it.
+ *
+ * On Podman an app bridge is created with route metric 50 and the shared network keeps netavark's
+ * default of 100, so the container's default route follows the newest app bridge it joined.
+ * Netavark sets the bridge's rp_filter to loose (2) for this asymmetric case and backends stay
+ * on-link, so routing still works; it does couple the router's egress to that app's lifetime.
+ * Docker keeps the gateway on the router's create-time endpoint, which carries `GwPriority: 1`.
+ */
+export const reconcileAppNetworks = Effect.fn("RuntimeProvider.reconcileAppNetworks")(function* (
   deps: AttachmentDeps,
   plan: AppPlan,
   service: ServiceName,
-  app: AppPlan,
-): Effect.fn.Return<void, ProviderError> {
-  const target = yield* resolveAttachment(deps, plan, service, app);
-  if (target === undefined) return;
-  if ((yield* observedAliases(deps, "detachAppNetwork", target)) === undefined) return;
-  yield* disconnect(deps, "detachAppNetwork", target.networkId, target.containerId);
+  apps: ReadonlyArray<AppPlan>,
+  aliases: ReadonlyArray<string>,
+): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
+  const failed: Array<AppNetworkReconcile["failed"][number]> = [];
+  const done = (): AppNetworkReconcile => ({ failed });
+  const planned = plan.services[service];
+  if (planned === undefined) return done();
+  const own = new Set(landoServiceNetworkAttachments(plan, planned).map(({ name }) => name));
+  const containerId = yield* inspectOwnedNativeId(
+    deps.api,
+    {
+      kind: "container",
+      name: serviceContainerName(plan, service),
+      labels: containerOwnershipLabels(plan, service),
+    },
+    deps.ctx,
+  );
+  if (containerId === undefined) return done();
+  const endpoints = yield* observeEndpoints(deps, containerId);
+  const step = <A>(network: string, effect: Effect.Effect<A, ProviderError>) =>
+    effect.pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch((error: ProviderError) =>
+        Effect.sync(() => {
+          failed.push({ network, reason: error.message });
+          return { ok: false as const };
+        }),
+      ),
+    );
+  const desired: Array<{ readonly name: string; readonly networkId: string }> = [];
+  // A wanted network whose ownership could not be read keeps whatever attachment it has.
+  const unresolved = new Set<string>();
+  for (const app of apps) {
+    const name = landoAppNetworkName(app);
+    if (name === undefined || own.has(name)) continue;
+    const owned = yield* step(
+      name,
+      inspectOwnedNativeId(
+        deps.api,
+        {
+          kind: "network",
+          name,
+          labels: networkOwnershipLabels(app),
+          legacy: app.identity?.dataRoot === undefined ? "accept" : "reject",
+        },
+        deps.ctx,
+      ),
+    );
+    if (!owned.ok) unresolved.add(name);
+    else if (owned.value !== undefined) desired.push({ name, networkId: owned.value });
+  }
+  const matches = (endpoint: Endpoint, network: (typeof desired)[number]) =>
+    endpoint.name === network.name || endpoint.networkId === network.networkId;
+  const engineAliases = new Set([serviceContainerName(plan, service), containerId.slice(0, 12)]);
+  const wanted = new Set(aliases);
+  const changed: Array<(typeof desired)[number]> = [];
+  // Join missing networks first: they have no gap, so a starting app's own bridge is ready soonest.
+  for (const network of desired) {
+    const endpoint = endpoints.find((candidate) => matches(candidate, network));
+    if (endpoint === undefined) {
+      yield* step(network.name, connect(deps, network.networkId, containerId, aliases));
+      continue;
+    }
+    const current = new Set(endpoint.aliases);
+    const drift = endpoint.aliases.some((alias) => !wanted.has(alias) && !engineAliases.has(alias));
+    if (drift || !aliases.every((alias) => current.has(alias))) changed.push(network);
+  }
+  for (const network of changed) {
+    const left = yield* step(network.name, disconnect(deps, OPERATION, network.networkId, containerId));
+    if (left.ok) yield* step(network.name, connect(deps, network.networkId, containerId, aliases));
+  }
+  for (const endpoint of endpoints) {
+    if (
+      own.has(endpoint.name) ||
+      unresolved.has(endpoint.name) ||
+      desired.some((network) => matches(endpoint, network))
+    )
+      continue;
+    const reference = endpoint.networkId ?? endpoint.name;
+    const owner = yield* step(endpoint.name, networkOwnerApp(deps, reference));
+    // Only another app's Lando network is one this operation could have joined.
+    if (!owner.ok || owner.value === undefined || owner.value === String(plan.id)) continue;
+    yield* step(endpoint.name, disconnect(deps, OPERATION, reference, containerId));
+  }
+  return done();
 });
 
 /** Apps' container label value for Lando's global app, whose router is the only container that joins app networks. */

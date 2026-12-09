@@ -13,14 +13,7 @@ import {
   RouterWatcherError,
 } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import {
-  AppId,
-  type AppRouteOwner,
-  type ProxyConfig,
-  type RoutePlan,
-  ServiceName,
-  landoRouterNetworkAliases,
-} from "@lando/sdk/schema";
+import { AppId, type AppRouteOwner, type ProxyConfig, type RoutePlan, ServiceName } from "@lando/sdk/schema";
 import {
   CertificateAuthority,
   EventService,
@@ -495,25 +488,18 @@ export const makeTraefikRouterService = (
         },
         mapFailures((cause) => proxyError("route removal", cause)),
       ),
-      // Never under the router mutation lock: a router start reached from inside that lock re-attaches apps.
-      attachAppNetwork: Effect.fn("RouterService.attachAppNetwork")(
-        function* (plan) {
-          const aliases = landoRouterNetworkAliases(plan);
-          const change =
-            aliases.length === 0
-              ? dependencies.globalApp.detachAppNetwork?.(TRAEFIK_SERVICE, plan)
-              : dependencies.globalApp.attachAppNetwork?.(TRAEFIK_SERVICE, plan, aliases);
-          if (change !== undefined) yield* change;
-        },
-        mapFailures((cause) => proxyError("app network attachment", cause)),
-      ),
-      detachAppNetwork: Effect.fn("RouterService.detachAppNetwork")(
-        function* (plan) {
-          const change = dependencies.globalApp.detachAppNetwork?.(TRAEFIK_SERVICE, plan);
-          if (change !== undefined) yield* change;
-        },
-        mapFailures((cause) => proxyError("app network detachment", cause)),
-      ),
+      // The global app reads the applied apps inside this lock, so concurrent operations cannot
+      // apply an older picture of which apps exist.
+      reconcileAppNetworks: Effect.fn("RouterService.reconcileAppNetworks")(
+        () =>
+          guardRouterMutation(
+            Effect.suspend(
+              () =>
+                dependencies.globalApp.reconcileAppNetworks?.(TRAEFIK_SERVICE) ?? Effect.succeed(undefined),
+            ),
+          ),
+        mapFailures((cause) => proxyError("app network membership", cause)),
+      )(),
       status: Effect.fn("RouterService.status")(
         function* () {
           return yield* persistedStatus(dependencies);

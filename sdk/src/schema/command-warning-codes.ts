@@ -447,9 +447,13 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_ROUTER_APP_NETWORK_FAILED: {
     summary:
-      "The router could not join or leave an app's network, so the app's public hostnames may not resolve, or may still resolve, from its containers.",
-    remediation: "Run `lando doctor` to check the runtime provider, then restart the app to retry.",
-    context: { owner: "Route owner ID." },
+      "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
+    remediation:
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+    context: {
+      owner: "App whose operation triggered the update, or global for a global service operation.",
+      networks: "Comma-separated app networks the router could not join, update or leave.",
+    },
     owner: "@lando/engine",
   },
   LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
@@ -705,6 +709,7 @@ type ContextVariants = {
         readonly resource?: never;
         readonly kind?: never;
       });
+  LANDO_ROUTER_APP_NETWORK_FAILED: OptionalKeys<ContextFor<"LANDO_ROUTER_APP_NETWORK_FAILED">, "networks">;
   LANDO_ROUTES_NOT_WITHDRAWN: ContextFor<"LANDO_ROUTES_NOT_WITHDRAWN"> & {
     readonly cause: "no-router" | "router-failed";
   };

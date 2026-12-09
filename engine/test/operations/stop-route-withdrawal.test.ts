@@ -39,7 +39,10 @@ const recordingRouter = (calls: string[]) => ({
   prepare: () => Effect.die("route withdrawal must not prepare the router"),
   applyRoutes: () => Effect.die("route withdrawal must not apply routes"),
   removeRoutes: (owner: AppRouteOwner) => Effect.sync(() => void calls.push(`remove:${owner.ownerKey}`)),
-  detachAppNetwork: (app: AppPlan) => Effect.sync(() => void calls.push(`detach:${app.id}`)),
+  reconcileAppNetworks: Effect.sync(() => {
+    calls.push("networks");
+    return { failed: [] };
+  }),
 });
 
 const route = (app: AppPlan): AppPlan["routes"][number] => {
@@ -84,11 +87,12 @@ describe("public stop route withdrawal", () => {
       ),
     );
 
-    // Then containers go first and routes are withdrawn once by the canonical owner key
-    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`]);
+    // Then containers go first, routes are withdrawn once by the canonical owner key, and the
+    // router's app-network membership is reconciled
+    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, "networks"]);
   });
 
-  test("stopping a routed app takes the router off its network after withdrawing its routes", async () => {
+  test("stopping a routed app reconciles the router's app networks after withdrawing its routes", async () => {
     // Given a running applied app that publishes an exact hostname
     const calls: string[] = [];
     const routed: AppPlan = { ...plan, routes: [route(plan)] };
@@ -111,8 +115,8 @@ describe("public stop route withdrawal", () => {
       ),
     );
 
-    // Then the router leaves the app's network once its routes are gone
-    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, `detach:${plan.id}`]);
+    // Then the router's app networks are reconciled after its routes are withdrawn
+    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, "networks"]);
   });
 
   test("halting the runtime for restart or rebuild retains published routes", async () => {
@@ -169,8 +173,9 @@ describe("public stop route withdrawal", () => {
           ),
         );
 
-        // Then nothing is destroyed and the root-derived definition is withdrawn
-        expect(calls).toEqual([`remove:${routeOwnerFromRoot(desired.id, root).ownerKey}`]);
+        // Then nothing is destroyed, the root-derived definition is withdrawn, and the router's
+        // app-network membership is reconciled even without an applied plan
+        expect(calls).toEqual([`remove:${routeOwnerFromRoot(desired.id, root).ownerKey}`, "networks"]);
       });
     },
   );
@@ -273,16 +278,17 @@ describe("destroy route withdrawal without an applied plan", () => {
       ),
     );
 
-    // Then the root-owned definition is withdrawn under a completed routes task
-    expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`]);
+    // Then the root-owned definition is withdrawn under a completed routes task, and the router
+    // leaves the networks of apps that are gone
+    expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`, "networks"]);
     expect(byTag(harness.events, "task.complete").map((event) => event.taskId)).toContain(
       startChildTaskId(destroyTreeId(String(appId)), "routes"),
     );
   });
 });
 
-describe("destroy takes the router off the app network", () => {
-  test("destroying a routed app withdraws its routes and leaves its network", async () => {
+describe("destroy reconciles the router's app networks", () => {
+  test("destroying a routed app withdraws its routes, then reconciles the router's app networks", async () => {
     // Given an applied app that publishes an exact hostname
     const calls: string[] = [];
     const routed: AppPlan = { ...destroyPlan, routes: [route(destroyPlan)] };
@@ -296,7 +302,7 @@ describe("destroy takes the router off the app network", () => {
       ).pipe(Effect.provide(harness.layer)),
     );
 
-    // Then the router leaves the network after the routes are withdrawn
-    expect(calls).toEqual([`remove:${appIdentityKey("owner", routed.root)}`, `detach:${routed.id}`]);
+    // Then the router's app networks are reconciled after the routes are withdrawn
+    expect(calls).toEqual([`remove:${appIdentityKey("owner", routed.root)}`, "networks"]);
   });
 });

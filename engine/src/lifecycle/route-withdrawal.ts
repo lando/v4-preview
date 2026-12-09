@@ -1,12 +1,12 @@
 import type { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
-import type { AppPlan, AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
+import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
 import { type EventService, RouterService } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { Effect, Option, Result } from "effect";
 
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
-import { leaveAppNetwork } from "./router-networks.ts";
+import { reconcileRouterAppNetworks } from "./router-networks.ts";
 
 /** Whether teardown actually withdrew an owner's routes; only `withdrawn` proves cleanup. */
 export type RouteWithdrawal =
@@ -21,8 +21,6 @@ export type RouteWithdrawal =
  */
 export const withdrawOwnerRoutes = Effect.fn("Lifecycle.withdrawOwnerRoutes")(function* (
   owner: AppRouteOwner,
-  /** The owner's plan, when known: the router also leaves that app's network. */
-  plan?: AppPlan,
 ): Effect.fn.Return<RouteWithdrawal, ProxyError, EventService> {
   const router = yield* Effect.serviceOption(RouterService);
   const unavailable = Option.isSome(router) ? unavailableRouterReason(router.value) : undefined;
@@ -30,7 +28,9 @@ export const withdrawOwnerRoutes = Effect.fn("Lifecycle.withdrawOwnerRoutes")(fu
   if (Option.isSome(router)) {
     if (unavailable === undefined) {
       yield* router.value.removeRoutes(owner);
-      if (plan !== undefined) yield* leaveAppNetwork(plan);
+      // A destroyed app's applied plan is gone by now, so the router leaves its network and drops its
+      // names; a stopped app keeps both, and this changes nothing.
+      yield* reconcileRouterAppNetworks(router.value, { owner: String(owner.id) });
       return { kind: "withdrawn" };
     }
     const delegated = yield* Effect.result(router.value.removeRoutes(owner));

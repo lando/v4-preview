@@ -474,7 +474,7 @@ describe("RuntimeProvider contract", () => {
       capabilities: { ...TestRuntimeProvider.capabilities, appNetworkAttach: true },
     } as typeof TestRuntimeProvider;
 
-    await expectContractFailure(provider, "appNetworkAttach requires attachAppNetwork and detachAppNetwork");
+    await expectContractFailure(provider, "appNetworkAttach requires reconcileAppNetworks");
   });
 
   test("fails with ContractFailure when provider identity is empty", async () => {

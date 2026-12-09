@@ -94,8 +94,7 @@ describe("provider-lando capabilities", () => {
         podmanApi: podmanApiForArch("x64"),
       });
       expect(provider.capabilities.appNetworkAttach === true).toBe(supported);
-      expect(provider.attachAppNetwork !== undefined).toBe(supported);
-      expect(provider.detachAppNetwork !== undefined).toBe(supported);
+      expect(provider.reconcileAppNetworks !== undefined).toBe(supported);
     },
   );
   test.each(["linux", "darwin", "win32"] as const)(

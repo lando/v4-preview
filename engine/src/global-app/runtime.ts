@@ -5,23 +5,21 @@ import {
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, DebuggerHostUnavailableError, GlobalAppError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
   type PortNumber,
   ProviderId,
   type ServiceName,
   canonicalBindAddress,
+  landoRouterNetworkAliases,
 } from "@lando/sdk/schema";
 import {
   type ConfigService,
   GlobalAppService,
   PathsService,
-  type ProviderError,
   RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  type ServiceSelector,
 } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
+import { routerEnabled } from "../config/router-config.ts";
 import {
   type EnsureGlobalServicesServices,
   ensureGlobalServicesRunning,
@@ -29,6 +27,7 @@ import {
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { globalObserveProviderId, resolveGlobalPlacement, selectGlobalCreateProvider } from "./placement.ts";
+import { GLOBAL_APP_ID } from "./service.ts";
 
 export const layer = Layer.effect(
   GlobalAppService,
@@ -142,55 +141,43 @@ export const layer = Layer.effect(
           }),
       ),
     );
-    // The engine places routed apps on the router's provider; an app elsewhere has no shared network to join.
-    const appNetwork = (
-      operation: "attachAppNetwork" | "detachAppNetwork",
-      serviceId: ServiceName,
-      app: AppPlan,
-      change: (
-        provider: RuntimeProviderShape,
-        target: ServiceSelector,
-      ) => Effect.Effect<void, ProviderError> | undefined,
-    ) =>
-      ownedServices(operation === "attachAppNetwork").pipe(
-        Effect.flatMap(
-          Effect.fnUntraced(function* ({ provider, services, plan }) {
-            if (plan === undefined || app.provider !== provider.id) return false;
-            if (provider.capabilities.appNetworkAttach !== true) return false;
-            const observed = services.find((service) => service.service === serviceId);
-            if (observed === undefined || observed.containerId === undefined) return false;
-            if (operation === "attachAppNetwork" && observed.status !== "running") return false;
-            const effect = change(provider, { app: plan.id, service: serviceId, plan });
-            if (effect === undefined) return false;
-            yield* effect;
-            return true;
+    // Read the applied apps here, inside the caller's router lock, so a concurrent operation cannot
+    // apply an older picture. Stopped apps stay members, so starting or stopping an app changes
+    // nothing for the others; only a destroy or a route change moves names.
+    const reconcileAppNetworks = Effect.fn("GlobalApp.reconcileAppNetworks")(
+      function* (serviceId: ServiceName) {
+        const { provider, services, plan } = yield* ownedServices(true);
+        const reconcile = provider.reconcileAppNetworks;
+        if (plan === undefined || provider.capabilities.appNetworkAttach !== true || reconcile === undefined)
+          return undefined;
+        const observed = services.find((service) => service.service === serviceId);
+        if (observed?.containerId === undefined || observed.status !== "running") return undefined;
+        const applied = (yield* provider.appliedPlans ?? Effect.succeed([])).filter(
+          (app) => app.id !== GLOBAL_APP_ID && app.provider === provider.id,
+        );
+        const aliases = landoRouterNetworkAliases(applied.filter((app) => routerEnabled(app)));
+        // With no name to answer, the router has no reason to be on any app network.
+        return yield* reconcile(
+          { app: plan.id, service: serviceId, plan },
+          aliases.length === 0 ? [] : applied,
+          aliases,
+        );
+      },
+      mapFailures(
+        (cause) =>
+          new GlobalAppError({
+            message: "Unable to update the global service's membership of app networks.",
+            operation: "reconcileAppNetworks",
+            remediation:
+              causeRemediation(cause) ??
+              "Run `lando doctor` and fix the selected runtime provider, then retry.",
+            cause,
           }),
-        ),
-        mapFailures(
-          (cause) =>
-            new GlobalAppError({
-              message:
-                operation === "attachAppNetwork"
-                  ? `Unable to join the global ${serviceId} service to ${app.name}'s network.`
-                  : `Unable to remove the global ${serviceId} service from ${app.name}'s network.`,
-              operation,
-              remediation:
-                causeRemediation(cause) ??
-                "Run `lando doctor` and fix the selected runtime provider, then retry.",
-              cause,
-            }),
-        ),
-      );
+      ),
+    );
     return GlobalAppService.of({
       ...globalApp,
-      attachAppNetwork: (serviceId, app, aliases) =>
-        appNetwork("attachAppNetwork", serviceId, app, (provider, target) =>
-          provider.attachAppNetwork?.(target, app, aliases),
-        ),
-      detachAppNetwork: (serviceId, app) =>
-        appNetwork("detachAppNetwork", serviceId, app, (provider, target) =>
-          provider.detachAppNetwork?.(target, app),
-        ),
+      reconcileAppNetworks,
       providerId: observedProviderId.pipe(
         mapFailures(
           (cause) =>
