@@ -58,16 +58,6 @@ export const checkParkedServices = Effect.fnUntraced(function* (
   yield* apply(parked, "apply succeeds for a parked service");
   const held = yield* observe(parked, "parked");
   yield* requireParked(held, "a parked service is observed running and parked");
-  // The fixture program writes its first log piece at once; give a mistakenly started one time to.
-  yield* Effect.sleep("1 second");
-  const lines = yield* provider
-    .logs({ ...target, plan: parked }, { follow: false })
-    .pipe(Stream.runCollect, providerContractStep("read the parked service's logs"));
-  yield* requireContract(
-    !Array.from(lines).some((chunk) => chunk.line.startsWith(FIXTURE_OUTPUT_PREFIX)),
-    "a parked service does not run its own program",
-    Array.from(lines).map((chunk) => chunk.line.slice(0, 120)),
-  );
   yield* apply(parked, "apply succeeds again for the same parked service");
   const kept = yield* observe(parked, "re-applied parked");
   yield* requireParked(kept, "a re-applied parked service is still observed parked");
@@ -75,6 +65,18 @@ export const checkParkedServices = Effect.fnUntraced(function* (
     kept.containerId === held.containerId,
     "applying the same parked service again keeps its container",
     { before: held.containerId, after: kept.containerId },
+  );
+  // The fixture program writes its first log piece at once. A mistakenly started one has had the
+  // re-apply and two observations to write it; the short pause covers a provider that answers those
+  // without engine round trips.
+  yield* Effect.sleep("200 millis");
+  const lines = yield* provider
+    .logs({ ...target, plan: parked }, { follow: false })
+    .pipe(Stream.runCollect, providerContractStep("read the parked service's logs"));
+  yield* requireContract(
+    !Array.from(lines).some((chunk) => chunk.line.startsWith(FIXTURE_OUTPUT_PREFIX)),
+    "a parked service does not run its own program",
+    Array.from(lines).map((chunk) => chunk.line.slice(0, 120)),
   );
 
   yield* apply(ordinary, "apply succeeds for the same service without parking");
