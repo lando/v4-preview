@@ -209,6 +209,6 @@ export const nextLineComment = (doc: YamlDocument, entry: LocatedEntry) => {
   if (node.start < entry.line.end) return "";
   if ((node.kind === "mapping" || node.kind === "sequence") && node.style === "block") return "";
   const end = headerEnd(doc, node);
-  const suffix = doc.text.slice(end, yamlLine(doc, end).contentEnd).trimStart();
-  return suffix.startsWith("#") ? suffix : "";
+  const suffix = doc.text.slice(end, yamlLine(doc, end).contentEnd);
+  return suffix.trimStart().startsWith("#") ? suffix : "";
 };

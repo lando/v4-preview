@@ -348,6 +348,12 @@ const appends: typeof listItemEdits = [
   },
   { source: "a: [one]\n", key: "a[+]", value: { name: "x" }, expected: "a:\n  - one\n  - name: x\n" },
   {
+    source: "jobs: # key\n  []  # jobs\n",
+    key: "jobs[+]",
+    value: { script: { run: "first\nlast" } },
+    expected: 'jobs: # key\n  - script:  # jobs\n      run: "first\\nlast"\n',
+  },
+  {
     source: "jobs:\n  - name: one\n",
     key: "jobs[1].name",
     value: "two",
@@ -421,6 +427,18 @@ for (const mode of ["landofile", "config"] as const) {
     expect(Result.isFailure(result) && result.failure.remediation).toContain("`lando config edit`");
   });
   describe(`${mode} verified offset edits`, () => {
+    if (mode === "config") {
+      test("expanding an empty mapping preserves its comment separator", async () => {
+        expect(await prepare("router: {}\t# comment\n", "router.port", "set", 80)).toEqual(
+          Result.succeed("router:\t# comment\n  port: 80\n"),
+        );
+      });
+      test("moving a list marker onto the next field preserves its comment separator", async () => {
+        expect(
+          await prepare("jobs:\n  - name: one\n    port: 80\t# keep\n", "jobs[0].name", "unset"),
+        ).toEqual(Result.succeed("jobs:\n  - port: 80\t# keep\n"));
+      });
+    }
     if (mode === "landofile") {
       test("does not use canonical re-emission to change an explicit key, but can edit its sibling", async () => {
         const key = "k".repeat(1025);

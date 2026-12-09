@@ -75,15 +75,12 @@ export const spliceYamlEdit = (
     if (node.start >= holder.line.end && node.start > holder.keyEnd) {
       const line = yamlLine(doc, node.start);
       const comment = nextLineComment(doc, holder);
-      return splice(line.start, line.contentEnd, children + (comment ? ` ${comment}` : ""));
+      const [header = "", ...rest] = children.split(ending);
+      return splice(line.start, line.contentEnd, [header + comment, ...rest].join(ending));
     }
-    const comment = source.slice(holder.valueEnd, holder.line.contentEnd).trim();
+    const suffix = source.slice(holder.valueEnd, holder.line.contentEnd);
     const newline = holder.line.end > holder.line.contentEnd ? ending : "";
-    return splice(
-      holder.keyEnd,
-      holder.line.end,
-      `${comment === "" ? "" : ` ${comment}`}${ending}${children}${newline}`,
-    );
+    return splice(holder.keyEnd, holder.line.end, `${suffix}${ending}${children}${newline}`);
   };
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(source);
@@ -209,14 +206,10 @@ export const spliceYamlEdit = (
         .map((line) => " ".repeat(indent) + line)
         .join(ending)
     : "";
-  const later = nextLineComment(doc, entry);
+  const later = nextLineComment(doc, entry).trimStart();
   const retained = later ? ending + " ".repeat(entry.indent + 2) + later : "";
   if (!multiline)
     return splice(entry.valueStart, entry.deletionEnd, gap + inline + commentGap + suffix + retained + tail);
-  const comment = suffix.trimStart();
-  return splice(
-    entry.keyEnd,
-    entry.deletionEnd,
-    (comment === "" ? "" : ` ${comment}`) + retained + ending + childText + tail,
-  );
+  const comment = suffix.startsWith("#") ? source.slice(entry.keyEnd, entry.line.contentEnd) : suffix;
+  return splice(entry.keyEnd, entry.deletionEnd, comment + retained + ending + childText + tail);
 };
