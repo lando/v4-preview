@@ -102,7 +102,7 @@ integrations, installers, and test harness setup.
 Global config resolves once, while the runtime layer builds. The layers are the
 same as the CLI's, plus one for you: built-in defaults, then `config.yml`, then
 `config.d/*.yml`, then environment (`LANDO_CONFIG__*`, aliases, root vars), then
-the host `config` option. `config` accepts any `GlobalConfig` field, not only
+the host `config` option. Environment aliases must agree after parsing. Explicit host roots still select those roots, but full config validation rejects conflicting or invalid environment aliases. `config` accepts any `GlobalConfig` field, not only
 roots:
 
 ```ts
@@ -246,7 +246,7 @@ const providerLayers = [
 yield* Effect.promise(() =>
   Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-app\nruntime: 4\nprovider: test\nservices:\n  cache:\n    type: redis\n    primary: true\n",
+    "name: embedded-app\nruntime: 4\nprovider: test\nprimary: cache\nservices:\n  cache:\n    type: redis\n",
   ),
 );
 const lifecycle = yield* LandoCore.openLandoRuntime({
@@ -300,7 +300,7 @@ const provider = LandoCore.RuntimeProvider.of({
   ),
 });
 const hostRouter = makeTestRouterService();
-let capabilitiesCalls = 0;
+let selections = 0;
 let acquisitions = 0;
 let releases = 0;
 let prepared = 0;
@@ -333,12 +333,11 @@ const routerLayer = Layer.effect(RouterService, Effect.acquireRelease(
 const providerLayers = [
   LandoTesting.withService(LandoCore.RuntimeProvider, provider),
   LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
-    capabilities: Effect.sync(() => {
-      capabilitiesCalls += 1;
-      return provider.capabilities;
-    }),
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
-    select: () => Effect.succeed(provider),
+    select: () => Effect.sync(() => {
+      selections += 1;
+      return provider;
+    }),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
     resolveTeardownEvidence: (root) => Effect.sync(() => {
       const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
@@ -356,16 +355,16 @@ const importMarker = join(context.testDir, "source-plugin-imported");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nservices:\n  web:\n    type: node:22\n    port: 8080\n    primary: true\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
   await Bun.write(
     join(otherDir, ".lando.yml"),
-    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: node:22\n    primary: true\n    home: false\n",
+    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
   );
   await Bun.write(
     join(recipeDir, "recipe.yml"),
-    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  services:\n    cache:\n      type: redis\n      primary: true\n      home: false\n",
+    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  primary: cache\n  services:\n    cache:\n      type: redis\n      home: false\n",
   );
   for (const app of [context.testDir, otherDir]) {
     const registry = join(app, ".lando", "plugins");
@@ -479,7 +478,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   });
   const manifests = yield* runtime.run(LandoCore.PluginRegistry.pipe(Effect.flatMap((registry) => registry.list)));
   expect(manifests.map(({ name }) => String(name))).toContain(pluginName);
-  const before = capabilitiesCalls;
+  const before = selections;
   const failure = yield* Effect.flip(runtime.scratch({
     source: { kind: "fork", path: "../../other" },
     detached: true,
@@ -490,7 +489,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando", "plugins", "registry.json"), "{}"));
   const stale = yield* Effect.flip(runtime.scratch({ source: { kind: "fork", path: "." }, detached: true, isolate: "cwd" }));
   expect(stale).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
-  expect(capabilitiesCalls).toBe(before);
+  expect(selections).toBe(before);
   expect(yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.list())))).toEqual([]);
 }));
 yield* Effect.scoped(Effect.gen(function* () {

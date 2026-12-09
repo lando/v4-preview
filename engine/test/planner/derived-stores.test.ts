@@ -3,8 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -17,9 +16,7 @@ const plan = async (name: string, services: Record<string, unknown>) => {
   try {
     const document = Schema.decodeUnknownSync(LandofileShape)({ name, services });
     return await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, root), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(literalTestLandofile(document, root), TestRuntimeProvider.capabilities).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
             Layer.provide(
@@ -133,7 +130,11 @@ test("rejects incompatible definitions within one service rather than keeping th
     }),
   ).rejects.toMatchObject({
     _tag: "LandofileValidationError",
-    message: expect.stringContaining("Store shared has conflicting definitions in service web"),
+    issues: [
+      expect.objectContaining({
+        message: expect.stringContaining("Store shared has conflicting definitions in service web"),
+      }),
+    ],
   });
 });
 

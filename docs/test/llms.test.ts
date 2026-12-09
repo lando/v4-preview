@@ -20,8 +20,8 @@ import { type SourceLinkInventory, createSourceLinkInventory } from "../src/lib/
 
 const docsRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(docsRoot, "..");
-const site = "https://aaronfeledy.github.io";
-const base = "/core4/";
+const site = "https://lando.github.io";
+const base = "/v4-preview/";
 
 const serializeFile = async (file: string, id?: string): Promise<string> =>
   serializeDocsPage(await readFile(file, "utf8"), {
@@ -135,6 +135,64 @@ describe("llms serializer", () => {
       serializeDocsPage('<UseFixture name="nope" />\n', { file: "/x/f.mdx", fixtureRoots: [] }),
     ).toThrow('Fixture "nope" not found');
   });
+
+  test.each([
+    ["recipes/programmatic-recipe.mdx", "programmatic-recipe", true],
+    ["recipes/remote-sources.mdx", "remote-sources", true],
+    ["scratch/disposable-tool-runner.mdx", "disposable-tool-runner", false],
+    ["scratch/scratch-from-recipe.mdx", "scratch-from-recipe", true],
+  ] as const)("preserves shared fixture visibility in %s", async (path, id, visible) => {
+    const output = await serializeFile(resolve(docsRoot, "guides", path), id);
+    const marker = "Fixture `tool-runner-recipes`, `.lando.stop`:";
+    if (visible) expect(output).toContain(marker);
+    else expect(output).not.toContain(marker);
+  });
+
+  test.each([
+    ["source", "present", "name: local"],
+    ["absent", "present", "name: shared"],
+    ["neighbor", "present", "name: shared"],
+    ["empty", "present", "has no static Landofile"],
+    ["file", "present", "has no static Landofile"],
+    ["deleted", "present", "has no static Landofile"],
+    ["absent", "absent", 'Fixture "sample" not found'],
+  ] as const)(
+    "keeps fixture precedence and diagnostics for local=%s, shared=%s",
+    async (local, shared, expected) => {
+      const root = await mkdtemp(join(tmpdir(), "llms-fixture-precedence-"));
+      const roots = fixtureRootsFor(root, { id: "demo" });
+      const localRoot = resolve(root, "guides/demo/fixtures");
+      const sharedRoot = resolve(root, "guides/fixtures");
+      try {
+        if (local !== "absent") {
+          await mkdir(localRoot, { recursive: true });
+          if (local === "file") await writeFile(resolve(localRoot, "sample"), "local file\n");
+          else {
+            const directory = resolve(localRoot, local === "neighbor" ? "sample-neighbor" : "sample");
+            await mkdir(directory);
+            if (local === "source" || local === "deleted") {
+              const file = resolve(directory, ".lando.yml");
+              await writeFile(file, "name: local\n");
+              if (local === "deleted") await rm(file);
+            }
+          }
+        }
+        if (shared === "present") {
+          await mkdir(resolve(sharedRoot, "sample"), { recursive: true });
+          await writeFile(resolve(sharedRoot, "sample/.lando.yml"), "name: shared\n");
+        }
+        const serialize = () =>
+          serializeDocsPage('<UseFixture name="sample" />', {
+            file: resolve(root, "guide.mdx"),
+            fixtureRoots: roots,
+          });
+        if (expected.startsWith("name:")) expect(serialize()).toContain(expected);
+        else expect(serialize).toThrow(expected);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("traverses HTML and fragments without leaking hidden descendants", () => {
     const out = serializeDocsPage('<div><span>public<Hidden reason="test">private</Hidden></span></div>', {
@@ -364,7 +422,7 @@ describe("llms.txt", async () => {
     }
   });
 
-  test("every URL resolves under the /core4/ base path", async () => {
+  test("every URL resolves under the /v4-preview/ base path", async () => {
     const index = renderLlmsIndex(pages, inventory, site);
     const routes = new Set([...inventory.pages.values()].map((id) => routeFor(base, id)));
     const urls = llmsIndexUrls(index);

@@ -104,7 +104,6 @@ const buildFixture = async (
     name: SERVICE_NAME,
     type: "busybox",
     provider: input.providerId,
-    primary: true,
     artifact: {
       kind: "build",
       context: AbsolutePath.make(context),

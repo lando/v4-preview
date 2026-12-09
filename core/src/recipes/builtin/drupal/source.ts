@@ -1,7 +1,13 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalSiteTestingVariants } from "../drupal-testing.ts";
-import { siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
-import { composerTool, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
+import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
+import {
+  composerTool,
+  drupalCronVariant,
+  drupalSiteOptions,
+  drupalWebVariants,
+  phpAppserver,
+} from "../source-php.ts";
 
 const majors = ["11", "10"] as const;
 
@@ -36,6 +42,7 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         ...phpAppserver("drupal"),
@@ -45,12 +52,14 @@ export const source = {
     },
     tooling: {
       drush: siteDrush,
+      dr: siteDr,
       composer: composerTool,
       ...siteQualityTooling,
     },
   },
   variants: [
     ...drupalWebVariants,
+    drupalCronVariant,
     { when: '{{ eq(options.drupal, "10") }}', config: scaffold("10", false) },
     ...drupalSiteTestingVariants,
     ...majors.map((major) => ({
@@ -58,9 +67,8 @@ export const source = {
       config: scaffold(major, true),
     })),
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
   ],

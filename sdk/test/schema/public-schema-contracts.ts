@@ -86,6 +86,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RouteProviderMismatchError: "sdk/test/schema/route-provider.test.ts",
   ProxyConfig: "sdk/test/contract/router-service.test.ts",
   RouterConfig: "sdk/test/schema/router-config.test.ts",
+  InstallationRouterConfig: "sdk/test/schema/router-config.test.ts",
   ProxyAuthority: "sdk/test/contract/router-service.test.ts",
   AppRouteOwner: "sdk/test/contract/router-service.test.ts",
   ProxyApplyResult: "sdk/test/contract/router-service.test.ts",
@@ -204,6 +205,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
   RecipeSourceOption: "sdk/test/recipes/source-options.test.ts",
   RecipeSourcePrompt: "sdk/test/recipes/source-options.test.ts",
+  ComposedTemplateFileStep: "sdk/test/schema/template-steps.test.ts",
+  ComposedTemplateMessageStep: "sdk/test/schema/template-steps.test.ts",
   RecipeConfigLayer: "sdk/test/recipes/source-compiler.test.ts",
   RecipeSourceCompileContext: "sdk/test/recipes/source-compiler.test.ts",
   UpdateChannel: "sdk/test/schema/update-manifest.test.ts",
@@ -298,6 +301,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   ScheduleJobName: "sdk/test/schema/schedule.test.ts",
   ServiceLauncherMarker: "sdk/test/schema/service-launchers.test.ts",
   ServiceLaunchers: "sdk/test/schema/service-launchers.test.ts",
+  InlineMountPlan: "sdk/test/schema/inline-mount.test.ts",
 } satisfies Partial<Record<JsonSchemaName, PublicSchemaContractFixture["testFile"]>>;
 
 export const publicSchemaContractTestFile = (
@@ -454,6 +458,13 @@ const recipeProvenanceFixture = {
 } as const;
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
+  InlineMountPlan: {
+    type: "inline",
+    target: "/etc/app.ini",
+    content: "a = 1\n",
+    mode: 0o444,
+    readOnly: true,
+  },
   SqliteTargetConfig: { path: "data/site.sqlite" },
   ServiceDotenvConfig: { seed: ".env.example", values: { DB_HOST: "database", DB_PORT: 3306 } },
   ServiceDotenvPlan: { file: ".env", values: { DB_HOST: "database", DB_PORT: "3306" } },

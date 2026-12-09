@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { McpService } from "@lando/mcp/service";
 import type { McpTransportError } from "@lando/sdk/errors";
-import { Deferred, Effect, Fiber, PlatformError, Stdio, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, PlatformError, Stdio, Stream } from "effect";
 import { forEach as forEachChunk } from "effect/Sink";
 import { TestClock } from "effect/testing";
 import { guardStdio } from "../src/stdio-guard";
@@ -38,40 +38,61 @@ const controlledOutput = Effect.fnUntraced(function* () {
   return { client, terminal, guarded, started, release, stopped, chunks, write, calls: () => calls };
 });
 
-for (const shutdown of ["EOF", "interrupt"] as const) {
-  test(`admitted frame finishes once when ${shutdown} abandons queued output`, async () => {
-    const observed = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          // Given a raw writer held after a byte prefix and another writer waiting for its lane.
-          const output = yield* controlledOutput();
-          const frame = '{"jsonrpc":"2.0","id":"admitted","result":{}}\n';
-          const first = yield* output.write(frame).pipe(Effect.forkScoped);
-          yield* Deferred.await(output.started);
-          const queued = yield* output.write("queued\n").pipe(Effect.forkScoped);
-          yield* Effect.yieldNow;
-          // When shutdown closes admission and interrupts the writer supervisor.
-          if (shutdown === "EOF") {
-            const reader = yield* Stream.runDrain(output.guarded.stdio.stdin).pipe(Effect.forkScoped);
-            yield* output.client.close;
-            yield* Deferred.await(output.terminal);
-            yield* Fiber.join(reader);
-          } else yield* output.guarded.close;
-          const interrupted = yield* Fiber.interrupt(first).pipe(Effect.forkScoped);
-          if (shutdown === "interrupt") yield* Fiber.interrupt(queued);
-          yield* Deferred.succeed(output.release, undefined);
-          yield* Fiber.join(interrupted);
-          yield* Fiber.await(queued);
-          yield* output.write("late\n");
-          // Then only the admitted frame reaches raw stdout, without replay or a partial frame.
-          return { text: output.chunks.join(""), calls: output.calls(), frame };
-        }),
-      ),
-    );
-    expect(observed.text).toBe(observed.frame);
-    expect(observed.calls).toBe(1);
-  });
-}
+test("admitted frame finishes once when shutdown abandons queued output", async () => {
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Given a raw writer held after a byte prefix and another writer waiting for its lane.
+        const output = yield* controlledOutput();
+        const frame = '{"jsonrpc":"2.0","id":"admitted","result":{}}\n';
+        const first = yield* output.write(frame).pipe(Effect.forkScoped);
+        yield* Deferred.await(output.started);
+        const queued = yield* output.write("queued\n").pipe(Effect.forkScoped);
+        yield* Effect.yieldNow;
+        // When shutdown closes admission and interrupts the writer supervisor.
+        yield* output.guarded.close;
+        const interrupted = yield* Fiber.interrupt(first).pipe(Effect.forkScoped);
+        yield* Fiber.interrupt(queued);
+        yield* Deferred.succeed(output.release, undefined);
+        yield* Fiber.join(interrupted);
+        yield* Fiber.await(queued);
+        yield* output.write("late\n");
+        // Then only the admitted frame reaches raw stdout, without replay or a partial frame.
+        return { text: output.chunks.join(""), calls: output.calls(), frame };
+      }),
+    ),
+  );
+  expect(observed.text).toBe(observed.frame);
+  expect(observed.calls).toBe(1);
+});
+
+test("EOF keeps output admission open so queued frames drain in order", async () => {
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Given a held write, a write waiting for its lane, and an input reader.
+        const output = yield* controlledOutput();
+        const first = yield* output.write("admitted\n").pipe(Effect.forkScoped);
+        yield* Deferred.await(output.started);
+        const queued = yield* output.write("queued\n").pipe(Effect.forkScoped);
+        const reader = yield* Stream.runDrain(output.guarded.stdio.stdin).pipe(Effect.forkScoped);
+        // When stdin ends while both writes are pending.
+        yield* output.client.close;
+        yield* Fiber.join(reader);
+        yield* Deferred.succeed(output.release, undefined);
+        yield* Fiber.join(first);
+        yield* Fiber.join(queued);
+        // Then both frames are written whole and in order, and the last finished write ends the session.
+        return {
+          text: output.chunks.join(""),
+          ended: yield* Deferred.isDone(output.guarded.inputEnded),
+          terminal: yield* Effect.exit(Deferred.await(output.terminal)),
+        };
+      }),
+    ),
+  );
+  expect(observed).toEqual({ text: "admitted\nqueued\n", ended: true, terminal: Exit.void });
+});
 
 test("closing before execution rejects a previously constructed write", async () => {
   const observed = await Effect.runPromise(
@@ -117,27 +138,28 @@ test("admitted write retains its original deadline across interruption and cance
   );
 });
 
-test("clean EOF remains the first terminal outcome when an admitted write later times out", async () => {
+test("a write deadline during the EOF drain wins over the later end of stdout", async () => {
   const observed = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        // Given an admitted writer and active input reader.
+        // Given an admitted writer and a client that has closed stdin.
         const output = yield* controlledOutput();
         const writer = yield* output.write("blocked\n").pipe(Effect.forkScoped);
         yield* Deferred.await(output.started);
         const reader = yield* Stream.runDrain(output.guarded.stdio.stdin).pipe(Effect.forkScoped);
-        // When EOF succeeds before the write deadline.
         yield* output.client.close;
-        yield* Deferred.await(output.terminal);
+        yield* Fiber.join(reader);
+        // When the drained write misses its deadline before its stdout ends.
         yield* TestClock.adjust("5 seconds");
         yield* Fiber.join(writer);
-        yield* Fiber.join(reader);
-        // Then a late timeout cannot replace clean EOF.
+        // Then the write failure is the session's outcome.
         return yield* Effect.exit(Deferred.await(output.terminal));
       }),
     ).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(observed._tag).toBe("Success");
+  expect(expectMcpTransportFailure(observed)?.message).toBe(
+    "MCP stdio stdout write exceeded the 5 second deadline.",
+  );
 });
 
 test.each([
@@ -213,12 +235,16 @@ test.each([
             expect((yield* client.messages).map((message) => message.id)).toEqual([1]);
             break;
           case "EOF":
+            // Parse errors read before EOF still drain behind the held write.
             yield* client.close;
             yield* Deferred.await(inputClosed);
             yield* Deferred.succeed(release, undefined);
             yield* Fiber.join(fiber);
-            expect(calls).toBe(1);
-            expect((yield* client.messages).slice(1)).toEqual([admitted]);
+            expect(calls).toBe(1 + count);
+            expect((yield* client.messages).slice(1)).toEqual([
+              admitted,
+              ...Array.from({ length: count }, () => parseError),
+            ]);
             break;
           default:
             outcome satisfies never;

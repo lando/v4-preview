@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { makeNestedExecute } from "@lando/mcp/execute";
 import { normalizeDefect, resolveCommandCompletion } from "@lando/sdk/command-result";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Schema } from "effect";
 import type { McpCommandExecutorShape } from "../src/port";
 

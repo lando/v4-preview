@@ -37,6 +37,7 @@ import {
   agentSocketCapabilityErrors,
   assertRouteNetworkingSupported,
   assertServiceInitSupported,
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
@@ -83,8 +84,8 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
   resolution: ResolvedLandofile,
   alternatives: ReadonlyArray<ProviderAlternative>,
 ): Effect.fn.Return<readonly CapabilityIssue[]> {
-  const { capabilities, provider, landofile } = resolution;
-  if (capabilities === undefined)
+  const { placement, provider, landofile } = resolution;
+  if (placement === undefined)
     return [
       {
         rule: "landofile.capability",
@@ -95,6 +96,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
           "Install or select a provider with an offline capability declaration, or run lando start to check runtime capabilities.",
       },
     ];
+  const { capabilities } = placement;
   const context = { provider, capabilities, alternatives };
   const issues: CapabilityIssue[] = [];
   const ssh = resolveSshAgentIntent({ landofile, globalConfig: resolution.globalConfig });
@@ -178,13 +180,12 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     }))
       record(error, error.feature === "lando.gpg-agent" ? ["gpgAgent", "forward"] : ["sshAgent"]);
     const pullPolicy = servicePullPolicy(config);
+    const mountIntent = mountResourceIntent(mounts);
     for (const error of serviceResourceCapabilityErrors(provider, capabilities, {
       name,
-      bindMounts:
-        (seed.resolution.base === "lando" && config.appMount !== false) ||
-        mounts.some((mount) => mount.type === "bind"),
+      bindMounts: (seed.resolution.base === "lando" && config.appMount !== false) || mountIntent.bindMounts,
       artifactBuild: config.build !== undefined && isComposeBuild(config.build),
-      persistentStorage: mounts.some((mount) => mount.type === "volume"),
+      persistentStorage: mountIntent.persistentStorage,
       ...(pullPolicy === undefined ? {} : { pullPolicy }),
     }))
       record(error);

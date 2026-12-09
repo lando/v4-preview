@@ -81,10 +81,11 @@ describe("rails decomposition", () => {
           webroot: "public",
           port: 3000,
           environment: {
-            RAILS_ENV: "development",
             RAILS_LOG_TO_STDOUT: "true",
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+            PGHOST: "database",
+            PGPORT: "{{ services.database.port }}",
+            PGUSER: "{{ services.database.creds.user }}",
+            PGPASSWORD: "{{ services.database.creds.password }}",
             REDIS_URL: "redis://cache:6379",
           },
           build: {
@@ -96,7 +97,7 @@ describe("rails decomposition", () => {
           depends_on: ["cache", "database"],
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
         },
-        database: { type: "postgres" },
+        database: { type: "postgres", creds: { database: "app_development" } },
         cache: { type: "redis" },
       },
       tooling: {
@@ -152,14 +153,13 @@ describe("rails decomposition", () => {
     },
   );
 
-  test("publishes the Gemfile auxiliary asset alongside declared files and postInit", () => {
-    expect(manifest.files).toEqual([{ src: "assets/Gemfile", dest: "Gemfile", template: false }]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes the Gemfile auxiliary asset alongside declared files and messages", () => {
+    expect(manifest.files).toEqual([{ src: "assets/Gemfile", dest: "Gemfile" }]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
       {
         dest: "Gemfile",
         digest: `sha256:${new Bun.CryptoHasher("sha256").update(RAILS_GEMFILE, "utf8").digest("hex")}`,
-        template: false,
       },
     ]);
   });

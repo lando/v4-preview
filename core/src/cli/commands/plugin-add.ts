@@ -6,10 +6,15 @@ import {
 } from "@lando/engine/operations/plugin-install";
 
 import {
+  ConfigError,
+  InteractionCancelledError,
   InteractionRequiredError,
+  InteractionUnavailableError,
   NotImplementedError,
   PluginManifestError,
   PluginPackageOperationError,
+  PluginTrustRequiredError,
+  PromptValidationError,
 } from "@lando/sdk/errors";
 import { PluginTrustStore as PersistentPluginTrustStore } from "@lando/sdk/services";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
@@ -24,7 +29,7 @@ import {
   packageDeclaresPostinstall,
 } from "./plugin-package-acquisition";
 import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-package-error";
-import { resolvePluginsRoot } from "./plugin-roots";
+import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 import { withPluginSourceSession } from "./plugin-source-session";
 
 export type { PluginAddOptions, PluginAddPrompter, PluginTrustStore } from "./plugin-add-options";
@@ -33,6 +38,18 @@ export { globalTrustStore } from "./plugin-add-trust";
 const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*(@[^/\s]+)?$/i;
 
 const PLUGIN_ADD_COMMAND_ID = "meta:plugin:add" as const;
+
+// Failures the trust decision can raise: a refusal, a trust-store read or write, or the prompt itself.
+const isTrustFailure = Schema.is(
+  Schema.Union([
+    PluginTrustRequiredError,
+    ConfigError,
+    InteractionRequiredError,
+    InteractionCancelledError,
+    InteractionUnavailableError,
+    PromptValidationError,
+  ]),
+);
 
 const equalRequirements = (
   left: Readonly<Record<string, string>> | undefined,
@@ -155,15 +172,8 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         }
         return ensureTrust({ packageName: trustName, manifestName: manifest.name }, options, persistentStore);
       },
-      catch: (cause) =>
-        cause instanceof NotImplementedError || cause instanceof InteractionRequiredError
-          ? cause
-          : new NotImplementedError({
-              message: `Unexpected trust failure: ${String(cause)}`,
-              commandId: "meta:plugin:add",
-              remediation: "Re-run with --trust to bypass the prompt.",
-            }),
-    });
+      catch: (cause) => cause,
+    }).pipe(Effect.catch((cause) => (isTrustFailure(cause) ? Effect.fail(cause) : Effect.die(cause))));
 
     if (hasPostinstall && trustSource !== "untrusted" && createdPackageDir !== undefined) {
       const postinstallExit = yield* bunSelfInstall({
@@ -220,7 +230,7 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         path: targetDir ?? packageDir,
         requestedSelector,
       },
-      ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+      cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot),
       ...(options.expectedActivation === undefined ? {} : { expectedActivation: options.expectedActivation }),
       ...(options.expectedRegistry === undefined ? {} : { expectedRegistry: options.expectedRegistry }),
       expectedManifest: manifest,

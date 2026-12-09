@@ -47,6 +47,26 @@ const publishStartupTasks = Effect.gen(function* () {
   return {};
 });
 
+const CACHED_BUILD_EVENTS = [
+  {
+    _tag: "task.tree.start",
+    parentId: "build-artifact-app",
+    label: "Building app",
+    children: [{ id: "web", label: "Build web" }],
+  },
+  { _tag: "task.start", taskId: "web", parentId: "build-artifact-app", label: "Build web" },
+  { _tag: "task.complete", taskId: "web", summary: "web cached", durationMs: 1 },
+  { _tag: "task.tree.complete", parentId: "build-artifact-app", succeeded: 1, failed: 0, durationMs: 40 },
+] as const;
+
+const publishCachedBuild = Effect.gen(function* () {
+  const events = yield* EventService;
+  for (const event of CACHED_BUILD_EVENTS) {
+    yield* events.publish({ ...event, timestamp: "2026-06-04T00:00:00.000Z" });
+  }
+  return {};
+});
+
 const expectPlainHumanTaskRendering = async (spec: LandoCommandSpec, finalLine: string): Promise<void> => {
   // Given: compiled options no longer carry a per-command renderEvents opt-in.
   const io = createBufferedRendererIO();
@@ -83,6 +103,41 @@ describe("native command renderer event consumption", () => {
       await expectPlainHumanTaskRendering(spec, finalLine);
     });
   }
+
+  test("start drops a cache-hit build block from default narration but not from JSON frames", async () => {
+    // Given: a start whose only build block reused every step.
+    const human = createBufferedRendererIO();
+    const machine = createBufferedRendererIO();
+
+    // When: it runs under the default renderer, then under streaming JSON.
+    await runWithRendererHandling(publishCachedBuild, {
+      runtime: Layer.empty,
+      rendererMode: "lando",
+      io: human,
+      render: () => "ready",
+      formatError: () => "should not happen",
+    });
+    await runWithRendererHandling(publishCachedBuild, {
+      runtime: Layer.empty,
+      rendererMode: "json",
+      resultFormat: "json",
+      io: machine,
+      command: startSpec.id,
+      resultSchema: Schema.Struct({}),
+      ...(startSpec.streaming === undefined ? {} : { streaming: startSpec.streaming }),
+      render: () => undefined,
+      formatError: () => "should not happen",
+    });
+
+    // Then: people read only the result, and scripts still receive every task event.
+    expect(human.stderr()).toBe("");
+    expect(human.stdout()).toBe("ready\n");
+    const frames = machine.stdoutLines().map((line): unknown => JSON.parse(line));
+    expect(frames).toMatchObject([
+      ...CACHED_BUILD_EVENTS.map((event) => ({ _tag: "event", event: event._tag, payload: event })),
+      { _tag: "result", envelope: { ok: true } },
+    ]);
+  });
 
   test("restart json emits one envelope and no live task paint", async () => {
     // Given: native restart under JSON non-streaming, with no renderEvents opt-in.

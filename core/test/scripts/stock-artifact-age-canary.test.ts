@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { serviceTypes } from "@lando/service-lando";
 import { runStockArtifactAgeCanary } from "../../../scripts/stock-artifact-age-canary.ts";
 import { makeStockArtifactLookup } from "../../../scripts/stock-artifact-registry.ts";
@@ -22,6 +23,7 @@ test("reports every runtime artifact reference, including Node and pinned Tomcat
   expect(references.some((ref) => /^node:/u.test(ref))).toBe(true);
   expect(references.some((ref) => /^tomcat:.*@sha256:/u.test(ref))).toBe(true);
   expect(references.some((ref) => /^docker\.elastic\.co\/elasticsearch\//u.test(ref))).toBe(true);
+  expect(references).toContain(TRAEFIK_IMAGE);
 });
 
 test("reports unversioned service defaults and all three stock PHP image modes", async () => {
@@ -35,6 +37,7 @@ test("reports unversioned service defaults and all three stock PHP image modes",
     "mailhog/mailhog",
     "docker.io/axllent/mailpit",
     "memcached",
+    "traefik",
     "valkey/valkey",
   ]) {
     expect(repos.has(repo)).toBe(true);

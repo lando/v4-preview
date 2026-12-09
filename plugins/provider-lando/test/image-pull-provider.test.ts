@@ -270,7 +270,6 @@ const makeApplyService = (compose?: Record<string, unknown>): ServicePlan => ({
   name: ServiceName.make("mailpit"),
   type: "test",
   provider: applyProviderId,
-  primary: true,
   artifact: { kind: "ref", ref: applyRef },
   environment: {},
   mounts: [],

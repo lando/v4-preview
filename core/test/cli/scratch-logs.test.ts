@@ -33,7 +33,6 @@ const serviceAt = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "lando",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: `${name}:test` },
   environment: {},
   mounts: [],
@@ -132,7 +131,6 @@ const harness = (input: {
         return input.plan;
       }),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.die("unexpected capabilities"),
     resolveTeardownEvidence: () => Effect.die("unexpected teardown resolution"),
   });
   const layer = Layer.merge(

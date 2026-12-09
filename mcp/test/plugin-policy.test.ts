@@ -10,6 +10,7 @@ import {
 } from "@lando/mcp/allowlist";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import type { McpCommandEntry } from "@lando/mcp/registry";
+import { TEST_BUILT_IN_COMMANDS } from "@lando/mcp/testing";
 import { Effect, Schema } from "effect";
 
 test.each([
@@ -33,6 +34,7 @@ test.each([
   expect(() => computeMcpDefaultAllowlist([spec])).toThrow();
   expect(filterMcpDefaultAllowlist([spec.id], entries)).toEqual([]);
   const catalog = buildCatalog({
+    builtInCommands: TEST_BUILT_IN_COMMANDS,
     commandEntries: entries,
     effective: computeEffectiveAllowlist({ defaults: [], allow: [spec.id] }),
   });
@@ -77,6 +79,7 @@ test("db:creds:apply is forbidden, never-allowed, and stays out of MCP even with
   expect(computeMcpDefaultAllowlist([spec])).toEqual([]);
   expect(filterMcpDefaultAllowlist([id], entries)).toEqual([]);
   const catalog = buildCatalog({
+    builtInCommands: TEST_BUILT_IN_COMMANDS,
     commandEntries: entries,
     effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
   });

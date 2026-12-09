@@ -55,6 +55,7 @@ const plan: CurrentExecutableAppPlan = {
   slug: "stream-plan-secret-redaction",
   root: AbsolutePath.make("/tmp/stream-plan-secret-redaction"),
   provider: providerId,
+  primaryService: serviceName,
   services: Object.fromEntries([
     [
       serviceName,
@@ -62,7 +63,6 @@ const plan: CurrentExecutableAppPlan = {
         name: serviceName,
         type: "postgres",
         provider: providerId,
-        primary: true,
         environment: { DISPLAY_VALUE: "${secret:X}", DISPLAY_URL: "${secret:Y}" },
         mounts: [],
         endpoints: [],
@@ -100,7 +100,6 @@ const registryLayer = Layer.succeed(
   RuntimeProviderRegistry,
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
   }),
 );
@@ -165,7 +164,6 @@ describe("live plan-secret redaction", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([providerId]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(outputRegisteredTestProvider(workerProvider, plan)),
           }),
         ),
@@ -211,7 +209,6 @@ describe("live plan-secret redaction", () => {
                 RuntimeProviderRegistry,
                 makeTestRuntimeProviderRegistry({
                   list: Effect.succeed([providerId]),
-                  capabilities: Effect.succeed(provider.capabilities),
                   select: () => Effect.succeed(outputRegisteredTestProvider(failedProvider, plan)),
                 }),
               ),

@@ -1,10 +1,11 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import type { ServicePlan } from "@lando/sdk/schema";
+import { Result } from "effect";
 
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "./container-helper.ts";
-import { ContainerPlanError } from "./container-plan-error.ts";
 import { normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
 import { readComposeStopKnobs } from "./podman/compose-knobs.ts";
+import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { type CanonicalStopSignal, parseStopSignal } from "./stop-signal.ts";
 
 export const COMMAND_SUPERVISION_EXTENSION_KEY = "@lando/core/command-supervision";
@@ -88,13 +89,78 @@ export const commandSupervisionStopIssue = (
 
 export const commandSupervisionStop = (
   service: Pick<ServicePlan, "name" | "extensions">,
-): CommandSupervisionStop => {
+): Result.Result<CommandSupervisionStop, ServiceLoweringError> => {
   const stop = resolveCommandSupervisionStop(service);
-  if ("field" in stop) {
-    throw new ContainerPlanError(stop.message, { service: service.name, knob: stop.field });
-  }
-  return stop;
+  return "field" in stop
+    ? Result.fail(
+        new ServiceLoweringError({
+          service: service.name,
+          fragment: "supervision",
+          field: stop.field,
+          message: stop.message,
+          remediation: stop.remediation,
+        }),
+      )
+    : Result.succeed(stop);
 };
+
+export type ProcessEntrypoint =
+  | { readonly source: "image" }
+  | { readonly source: "plan"; readonly argv: ReadonlyArray<string> }
+  | {
+      readonly source: "supervised";
+      readonly stop: CommandSupervisionStop;
+      readonly wraps:
+        | { readonly source: "image" }
+        | { readonly source: "plan"; readonly argv: ReadonlyArray<string> };
+    };
+
+export interface ServiceProcessIntent {
+  readonly entrypoint: ProcessEntrypoint;
+  readonly command: ReadonlyArray<string> | undefined;
+}
+
+/** Before apply adds the helper bind, the marker alone decides supervision. */
+export type ProcessStage = "planned" | "prepared";
+
+export const serviceProcessIntent = (
+  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint">,
+  stage: ProcessStage,
+): Result.Result<ServiceProcessIntent, ServiceLoweringError> => {
+  const command = normalizeCommand(service.command);
+  const authored = normalizeEntrypoint(service.entrypoint);
+  const supervised =
+    stage === "planned" ? commandSupervisionMode(service) !== undefined : usesCommandSupervision(service);
+  if (!supervised)
+    return Result.succeed({
+      command,
+      entrypoint: authored === undefined ? { source: "image" } : { source: "plan", argv: authored },
+    });
+  return Result.map(commandSupervisionStop(service), (stop) => ({
+    command,
+    entrypoint: {
+      source: "supervised",
+      stop,
+      // An authored empty entrypoint stays empty; only a plan that sets none inherits the image's.
+      wraps: authored === undefined ? { source: "image" } : { source: "plan", argv: authored },
+    },
+  }));
+};
+
+/** The supervisor's entrypoint: `service-run` with the stop contract, then the wrapped argv after `--`. */
+export const supervisedEntrypoint = (
+  stop: CommandSupervisionStop,
+  wrapped: ReadonlyArray<string>,
+): Array<string> => [
+  CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE,
+  COMMAND_SUPERVISION_MODE,
+  "--stop-signal",
+  String(stop.signal.number),
+  "--stop-timeout",
+  String(stop.timeoutSeconds),
+  "--",
+  ...wrapped,
+];
 
 export interface ServiceProcessLowering {
   readonly entrypoint: ReadonlyArray<string> | undefined;
@@ -102,44 +168,54 @@ export interface ServiceProcessLowering {
   readonly stop?: CommandSupervisionStop;
 }
 
-// The engine appends Cmd to Entrypoint, leaving the original argv after `--`.
-export const serviceProcessLowering = (
-  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint">,
+/** The create request's argv, given the image's own ENTRYPOINT when a supervised service wraps it. */
+export const materializeServiceProcess = (
+  intent: ServiceProcessIntent,
   imageEntrypoint: ReadonlyArray<string> | null | undefined,
 ): ServiceProcessLowering => {
-  const cmd = normalizeCommand(service.command);
-  const entrypoint = normalizeEntrypoint(service.entrypoint);
-  if (!usesCommandSupervision(service)) return { entrypoint, cmd };
-  const stop = commandSupervisionStop(service);
-  // An authored empty entrypoint stays empty; only a plan that sets none
-  // inherits the image's.
-  const inherited = entrypoint ?? normalizeEntrypoint(imageEntrypoint ?? undefined) ?? [];
-  return {
-    entrypoint: [
-      CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE,
-      COMMAND_SUPERVISION_MODE,
-      "--stop-signal",
-      String(stop.signal.number),
-      "--stop-timeout",
-      String(stop.timeoutSeconds),
-      "--",
-      ...inherited,
-    ],
-    cmd,
-    stop,
-  };
+  const cmd = intent.command === undefined ? undefined : [...intent.command];
+  const entrypoint = intent.entrypoint;
+  switch (entrypoint.source) {
+    case "image":
+      return { entrypoint: undefined, cmd };
+    case "plan":
+      return { entrypoint: [...entrypoint.argv], cmd };
+    case "supervised":
+      return {
+        // The engine appends Cmd to Entrypoint, leaving the original argv after `--`.
+        entrypoint: supervisedEntrypoint(
+          entrypoint.stop,
+          entrypoint.wraps.source === "plan"
+            ? entrypoint.wraps.argv
+            : (normalizeEntrypoint(imageEntrypoint ?? undefined) ?? []),
+        ),
+        cmd,
+        stop: entrypoint.stop,
+      };
+    default:
+      return entrypoint satisfies never;
+  }
 };
+
+/** The stop contract of a service its physical plan supervises, or undefined when it is not supervised. */
+export const physicalSupervisionStop = (
+  service: Pick<ServicePlan, "name" | "mounts" | "extensions">,
+): Result.Result<CommandSupervisionStop | undefined, ServiceLoweringError> =>
+  usesCommandSupervision(service) ? commandSupervisionStop(service) : Result.succeed(undefined);
 
 // Image identity already covers the inherited entrypoint; helper updates do not recreate containers.
 export const serviceSupervisionIdentity = (
   service: Pick<ServicePlan, "name" | "mounts" | "extensions">,
-):
+): Result.Result<
   | { readonly mode: ServiceSupervisionMode; readonly stopSignal: string; readonly stopTimeout: number }
-  | undefined => {
-  if (!usesCommandSupervision(service)) return undefined;
-  const stop = commandSupervisionStop(service);
-  return { mode: COMMAND_SUPERVISION_MODE, stopSignal: stop.signal.name, stopTimeout: stop.timeoutSeconds };
-};
+  | undefined,
+  ServiceLoweringError
+> =>
+  Result.map(physicalSupervisionStop(service), (stop) =>
+    stop === undefined
+      ? undefined
+      : { mode: COMMAND_SUPERVISION_MODE, stopSignal: stop.signal.name, stopTimeout: stop.timeoutSeconds },
+  );
 
 export const sameServiceCommand = (
   left: ServicePlan["command"] | undefined,

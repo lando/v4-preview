@@ -1,8 +1,8 @@
 name: home-and-host-explicit-path
+primary: web
 services:
   web:
     type: compose
     image: traefik/whoami:v1.10
-    primary: true
     home:
       path: /home/whoami

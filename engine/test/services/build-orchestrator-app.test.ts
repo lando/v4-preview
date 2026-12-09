@@ -43,7 +43,6 @@ const service = (name: string, milliseconds: number): ServicePlan => ({
   name: ServiceName.make(name),
   type: "test",
   provider: providerId,
-  primary: name === "appserver",
   artifact: { kind: "ref" as const, ref: `test/${name}:latest` },
   environment: name === "node" ? { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" } : {},
   mounts: [],
@@ -101,7 +100,6 @@ const makeLayer = (provider: RuntimeProviderShape) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

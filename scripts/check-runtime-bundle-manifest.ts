@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT } from "./build-runtime-bundle.ts";
+import { RELEASE_REPOSITORY } from "./release-repository.ts";
 
 /**
  * Runtime host keys the committed manifest must cover — one bundle entry per
@@ -247,7 +247,7 @@ export const resolveManifestRepository = async (
   if (fromEnv) return fromEnv;
   const fromGit = await gitOriginRepository();
   if (fromGit) return fromGit;
-  return LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT;
+  return RELEASE_REPOSITORY;
 };
 
 const runCli = async (argv: ReadonlyArray<string>): Promise<number> => {

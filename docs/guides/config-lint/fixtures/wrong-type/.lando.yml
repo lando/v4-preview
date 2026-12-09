@@ -2,4 +2,4 @@
 name: wrong-type
 services:
   api:
-    primary: maybe
+    packageCache: maybe

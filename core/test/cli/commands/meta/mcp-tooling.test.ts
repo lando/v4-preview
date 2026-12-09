@@ -13,6 +13,7 @@ import { McpTransportError } from "@lando/sdk/errors";
 import type { LandoEvent } from "@lando/sdk/events";
 import { Effect, Layer, Result, Schema } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../../../src/cli/commands/meta/mcp";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../../../src/cli/commands/meta/mcp-registry";
 
 const registry = {
   commandEntries: [
@@ -283,6 +284,7 @@ test("actual MCP session rejects unknown tooling top-level names without retaini
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(McpRuntimeConfig, {
+                builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
                 cwd: process.cwd(),
                 env: { ...process.env },
                 toolingEntries: [entry],

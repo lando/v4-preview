@@ -23,6 +23,13 @@ describe("route file metadata helpers", () => {
     expect(parseRouteFileMetadata(`${line}\nhttp:\n`)).toEqual({ version: 1, app });
   });
 
+  test("keeps Unicode line breaks inside the metadata comment", () => {
+    const app = AppId.make("some\u0085app\u2028name\u2029here");
+    const line = renderRouteFileMetadata(app);
+    expect(line).not.toMatch(/[\u0085\u2028\u2029]/u);
+    expect(parseRouteFileMetadata(`${line}\nhttp: {}\n`)).toEqual({ version: 1, app });
+  });
+
   test("parseRouteFileMetadata accepts full content and validates version/id", () => {
     const content = `${renderRouteFileMetadata(app)}\nhttp:\n  routers: {}\n`;
     expect(parseRouteFileMetadata(content)).toEqual({ version: 1, app });

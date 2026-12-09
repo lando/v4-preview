@@ -59,6 +59,21 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="dot-database-connection-parameters" render={false} reason="A database named . or .. is reported as exact parameters, never as a URL that names another database (#3069)">
+    <Step name="scaffold">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.creds.database .." />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"port\":\\s*5432,\\s*\"state\":\\s*\"[a-z]+\",\\s*\"database\":\\s*\"\\.\\.\",\\s*\"user\":\\s*\"lando\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "postgresql://" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:
@@ -83,6 +98,8 @@ services:
 ```
 
 `web` gets the real password, and it follows an authored `creds:` block. Don't hardcode it. `{{ services.db.port }}` is `5432` here and follows `port:` when you set one. `url.encodeComponent()` percent-encodes the password for the URL, which matters once you author one with `@` or `/` in it. `lando info` prints this published default, so you can copy it from there. An authored password that is not a published default stays `[redacted]`. A password authored as a `${secret:...}` reference travels through this URL as a reference and resolves when `web` is created. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+
+A database named `.` or `..` can't go in a URL. URL parsers drop those names from the path, so the URL above would connect to the default database instead. For such a database, `lando info` reports no URL: each connection lists its host, port, `database`, and `user` separately. Pass them to your client as separate settings, such as libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER`.
 
 ## Open the client
 

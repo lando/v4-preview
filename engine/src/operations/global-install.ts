@@ -10,7 +10,8 @@ import { withGlobalMutation } from "../global-app/mutation.ts";
 import { selectGlobalCreateProvider } from "../global-app/placement.ts";
 import { prepareGlobalConfiguration } from "../global-app/preparation.ts";
 import { recordGlobalGeneration } from "../global-app/reconciliation.ts";
-import { assertGlobalResolution } from "../global-app/resolution.ts";
+import { assertGlobalResolution, withGlobalPrimaryExclusions } from "../global-app/resolution.ts";
+import { hostProviderId } from "../providers/host-provider.ts";
 
 export interface GlobalInstallOptions {
   readonly services?: ReadonlyArray<string>;
@@ -81,7 +82,8 @@ export const globalInstall = Effect.fn("AppOperation.reconcileGlobalConfiguratio
 export const installAndLoadGlobalPlan = Effect.fn("GlobalApp.installAndLoadPlan")(
   function* (options: GlobalInstallOptions = {}) {
     const { candidate } = yield* installPreparedConfiguration(options);
-    const provider = yield* (yield* RuntimeProviderRegistry).select(candidate.landofile.document.provider);
+    const providerId = candidate.landofile.document.provider ?? (yield* hostProviderId);
+    const provider = yield* (yield* RuntimeProviderRegistry).select(providerId);
     if (canonicalJson(provider.capabilities) !== canonicalJson(candidate.providerCapabilities))
       return yield* Effect.fail(
         new GlobalAppError({
@@ -93,7 +95,13 @@ export const installAndLoadGlobalPlan = Effect.fn("GlobalApp.installAndLoadPlan"
     const planner = yield* AppPlanner;
     const plan = yield* withDiscoveryCwd(
       candidate.paths.root,
-      planner.plan(candidate.landofile, provider.capabilities, { kind: "global" }),
+      withGlobalPrimaryExclusions(
+        candidate.resolution,
+        planner.plan(candidate.landofile, {
+          kind: "global",
+          capabilities: { placed: { provider: providerId, capabilities: provider.capabilities } },
+        }),
+      ),
     );
     return { materialized: true as const, paths: candidate.paths, landofile: candidate.landofile, plan };
   },

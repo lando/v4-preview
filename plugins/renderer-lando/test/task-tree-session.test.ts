@@ -100,14 +100,11 @@ describe("task-tree session transitions", () => {
     expect(matchesOuterTerminal(open, cliRun("app:info", "inv-2", "inv-1"))).toBe(false);
   });
 
-  test("flushes on dispose only when open, uncommitted, and a task exists", () => {
+  test("flushes on dispose only when open and uncommitted", () => {
     const open = openArmedSession(armSession(idleSession(), cliInit("app:start", "inv-1")));
-    expect(shouldFlushSessionOnDispose(open, true)).toBe(true);
-    expect(shouldFlushSessionOnDispose(open, false)).toBe(false);
-    expect(shouldFlushSessionOnDispose(markSessionCommitted(open), true)).toBe(false);
-    expect(shouldFlushSessionOnDispose(armSession(idleSession(), cliInit("app:start", "inv-1")), true)).toBe(
-      false,
-    );
+    expect(shouldFlushSessionOnDispose(open)).toBe(true);
+    expect(shouldFlushSessionOnDispose(markSessionCommitted(open))).toBe(false);
+    expect(shouldFlushSessionOnDispose(armSession(idleSession(), cliInit("app:start", "inv-1")))).toBe(false);
   });
 
   test("outer terminal without an open tree returns idle instead of commit", () => {

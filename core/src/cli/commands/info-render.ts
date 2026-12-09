@@ -7,8 +7,8 @@ import {
   worstSummaryTone,
 } from "@lando/renderer/summary";
 import type { InfoAppResult, InfoAppService, InfoLogSource } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ListenerAuthority } from "@lando/sdk/schema";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import type { RenderContext } from "../renderer-boundary";
 import { contextAllowsHyperlinks, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 import {
@@ -19,8 +19,10 @@ import {
   plainRoutePatternRows,
   unambiguousHostHttpUrls,
 } from "./connection-summary";
+import { createConfigFields } from "./info-create-config-render.ts";
 import { fileSyncSection, plainFileSyncLines } from "./info-file-sync-render.ts";
 import { probeFields } from "./info-probes-render.ts";
+import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
@@ -73,6 +75,9 @@ const listenerText = (authority: ListenerAuthority): string => {
 
 const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fields"]> =>
   [
+    ...(service.removedFromLandofile
+      ? [{ label: "Landofile", value: "Removed; next whole-app lando start removes any remaining container" }]
+      : []),
     ...(service.artifact === undefined
       ? []
       : [
@@ -133,12 +138,14 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
         { label: "provider", value: service.provider },
         ...planMetadataFields(service),
         ...probeFields(service),
+        ...stopFields(service),
         ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
         ...homeFields(service),
         ...(service.logSources === undefined ? [] : logSourceFields(service.logSources)),
         ...(service.creds === undefined ? [] : [{ label: "creds", value: credsText(service.creds) }]),
+        ...createConfigFields(service),
       ],
       ...(remedy === undefined ? {} : { remedy }),
     };
@@ -268,7 +275,10 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     const metadataRows = planMetadataFields(service).map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
-    const probes = probeFields(service).map(
+    const probes = [...probeFields(service), ...stopFields(service)].map(
+      (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
+    );
+    const createRows = createConfigFields(service).map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
     const urlRows = service.url === undefined ? [] : [`${service.service}\turl\t${service.url}`];
@@ -282,6 +292,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
       ...homeRows,
       ...logRows,
       ...credsRows,
+      ...createRows,
     ];
   });
   return [`app\t${result.app}`, "service\tstate\tHost\tApp Network", ...rows, ...extra].join("\n");

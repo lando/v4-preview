@@ -35,6 +35,7 @@ import type { LandoEvent } from "@lando/sdk/events";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Fiber, Layer, Schema, Stdio } from "effect";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { serviceLayer as mcpServiceLayer } from "../../src/mcp-command-executor.ts";
 import { bundledMcpRegistry } from "./plugin-fixture";
@@ -130,6 +131,7 @@ const serviceLayer = (config: McpRuntimeConfigShape) =>
 describe("MCP contract suite — catalog matches the allowlist cache", () => {
   test("projecting the full command registry through the default allowlist equals the committed cache", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: allCommandEntries(),
       effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST }),
     });
@@ -138,7 +140,11 @@ describe("MCP contract suite — catalog matches the allowlist cache", () => {
 
   test("every catalog tool id is a member of the effective allowlist", () => {
     const effective = computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST });
-    const catalog = buildCatalog({ commandEntries: allCommandEntries(), effective });
+    const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      commandEntries: allCommandEntries(),
+      effective,
+    });
     for (const tool of catalog.tools) expect(effective.ids.has(tool.toolId)).toBe(true);
   });
 
@@ -247,6 +253,7 @@ describe("MCP contract suite — deny wins over allow", () => {
   test("a denied default id never appears in the catalog", () => {
     const entries = [{ kind: "command" as const, spec: spec("app:info", () => Effect.succeed({})) }];
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: entries,
       effective: computeEffectiveAllowlist({ defaults: ["app:info"], deny: ["app:info"] }),
     });
@@ -303,6 +310,7 @@ describe("MCP contract suite — cancellation mid-call", () => {
       ),
     );
     const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       cwd: process.cwd(),
       env: { ...process.env },
       commandEntries: [{ kind: "command" as const, spec: blocking }],
@@ -350,6 +358,7 @@ describe("MCP contract suite — concurrency cap", () => {
       }),
     );
     const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       cwd: process.cwd(),
       env: { ...process.env },
       commandEntries: [{ kind: "command" as const, spec: blocking }],

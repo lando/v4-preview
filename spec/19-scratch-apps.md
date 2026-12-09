@@ -64,6 +64,7 @@ Retained runtimes and calls dispatched through SDK, event, nested command, or MC
 
 - Materialization is a content copy, not a hardlink or CoW overlay (§21.15).
 - Full-fork exclusion patterns use `.gitignore` anchoring: a pattern without a slash matches an entry name at any depth, one with a leading or inner slash matches from the app root, and a trailing `/` matches only directories. Generated and dependency-heavy paths are excluded by default.
+  - Lando owns the wildcard grammar; it MUST NOT change with the bundled runtime's glob support. `*` matches any run of characters within one path segment, `**` any number of segments including none, `?` one character other than `/`, `[...]` one character from a set or range (a leading `!` or `^` negates it, and a `]` right after the opening bracket or negation is a member), and `{a,b}` any one comma-separated alternative, nestable. Every other character matches itself: `(`, `)`, `|`, `@`, `+`, a non-leading `!`, backslash (there is no escape character), commas outside a group, an unclosed `[` or `{`, and a brace pair without a top-level comma, so `{1..3}` is not a range.
   - The rule order is built-in defaults, fork-ignore rules, then caller patterns (`--exclude` or library `excludes`). Rules cannot negate earlier rules or restore paths. Each explicit rule retains its file and one-based physical line or caller argument index. Rules MUST NOT enter the registry, a plan, or a source summary.
   - Lando MUST read exclusion rules from no file other than `.lando/fork-ignore` at the pinned source root, whether discovery or `--source` selected it. The file is not a Landofile layer, and no Landofile key configures exclusions. It applies to TypeScript-only apps and is independent of `--name` and `--no-local-overrides`.
   - `.lando` MUST be a real directory and `fork-ignore` a regular file; a symlink or any other entry type at either name is invalid. A missing `.lando` directory or a missing file means no file rules.
@@ -101,7 +102,7 @@ Retained runtimes and calls dispatched through SDK, event, nested command, or MC
 
 #### 21.4.2 Scratch mode
 
-`apps:scratch:start --from <recipe-ref>` materializes through the standard recipe pipeline (§8.8). `<recipe-ref>` is a `SourceLocator` (§23.3).
+`apps:scratch:start --from <recipe-ref>` materializes through the standard recipe pipeline (§8.8). `<recipe-ref>` is a `SourceLocator` (§23.3); a local path resolves against the invocation's working directory, never the scratch root. A local `recipe.ts` follows the §8.8.14 consent rule, so `--trust` applies to `apps:scratch:start` and `apps:scratch:run`.
 
 Recipe resolution, prompt precedence, validation, fragments, and assets follow §8.8. Missing non-interactive answers fail through the recipe error contract and follow acquisition-failure cleanup (§21.10.1). The generated Landofile uses the scratch id. Scratch mode defaults to `baked` isolation (§21.7).
 
@@ -176,7 +177,7 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 
 An omitted mode resolves at admission to `full` for fork sources and `baked` for recipe sources; config sources follow §21.4.3. Only an explicit `cwd` rebinds app-relative mounts to the caller's directory. Because sharing is always requested by name, no start downgrades a copy implicitly and acquisition publishes no isolation-override warning.
 
-`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject a relative, root, or empty target with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at exactly that canonical target in the primary service, replacing only the mount at that target and dropping only its file-sync session. `--source` never changes the captured cwd.
+`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject a relative, root, or empty target with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at exactly that canonical target in the app primary (§6.2.5). If there is no primary, acquisition MUST fail with remediation to omit `--mount-cwd`. Replace only the mount at that target and drop only its file-sync session. `--source` never changes the captured cwd.
 
 `--mount-cwd` is an attached-value option (§8.3): its value MUST be written as `--mount-cwd=<path>`. A bare occurrence, including one followed by another flag or by a whitespace-separated path, fails with `MalformedCliFlagValueError` (`flag: "mount-cwd"`, `issue: "missing"`, exit `2`); `--mount-cwd=` fails with `issue: "empty"`. Both carry the remediation `Use --isolate=cwd to share app-relative mounts, or --mount-cwd=<path> to add one bind.` These refusals are lexical: they precede source resolution, bootstrap, app-local plugin import, and scratch lifecycle events, and they honor a `--format=json` anywhere in the invocation.
 
@@ -244,11 +245,11 @@ Every command uses `scratch` bootstrap. `apps:list --include-scratch` adds runni
 
 #### 21.10.1 `apps:scratch:start` flags
 
-Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
+Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--trust`, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
 
 `--exclude` is repeatable, takes one pattern per occurrence, adds to the rules in `.lando/fork-ignore`, and is valid only for a full fork (§21.4.1). An occurrence with no value is a usage error from the flag parser. An explicitly empty value (`--exclude=`) reaches the shared check and fails with `ScratchAppError`, operation `acquire`, and exit code 1.
 
-Foreground mode owns the scratch in the command scope and blocks until exit or interruption. Detached mode records the identity, source, isolation, policy, owner, and start state in `<userDataRoot>/scratch/registry.bin` and returns. `--keep-volumes` applies to foreground and explicit stop cleanup but MUST NOT prevent `apps:poweroff` cleanup. `--keep-on-failure` retains failed state for explicit inspection and destruction.
+Foreground mode owns the scratch in the command scope and blocks until exit, interruption, or a `CommandStop` request (§8.3), such as MCP's at client EOF. A stop ends only that wait, never acquisition: a stop requested earlier lets acquisition finish, and the command scope then destroys the scratch and the command returns its foreground result. Detached mode records the identity, source, isolation, policy, owner, and start state in `<userDataRoot>/scratch/registry.bin` and returns. `--keep-volumes` applies to foreground and explicit stop cleanup but MUST NOT prevent `apps:poweroff` cleanup. `--keep-on-failure` retains failed state for explicit inspection and destruction.
 
 Scratch startup MUST pass the shared §6.7 readiness barrier before reporting success, returning a started handle, marking the registry running, or executing `apps:scratch:run` tooling. One interruption-safe compensation boundary covers acquisition after registry registration through `mark-running`. Before resources can exist, compensation removes only the scratch root and registry entry, with the usual lifecycle events but no provider or router work. After that point it also attempts to reap any routes, containers, and applicable volumes created during acquisition. Cleanup MUST NOT remove the scratch source root. `--keep-on-failure` skips compensation and adds `scratchId` to a primary `ScratchAppError`; it does not retain a scratch rejected by a version constraint or by a changed fork-ignore file (§21.4.1).
 
@@ -262,7 +263,7 @@ The `scratch:` prefix, bare `scratch`, and bare `run` are reserved under §8.1.2
 
 #### 21.10.3 `apps:scratch:run` and the disposable tool runner
 
-`apps:scratch:run` is a thin `ScratchAppService.acquire` surface, not a separate lifecycle. It defaults to the bundled `toolbox` recipe, cwd isolation, and the primary service. `--from`, `--service`, and `--no-mount` select another recipe, target, or baked isolation.
+`apps:scratch:run` is a thin `ScratchAppService.acquire` surface, not a separate lifecycle. It defaults to the bundled `toolbox` recipe and cwd isolation. Without `--service`, it MUST target the app primary (§6.2.5). If there is no primary, it MUST fail with remediation to pass `--service`. `--from`, `--service`, and `--no-mount` select another recipe, target, or baked isolation.
 
 Arguments after `--` pass verbatim to provider exec. Stdin and PTY follow the §8.2 host-stdin rule, and agent context follows §6.9.1. In human-result formats, acquisition progress renders first and is retired before the tool starts (§8.9.2), then tool output streams live through the unified sink with value-only byte-exact redaction (§3.7, §8.2). Acquisition narration, including the TTY live region, MUST use stderr. In human-result formats, stdout MUST contain only tool output under that sink. JSON uses the §8.11.3 frames and YAML emits one terminal envelope. The tool exit code becomes the command exit code and is not a tagged Lando failure. Scope close attempts to destroy the scratch on success, failure, or interruption. `--keep` converts it to a detached scratch; human output names the kept id on stderr, apart from the tool's stdout. There is no warm pool (§21.15).
 

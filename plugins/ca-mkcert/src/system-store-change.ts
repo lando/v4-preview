@@ -22,6 +22,7 @@ import type {
 } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { mkcertCaRoot } from "./caroot-location.ts";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { sha1Hex } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
@@ -40,7 +41,6 @@ import {
   detectLinuxAnchorStore,
   landoAnchorPath,
 } from "./system-trust.ts";
-import { mkcertCaRoot } from "./uninstall-trust.ts";
 
 const SKIP_HINT = "or rerun with `lando setup --skip-install-ca` and trust the local CA yourself";
 

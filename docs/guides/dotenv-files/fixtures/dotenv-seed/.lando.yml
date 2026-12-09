@@ -1,8 +1,8 @@
 name: dotenv-demo
+primary: web
 services:
   web:
     type: "php:8.4"
-    primary: true
     dotenv:
       seed: .env.example
       values:

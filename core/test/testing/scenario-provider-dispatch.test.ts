@@ -47,7 +47,6 @@ const serviceAt = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "test",
   provider: ProviderId.make("test"),
-  primary: false,
   artifact: { kind: "ref", ref: `${name}:test` },
   command: [],
   environment: {},
@@ -79,7 +78,7 @@ const appliedServices = async (provider: ScenarioProvider, app: string): Promise
 const planAndApply = async (provider: ScenarioProvider, root: string): Promise<AppPlan> => {
   await import("../../src/runtime/bundled-plugins.ts");
   const target = await Effect.runPromise(
-    withDiscoveryCwd(root, resolveDesiredAppTarget).pipe(
+    withDiscoveryCwd(root, resolveDesiredAppTarget("live")).pipe(
       Effect.provide(makeLandoRuntime({ bootstrap: "app", cwd: root, plugins: { policy: "bundled-only" } })),
       Effect.provideService(CliInvocation, {
         cwd: root,
@@ -120,7 +119,6 @@ test.each([
           ]),
         });
         const selected = yield* registry.select(applied);
-        expect(yield* registry.capabilities).toBe(selected.capabilities);
         expect(selected.capabilities).toBe(provider.provider.capabilities);
       }),
     ),

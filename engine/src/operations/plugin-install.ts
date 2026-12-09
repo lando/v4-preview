@@ -108,7 +108,7 @@ export const validatePluginManifest = async (
 export interface FinalizePluginInstallOptions {
   readonly pluginsRoot: string;
   readonly entry: InstalledPluginRegistryEntry;
-  readonly cacheRoot?: string;
+  readonly cacheRoot: string;
   readonly expectedActivation?: InstalledPluginRegistryEntry;
   readonly expectedRegistry?: Readonly<Record<string, InstalledPluginRegistryEntry>>;
   readonly expectedManifest?: PluginManifestShape;
@@ -220,13 +220,7 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
           }),
         ),
       );
-    }).pipe(
-      Effect.andThen(
-        invalidateAppToolingCaches({
-          ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-        }),
-      ),
-    );
+    }).pipe(Effect.andThen(invalidateAppToolingCaches({ cacheRoot: options.cacheRoot })));
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot: options.pluginsRoot, mutation: { operation: "install", entry: options.entry } },
     finalize,

@@ -56,7 +56,7 @@ test.each([
       root: AbsolutePath.make(root),
       services: {
         [service.name]: service,
-        [name]: { ...service, name, primary: false, mounts: [relativeBind, absolute] },
+        [name]: { ...service, name, mounts: [relativeBind, absolute] },
       },
       fileSync: [{ engineId: "mutagen", session }],
     };
@@ -231,4 +231,31 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
   // Then the deepest non-derived owner protects its includes, shadows, and sessions.
   expect(result.services[service.name]?.mounts).toEqual(mounts.slice(1, 4));
   expect(result.fileSync).toEqual(input.fileSync.slice(1));
+});
+
+test("keeps inline files, which have no host source, through cwd rebasing and both isolations", async () => {
+  // Given an inline file beneath the app mount, next to a relative bind that isolation removes.
+  const file = {
+    type: "inline" as const,
+    origin: "service" as const,
+    target: PortablePath.make("/app/settings.ini"),
+    content: "memory_limit = 1G\n",
+    mode: 0o444,
+    readOnly: true as const,
+  };
+  const mounts = [bind("/original", "/app", { role: "app" }), bind("/original/config", "/config"), file];
+  const input = { ...plan, services: { [service.name]: { ...service, mounts } } };
+  // When
+  const rebased = rebindScratchAppMounts(input, "/cwd");
+  const [owned, baked] = await Effect.runPromise(
+    Effect.all([isolateScratchMounts(input, false), isolateScratchMounts(input, true)]).pipe(
+      Effect.provide(Events.layer),
+    ),
+  );
+  // Then
+  for (const result of [rebased, owned, baked])
+    expect(result.services[service.name]?.mounts.filter((mount) => mount.type === "inline")).toEqual([file]);
+  expect(baked.services[service.name]?.mounts.map((mount) => String(mount.target))).toEqual([
+    "/app/settings.ini",
+  ]);
 });

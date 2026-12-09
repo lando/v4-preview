@@ -105,7 +105,6 @@ export const webFor = (plan: AppPlan): AppPlan => ({
       name: ServiceName.make("web"),
       type: "node",
       provider: plan.provider,
-      primary: true,
       artifact: { kind: "ref", ref: "node:22" },
       command: [],
       environment: { PRIVATE: "never-persist-this" },

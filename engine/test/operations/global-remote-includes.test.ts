@@ -78,8 +78,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
   };
   installEngineComposition({
     bundledPluginModules: [],
-    builtInCommandIds: [],
-    builtInCommandAliases: [],
+    builtInCommands: { ids: [], aliases: [], topics: [] },
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({
@@ -175,10 +174,9 @@ test.each([false, true])(
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileIncludeError" } });
     expect(acquisitions).toEqual([]);
     expect((await readdir(fixture.root)).sort()).toEqual(before);
-    // Source-store session may create the cache root for leases without publishing includes.
-    expect((await readdir(directory)).sort()).toEqual(
-      [...new Set([...outer, "cache"])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    );
+    // A read-only load opens no source-store session, so it creates no cache root either.
+    expect((await readdir(directory)).sort()).toEqual([...outer].sort());
+    expect(await readdir(directory)).not.toContain("cache");
   },
 );
 

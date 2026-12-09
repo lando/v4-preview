@@ -23,19 +23,20 @@ func TestServiceRunFallsBackToTheProcessGroupWithoutProc(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "self", "stat"), []byte(statLine(73, "self", 0)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ready, marker := filepath.Join(dir, "ready"), filepath.Join(dir, "term")
-	leaf := serviceScript(t, dir, "leaf.sh", `
-trap 'echo TERM > `+marker+`; exit 0' TERM
-echo ready > `+ready+`
-while :; do sleep 0.02; done`)
+	// Keep the handler as the only orphan. A sleep subprocess killed by the
+	// group signal could otherwise be reaped last and supply the exit status.
 	manager := serviceScript(t, dir, "manager.sh", `
-sh `+leaf+` &
-while [ ! -s `+ready+` ]; do sleep 0.01; done
-while :; do sleep 0.02; done`)
+LANDO_TEST_SERVICE_CHILD_READY="$2" LANDO_TEST_SERVICE_CHILD="$3" "$1" -test.run=^TestServiceRunProcess$ &
+wait`)
 	fixture := serviceRunStart(
 		t,
 		[]string{"LANDO_TEST_SERVICE_PROC_ROOT=" + root},
-		"--stop-signal", "15", "--stop-timeout", "2", "--", manager,
+		"--stop-signal", "15", "--stop-timeout", "2", "--", manager, binary, ready, marker,
 	)
 	execTestWaitFile(t, ready)
 	serviceRunStop(t, fixture, syscall.SIGTERM)

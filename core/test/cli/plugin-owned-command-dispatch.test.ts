@@ -12,11 +12,11 @@ import { PluginManifest } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandCatalog, builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
   dispatchPluginUnavailable,
@@ -193,23 +193,24 @@ describe("plugin-owned command dispatch", () => {
           ran = true;
         }),
     };
-    const catalog = createPluginCommandCatalog(undefined, () =>
-      Effect.succeed({
-        commands: [
-          {
-            id: spec.id,
-            descriptor: { id: spec.id, summary: spec.summary ?? "" },
-            load: async () => spec,
-            pluginName: "fixture",
-            source: "explicit",
-          },
-        ],
-        plugins: [],
-        globalPlugins: [],
-        certificateAuthorities: [],
-        hostContext: Context.empty(),
-      }),
-    );
+    const catalog = createPluginCommandCatalog({
+      acquireGraph: () =>
+        Effect.succeed({
+          commands: [
+            {
+              id: spec.id,
+              descriptor: { id: spec.id, summary: spec.summary ?? "" },
+              load: async () => spec,
+              pluginName: "fixture",
+              source: "explicit",
+            },
+          ],
+          plugins: [],
+          globalPlugins: [],
+          certificateAuthorities: [],
+          hostContext: Context.empty(),
+        }),
+    });
     setActiveResultFormat("json");
     setActiveRendererMode("plain");
     const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
@@ -252,9 +253,8 @@ describe("plugin-owned command dispatch", () => {
           ran = true;
         }),
     };
-    const catalog = createPluginCommandCatalog(
-      undefined,
-      () =>
+    const catalog = createPluginCommandCatalog({
+      acquireGraph: () =>
         Effect.succeed({
           commands: [
             {
@@ -270,8 +270,8 @@ describe("plugin-owned command dispatch", () => {
           certificateAuthorities: [],
           hostContext: Context.empty(),
         }),
-      { ...processInvocationContext(), setExitCode: (code) => exitCodes.push(code) },
-    );
+      context: { ...processInvocationContext(), setExitCode: (code) => exitCodes.push(code) },
+    });
     const controller = new AbortController();
 
     // When the user interrupts while the parser is pending.
@@ -506,20 +506,26 @@ describe("plugin-owned command dispatch", () => {
 
 test("unavailable discovery keeps a close-spelled built-in as an unknown command", async () => {
   // Given
-  const catalog = createPluginCommandCatalog(undefined, () =>
-    Effect.fail(
-      new LandoRuntimeBootstrapError({
-        stage: "plugins",
-        message: "Discovery broke.",
-        remediation: "Fix it.",
-      }),
-    ),
-  );
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
+      Effect.fail(
+        new LandoRuntimeBootstrapError({
+          stage: "plugins",
+          message: "Discovery broke.",
+          remediation: "Fix it.",
+        }),
+      ),
+  });
   const unavailable = { _tag: "PluginManifestError", message: "Discovery broke.", remediation: "Fix it." };
 
   // When / Then
   expect(
-    await dispatchPluginUnavailable("staart", { unavailable }, { argv: [], tailStart: 0 }, catalog),
+    await dispatchPluginUnavailable({
+      token: "staart",
+      row: { unavailable },
+      tokens: { argv: [], tailStart: 0 },
+      catalog,
+    }),
   ).toBe("unknown");
 }, 15_000);
 
@@ -531,9 +537,8 @@ test("unavailable discovery renders its failure for a token no built-in is close
     io,
     setExitCode: () => undefined,
   };
-  const catalog = createPluginCommandCatalog(
-    undefined,
-    () =>
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
       Effect.fail(
         new LandoRuntimeBootstrapError({
           stage: "plugins",
@@ -542,16 +547,16 @@ test("unavailable discovery renders its failure for a token no built-in is close
         }),
       ),
     context,
-  );
+  });
   const unavailable = { _tag: "PluginManifestError", message: "Discovery broke.", remediation: "Fix it." };
 
   // When
-  const outcome = await dispatchPluginUnavailable(
-    "fixture:first",
-    { unavailable },
-    { argv: [], tailStart: 0 },
+  const outcome = await dispatchPluginUnavailable({
+    token: "fixture:first",
+    row: { unavailable },
+    tokens: { argv: [], tailStart: 0 },
     catalog,
-  );
+  });
 
   // Then
   expect(outcome).toBe("dispatched");

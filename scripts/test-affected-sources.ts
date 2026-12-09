@@ -116,6 +116,16 @@ export const literalDynamic = (source: ts.SourceFile): readonly number[] => {
   return uncertain;
 };
 
+/** Start offsets of static `import`/`export ... from` specifiers, which are module edges rather than entry references. */
+export const staticSpecifierStarts = (source: ts.SourceFile): ReadonlySet<number> =>
+  new Set(
+    source.statements.flatMap((statement) =>
+      (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && statement.moduleSpecifier
+        ? [statement.moduleSpecifier.getStart(source)]
+        : [],
+    ),
+  );
+
 /** Trailing literal segments of `join(...)`/`resolve(...)` calls, such as `join(repo, "core", "bin", "lando.ts")`. */
 export const joinedLiterals = (source: ts.SourceFile): readonly string[] => {
   const joined: string[] = [];
@@ -142,6 +152,8 @@ export const fixtureApp = (path: string): string | undefined => {
 export const referenceMatches = (literal: string, changed: string, source: string, root: string): boolean => {
   if (!literal || literal.includes("://")) return false;
   const value = norm(literal);
+  // A repository-relative literal naming the path, such as a test reading `engine/package.json`.
+  if (value === changed) return true;
   const candidates = new Set<string>();
   if (value.startsWith("./") || value.startsWith("../")) {
     candidates.add(norm(relative(root, resolve(dirname(source), value))));

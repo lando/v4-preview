@@ -122,7 +122,6 @@ export const makeGlobalLifecycleFixture = (
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.succeed(provider.capabilities),
     appliedStateInventory: () => provider.appliedStateInventory,
     appliedPlansFor: () => Effect.sync(plans),
     readAppliedPlanStrict: ({ id, provider }) =>

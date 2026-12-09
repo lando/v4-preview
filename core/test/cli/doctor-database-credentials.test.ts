@@ -40,7 +40,6 @@ const planFor = async (): Promise<{ plan: AppPlan; root: string }> => {
     name: ServiceName.make("db"),
     type: "mariadb",
     provider: ProviderId.make("docker"),
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [{ kind: "internal", protocol: "tcp", port: 3306, primary: true }],

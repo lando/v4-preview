@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,12 +12,11 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
-import { prepareFileModeMounts } from "../src/file-mode-mounts.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
-import { renderCompose } from "../src/podman/compose.ts";
+import { preparePrivateFileMounts } from "../src/private-file-mounts.ts";
 
 const ctx = { providerId: "podman", remediation: "Retry.", env: {} };
 
@@ -45,7 +44,6 @@ const fixture = async () => {
     name: ServiceName.make("web"),
     type: "web",
     provider: ProviderId.make("podman"),
-    primary: true,
     artifact: { kind: "ref", ref: "alpine:3.21" },
     environment: {},
     mounts: [mount],
@@ -71,7 +69,7 @@ const fixture = async () => {
     metadata,
   };
   const prepare = (mode = 0o440) =>
-    prepareFileModeMounts(
+    preparePrivateFileMounts(
       {
         ...plan,
         services: {
@@ -91,7 +89,8 @@ const fixture = async () => {
     if (value?.type !== "bind") throw new TypeError("Missing fixture bind");
     return value.source;
   };
-  const fingerprint = (prepared: AppPlan) => createConfigFingerprint(prepared, preparedService(prepared), {});
+  const fingerprint = (prepared: AppPlan) =>
+    Result.getOrThrow(createConfigFingerprint(prepared, preparedService(prepared), {}));
   return {
     root,
     source,
@@ -114,7 +113,7 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const prepared = await Effect.runPromise(f.prepare());
     // When
-    const binds = bindMountStrings(prepared, f.preparedService(prepared));
+    const binds = Result.getOrThrow(bindMountStrings(prepared, f.preparedService(prepared)));
     // Then
     expect(binds).toEqual([]);
   });
@@ -128,8 +127,7 @@ describe("planned config binds", () => {
       extensions: { compose: { configs: [{ source: "ignored", target: "/extra" }] } },
     };
     // When
-    const host = containerHostConfigFragment(prepared, service);
-    const compose = renderCompose({ ...prepared, services: { [service.name]: service } }, ctx);
+    const host = Result.getOrThrow(containerHostConfigFragment(prepared, service));
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -140,8 +138,6 @@ describe("planned config binds", () => {
         BindOptions: { CreateMountpoint: false },
       },
     ]);
-    expect(compose).toContain(`source: "${f.copy(prepared)}"`);
-    expect(compose).not.toContain("/extra");
   });
 
   test("prepares a private read-only copy without chmodding the source", async () => {
@@ -156,14 +152,13 @@ describe("planned config binds", () => {
     expect((await stat(join(f.root, "data", "file-mode-mounts"))).mode & 0o777).toBe(0o700);
   });
 
-  test("refuses synchronous file-mode rendering before provider preparation", async () => {
+  test("refuses synchronous file-mode lowering before provider preparation", async () => {
     // Given
     await using f = await fixture();
     // When / Then
     expect(() => containerHostConfigFragment(f.plan, f.service)).toThrow(
       "File-mode binds require provider preparation",
     );
-    expect(() => renderCompose(f.plan, ctx)).toThrow("File-mode binds require provider preparation");
   });
 
   test("publishes a new immutable copy when source content changes", async () => {
@@ -180,12 +175,26 @@ describe("planned config binds", () => {
     expect(f.fingerprint(second)).not.toBe(f.fingerprint(first));
   });
 
+  test("republishes a private copy whose bytes changed after publication", async () => {
+    // Given
+    await using f = await fixture();
+    const copy = f.copy(await Effect.runPromise(f.prepare()));
+    await chmod(copy, 0o640);
+    await writeFile(copy, "tampered\n");
+    // When
+    const prepared = await Effect.runPromise(f.prepare());
+    // Then
+    expect(f.copy(prepared)).toBe(copy);
+    expect(await Bun.file(copy).text()).toBe("memory_limit=512M\n");
+    expect((await stat(copy)).mode & 0o7777).toBe(0o440);
+  });
+
   test("renders prepared copies as strict read-only binds", async () => {
     // Given
     await using f = await fixture();
     const prepared = await Effect.runPromise(f.prepare());
     // When
-    const host = containerHostConfigFragment(prepared, f.preparedService(prepared));
+    const host = Result.getOrThrow(containerHostConfigFragment(prepared, f.preparedService(prepared)));
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -230,7 +239,7 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const first = await Effect.runPromise(f.prepare());
     // When
-    const second = await Effect.runPromise(prepareFileModeMounts(f.plan, ctx, join(f.root, "other-data")));
+    const second = await Effect.runPromise(preparePrivateFileMounts(f.plan, ctx, join(f.root, "other-data")));
     // Then
     expect(f.copy(second)).not.toBe(f.copy(first));
     expect(f.fingerprint(second)).toBe(f.fingerprint(first));
@@ -246,7 +255,7 @@ describe("planned config binds", () => {
       mounts: [{ ...absoluteMount, origin: "derived" as const }],
     };
     // When
-    const after = createConfigFingerprint(f.plan, updated, {});
+    const after = Result.getOrThrow(createConfigFingerprint(f.plan, updated, {}));
     // Then
     expect(after).toBe(before);
   });
@@ -257,13 +266,13 @@ describe("planned config binds", () => {
     const first = await Effect.runPromise(f.prepare());
     const inspected = {
       bindSources: { [f.mount.target]: f.copy(first) },
-      labels: commonContainerLabels(first, f.preparedService(first)),
+      labels: Result.getOrThrow(commonContainerLabels(first, f.preparedService(first))),
     };
     expect(inspected.labels[CREATE_CONFIG_LABEL]).toBeDefined();
-    expect(bringUpRecreateReasons(f.plan, f.service, inspected)).toEqual([]);
+    expect(Result.getOrThrow(bringUpRecreateReasons(f.plan, f.service, inspected))).toEqual([]);
     await writeFile(f.source, "changed\n");
     // When
-    const reasons = bringUpRecreateReasons(f.plan, f.service, inspected);
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(f.plan, f.service, inspected));
     // Then
     expect(reasons).toEqual(["config"]);
   });

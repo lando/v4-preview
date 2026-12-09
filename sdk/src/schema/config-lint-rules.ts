@@ -44,8 +44,24 @@ export const CONFIG_LINT_RULES = {
     stages: ["script"],
     severities: ["error"],
     summary:
-      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, and duplicate canonical ids.",
+      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, duplicate canonical ids, and script names Lando keeps, which fail the app's command index.",
     examplePaths: [".lando/scripts/deploy.bun.sh", ".lando/scripts/deploy.bun.sh:flags.verbose"],
+    reasons: [
+      {
+        id: "built-in-command-id",
+        summary: "A built-in command owns the script's `app:<name>` id. Only renaming the script fixes it.",
+      },
+      {
+        id: "built-in-alias",
+        summary:
+          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.disabled`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The script's name is `help` or a flag spelling, which Lando reads itself. Only renaming fixes it.",
+      },
+    ],
   },
   "script.host-shell": {
     stages: ["script"],
@@ -58,7 +74,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["fragment", "effective", "planning"],
     severities: ["error"],
     summary:
-      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; unsupported planning operations.",
+      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; malformed expressions, expressions naming an unknown scope or helper, and expressions whose result a field does not accept; unsupported planning operations.",
     examplePaths: ["services.web.imgae"],
     reasons: [
       { id: "environment.bare-entry", summary: "An environment list entry has no `=`." },
@@ -66,6 +82,11 @@ export const CONFIG_LINT_RULES = {
       {
         id: "environment.reserved-name",
         summary: "An environment map key or assignment name is `__proto__`.",
+      },
+      {
+        id: "environment.equals-in-name",
+        summary:
+          "An environment map key contains `=`, which the container would read as the end of the name.",
       },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
@@ -81,6 +102,15 @@ export const CONFIG_LINT_RULES = {
       {
         id: "key.renamed",
         summary: "An authored key uses a removed spelling; the suggestion names the canonical key.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings map such as `ini` has a key that is not a directive name of the target file.",
+      },
+      {
+        id: "settings.nested-map",
+        summary:
+          "A settings map such as `ini` nests a map under a key. Directive names are flat: write `date.timezone` as one key.",
       },
     ],
   },
@@ -107,8 +137,52 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service-type configuration: native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
-    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints"],
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` or `ini` on a type without support, settings a service type cannot render, and endpoint declarations.",
+    examplePaths: [
+      "services.db.environment.PGPORT",
+      "services.web.endpoints",
+      "primary",
+      "services.appserver.ini",
+    ],
+    reasons: [
+      {
+        id: "unknown-primary-service",
+        summary: "The app primary names a service the effective app does not define.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings key the service type's file format cannot hold as a directive name.",
+      },
+      {
+        id: "settings.value",
+        summary:
+          "A settings value the directive cannot take, such as an `error_reporting` string that is not a constant expression, or an empty list.",
+      },
+      {
+        id: "settings.unrepresentable",
+        summary:
+          "A settings value or key the file format cannot write literally, such as text with a control character, or PHP text with both a single quote and `${`.",
+      },
+      {
+        id: "settings.not-repeatable",
+        summary:
+          "A list for a directive that takes one value; for PHP only `extension` and `zend_extension` repeat.",
+      },
+      {
+        id: "settings.managed-key",
+        summary:
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+      },
+      {
+        id: "settings.reserved-mount",
+        summary: "An authored mount would replace or hide the file Lando writes the service's settings to.",
+      },
+      {
+        id: "settings.unproven-runtime",
+        summary:
+          "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
+      },
+    ],
   },
   "landofile.hostname": {
     stages: ["resolve", "planning"],
@@ -152,6 +226,51 @@ export const CONFIG_LINT_RULES = {
       "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
   },
+  "service.rails-database": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A Rails service (`framework: rails`) with `config/database.yml` sets `DATABASE_URL` or `RAILS_ENV=development` in its container environment, configures colliding `development` and `test` database names (including after PostgreSQL's 63-byte UTF-8 truncation), or targets a different PostgreSQL development database than the app's PostgreSQL service `creds.database`.",
+    examplePaths: [
+      "services.web.environment.DATABASE_URL",
+      "services.web.environment.RAILS_ENV",
+      "services.database.creds.database",
+    ],
+  },
+  "service.framework-env": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A service exports a framework or test-selector environment variable that shadows project or test-runner defaults: `DJANGO_SETTINGS_MODULE` on a Python service when `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py` selects settings; `FLASK_APP` on a Python service when `.flaskenv` sets it or `FLASK_APP=app` disagrees with `wsgi.py`; `NODE_ENV=development` on a Node service; or `DATABASE_URL` on a PHP service when `.env.test` or `.env.test.local` sets `DATABASE_URL`.",
+    examplePaths: [
+      "services.web.environment.DJANGO_SETTINGS_MODULE",
+      "services.web.environment.FLASK_APP",
+      "services.api.environment.NODE_ENV",
+      "services.appserver.environment.DATABASE_URL",
+    ],
+    reasons: [
+      {
+        id: "django-settings-module",
+        summary:
+          "A Python service exports `DJANGO_SETTINGS_MODULE`, shadowing `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py`.",
+      },
+      {
+        id: "flask-app",
+        summary:
+          "A Python service exports `FLASK_APP`, shadowing `.flaskenv` or Flask's `wsgi.py` auto-discovery.",
+      },
+      {
+        id: "node-env-development",
+        summary:
+          "A Node service exports `NODE_ENV=development`, preventing test runners from defaulting `NODE_ENV` to `test`.",
+      },
+      {
+        id: "php-test-database-url",
+        summary:
+          "A PHP service exports `DATABASE_URL`, overriding `DATABASE_URL` in `.env.test` or `.env.test.local`.",
+      },
+    ],
+  },
   "service.system-database": {
     stages: ["planning"],
     severities: ["error"],
@@ -169,8 +288,20 @@ export const CONFIG_LINT_RULES = {
   "landofile.healthcheck": {
     stages: ["resolve", "planning"],
     severities: ["error"],
-    summary: "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command.",
-    examplePaths: ["services.web.healthcheck.url", "services.web.healthcheck.port"],
+    summary:
+      "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command, or a duration a container engine cannot take.",
+    examplePaths: [
+      "services.web.healthcheck.url",
+      "services.web.healthcheck.port",
+      "services.web.healthcheck.interval",
+    ],
+    reasons: [
+      {
+        id: "duration-out-of-range",
+        summary:
+          "A native `interval`, `timeout`, `start_period`, or `start_interval` (or its `...Seconds` spelling) is positive but under 1 ms, or past the nanosecond range a container engine accepts. 0 is allowed.",
+      },
+    ],
   },
   "landofile.readiness": {
     stages: ["resolve", "planning"],
@@ -189,18 +320,53 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, or a `scratch:*` name, which belong to scratch apps, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that a built-in command shadows is a warning naming that command: one whose `app:<name>` id a built-in owns, or whose bare name an active built-in top-level alias takes. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
         id: "built-in-command-id",
         summary:
-          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no `commandAliases` setting reaches the task.",
+          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no spelling or `commandAliases` setting reaches the task.",
       },
       {
         id: "built-in-alias",
         summary:
           "An active built-in top-level alias takes the task's bare name; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "built-in-command-name",
+        summary:
+          "The task's bare name is a built-in command id, such as `apps:list`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The task's bare name is `help` or a flag spelling, which Lando reads itself; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "namespace-head",
+        summary:
+          "The task's bare name is a Lando command namespace or help topic, such as `global` or `sources`, or starts with `app:`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "plugin-command-id",
+        summary:
+          "An installed plugin's command id equals the task's bare name, such as `db:export`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "custom-alias",
+        summary:
+          "The app's `commandAliases.custom` binds the task's bare name to another command; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-alias",
+        summary:
+          "A `commandAliases.custom` key or `commandAliases.disabled` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+      },
+      {
+        id: "fixed-alias",
+        summary:
+          "A `commandAliases.custom` key or `commandAliases.disabled` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
       },
     ],
   },
@@ -287,6 +453,33 @@ export const CONFIG_LINT_RULES = {
     summary:
       "Double-quoted escapes change a value, or an unquoted or double-quoted value contains `${`, which env files never interpolate.",
     examplePaths: ["serviceDefaults.env_file[0]", "services.web.env_file[0]"],
+  },
+  "env.committed-secret-literal": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, or a URL with a password for a host outside the app.",
+    examplePaths: [
+      "services.web.environment.STRIPE_SECRET_KEY",
+      "services.web.environment.DATABASE_URL",
+      "tooling.deploy.env.GITHUB_TOKEN",
+      "events.post-start[0].env.DB_PASSWORD",
+    ],
+    reasons: [
+      {
+        id: "committed-file",
+        summary:
+          "The value is in .lando.yml, .lando.base.yml, .lando.dist.yml, .lando.upstream.yml, or a file they include, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-not-ignored",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-tracked",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git tracks that file.",
+      },
+    ],
   },
   "unsupported-expression": {
     stages: ["load", "global-config"],

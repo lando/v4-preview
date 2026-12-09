@@ -1,3 +1,6 @@
+export const PORT_HELPER_OPT_OUT_HINT =
+  "To stop future offers, run `lando config set router.portHelper false`.";
+
 export type HelperNotice = {
   readonly kind: "helper";
   readonly reason: string;
@@ -12,7 +15,3 @@ export type AcquisitionNotice =
 
 export const noticeText = (notice: AcquisitionNotice): string =>
   "remediation" in notice ? `${notice.message} ${notice.remediation}` : notice.message;
-
-/** Never persist manual removal recipes or replay them on start. */
-export const noticesForPersistence = (notices: readonly AcquisitionNotice[]): readonly string[] =>
-  notices.map(noticeText).filter((text) => !text.includes("sudo systemctl") && !text.includes("sudo rm"));

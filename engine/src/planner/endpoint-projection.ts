@@ -17,7 +17,6 @@ import {
   prepareServiceComposition,
 } from "../services/feature-preparation.ts";
 import { declareAppEndpoints } from "./app-endpoint-projection.ts";
-import { planServicePrimary } from "./effective-events.ts";
 import { type ServiceEndpointProjection, unavailable } from "./endpoint-availability.ts";
 import { bindRoute, endpointsForRoutes } from "./endpoint-routes.ts";
 import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
@@ -28,6 +27,7 @@ import { servicePlanError } from "./service-types.ts";
 
 export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly services: readonly ResolvedServiceSeed[];
+  readonly primaryService: ServiceName | undefined;
   readonly unavailable: ReadonlyMap<string, readonly PlannerIssue[]>;
   readonly landofile: LandofileShape;
   readonly provenance?: LandofileProvenance | undefined;
@@ -85,7 +85,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         type: resolution.normalizedConfig.type ?? serviceType.id,
         serviceTypeId: serviceType.id,
         provider: input.provider,
-        primary: planServicePrimary(name, resolution.normalizedConfig.primary),
+        primary: name === input.primaryService,
         defaultFeatures: loaded.success.defaultFeatures,
         ...(resolution.connection === undefined ? {} : { connection: resolution.connection }),
         ...(resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: resolution.nonSqlCreds }),
@@ -121,9 +121,10 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           .filter((feature) => !substituted.has(feature.id))
           .flatMap((feature) => feature.validation?.handledServiceFields ?? []),
       );
-      for (const field of ["webroot", "consolePort", "uploadDirs", "bucket", "creds"] as const) {
+      for (const field of ["webroot", "consolePort", "uploadDirs", "bucket", "creds", "ini"] as const) {
         if (seed.authoredService[field] === undefined || claims.has(field)) continue;
         if (field === "uploadDirs" && seed.authoredService.uploadDirs?.length === 0) continue;
+        if (field === "ini" && Object.keys(seed.authoredService.ini ?? {}).length === 0) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -148,6 +149,10 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
             message: `Service ${name} sets creds, but nothing in this service uses them.`,
             remediation:
               "Remove creds. Database services, Redis, and phpMyAdmin read them; other services take credentials through their own environment variables.",
+          },
+          ini: {
+            message: `Service ${name} sets ini, but its type does not render INI settings.`,
+            remediation: "Remove ini, or mount your own file with mounts:.",
           },
         }[field];
         record(

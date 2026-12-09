@@ -77,7 +77,6 @@ export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFea
     name: draft.name,
     type: draft.type,
     provider: draft.provider,
-    primary: draft.primary,
     ...pickDraftOptionalServicePlanFields(draft),
     environment: sortRecord(draft.environment),
     ...(draft.sqlite !== undefined

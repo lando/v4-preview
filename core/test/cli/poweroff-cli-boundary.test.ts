@@ -20,10 +20,10 @@ const startWithHook = (
         join(context.testDir, ".lando.yml"),
         [
           `name: ${appId}`,
+          "primary: app",
           "services:",
           "  app:",
           '    type: "node:22"',
-          "    primary: true",
           "events:",
           `  ${hook.event}:`,
           `    - cmd: ${JSON.stringify(hook.cmd)}`,

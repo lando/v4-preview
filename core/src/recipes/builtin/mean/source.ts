@@ -11,15 +11,13 @@ export const source = {
   options: { node: nodeOption, redis: redisOption },
   config: {
     runtime: 4,
+    primary: "api",
     services: {
       api: {
         type: "node:{{ recipe.node }}",
-        primary: true,
         port: 3000,
         command: [":node-install-run", "start"],
         environment: {
-          NODE_ENV: "development",
-          PORT: 3000,
           MONGO_URL:
             "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
         },
@@ -49,10 +47,8 @@ export const source = {
     },
   ],
   files: [
-    { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-    { src: "templates/server.js.tmpl", dest: "server.js", template: true },
+    { src: "templates/package.json.tmpl", dest: "package.json" },
+    { src: "templates/server.js.tmpl", dest: "server.js" },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the MEAN stack up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the MEAN stack up." }],
 } as const satisfies RecipeSource;

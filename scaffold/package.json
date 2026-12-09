@@ -1,0 +1,34 @@
+{
+  "name": "@lando/scaffold",
+  "description": "Private pure scaffold declarations and bundled recipe assets.",
+  "version": "0.0.0",
+  "author": "Lando Alliance",
+  "license": "MIT",
+  "homepage": "https://github.com/lando/v4-preview",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lando/v4-preview.git",
+    "directory": "scaffold"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "exports": {
+    "./bundled-recipes": "./src/bundled-recipes.ts",
+    "./catalog": "./src/generated/catalog.ts",
+    "./local-source-locator": "./src/local-source-locator.ts"
+  },
+  "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
+  "dependencies": {
+    "@lando/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist .tsbuildinfo",
+    "test": "bun --cwd=.. test ./scaffold/test",
+    "typecheck": "tsc -b"
+  }
+}

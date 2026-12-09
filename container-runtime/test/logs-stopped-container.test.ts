@@ -37,7 +37,6 @@ const plan: AppPlan = {
       name: service,
       type: "mariadb",
       provider,
-      primary: true,
       artifact: { kind: "ref", ref: "mariadb:10.6" },
       environment: {},
       mounts: [],

@@ -8,7 +8,6 @@ import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { AbsolutePath, COMMAND_WARNING_CODES, ProviderId } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   LandofileService,
   PrivilegeService,
   RuntimeProvider,
@@ -18,8 +17,10 @@ import {
   makeTestPrivilegeService,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
 } from "@lando/sdk/test";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { resources } from "../../src/mcp-resources";
 import { makeLandoRuntime } from "../../src/runtime/layer";
@@ -50,7 +51,7 @@ const withResourceSession = async <A, E>(
   if (withApp)
     await Bun.write(
       join(root, ".lando.yml"),
-      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
+      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
     );
   try {
     const runtimeLayer = makeLandoRuntime({
@@ -72,7 +73,6 @@ const withResourceSession = async <A, E>(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([ProviderId.make(provider.id)]),
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),
@@ -90,9 +90,8 @@ const withResourceSession = async <A, E>(
             const runtime = yield* Layer.build(runtimeLayer);
             if (withApp) {
               yield* Effect.gen(function* () {
-                const planner = yield* AppPlanner;
                 const landofile = yield* (yield* LandofileService).discover;
-                const plan = yield* planner.plan(landofile, provider.capabilities);
+                const plan = yield* planWithCapabilities(landofile, provider.capabilities);
                 yield* baseProvider.apply(plan, { reconcile: true });
               }).pipe(Effect.provide(Layer.succeedContext(runtime)));
             }
@@ -102,6 +101,7 @@ const withResourceSession = async <A, E>(
               RuntimeLayerFactory.of({ make: () => Layer.succeedContext(runtime) }),
             );
             const config = McpRuntimeConfig.of({
+              builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
               cwd: process.cwd(),
               env: { ...process.env },
               commandEntries: [],

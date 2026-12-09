@@ -28,6 +28,7 @@ import { orphanedSnapshotsDoctor } from "./doctor-orphaned-snapshots";
 import { rootOwnershipDoctor } from "./doctor-root-ownership";
 import { stateCompatibilityDoctor } from "./doctor-state-compatibility";
 import { subsystemDoctor } from "./doctor-subsystems";
+import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
 
 export type DoctorConfigServices = ConfigService | PathsService | StateStore | HostDnsResolver;
@@ -100,6 +101,12 @@ export const doctorSections = (input: {
       when: (candidate) => candidate.app === true,
       isolate: false,
       run: databaseCredentialsDoctorChecks({ budgetMs, redact }),
+    }),
+    runtimeSection({
+      id: "unused-volumes",
+      when: (candidate) => candidate.app === true,
+      isolate: false,
+      run: unusedVolumesDoctorChecks({ budgetMs, redact }),
     }),
     runtimeSection({
       id: "certificate-authority",

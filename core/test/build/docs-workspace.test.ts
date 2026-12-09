@@ -54,10 +54,13 @@ describe("docs workspace", () => {
 
   test("publishes the static site to the GitHub Pages project URL", async () => {
     const astroConfig = await Bun.file(resolve(repoRoot, "docs/astro.config.mjs")).text();
+    const repository = await Bun.file(resolve(repoRoot, "docs/src/lib/repository.ts")).text();
 
-    expect(astroConfig).toContain('site: "https://aaronfeledy.github.io"');
-    expect(astroConfig).toMatch(/^const base = "\/core4\/";$/m);
-    expect(astroConfig).toMatch(/export default defineConfig\(\{\s*site:\s*"[^"]+",\s*base,/);
+    expect(repository).toContain('export const DOCS_SITE = "https://lando.github.io";');
+    expect(repository).toContain('export const DOCS_BASE = "/v4-preview/";');
+    expect(astroConfig).toContain('import { DOCS_BASE, DOCS_SITE } from "./src/lib/repository.ts";');
+    expect(astroConfig).toMatch(/^const base = DOCS_BASE;$/m);
+    expect(astroConfig).toMatch(/export default defineConfig\(\{\s*site:\s*DOCS_SITE,\s*base,/);
   });
 
   test("keeps splash-page links relative so GitHub Pages base works", async () => {

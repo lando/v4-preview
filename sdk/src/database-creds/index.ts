@@ -4,7 +4,7 @@ export type {
   DatabaseClientCreds,
   DatabaseLocalCheck,
 } from "../schema/index.ts";
-export { classifyDatabaseClientResult } from "./classifier.ts";
+export { classifyDatabaseClientResult, databaseServerStarting } from "./classifier.ts";
 export {
   DATABASE_LOCAL_CHECK_TIMEOUT_MS,
   databaseClientEnvironment,

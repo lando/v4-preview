@@ -174,7 +174,6 @@ describe("php:8.2 ServiceType", () => {
 
     expect(plan.type).toBe("php:8.2");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
-    expect(plan.primary).toBe(true);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
@@ -471,6 +470,7 @@ describe("php serving modes (via:)", () => {
       "ServerName localhost",
       `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
       'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       "Listen 8080",
       "<VirtualHost *:8080>",
       "ServerName localhost:80",
@@ -509,6 +509,7 @@ describe("php serving modes (via:)", () => {
       "ServerName localhost",
       `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
       'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       'DocumentRoot "/app"',
       '<Directory "/app">',
       "Options -Indexes +FollowSymLinks",
@@ -575,8 +576,8 @@ describe("php serving modes (via:)", () => {
         type: "php:8.3",
         mounts: [
           {
-            source: "./.lando/php/drupal-cms.ini",
-            target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+            source: "./.lando/php/custom.ini",
+            target: "/usr/local/etc/php/conf.d/zz-custom.ini",
             readOnly: true,
           },
         ],
@@ -587,8 +588,8 @@ describe("php serving modes (via:)", () => {
     expect(plan.mounts.filter((mount) => mount.type === "bind" && mount.role !== "app")).toHaveLength(1);
     expect(plan.mounts.find((mount) => mount.type === "bind" && mount.role !== "app")).toMatchObject({
       type: "bind",
-      source: `${appRoot}\\.lando\\php\\drupal-cms.ini`,
-      target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+      source: `${appRoot}\\.lando\\php\\custom.ini`,
+      target: "/usr/local/etc/php/conf.d/zz-custom.ini",
       readOnly: true,
       realization: "passthrough",
     });

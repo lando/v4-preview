@@ -58,10 +58,10 @@ describe("joomla decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "joomla",
           uploadDirs: ["images"],
           webroot: "{{ recipe.webroot }}",
@@ -127,9 +127,9 @@ describe("joomla decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(2);
+    expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

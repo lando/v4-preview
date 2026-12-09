@@ -117,7 +117,8 @@ const resolveService = (
       );
     return Effect.succeed(match);
   }
-  const primary = Object.values(plan.services).find((service) => service.primary === true);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   if (primary === undefined) return Effect.fail(noPrimaryServiceError(plan.services));
   return Effect.succeed(primary);
 };

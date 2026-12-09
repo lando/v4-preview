@@ -5,10 +5,13 @@ import {
   type ServicePlan,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
+import { Result } from "effect";
 
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
 import { HOST_PROXY_CONTRACT_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
+import { preparedInlineSource } from "../private-file-mounts.ts";
+import type { ServiceLoweringError } from "../service-lowering-error.ts";
 
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
@@ -98,6 +101,9 @@ export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspec
         case "tmpfs":
           agentSource = "tmpfs:";
           break;
+        case "inline":
+          agentSource = `bind:${preparedInlineSource(agentMount)}`;
+          break;
         default:
           agentMount satisfies never;
       }
@@ -142,21 +148,21 @@ export const bringUpRecreateReasons = (
   plan: AppPlan,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
-): ReadonlyArray<BringUpRecreateReason> => {
-  const reasons: BringUpRecreateReason[] = [];
-  if (publishPortMismatch(service, inspected)) reasons.push("publish-port");
-  const expectedLabels = commonContainerLabels(plan, service);
-  // The contract label digests everything a container sees of host-proxy (binds, env, shim), so
-  // enabling, disabling, or changing it needs a new container; a new session behind it does not.
-  if (
-    bindSourceChanged(service, inspected) ||
-    inspected.labels?.[HOST_PROXY_CONTRACT_LABEL] !== expectedLabels[HOST_PROXY_CONTRACT_LABEL]
-  ) {
-    reasons.push("bind-source");
-  }
-  if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
-  if (inspected.labels?.[CREATE_CONFIG_LABEL] !== expectedLabels[CREATE_CONFIG_LABEL]) {
-    reasons.push("config");
-  }
-  return reasons;
-};
+): Result.Result<ReadonlyArray<BringUpRecreateReason>, ServiceLoweringError> =>
+  Result.map(commonContainerLabels(plan, service), (expectedLabels) => {
+    const reasons: BringUpRecreateReason[] = [];
+    if (publishPortMismatch(service, inspected)) reasons.push("publish-port");
+    // The contract label digests everything a container sees of host-proxy (binds, env, shim), so
+    // enabling, disabling, or changing it needs a new container; a new session behind it does not.
+    if (
+      bindSourceChanged(service, inspected) ||
+      inspected.labels?.[HOST_PROXY_CONTRACT_LABEL] !== expectedLabels[HOST_PROXY_CONTRACT_LABEL]
+    ) {
+      reasons.push("bind-source");
+    }
+    if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
+    if (inspected.labels?.[CREATE_CONFIG_LABEL] !== expectedLabels[CREATE_CONFIG_LABEL]) {
+      reasons.push("config");
+    }
+    return reasons;
+  });

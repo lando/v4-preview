@@ -12,6 +12,7 @@ import { globalEnable } from "@lando/engine/operations/global-policy";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { parseLandofile } from "@lando/landofile/parser";
+import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema } from "effect";
@@ -77,7 +78,6 @@ const layerWithFakeGlobalService = (modulePath: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -181,7 +181,7 @@ describe("global configuration reconciliation", () => {
       expect(distContent).toContain("mailpit:");
       expect(distContent).toContain("docker.io/axllent/mailpit:v1.30.1");
       expect(distContent).toContain("traefik:");
-      expect(distContent).toContain("traefik:v3.3");
+      expect(distContent).toContain(TRAEFIK_IMAGE);
       expect(await readFile(join(dataRoot, "global", ".lando.yml"), "utf8")).toContain("User overrides");
     });
   });
@@ -264,7 +264,6 @@ describe("global configuration reconciliation", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-            capabilities: Effect.succeed(dockerProvider.capabilities),
             select: (plan) => {
               const id = typeof plan === "string" ? plan : plan?.provider;
               selected.push(id);

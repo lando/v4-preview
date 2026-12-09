@@ -8,8 +8,7 @@ import {
   ServiceName,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
@@ -24,9 +23,7 @@ const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRunt
     services: { web: { home: false, ...service } },
   });
   return Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, APP_ROOT), capabilities),
-    ).pipe(
+    planWithCapabilities(literalTestLandofile(landofile, APP_ROOT), capabilities).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provide(PluginRegistryLayer.layer),
     ),
@@ -263,7 +260,13 @@ for (const type of ["php:8.3", "nginx", "apache", "static:nginx", "tomcat"]) {
       if (!Exit.isFailure(exit)) throw new Error("Expected planning failure");
       const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
       expect(error).toBeInstanceOf(LandofileValidationError);
-      expect(error?.message).toContain("is relative to the app mount, but appMount is false");
+      expect(error).toMatchObject({
+        issues: [
+          expect.objectContaining({
+            message: expect.stringContaining("is relative to the app mount, but appMount is false"),
+          }),
+        ],
+      });
     },
   );
 }

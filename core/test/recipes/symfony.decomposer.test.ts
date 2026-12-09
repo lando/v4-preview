@@ -21,10 +21,10 @@ const decomposer = symfonyDecomposer({
 });
 const expected = {
   runtime: 4,
+  primary: "appserver",
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      primary: true,
       framework: "symfony",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
@@ -155,8 +155,8 @@ describe("symfony decomposition", () => {
     // When decoded through the public manifest contract.
     // Then only the Landofile and the existing message are declared.
     expect<unknown>(manifest.files).toEqual([]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring Symfony up." },
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring Symfony up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });

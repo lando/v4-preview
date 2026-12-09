@@ -32,7 +32,6 @@ const steps = [
 const buildRegistry = (provider: RuntimeServiceTestProvider) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 

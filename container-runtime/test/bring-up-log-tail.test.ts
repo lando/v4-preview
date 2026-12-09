@@ -23,7 +23,6 @@ import { serviceContainerName } from "../src/plan.ts";
 import { StartFailureLogRedactor } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -49,13 +48,11 @@ const textEncoder = new TextEncoder();
 
 const servicePlan = (
   name: ServicePlan["name"],
-  primary: boolean,
   overrides: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {},
 ): ServicePlan => ({
   name,
   type: "generic",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
   environment: {},
   mounts: [],
@@ -75,7 +72,7 @@ const standalonePlan = (): AppPlan => ({
   slug,
   root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
   provider: providerId,
-  services: { [webName]: servicePlan(webName, true) },
+  services: { [webName]: servicePlan(webName) },
   routes: [],
   stores: [],
   fileSync: [],
@@ -84,7 +81,7 @@ const standalonePlan = (): AppPlan => ({
 });
 
 const dependentPlan = (): AppPlan => {
-  const db = servicePlan(dbName, false, {
+  const db = servicePlan(dbName, {
     healthcheck: {
       kind: "command",
       command: ["pg_isready"],
@@ -93,7 +90,7 @@ const dependentPlan = (): AppPlan => {
       retries: 1,
     },
   });
-  const web = servicePlan(webName, true, {
+  const web = servicePlan(webName, {
     dependsOn: [{ service: dbName, condition: "service_healthy", required: true }],
   });
   return {
@@ -127,6 +124,7 @@ const logsQuery = (path: string): URLSearchParams => new URLSearchParams(path.sp
 
 const makeApi = (options: {
   readonly failedStarts?: ReadonlyArray<string>;
+  readonly startFailureBody?: string;
   readonly healthExitCode?: number;
   readonly completionExitCode?: number;
   readonly createStatus?: number;
@@ -220,7 +218,7 @@ const makeApi = (options: {
         }
         if (request.method === "POST" && request.path.endsWith("/start") && name !== undefined) {
           if (failedStartNames.has(name)) {
-            return { status: 500, body: '{"message":"synthetic start failure"}' };
+            return { status: 500, body: options.startFailureBody ?? '{"message":"synthetic start failure"}' };
           }
           running.add(name);
           return { status: 204, body: "" };
@@ -268,7 +266,6 @@ const makeApi = (options: {
       return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, requests };
 };
@@ -291,10 +288,10 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        [dbName]: servicePlan(dbName, false, {
+        [dbName]: servicePlan(dbName, {
           dataVersion: { label: "MariaDB", target: PortablePath.make("/var/lib/mysql"), refusals: [] },
         }),
-        [webName]: servicePlan(webName, true, {
+        [webName]: servicePlan(webName, {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
@@ -337,8 +334,8 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        [dbName]: servicePlan(dbName, false),
-        [webName]: servicePlan(webName, true, {
+        [dbName]: servicePlan(dbName),
+        [webName]: servicePlan(webName, {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
@@ -400,8 +397,8 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        db: servicePlan(dbName, false, { listenerAuthority: authority("dependency advice") }),
-        web: servicePlan(webName, true, {
+        db: servicePlan(dbName, { listenerAuthority: authority("dependency advice") }),
+        web: servicePlan(webName, {
           listenerAuthority: authority("consumer advice"),
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
@@ -422,7 +419,7 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        web: servicePlan(webName, true, { listenerAuthority: authority("--port 5432") }),
+        web: servicePlan(webName, { listenerAuthority: authority("--port 5432") }),
       },
     };
     const { api } = makeApi({ createStatus: 500 });
@@ -566,6 +563,45 @@ describe("bringUp start-failure log tail", () => {
     // Diagnostic capture only — no compensation teardown.
     expect(requests.filter((request) => request.endsWith("/stop"))).toEqual([]);
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+  });
+
+  test("retains a pinned-port refusal after log enrichment and provider redaction", async () => {
+    const base = standalonePlan();
+    const web = serviceContainerName(base, webName);
+    const plan: AppPlan = {
+      ...base,
+      services: {
+        [webName]: servicePlan(webName, {
+          endpoints: [
+            {
+              kind: "published",
+              protocol: "tcp",
+              port: 80,
+              primary: true,
+              publication: { bindAddress: "127.0.0.1", hostPort: 80 },
+            },
+          ],
+        }),
+      },
+    };
+    const { api } = makeApi({
+      failedStarts: [web],
+      startFailureBody: JSON.stringify({
+        message: "listen tcp 127.0.0.1:80: bind: permission denied; APP_SECRET=port-canary",
+      }),
+      logsFor: { [web]: [rawConsole("startup output")] },
+    });
+
+    const error = expectServiceStartError(
+      redactProviderError(await flipBringUp(plan, api), createRedactor("secrets")),
+    );
+
+    expect(error).toMatchObject({
+      publishRefusal: { reason: "permission-denied", hostPorts: [80] },
+      logTail: { lines: ["startup output"] },
+    });
+    expect(error.message).toContain("APP_SECRET=[redacted]");
+    expect(error.message).not.toContain("port-canary");
   });
 
   test("omits an empty tail from create and start HTTP failures", async () => {
@@ -805,8 +841,8 @@ describe("bringUp start-failure log tail", () => {
       const plan = {
         ...base,
         services: {
-          [dbName]: servicePlan(dbName, false),
-          [webName]: servicePlan(webName, true, {
+          [dbName]: servicePlan(dbName),
+          [webName]: servicePlan(webName, {
             dependsOn: [
               { service: dbName, condition: "service_completed_successfully" as const, required: true },
             ],

@@ -97,6 +97,7 @@ const resolve = (
         configService: undefined,
         fileSystem: undefined,
         pathsService: undefined,
+        placement: () => Effect.succeed(undefined),
       });
     }).pipe(Effect.provide(options.failAppLoad ? failedRegistry : registry)),
   );

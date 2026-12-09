@@ -9,6 +9,8 @@
  * root resolution and the derived-path catalog.
  */
 
+import { homedir } from "node:os";
+import { posix, win32 } from "node:path";
 import type { HostPlatform } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
 
@@ -67,6 +69,15 @@ export const resolveHostHome = (overrides: RootOverrides = {}): string => {
   if (overrides.home !== undefined) return overrides.home;
   const env = overrides.env ?? process.env;
   return env.HOME ?? env.USERPROFILE ?? ".";
+};
+
+/** Expand the native account home, distinct from the configurable root defaults above. */
+export const expandHostHomePath = (source: string, home?: string): string => {
+  if (source !== "~" && !source.startsWith("~/")) return source;
+  const root = home ?? homedir();
+  if (source === "~") return root;
+  const platform = win32.isAbsolute(root) && !posix.isAbsolute(root) ? "win32" : "linux";
+  return joinFor(platform)(root, source.slice(2));
 };
 
 export const nonEmpty = (value: string | undefined): string | undefined =>

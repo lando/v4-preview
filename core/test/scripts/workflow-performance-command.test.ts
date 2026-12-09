@@ -8,6 +8,8 @@ import {
   timeoutMsForPerformanceCommand,
   workflowPerformanceDeadlineRunner,
 } from "../../../scripts/workflow-performance-command.ts";
+import { buildMeasuredCommands } from "../../../scripts/workflow-performance-measurement.ts";
+import { buildWorkflowPerformancePlan } from "../../../scripts/workflow-performance-plan.ts";
 
 describe("workflow performance command runner", () => {
   test("kills and reaps a stalled child while retaining its failure evidence", async () => {
@@ -106,6 +108,15 @@ describe("workflow performance command runner", () => {
     expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBe(1_800_000);
     expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeGreaterThan(DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS);
     expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeLessThan(360 * 60_000);
+  });
+
+  test("gives Drupal site installation a five-minute command deadline", () => {
+    const lane = buildWorkflowPerformancePlan({ runId: "inputs" }).lanes.find(
+      (lane) => lane.id === "drupal-journey",
+    );
+    if (lane === undefined) throw new Error("missing Drupal journey lane");
+    const commands = buildMeasuredCommands({ lane, binary: "/lando", appRoot: "/app", env: {} });
+    expect(commands.find((command) => command.id === "site-install")?.timeoutMs).toBe(300_000);
   });
 
   test("deadline runner uses the phase budget unless a command timeout is set", async () => {

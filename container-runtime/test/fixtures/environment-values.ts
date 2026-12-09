@@ -21,7 +21,6 @@ export const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("docker"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
   environment: {},
   mounts: [],

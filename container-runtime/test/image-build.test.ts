@@ -33,7 +33,6 @@ const service = (input: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

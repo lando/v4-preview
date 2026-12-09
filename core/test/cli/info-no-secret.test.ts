@@ -82,7 +82,6 @@ const postgres: ServicePlan = {
   name: ServiceName.make("postgres"),
   type: "postgres",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   // The service carries a secret-shaped value in its environment; info must
@@ -188,7 +187,6 @@ const makeInfoLayer = () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

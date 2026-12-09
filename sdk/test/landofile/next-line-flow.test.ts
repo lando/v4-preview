@@ -66,12 +66,12 @@ describe("next-line Landofile flow collections", () => {
       flow: '[8080:80, [1, false, null], {}, "quoted # hash", "a,b"]',
       value: ["8080:80", [1, false, null], {}, "quoted # hash", "a,b"],
     },
-    { flow: "[a}, b]", value: ["a}", "b"] },
+    { flow: '["a}", b]', value: ["a}", "b"] },
     {
-      flow: '[8080:80, http://example.test/path, ${HOME}, "a: b", ?plain]',
+      flow: '[8080:80, http://example.test/path, "${HOME}", "a: b", ?plain]',
       value: ["8080:80", "http://example.test/path", "${HOME}", "a: b", "?plain"],
     },
-    { flow: `[don't, a"b, x[y, a{b]`, value: ["don't", 'a"b', "x[y", "a{b"] },
+    { flow: `[don't, a"b, "x[y", "a{b"]`, value: ["don't", 'a"b', "x[y", "a{b"] },
     {
       flow: "[&nested [1, 2], *nested]",
       value: [
@@ -83,6 +83,15 @@ describe("next-line Landofile flow collections", () => {
   ])("preserves supported values in $flow", ({ flow, value }) => {
     expect(parse(`value:\n  ${flow}\nafter: true\n`)).toEqual({ value, after: true });
     expect(parse(`value: ${flow}\n`)).toEqual({ value });
+  });
+
+  test.each([
+    "[a}, b]",
+    '[8080:80, http://example.test/path, ${HOME}, "a: b", ?plain]',
+    `[don't, a"b, x[y, a{b]`,
+  ])("rejects unquoted flow punctuation in %s", (flow) => {
+    expect(failure(`value:\n  ${flow}\n`).line).toBe(2);
+    expect(failure(`value: ${flow}\n`).line).toBe(1);
   });
 
   test.each([

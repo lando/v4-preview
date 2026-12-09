@@ -5,7 +5,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
-import { CI_JOB_TIERS, jobSelected, resultFailures, selectPaths } from "../../../scripts/ci-selection.ts";
+import {
+  CI_JOB_TIERS,
+  arm64PlanningPaths,
+  jobSelected,
+  resultFailures,
+  selectPaths,
+} from "../../../scripts/ci-selection.ts";
 import { CiGitError, selectCi } from "../../../scripts/select-ci.ts";
 import {
   TEST_ROOT,
@@ -15,12 +21,17 @@ import {
 } from "../../../scripts/test-selection-files.ts";
 import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
 
+// A pull_request run classifies the same paths outside the merge queue.
+const pullRequest = (paths: readonly string[]) => ({ ...selectPaths(paths), mergeQueue: false });
+
 describe("CI selection", () => {
   test.each([
     ["docs/page.md", "docs"],
     ["docs/page.mdx", "docs"],
     ["docs/public/favicon.svg", "docs"],
     ["docs/src/assets/logo.svg", "docs"],
+    ["docs/src/sidebar.ts", "docs"],
+    ["docs/test/sidebar.test.ts", "docs"],
     ["docs/guides/start.mdx", "guides"],
     ["docs/guides/start/fixtures/input.json", "guides"],
     ["docs/guides/tooling/db-creds-apply.mdx", "providers"],
@@ -63,6 +74,7 @@ describe("CI selection", () => {
     ["plugins/proxy-traefik/src/live-route-snapshot.ts", "providers"],
     ["plugins/proxy-traefik/src/route-reload-snapshot.ts", "providers"],
     ["plugins/proxy-traefik/src/global-services/traefik.ts", "providers"],
+    ["plugins/proxy-traefik/src/global-services/traefik-image.ts", "providers"],
     ["plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts", "providers"],
     ["plugins/proxy-traefik/test/live-traefik-fixture.ts", "providers"],
     ["plugins/proxy-traefik/test/router-certificate-fixtures.json", "providers"],
@@ -107,13 +119,19 @@ describe("CI selection", () => {
       broad: true,
       reason: "Bun toolchain change",
       providerChanges,
+      arm64PlanningChanges: false,
     });
   });
 
   test("selects every existing platform tier for a Bun toolchain change", () => {
-    const selection = selectPaths([".bun-version"]);
+    const selection = pullRequest([".bun-version"]);
     for (const { id } of CI_PLATFORMS) {
-      for (const job of [`build-${id}`, `guide-scenarios-${id}`, `provider-integration-${id}`]) {
+      const suffix = id === "linux-x64" ? "-runner" : "";
+      for (const job of [
+        `build-${id}`,
+        `guide-scenarios-${id}${suffix}`,
+        `provider-integration-${id}${suffix}`,
+      ]) {
         const tier = CI_JOB_TIERS[job];
         expect(tier).toBeDefined();
         expect(tier && jobSelected(tier, selection)).toBe(true);
@@ -123,7 +141,7 @@ describe("CI selection", () => {
   });
 
   test.each(["failure", "cancelled", "skipped"])("fails closed on broad selected job result %s", (result) => {
-    const selection = selectPaths([".bun-version"]);
+    const selection = pullRequest([".bun-version"]);
     for (const id of Object.keys(CI_JOB_TIERS)) {
       expect(resultFailures(selection, { [id]: { result } })).toEqual([`${id}: ${result}`]);
     }
@@ -135,13 +153,68 @@ describe("CI selection", () => {
     expect(selectPaths([])).toMatchObject({ profile: "runtime", reason: "empty diff" });
   });
 
+  test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
+    const selection = pullRequest([
+      "docs/guides/start.mdx",
+      "docs/src/sidebar.ts",
+      "docs/test/sidebar.test.ts",
+    ]);
+    expect(selection).toMatchObject({ profile: "guides", broad: false });
+    expect(jobSelected("runtime", selection)).toBe(false);
+  });
+
+  test.each([
+    ["plugins/service-lando/src/services/mssql.ts", true],
+    ["engine/src/planner/service-types.ts", true],
+    ["engine/src/planner/event-set.ts", true],
+    ["engine/src/planner/service-seed.ts", true],
+    ["engine/src/planner/service-seeds.ts", true],
+    ["engine/src/planner/capability-source.ts", true],
+    ["engine/src/planner/compose-capabilities.ts", true],
+    ["engine/src/planner/resource-capabilities.ts", true],
+    ["engine/src/services/planner.ts", true],
+    ["engine/src/plugins/registry.ts", true],
+    ["core/src/cli/commands/app-cache-refresh.ts", true],
+    ["container-runtime/src/capabilities.ts", true],
+    ["sdk/src/services/plugins.ts", true],
+    ["sdk/src/schema/networking.ts", true],
+    ["plugins/provider-docker/src/index.ts", true],
+    ["plugins/provider-podman/src/index.ts", true],
+    ["plugins/provider-lando/src/index.ts", true],
+    ["plugins/provider-lando/src/capabilities.ts", true],
+    ["plugins/provider-lando/src/managed-capabilities.ts", true],
+    ["sdk/src/test/_shared.ts", true],
+    ["core/src/testing/scenario-provider.ts", true],
+    ["docs/guides/services/mssql.mdx", true],
+    ["docs/guides/mssql/fixtures/mssql-demo/.lando.yml", true],
+    ["docs/guides/start.mdx", false],
+    ["docs/guides/mssql/fixtures-other/input.yml", false],
+    ["plugins/provider-lando/src/provider.ts", false],
+    ["plugins/service-lando/src/services/mysql.ts", false],
+  ] as const)("selects Linux arm64 guide coverage for %s: %s", (path, selected) => {
+    const selection = pullRequest([path]);
+    for (const id of ["container-helper-arm64", "guide-scenarios-linux-arm64"]) {
+      const tier = CI_JOB_TIERS[id];
+      expect(tier && jobSelected(tier, selection)).toBe(selected);
+      expect(resultFailures(selection, { [id]: { result: "skipped" } })).toEqual(
+        selected ? [`${id}: skipped`] : [],
+      );
+    }
+  });
+
+  test("names only architecture-sensitive planning files that exist", async () => {
+    const root = resolve(import.meta.dir, "../../..");
+    const missing: string[] = [];
+    for (const path of arm64PlanningPaths)
+      if (!(await Bun.file(join(root, path)).exists())) missing.push(path);
+    expect(missing).toEqual([]);
+  });
+
   test("keeps the complete guide binary closure selected without broad provider coverage", () => {
-    const selection = selectPaths(["docs/guides/start.mdx"]);
+    const selection = pullRequest(["docs/guides/start.mdx"]);
     for (const id of [
       "schema-snapshot",
-      "bundled-codegen",
-      "library-api-tests",
-      "recipe-tests",
+      "library-and-recipe-tests",
       "container-helper",
       "build-linux-x64",
       "runtime-bundle-linux-x64",
@@ -159,14 +232,14 @@ describe("CI selection", () => {
   test.each(["docs/guides/start.mdx", "docs/guides/start/fixtures/input.json"])(
     "requires Windows guide execution for %s",
     (path) => {
-      const selection = selectPaths([path]);
+      const selection = pullRequest([path]);
       const tier = CI_JOB_TIERS["guide-scenarios-windows-x64"];
       expect(tier && jobSelected(tier, selection)).toBe(true);
       expect(resultFailures(selection, { "guide-scenarios-windows-x64": { result: "skipped" } })).toEqual([
         "guide-scenarios-windows-x64: skipped",
       ]);
       expect(
-        resultFailures(selectPaths(["docs/intro.md"]), {
+        resultFailures(pullRequest(["docs/intro.md"]), {
           "guide-scenarios-windows-x64": { result: "skipped" },
         }),
       ).toEqual([]);
@@ -174,7 +247,7 @@ describe("CI selection", () => {
   );
 
   test.each(["failure", "cancelled", "skipped"])("rejects selected %s results", (result) => {
-    expect(resultFailures(selectPaths(["docs/intro.md"]), { "docs-build": { result } })).toEqual([
+    expect(resultFailures(pullRequest(["docs/intro.md"]), { "docs-build": { result } })).toEqual([
       `docs-build: ${result}`,
     ]);
   });
@@ -184,13 +257,13 @@ describe("CI selection", () => {
     (result) => {
       for (const path of ["core/src/cli/process-signals.ts", "plugins/provider-lando/src/index.ts"]) {
         expect(
-          resultFailures(selectPaths([path]), {
+          resultFailures(pullRequest([path]), {
             "process-signal-tests-darwin": { result },
           }),
         ).toEqual([`process-signal-tests-darwin: ${result}`]);
       }
       expect(
-        resultFailures(selectPaths(["docs/guides/start.mdx"]), {
+        resultFailures(pullRequest(["docs/guides/start.mdx"]), {
           "process-signal-tests-darwin": { result: "skipped" },
         }),
       ).toEqual([]);
@@ -198,7 +271,7 @@ describe("CI selection", () => {
   );
 
   test("allows only policy-excluded skips and never hides failures or unknown jobs", () => {
-    const selection = selectPaths(["docs/intro.md"]);
+    const selection = pullRequest(["docs/intro.md"]);
     expect(resultFailures(selection, { "build-linux-x64": { result: "skipped" } })).toEqual([]);
     expect(resultFailures(selection, { "build-linux-x64": { result: "failure" } })).toHaveLength(1);
     expect(resultFailures(selection, { selection: { result: "cancelled" } })).toHaveLength(1);
@@ -206,13 +279,12 @@ describe("CI selection", () => {
   });
 
   test("requires affected Linux provider jobs and Windows runtime scenarios to execute", () => {
-    const providerSelection = selectPaths(["plugins/service-lando/test/php-baseline.integration.test.ts"]);
-    for (const id of ["provider-integration-linux-x64-runner", "provider-integration-linux-x64"]) {
-      const tier = CI_JOB_TIERS[id];
-      expect(tier && jobSelected(tier, providerSelection)).toBe(true);
-      expect(resultFailures(providerSelection, { [id]: { result: "skipped" } })).toEqual([`${id}: skipped`]);
-    }
-    const runtimeSelection = selectPaths(["landofile/src/include-fragment.ts"]);
+    const providerSelection = pullRequest(["plugins/service-lando/test/php-baseline.integration.test.ts"]);
+    const id = "provider-integration-linux-x64-runner";
+    const tier = CI_JOB_TIERS[id];
+    expect(tier && jobSelected(tier, providerSelection)).toBe(true);
+    expect(resultFailures(providerSelection, { [id]: { result: "skipped" } })).toEqual([`${id}: skipped`]);
+    const runtimeSelection = pullRequest(["landofile/src/include-fragment.ts"]);
     expect(
       resultFailures(runtimeSelection, { "guide-scenarios-windows-x64": { result: "skipped" } }),
     ).toEqual(["guide-scenarios-windows-x64: skipped"]);
@@ -228,11 +300,16 @@ describe("CI selection", () => {
     }
   });
 
-  test("falls back for unusable SHAs without executing a diff", () => {
-    expect(selectCi({ event: "pull_request", base: "--bad", head: "", cwd: "/unusable" })).toMatchObject({
-      profile: "providers",
+  test.each([
+    ["pull_request", "providers"],
+    ["merge_group", "runtime"],
+  ])("falls back for unusable SHAs on %s without executing a diff", (event, profile) => {
+    expect(selectCi({ event, base: "--bad", head: "", cwd: "/unusable" })).toMatchObject({
+      profile,
       broad: false,
       providerChanges: true,
+      arm64PlanningChanges: true,
+      mergeQueue: event === "merge_group",
     });
   });
 
@@ -276,15 +353,50 @@ describe("CI selection", () => {
       git("add", ".");
       git("commit", "-m", "docs");
       for (const event of ["pull_request", "merge_group"])
-        expect(selectCi({ event, base, head: git("rev-parse", "HEAD"), cwd }).profile).toBe("docs");
+        expect(selectCi({ event, base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
+          profile: "docs",
+          broad: false,
+          providerChanges: false,
+          mergeQueue: event === "merge_group",
+        });
       git("mv", "runtime.ts", "docs/moved.md");
       git("commit", "-m", "move runtime to docs");
       expect(selectCi({ event: "pull_request", base, head: git("rev-parse", "HEAD"), cwd }).profile).toBe(
         "runtime",
       );
-      expect(selectCi({ event: "pull_request", base: "f".repeat(40), head: ancestor, cwd }).reason).toBe(
-        "missing commit history",
-      );
+      expect(selectCi({ event: "pull_request", base: "f".repeat(40), head: ancestor, cwd })).toMatchObject({
+        reason: "missing commit history",
+        arm64PlanningChanges: true,
+      });
+      expect(selectCi({ event: "merge_group", base: "f".repeat(40), head: ancestor, cwd })).toMatchObject({
+        profile: "runtime",
+        broad: false,
+        providerChanges: true,
+        arm64PlanningChanges: true,
+      });
+      await mkdir(join(cwd, "plugins/provider-lando"), { recursive: true });
+      await writeFile(join(cwd, "plugins/provider-lando/change.ts"), "provider");
+      git("add", ".");
+      git("commit", "-m", "provider change");
+      for (const [event, profile] of [
+        ["pull_request", "providers"],
+        ["merge_group", "runtime"],
+      ] as const) {
+        expect(selectCi({ event, base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
+          profile,
+          broad: false,
+          providerChanges: true,
+        });
+      }
+      await mkdir(join(cwd, "scripts"), { recursive: true });
+      await writeFile(join(cwd, "scripts/build-compiled-binary.ts"), "platform build");
+      git("add", ".");
+      git("commit", "-m", "platform build change");
+      expect(selectCi({ event: "merge_group", base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
+        profile: "runtime",
+        broad: true,
+        providerChanges: true,
+      });
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -321,13 +433,15 @@ describe("CI selection", () => {
         broad: false,
         reason: "changed paths",
         providerChanges: false,
+        arm64PlanningChanges: false,
+        mergeQueue: false,
       });
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
   });
 
-  test("generates a final gate that runs unless the run is cancelled and explicit selection on every required job", () => {
+  test("generates the final gate and explicit selection on every required job", () => {
     const workflow = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -339,7 +453,7 @@ describe("CI selection", () => {
         ),
       }),
     )(Bun.YAML.parse(renderCiWorkflow()));
-    expect(workflow.jobs.ci?.if).toBe("${{ !cancelled() }}");
+    expect(workflow.jobs.ci?.if).toContain("!cancelled()");
     expect(workflow.jobs.ci?.needs).toEqual([
       "selection",
       ...Object.keys(CI_JOB_TIERS).filter((id) => id !== "bun-install-isolated-experiment"),
@@ -389,48 +503,60 @@ describe("CI selection", () => {
     }
   });
 
-  test.each(["docs", "guides", "runtime", "providers", "broad"] as const)(
-    "executes the %s graph without cascading policy-intended skips",
-    (profile) => {
+  test.each(
+    (["docs", "guides", "runtime", "providers", "broad"] as const).flatMap((profile) =>
+      [false, true].flatMap((mergeQueue) =>
+        [false, true].map((arm64PlanningChanges) => ({ profile, mergeQueue, arm64PlanningChanges })),
+      ),
+    ),
+  )(
+    "executes the %o graph without cascading policy-intended skips",
+    ({ profile, mergeQueue, arm64PlanningChanges }) => {
       const jobs = Schema.decodeUnknownSync(
         Schema.Struct({
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
         }),
       )(Bun.YAML.parse(renderCiWorkflow())).jobs;
-      const docs = ["static-checks-platform", "static-checks", "docs-build"];
+      const docs = ["static-checks-platform", "docs-build"];
       const guides = [
         ...docs,
         "schema-snapshot",
-        "bundled-codegen",
-        "library-api-tests-runner",
-        "library-api-tests",
-        "recipe-tests-runner",
-        "recipe-tests",
+        "library-and-recipe-tests",
         "container-helper",
         "build-linux-x64",
         "runtime-bundle-linux-x64",
         "guide-scenarios-linux-x64-runner",
-        "guide-scenarios-linux-x64",
         "guide-e2e-linux-x64-runner",
-        "guide-e2e-linux-x64",
         "guide-scenarios-windows-x64",
       ];
       const runtime = [
         ...guides,
         "runtime-bundle-linux-arm64",
         "unit-tests-linux-x64-shard",
-        "unit-tests-linux-x64",
         "test-isolation-linux-x64",
         "process-signal-tests-darwin",
         "perf-budget-linux-x64",
       ];
-      const providers = [
-        ...runtime,
-        "provider-integration-linux-x64-runner",
-        "provider-integration-linux-x64",
-      ];
-      const expected = { docs, guides, runtime, providers, broad: Object.keys(CI_JOB_TIERS) }[profile];
+      const providers = [...runtime, "provider-integration-linux-x64-runner"];
+      // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
+      const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
+      const withArm64 = (selected: readonly string[]) =>
+        mergeQueue || arm64PlanningChanges ? [...selected, ...linuxArm64Guides] : selected;
+      const expected = {
+        docs,
+        guides: withArm64(guides),
+        runtime: withArm64(runtime),
+        providers: withArm64(providers),
+        broad: Object.keys(CI_JOB_TIERS),
+      }[profile];
       expect(Object.keys(jobs)).toEqual(expect.arrayContaining(expected));
+      const selection = {
+        profile: profile === "broad" ? "runtime" : profile,
+        broad: profile === "broad",
+        mergeQueue,
+        arm64PlanningChanges,
+        reason: "graph",
+      } as const;
       const needs = {
         ...Object.fromEntries(
           Object.keys(CI_JOB_TIERS).map((id) => [
@@ -440,7 +566,12 @@ describe("CI selection", () => {
         ),
         selection: {
           result: "success",
-          outputs: { profile: profile === "broad" ? "runtime" : profile, broad: String(profile === "broad") },
+          outputs: {
+            profile: selection.profile,
+            broad: String(selection.broad),
+            merge_queue: String(mergeQueue),
+            arm64_planning_changes: String(arm64PlanningChanges),
+          },
         },
       };
       for (const id of Object.keys(CI_JOB_TIERS)) {
@@ -455,16 +586,68 @@ describe("CI selection", () => {
         );
         expect({ id, selected: actual }).toEqual({ id, selected: expected.includes(id) });
       }
-      expect(
-        resultFailures(
-          { profile: profile === "broad" ? "runtime" : profile, broad: profile === "broad", reason: "graph" },
-          needs,
-        ),
-      ).toEqual([]);
+      expect(resultFailures(selection, needs)).toEqual([]);
+      for (const id of linuxArm64Guides) {
+        const verdict = resultFailures(selection, { [id]: { result: "skipped" } });
+        expect({ id, verdict }).toEqual({ id, verdict: expected.includes(id) ? [`${id}: skipped`] : [] });
+      }
     },
   );
 
-  test("typechecks docs-only PRs in the static cells instead of repeating it in guide jobs", () => {
+  test.each(["failure", "cancelled", "skipped"])(
+    "blocks builds when a selected static matrix is %s",
+    (result) => {
+      const { jobs } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optionalKey(Schema.String) })),
+        }),
+      )(Bun.YAML.parse(renderCiWorkflow()));
+      const expression = jobs["build-linux-x64"]?.if?.slice(3, -2);
+      expect(expression).toBeDefined();
+      const evaluate = new Function("needs", "always", "cancelled", "failure", `return ${expression}`);
+      const needs = {
+        ...Object.fromEntries(Object.keys(CI_JOB_TIERS).map((job) => [job, { result: "success" }])),
+        selection: { result: "success", outputs: { profile: "runtime", broad: "false" } },
+        "container-helper-arm64": { result: "skipped" },
+      };
+      const shouldBuild = (inputs: object): unknown =>
+        evaluate(
+          inputs,
+          () => true,
+          () => false,
+          () => false,
+        );
+      expect(shouldBuild(needs)).toBe(true);
+      expect(shouldBuild({ ...needs, "static-checks-platform": { result } })).toBe(false);
+    },
+  );
+
+  test("validates each real gating job directly from the terminal ci job", () => {
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            needs: Schema.optionalKey(Schema.Array(Schema.String)),
+            "continue-on-error": Schema.optionalKey(Schema.Boolean),
+            steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String) })),
+          }),
+        ),
+      }),
+    )(Bun.YAML.parse(renderCiWorkflow()));
+    const gate = jobs.ci;
+    const required = Object.keys(jobs).filter(
+      (id) =>
+        id !== "ci" &&
+        id !== "deploy-docs" &&
+        id !== "report-failure" &&
+        jobs[id]?.["continue-on-error"] !== true,
+    );
+    expect([...(gate?.needs ?? [])].sort()).toEqual(required.sort());
+    expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
+  });
+
+  test("typechecks only on the Linux x64 static cell for every selected profile", () => {
     const jobs = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -484,6 +667,7 @@ describe("CI selection", () => {
     expect(jobs["static-checks-platform"]?.steps.find((step) => step.run === "bun run typecheck")).toEqual({
       name: "Typecheck",
       run: "bun run typecheck",
+      if: "matrix.platform == 'linux-x64'",
     });
     expect(
       Object.values(jobs)
@@ -540,13 +724,15 @@ describe("platform build path selection", () => {
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {
     // Given / When: classify a platform job's script or compiled-test input.
-    const selection = selectPaths([path]);
+    const selection = pullRequest([path]);
     // Then: no platform build can be skipped for this PR.
     expect(selection).toEqual({
       profile: "runtime",
       broad: true,
       reason: "platform build path",
       providerChanges: false,
+      arm64PlanningChanges: false,
+      mergeQueue: false,
     });
     for (const { id } of CI_PLATFORMS) {
       const tier = CI_JOB_TIERS[`build-${id}`];
@@ -573,6 +759,12 @@ describe("platform build path selection", () => {
         "plugins/provider-lando/src/provider.ts",
         "core/test/build/host-execution-compiled.integration.test.ts",
       ]),
-    ).toEqual({ profile: "runtime", broad: true, reason: "platform build path", providerChanges: true });
+    ).toEqual({
+      profile: "runtime",
+      broad: true,
+      reason: "platform build path",
+      providerChanges: true,
+      arm64PlanningChanges: false,
+    });
   });
 });

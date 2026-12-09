@@ -22,7 +22,6 @@ const decomposer = lampDecomposer({
 const expectedServices = {
   appserver: {
     type: "php:{{ recipe.php }}",
-    primary: true,
     framework: "none",
     allowOverride: true,
     webroot: "{{ recipe.webroot }}",
@@ -65,6 +64,7 @@ describe("lamp decomposition", () => {
       provenance,
       fragment: {
         runtime: 4,
+        primary: "appserver",
         recipe: provenance,
         services: expectedServices,
         tooling: {
@@ -89,6 +89,7 @@ describe("lamp decomposition", () => {
     // Then
     expect<unknown>(fragment).toEqual({
       runtime: 4,
+      primary: "appserver",
       recipe: provenance,
       services: expectedServices,
       tooling: { php: phpTool },
@@ -123,8 +124,8 @@ describe("lamp decomposition", () => {
     // Given / When
     // Then
     expect<unknown>(manifest.files ?? []).toEqual([]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });

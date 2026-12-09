@@ -2,6 +2,7 @@ import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../../runtime/invocation-context";
+import { recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
 import {
   type ScratchRunError,
   type ScratchRunResult,
@@ -34,12 +35,15 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
     from: Flags.string({
       description: "Recipe reference for the disposable scratch app (default: the bundled toolbox).",
     }),
-    service: Flags.string({ description: "Service to run the command in (default: the primary service)." }),
+    service: Flags.string({
+      description: "Service to run the command in (default: the app's primary service).",
+    }),
     "no-mount": Flags.boolean({
       description: "Do not mount the current working directory into the scratch app.",
       default: false,
     }),
     answer: Flags.string({ description: "Recipe answer in key=value form (repeatable).", multiple: true }),
+    trust: recipeTrustFlag(),
     keep: Flags.boolean({
       description: "Keep the scratch app after the command exits and print its id.",
       default: false,
@@ -49,12 +53,7 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
   streamingMode: "live",
   run: Effect.fn("ScratchRunCommand.run")(function* (input: unknown) {
     const options = scratchRunOptionsFromInput(input);
-    const nonInteractive =
-      typeof input === "object" &&
-      input !== null &&
-      "interaction" in input &&
-      input.interaction === "non-interactive";
-    if (!execInputUsesCliHostIo(input) || nonInteractive) return yield* scratchRun(options);
+    if (!execInputUsesCliHostIo(input) || options.nonInteractive === true) return yield* scratchRun(options);
     const invocation = yield* CliInvocation;
     const machineFormat = isMachineResultFormat(commandResultFormat(input));
     const rendererMode =

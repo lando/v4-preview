@@ -158,6 +158,37 @@ test("resumes the clean load path once the environment value is supplied", async
   expect(result.skipped).toMatchObject([{ stage: "planning", reason: "earlier-errors" }]);
 });
 
+test("reports a known typo beside an unrelated blocked field on an existing service", async () => {
+  const result = await lint(`name: demo
+primary: wbe
+services:
+  web:
+    image: nginx:1.27
+  other:
+    type: compose
+    image: alpine
+    environment:
+      FOO: "{{ env.UNSET }}"
+`);
+  expect(result.violations.map(({ reason, path }) => [reason, path])).toContainEqual([
+    "unknown-primary-service",
+    ["primary"],
+  ]);
+});
+
+test("does not report an unknown primary when a service declaration could not load", async () => {
+  const result = await lint(`name: demo
+primary: other
+services:
+  web:
+    image: nginx:1.27
+  other: "{{ env.UNSET }}"
+`);
+  expect(result.violations.map(({ reason, path }) => [reason, path])).toEqual([
+    ["ConfigExpressionError", ["services", "other"]],
+  ]);
+});
+
 test("reports one unavailable entry with its authored cause and omits final planning", async () => {
   const result = await lint(`name: demo\n${unavailableService}${badType}`);
   expect(result.skipped).toMatchObject([

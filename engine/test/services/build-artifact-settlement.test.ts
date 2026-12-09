@@ -34,7 +34,6 @@ const plan = Schema.decodeUnknownSync(AppPlan)({
         name,
         type: "test",
         provider: "test",
-        primary: name === "web",
         environment: {},
         mounts: [],
         endpoints: [],
@@ -95,7 +94,6 @@ const dependencies = (provider: RuntimeProviderShape, root: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

@@ -30,7 +30,6 @@ const baseService = (mounts: ServicePlan["mounts"]): ServicePlan => ({
   name: serviceName,
   type: "web",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
   environment: {},
   mounts,
@@ -208,7 +207,7 @@ describe("bring-up mount wire", () => {
     expect(findCreateRequest(fake.calls)).toBeUndefined();
   });
 
-  test("duplicate mount targets fail before the create request", async () => {
+  test("duplicate mount targets fail before any engine request", async () => {
     const fake = makeFakeApi();
     const target = PortablePath.make("/workspace");
     const plan = planWith([
@@ -230,21 +229,13 @@ describe("bring-up mount wire", () => {
     const failures = Exit.isFailure(exit)
       ? Array.from(exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error))
       : [];
-    expect(failures).toContainEqual(
+    expect(failures).toEqual([
       expect.objectContaining({
-        _tag: "ServiceStartError",
-        operation: "bringUp.create",
-        message: expect.stringMatching(/Failed to build .* container create payload/u),
+        _tag: "ProviderConfigError",
+        operation: "mounts.preflight",
+        message: `Service web: Container mounts repeat the target ${target}.`,
       }),
-    );
-    const cause = failures
-      .map((error): unknown => Reflect.get(error, "cause"))
-      .find((value) => value !== undefined);
-    expect(cause).toMatchObject({
-      _tag: "ContainerPlanError",
-      message: "Container mounts repeat a target.",
-      details: expect.objectContaining({ target }),
-    });
-    expect(findCreateRequest(fake.calls)).toBeUndefined();
+    ]);
+    expect(fake.calls).toEqual([]);
   });
 });

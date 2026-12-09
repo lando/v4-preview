@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { LandofileService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { appConfigMcpSpecs } from "../../src/cli/command-specs/app/config/index.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
+import { SOURCE_CLI_DEADLINE_MS, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
 const canary = "view-wire-lower-canary=retained";
@@ -32,31 +34,23 @@ test.each(["raw", "merged", "resolved"])(
   async (source) => {
     for (const format of ["json", "yaml"]) {
       for (const projection of [[], ["--path", "x-echo"]]) {
-        const process = Bun.spawn({
-          cmd: [
-            Bun.which("bun") ?? "bun",
-            cli,
-            "app:config",
-            "--source",
-            source,
-            `--format=${format}`,
-            ...projection,
-          ],
-          cwd: root,
-          env: {
-            ...globalThis.process.env,
-            LANDO_USER_CONF_ROOT: join(root, "conf"),
-            LANDO_USER_DATA_ROOT: join(root, "data"),
-            LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        const {
+          exitCode: code,
+          stdout: output,
+          stderr,
+        } = await runSource(
+          {
+            root,
+            env: {
+              ...globalThis.process.env,
+              LANDO_USER_CONF_ROOT: join(root, "conf"),
+              LANDO_USER_DATA_ROOT: join(root, "data"),
+              LANDO_USER_CACHE_ROOT: join(root, "cache"),
+            },
+            deadlineMs: SOURCE_CLI_DEADLINE_MS,
           },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [code, output, stderr] = await Promise.all([
-          process.exited,
-          new Response(process.stdout).text(),
-          new Response(process.stderr).text(),
-        ]);
+          ["app:config", "--source", source, `--format=${format}`, ...projection],
+        );
         expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
         expect(output).not.toContain(canary);
         expect(output).not.toContain("top-wire-canary");
@@ -67,6 +61,7 @@ test.each(["raw", "merged", "resolved"])(
       }
     }
   },
+  sourceCliTestTimeout(4),
 );
 
 test.each(["app:config:view", "app:config:get"])(
@@ -85,7 +80,11 @@ test.each(["app:config:view", "app:config:get"])(
       Effect.runPromise(
         spec
           .run({ args: { subcommand: "set" }, flags: { source: "raw", path: "x-echo" } })
-          .pipe(Effect.provide(layer), Effect.provide(ConfigLayer.layer)),
+          .pipe(
+            Effect.provide(layer),
+            Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
+          ),
       ),
     );
     expect(result).toMatchObject(

@@ -220,7 +220,7 @@ test("global loading materializes typed sites before per-layer validation", asyn
   await withGlobalFiles(async ({ root, load }) => {
     await writeFile(
       join(root, ".lando.base.yml"),
-      'services:\n  mailpit:\n    primary: "{{ eq(recipe.flag, false) }}"\n',
+      'services:\n  mailpit:\n    init: "{{ eq(recipe.flag, false) }}"\n',
     );
     await writeFile(
       join(root, ".lando.yml"),
@@ -243,19 +243,19 @@ test("global loading materializes typed sites before per-layer validation", asyn
     const loaded = await load();
     // Then
     if (!loaded.materialized) throw new Error("Expected global Landofile");
-    expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.primary).toBe(true);
+    expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.init).toBe(true);
   });
 });
 
 test("global loading compiles typed expressions with the shared validator", async () => {
   await withGlobalFiles(async ({ root, load }) => {
     // Given
-    await writeFile(join(root, ".lando.yml"), 'services:\n  web:\n    primary: "{{ eq(1, 2) }}"\n');
+    await writeFile(join(root, ".lando.yml"), 'services:\n  web:\n    init: "{{ eq(1, 2) }}"\n');
     // When
     const result = await load();
     // Then
     if (!result.materialized) throw new Error("Expected global Landofile");
-    expect(result.landofile.document.services?.[ServiceName.make("web")]?.primary).toBe(false);
+    expect(result.landofile.document.services?.[ServiceName.make("web")]?.init).toBe(false);
   });
 });
 
@@ -482,7 +482,7 @@ for (const name of [
         [
           "services:",
           "  mailpit:",
-          '    primary: "{{ eq(recipe.missing, true) }}"',
+          '    init: "{{ eq(recipe.missing, true) }}"',
           "    home: invalid",
           "  custom:",
           "    type: lando",
@@ -514,7 +514,7 @@ test("disabled TypeScript include overrides stay omitted without removing author
       [
         "services:",
         "  mailpit:",
-        '    primary: "{{ eq(recipe.missing, true) }}"',
+        '    init: "{{ eq(recipe.missing, true) }}"',
         "    home: false",
         "  custom:",
         "    type: lando",
@@ -577,7 +577,7 @@ for (const capabilities of ["unsupported", "unavailable"] as const) {
           [
             "services:",
             "  mailpit:",
-            '    primary: "{{ eq(recipe.missing, true) }}"',
+            '    init: "{{ eq(recipe.missing, true) }}"',
             "    home: invalid",
             "  custom:",
             "    type: lando",

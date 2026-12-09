@@ -51,7 +51,7 @@ const readPort = async (port: number, platform: HostPlatform): Promise<Preferred
   if (tcp === "refused") return idleSnapshot(port);
   if (platform !== "linux" && platform !== "wsl") return { port, listening: true };
 
-  const holder = await identifyAnyPortHolder(port);
+  const holder = await identifyAnyPortHolder({ address: LOOPBACK_HOST, port });
   if (holder === undefined) return { port, listening: true };
 
   const leftover = commLooksLikeRootlessport(holder.comm);

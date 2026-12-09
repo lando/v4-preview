@@ -25,7 +25,6 @@ test("nests provider inspection under the operation span when info runs against 
         name: ServiceName.make("web"),
         type: "nginx",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "nginx:alpine" },
         environment: {},
         mounts: [],
@@ -56,7 +55,6 @@ test("nests provider inspection under the operation span when info runs against 
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

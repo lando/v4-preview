@@ -46,7 +46,6 @@ const service = (connection: DatabaseConnection | undefined): ServicePlan => ({
   name: ServiceName.make("db"),
   type: "mariadb",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -453,7 +452,7 @@ test("classifies the raw log tail before redaction removes a password-shaped sig
         {
           service: ServiceName.make("db"),
           stream: "stderr" as const,
-          line: "Login failed for user 'sa'. Reason: Password did not match that for the login provided.",
+          line: "2026-11-15 12:14:27.98 Logon       Login failed for user 'sa'. Reason: Password did not match that for the login provided. [CLIENT: 127.0.0.1]",
         },
       ]),
   };

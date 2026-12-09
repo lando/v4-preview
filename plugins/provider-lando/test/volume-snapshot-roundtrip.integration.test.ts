@@ -408,7 +408,6 @@ describe("live volume snapshot round trip", () => {
                         RuntimeProviderRegistry,
                         makeTestRuntimeProviderRegistry({
                           list: Effect.succeed([ProviderId.make(fx.provider.id)]),
-                          capabilities: Effect.succeed(fx.provider.capabilities),
                           select: () => Effect.succeed(fx.provider),
                         }),
                       ),

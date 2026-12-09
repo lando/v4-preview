@@ -34,6 +34,7 @@ export const renderConfigWriteResult = (input: {
   readonly value?: unknown;
   readonly changed?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
+  readonly merged?: boolean | undefined;
   readonly editSavedLabel: string;
 }): string | undefined => {
   const { file, key } = input;
@@ -48,11 +49,16 @@ export const renderConfigWriteResult = (input: {
     case "unset":
       if (input.changed !== true) return `${file}: ${key} was not present (no change).`;
       return dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`;
-    case "edit":
-      if (input.changed === false) return `${file}: no edits made to ${input.editSavedLabel} (no change).`;
-      return dryRun
-        ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
-        : `${file}: saved edited ${input.editSavedLabel}.`;
+    case "edit": {
+      const saved =
+        input.changed === false
+          ? `${file}: no edits made to ${input.editSavedLabel} (no change).`
+          : dryRun
+            ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
+            : `${file}: saved edited ${input.editSavedLabel}.`;
+      if (input.merged !== true) return saved;
+      return `${dryRun ? "Would merge" : "Merged"} your edits with changes made to ${file} while the editor was open.\n${saved}`;
+    }
     case "validate":
       return `${file}: valid.`;
     default:

@@ -5,6 +5,7 @@ import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
 import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
+import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
 import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
@@ -97,7 +98,6 @@ const ServicePlanFields = {
       "Canonical registry ID of the effective service-type declaration or composed inheritance chain.",
   }),
   provider: ProviderId,
-  primary: Schema.Boolean,
   artifact: Schema.optionalKey(Schema.Union([ArtifactRef, ArtifactBuildSpec])),
   pullPolicy: Schema.optionalKey(ServicePullPolicy).annotate({
     description:
@@ -196,7 +196,10 @@ export const ServicePlan = Schema.Union([
     connection: Schema.optionalKey(Schema.Never),
     nonSqlCreds: Schema.optionalKey(Schema.Never),
   }),
-]);
+]).annotate({
+  description:
+    "Resolved description of one service in an application plan. Includes its selected type, artifact, mounts, listeners, dependencies and configuration; it does not report whether the service is running.",
+});
 export type ServicePlan = typeof ServicePlan.Type;
 
 /**
@@ -503,6 +506,9 @@ export const AppPlan = Schema.Struct({
   services: Schema.Record(ServiceName, ServicePlan).annotate({
     description: "Service plans keyed by service name.",
   }),
+  primaryService: Schema.optionalKey(ServiceName).annotate({
+    description: "Elected app-wide default service, which may be outside a selected plan slice.",
+  }),
   routes: Schema.Array(RoutePlan).annotate({ description: "Resolved application routes." }),
   /**
    * Typed per-app networking intent: the per-app bridge plus optional
@@ -566,6 +572,9 @@ export const AppPlan = Schema.Struct({
       globalServices: Schema.Array(Schema.String),
     }),
   ).annotate({ description: "Global services that must be running before application start." }),
+}).annotate({
+  description:
+    "Provider-neutral plan for an application after its Landofile and service contributions have been resolved. Contains service plans, routes, data stores, networking and file-sync intent; it describes desired configuration rather than observed runtime state.",
 });
 export type AppPlan = typeof AppPlan.Type;
 
@@ -582,8 +591,25 @@ export const AppliedAppPlan = Schema.Struct({
 });
 export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: never };
 
+/**
+ * Plugins and features add service environment after authored validation, so the executable plan
+ * repeats the name rule. Historical applied plans keep the broader `Environment` and stay readable.
+ */
+const executableServices = appliedPlanFields.services.check(
+  Schema.makeFilter(
+    (services) =>
+      Object.entries(services).flatMap(([name, service]) =>
+        Object.keys(service.environment)
+          .filter((key) => !isAssignableEnvironmentName(key))
+          .map((key) => ({ path: [name, "environment", key], issue: EQUALS_IN_ENVIRONMENT_NAME.message })),
+      ),
+    { "lando/issue-reason": EQUALS_IN_ENVIRONMENT_NAME.reason },
+  ),
+);
+
 export const CurrentExecutableAppPlan = Schema.Struct({
   ...appliedPlanFields,
+  services: executableServices,
   events: eventPlanField,
   valueModel: Schema.Literal(1).annotate({
     description: "Required current descriptor model marker; never defaulted during decoding.",

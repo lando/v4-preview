@@ -118,7 +118,6 @@ const servicePlan = (name: "web" | "database"): ServicePlan => ({
   name: ServiceName.make(name),
   type: name === "web" ? "node" : "postgres",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
   command: name === "web" ? ["node", "server.js"] : ["postgres"],
   environment: {},
@@ -408,7 +407,6 @@ const makeDestroyLayer = (
               : { kind: "absent" as const },
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
         ...(options.ownedEvidence === true

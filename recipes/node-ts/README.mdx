@@ -7,7 +7,7 @@ tags: [recipe, node-ts, node, expressions]
 
 # Start a Node app with environment expressions
 
-Create a `.lando.yml` with one Node service whose Node version and `NODE_ENV`
+Create a `.lando.yml` with one Node service whose Node version and `LOG_LEVEL`
 are resolved from your environment when Lando loads the app. The recipe has no
 options beyond the app name.
 
@@ -28,7 +28,7 @@ The generated Landofile reads two environment variables at load time:
 | Variable | Used for | Fallback |
 | --- | --- | --- |
 | `LANDO_NODE_VERSION` | the `web` service type, `node:<value>`: `lts`, `22`, `24`, or `26` | `lts`, Lando's current Node LTS major |
-| `NODE_ENV` | `NODE_ENV` inside the `web` service | `development` |
+| `LOG_LEVEL` | `LOG_LEVEL` inside the `web` service | `info` |
 
 Set either one in your shell before `lando start` and the app picks it up on the next load. You do not need to regenerate the Landofile or add another config file. A version Lando doesn't ship fails before any container starts and lists the supported values.
 
@@ -63,9 +63,9 @@ lando pnpm install
 
 `lando pnpm --version` prints the pinned version and needs no network. The
 install downloads your dependencies, so it does. See
-[Use your project's package manager](https://aaronfeledy.github.io/core4/guides/services/node/#use-your-projects-package-manager).
+[Use your project's package manager](https://lando.github.io/v4-preview/guides/services/node/#use-your-projects-package-manager).
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -76,7 +76,8 @@ install downloads your dependencies, so it does. See
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"node:lts\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"NODE_ENV\":\\s*\"[^\"]+\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"LOG_LEVEL\":\\s*\"[^\"]+\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

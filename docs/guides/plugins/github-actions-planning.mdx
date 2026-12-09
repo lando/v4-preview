@@ -1,0 +1,1061 @@
+---
+id: github-actions-planning
+provider: test
+platforms: [darwin, linux, win32, wsl]
+timeout: 60000
+tags: [docs, plugins, github-actions]
+---
+
+# Plan which GitHub Actions workflows an event starts
+
+`lando github-actions:plan` answers "if I push `main`, open a pull request
+against `main`, or dispatch `release.yml`, what runs, and why?" from the
+workflow files in your repository. For the event you describe it reports which
+workflows match, which do not and the filter that excluded them, and which it
+cannot decide plus the flag that supplies the missing fact. For each matched
+workflow it lists the jobs, their `needs`, run conditions, runners, and every
+matrix leg with its values and display name.
+
+Planning is offline. It reads `.github/workflows/` and the flags you pass,
+nothing else: it does not run a job, fetch an action or a reusable workflow,
+or contact GitHub or a container provider. It reads local git history only
+when you ask it to with `--diff`. A match means
+your local YAML accepts the event. It is not a claim that GitHub delivers the
+event, that the workflow is on the default branch, or that approvals and
+repository settings allow it.
+
+The command ships with Lando in the bundled `@lando/github-actions` plugin.
+`lando help github-actions` lists both `github-actions:list` and
+`github-actions:plan`.
+
+## Plan a push
+
+Run the commands from the repository you want to plan, on your host. Name the
+event and the pushed branch:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+cd /path/to/your/repo
+lando github-actions:plan --event push --ref main
+```
+
+`--ref main` means `refs/heads/main`. Pass `--ref refs/tags/v1.2.0` for a tag
+push. The examples on this page use a repository with three workflows.
+`ci.yml` builds on three Node versions, lints after the build, and deploys from
+pushes:
+
+```yaml fixture="demo-repo/.github/workflows/ci.yml"
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+  lint:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run lint
+  deploy:
+    needs: [build, lint]
+    if: github.event_name == 'push'
+    runs-on: ${{ vars.DEPLOY_RUNNER }}
+    environment: production
+    steps:
+      - run: ./deploy.sh
+```
+
+`docs.yml` runs only for pull requests that touch `docs/`:
+
+```yaml fixture="demo-repo/.github/workflows/docs.yml"
+name: Docs
+on:
+  pull_request:
+    paths: ["docs/**"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run docs
+```
+
+`release.yml` is dispatched by hand with two typed inputs:
+
+```yaml fixture="demo-repo/.github/workflows/release.yml"
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [stable, beta]
+        default: beta
+      dry_run:
+        type: boolean
+        default: true
+  release:
+    types: [published]
+jobs:
+  publish:
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./publish.sh ${{ inputs.channel }}
+```
+
+The plugin's renderer prints this for the push:
+
+```text
+GitHub Actions plan (offline): simulated push to refs/heads/main
+3 workflows: 1 matched, 2 not matched, 0 undetermined
+
+.github/workflows/ci.yml  Checks  matched
+  build   ubuntu-latest  3 legs: build (20), build (22), build (24)
+  lint    ubuntu-latest  when build succeeds
+  deploy  runtime runner  when build, lint succeed
+    runner waits on vars.DEPLOY_RUNNER
+  finding: environment (.github/workflows/ci.yml:29:18)
+    Local planning does not model deployment environments, their protection
+    rules, or approvals.
+
+2 workflows do not declare push: docs.yml, release.yml
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+```
+
+Read it from the top. `build` expands into one leg per Node version, named the
+way GitHub names them. `lint` and `deploy` wait on their `needs`; the plan does
+not guess whether those jobs pass. `deploy` takes its runner from
+`vars.DEPLOY_RUNNER`, which you did not supply, so the runner is unknown rather
+than empty, and the line under the row names the path it waits on. Pass
+`--var DEPLOY_RUNNER=prod-box` to resolve it. The `environment`
+finding says the plan cannot model deployment approvals; findings never stop the
+plan.
+
+Workflows that do not declare the event share the one line near the end. The
+JSON report keeps a row for each of them.
+
+## Plan a pull request
+
+On the feature branch you are about to open a pull request from, name the
+branch it targets:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --diff main
+```
+
+`--diff main` reads the files the pull request changes from your local git
+history, the way GitHub compares a pull request: every committed change from
+the point where your branch left `main` to `HEAD`. Commits that landed on
+`main` after that point do not count. Here the branch changed `docs/intro.md`
+and `src/app.ts`:
+
+```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+Changes from git: main...HEAD (2 files).
+3 workflows: 2 matched, 1 not matched, 0 undetermined
+
+.github/workflows/ci.yml  Checks  matched
+  build   ubuntu-latest  3 legs: build (20), build (22), build (24)
+  lint    ubuntu-latest  when build succeeds
+  deploy  skipped: condition is false
+  finding: environment (.github/workflows/ci.yml:29:18)
+    Local planning does not model deployment environments, their protection
+    rules, or approvals.
+
+.github/workflows/docs.yml  Docs  matched
+  build  ubuntu-latest
+
+1 workflow does not declare pull_request: release.yml
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+Changed files are the committed changes since the merge base; workflow files
+come from the working tree.
+```
+
+`docs.yml` matched because `docs/intro.md` is under its `paths` filter.
+`deploy` is skipped because its `if` accepts only pushes, which the plan can
+decide from the event alone.
+
+What `--diff` reads, and what it does not:
+
+- Only committed changes count. Staged, unstaged, and untracked files are left
+  out, while the workflow files themselves are read from your working tree.
+- The base can be a branch, a remote-tracking branch such as `origin/main`, a
+  tag, or a commit, and it must exist locally. Lando never fetches. When the
+  base names a branch (`main`, `refs/heads/main`, `origin/main`), that branch
+  is the pull request's target for branch filters. Otherwise pass
+  `--base-ref` too.
+- `--base-ref` may name a different target than `--diff`, to ask what the same
+  changes would start against another branch. The header then shows both.
+- A renamed file counts as both its old and its new path.
+- A shallow clone, such as the default checkout in CI, cannot say where your
+  branch left the base, so the command stops instead of guessing. Run
+  `git fetch --unshallow`, or pass the files with `--changed-file`.
+- `--diff` does not apply to `push`, and it replaces `--changed-file` and
+  `--no-changed-files`. With `--event-path`, the payload's
+  `pull_request.base.ref` and `pull_request.head.sha` must agree with git.
+
+The JSON report keeps the comparison under `event.gitComparison`: the base as
+you wrote it, the commit it resolved to, the branch name when there is one,
+the merge base, and `HEAD`. `source` is `caller-supplied-local-git`: these are
+facts from your clone, which may be behind GitHub, not evidence of what GitHub
+will compare.
+
+### Name the changed files yourself
+
+Without git, a pull request still needs its target branch. Branch filters on
+`pull_request` match that base branch, not your feature branch:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts
+```
+
+`docs.yml` filters on paths, so it needs the files the pull request changes.
+Pass `--changed-file` once per path, or `--no-changed-files` when the diff is
+empty. With `src/app.ts` changed, `docs.yml` is `not matched` because its
+`paths` filter matched no changed file. Without either flag the plan cannot
+decide:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --base-ref main
+```
+
+`docs.yml` is `undetermined`, and the report names the flag to add:
+
+```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+3 workflows: 1 matched, 1 not matched, 1 undetermined
+
+.github/workflows/ci.yml  Checks  matched
+  build   ubuntu-latest  3 legs: build (20), build (22), build (24)
+  lint    ubuntu-latest  when build succeeds
+  deploy  skipped: condition is false
+  finding: environment (.github/workflows/ci.yml:29:18)
+    Local planning does not model deployment environments, their protection
+    rules, or approvals.
+
+.github/workflows/docs.yml  Docs  undetermined
+  paths filter needs the changed files (.github/workflows/docs.yml:4:5)
+    This workflow filters on changed paths. Pass --changed-file <path> for
+    each changed file, or --no-changed-files when the diff is empty.
+
+1 workflow does not declare pull_request: release.yml
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+```
+
+The plan never reads the changed files from an event payload's commits.
+GitHub matches path filters against at most the first 3,000 changed files of
+a diff; the plan uses every path you pass, and `--diff` stops when a diff has
+more than 3,000.
+
+The activity type defaults to `opened`. Pass `--activity synchronize` or
+`--activity closed` to plan another one. Without a `types` filter, GitHub
+starts `pull_request` workflows for `opened`, `synchronize`, and `reopened`.
+
+## Plan a manual dispatch with inputs
+
+`workflow_dispatch` and `workflow_call` target one workflow, so `--workflow` is
+required. Pass each input as `name=value`:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable
+```
+
+Inputs are coerced to their declared types: `true` or `false` for a boolean, a
+number for a number, one of the listed options for a choice. Missing inputs take
+their defaults. Here `dry_run=false` makes `publish` run. With the default
+`dry_run: true`, `publish` shows `skipped: condition is false`. An input that
+does not fit its type, an undeclared input, or a missing required input stops
+the command with `input-invalid` and the input's name.
+
+For `workflow_call`, declared `required` secrets appear under `requiredSecrets`
+in the JSON report. They are what a caller must grant; the plan never asks for
+their values.
+
+## Plan a schedule
+
+A scheduled workflow runs for the cron that fired. This `nightly.yml` declares
+two:
+
+```yaml fixture="schedule-repo/.github/workflows/nightly.yml"
+name: Nightly
+on:
+  schedule:
+    - cron: '0 6 * * *'
+    - cron: '0 18 * * 1'
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./sweep.sh
+```
+
+Without `--schedule`, scheduled workflows are `undetermined`, and each one
+lists the crons it declares so you can pick the one that fired:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event schedule
+```
+
+```text
+GitHub Actions plan (offline): simulated schedule
+1 workflow: 0 matched, 0 not matched, 1 undetermined
+
+.github/workflows/nightly.yml  Nightly  undetermined
+  schedule trigger needs the cron that fired (.github/workflows/nightly.yml:3:3)
+    declares '0 6 * * *', '0 18 * * 1'; pass --schedule '<cron>'
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+```
+
+The JSON report carries the same list as `trigger.crons`. Name the declared
+cron expression that fired:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event schedule --schedule '0 18 * * 1'
+```
+
+The plan matches it exactly against each workflow's `schedule` entries,
+including entries that set a `timezone`, so `nightly.yml` is now `matched`.
+
+## Narrow the report to one job or leg
+
+`--job` keeps one job ID; its `needs` stay listed. Only workflows that declare
+that job appear in the report and its `summary`. `--matrix axis=value` keeps
+only that job's legs whose axis equals the value, and needs `--job`:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event push --ref main --job build --matrix node=22
+```
+
+A value that parses as JSON is compared as JSON, so `node=22` matches the
+number `22` and `os='"linux"'` matches the string. Text that is not JSON is
+compared as text. When the job's matrix depends on facts only GitHub has, the
+report says so in `strategy` instead of filtering. When a known matrix has no
+matching leg, the command stops with `matrix-no-match` and lists the job's axis
+names.
+
+## Decide jobs that wait on other jobs
+
+Many workflows start with a job that looks at the change and publishes outputs
+that gate everything after it. In this `ci.yml`, `changes` reports whether the
+app or the docs changed, `test` and `docs` run on those outputs, `deploy` runs
+only for pushes, `smoke` checks the deploy, and `notify` reports a failure:
+
+```yaml fixture="gate-repo/.github/workflows/ci.yml"
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - id: filter
+        run: ./detect-changes.sh
+  test:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm test
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run docs
+  deploy:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./deploy.sh
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./smoke.sh
+  notify:
+    needs: [test, docs]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./notify.sh
+```
+
+Plan a pull request against `main`:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --base-ref main
+```
+
+```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+1 workflow: 1 matched, 0 not matched, 0 undetermined
+
+.github/workflows/ci.yml  CI  matched
+  changes  ubuntu-latest
+  test     ubuntu-latest  runtime condition
+    condition waits on needs.changes.outputs.app, the needed jobs' results
+  docs     ubuntu-latest  runtime condition
+    condition waits on needs.changes.outputs.docs, the needed jobs' results
+  deploy   skipped: condition is false
+  notify   ubuntu-latest  runtime condition
+    condition waits on the needed jobs' results
+  smoke    skipped: deploy is skipped
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+```
+
+`test` and `docs` read outputs that exist only after `changes` runs, so the
+line under each row names the paths its condition waits on. "The needed jobs'
+results" stands for the status functions: a job with `needs` and no
+`success()`, `failure()`, `always()`, or `cancelled()` in its `if` runs only
+when every job above it succeeded, and the plan never guesses how a job ends.
+The JSON report lists the paths as `condition.references` and the status
+functions as `job-status` in `condition.depends`. The paths are the ones the
+expression may read; GitHub stops reading at the first operand that decides it.
+
+`deploy` accepts only pushes, so it is skipped, and so is `smoke`, which needs
+it. GitHub skips every job below a skipped or failed one unless that job's own
+`if` continues anyway, for example with `always()`, and the plan applies that
+rule down the whole chain. The JSON report names those jobs in
+`condition.because`, each with its `result`. A job that does continue after a
+skip still waits on the outcome of anything that ran.
+
+A condition is decided as soon as its known parts settle it: an `&&` with a
+false operand is false, and an `||` with a true operand is true, even when other
+operands are unknown. The one exception is an unknown operand that calls
+`fromJSON()`, which can fail at run time before GitHub reaches the deciding
+operand. The plan also assumes nobody cancels the run, so `cancelled()` is
+false.
+
+### Plan a what-if with `--assume`
+
+To see what runs once `changes` reports, state its outcome with `--assume`.
+Job IDs belong to one workflow, so name it with `--workflow`:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --base-ref main --workflow .github/workflows/ci.yml --assume needs.changes.result=success --assume needs.changes.outputs.app=true --assume needs.changes.outputs.docs=false
+```
+
+```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+1 workflow: 1 matched, 0 not matched, 0 undetermined
+Assuming needs.changes.result, needs.changes.outputs.app,
+needs.changes.outputs.docs.
+
+.github/workflows/ci.yml  CI  matched
+  changes  ubuntu-latest
+  test     ubuntu-latest  (assumed)
+  docs     skipped: condition is false  (assumed)
+  deploy   skipped: condition is false
+  notify   ubuntu-latest  runtime condition
+    condition waits on the needed jobs' results
+  smoke    skipped: deploy is skipped
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+Rows marked (assumed) hold only under the --assume facts, not the event alone.
+```
+
+The report is now a what-if. The header lists every assumed path, and each row
+whose decision needs an assumption carries `(assumed)`: `test` runs and `docs`
+is skipped. Rows without the tag were decided by the event alone. `notify`
+still waits, because its `failure()` depends on whether `test` fails, which you
+did not assume. In the JSON report, `event.assumptions` lists the assumed paths,
+never their values, and every decision that needs one carries
+`"assumed": true`.
+
+Pass `--assume path=value` once per fact:
+
+| Path | Value |
+| --- | --- |
+| `needs.<job>.result` | `success`, `failure`, `cancelled`, or `skipped`. |
+| `needs.<job>.outputs.<name>` | Text. The job must declare the output. |
+| `github.actor`, `github.triggering_actor`, `github.repository`, `github.repository_owner` | JSON when the value parses as JSON, otherwise text. |
+| `github.head_ref`, `github.event.pull_request.draft`, `github.event.pull_request.head.repo.fork` | The same, and only with `--event pull_request`. |
+
+Each assumption stands alone. Assuming one output leaves the job's other
+outputs unknown, not empty. An assumed result is the value dependents read in
+`needs.<job>.result`, so a job-level `continue-on-error` is not applied on top
+of it. The command refuses an assumption that contradicts what it already
+knows: a result for a job whose condition is already decided the other way, a
+`github` value that differs from the `--event-path` payload, or `skipped`
+together with an output of the same job.
+
+## Plan from a real event payload
+
+`--event-path` reads an event payload JSON file, as GitHub delivers it in
+`GITHUB_EVENT_PATH`. A relative path resolves against the directory you run
+`lando` from:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event push --event-path event.json
+```
+
+The plan takes `ref`, `pull_request.base.ref`, `action`, `inputs`, and
+`schedule` from the payload, reports the event as `supplied` instead of
+`simulated`, and exposes the payload as `github.event` to conditions. A flag
+that disagrees with the payload stops the command with
+`event-payload-conflict`.
+
+## Get the report as JSON
+
+Scripts and agents should ask for the structured report:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event push --ref main --format=json
+```
+
+Each workflow row carries three independent answers:
+
+| Field | Meaning |
+| --- | --- |
+| `inspection` | `inspected`, `failed`, or `uninspected`, exactly as `github-actions:list` reports it. Failed rows carry `diagnostics`. |
+| `trigger` | Present for inspected rows. `status` is `matched`, `not-matched`, or `undetermined`; `reason` names why; `source` points at the deciding declaration; undetermined rows add `remediation`, and unmatched schedule rows add `crons`. |
+| `analysis` | Present for matched rows. `planned`, or `failed` with `diagnostics` when the jobs cannot be analyzed (for example a matrix over 256 legs). A failed analysis keeps `trigger.status` `matched`. |
+| `jobs[]` | `id`, `needs`, `condition`, `strategy`, `legCount`, `legs[]`, `steps[]`, and `findings[]`. |
+| `findings[]` | Workflow-level features the plan does not model. Job-level ones sit on the job. |
+
+The `trigger.reason` values:
+
+| `reason` | Meaning |
+| --- | --- |
+| `event-matched` | The workflow starts for this event. |
+| `event-not-declared` | The workflow's `on` does not list the event. |
+| `branch-filter`, `branch-ignore` | `branches` matched no pattern, or `branches-ignore` matched. |
+| `tag-filter`, `tag-ignore` | The same for `tags` and `tags-ignore`. |
+| `ref-kind` | The trigger filters only branches and you pushed a tag, or the reverse. |
+| `path-filter`, `path-ignore` | `paths` matched no changed file, or `paths-ignore` covered all of them. Tag pushes skip path filters. |
+| `activity-filter` | The pull request activity is not in `types`. |
+| `schedule-not-declared` | No declared cron equals `--schedule`. |
+| `changed-files-required` | A path filter needs `--changed-file` or `--no-changed-files`. |
+| `schedule-required` | A schedule trigger needs `--schedule`. |
+| `filter-unsupported` | A filter is empty, uses a pattern outside GitHub's documented filter syntax, or is too costly to evaluate locally, so only GitHub can decide it. |
+
+A job's `condition.status` is `always`, `never`, `when-needs-succeed` (the
+default gate on jobs with `needs`), or `runtime`. A runtime condition carries
+`depends`, naming the contexts it waits on (`job-status` for status functions
+the known results cannot decide), and `references`, the unresolved context
+paths it may read, at most 16 of them. A `never` condition decided by
+the known end of other jobs, not by its own expression, lists them in
+`because`. A decision that holds only under `--assume` facts carries
+`"assumed": true`. Its
+`strategy.status` is `known` (legs expanded), `runtime` (the matrix depends on
+facts only GitHub has), `not-applicable` (the job never runs), or
+`not-expanded` (a reusable workflow). Each leg has `name`, `matrix`, `runsOn`
+(`labels` and an optional runner `group`), and, when known, `timeoutMinutes`
+and `continueOnError`. A field that depends on runtime facts is
+`{ "status": "runtime", "depends": [...], "references": [...] }`, and the leg
+stays in the report.
+
+Only the `github` facts the event supplies are known: `event_name`, the ref
+fields when you pass a ref, `base_ref`, `event.action`, `event.inputs`,
+`event.schedule`, and the payload you pass. Outside pull requests, `head_ref`
+and `base_ref` are empty, as they are on GitHub. `vars` holds only the names you
+pass with `--var`. Everything else is unknown, never an empty string, unless you
+assume it. The `event.vars` field lists the names you supplied, never their
+values.
+
+## Fix a command that would not start
+
+An invalid invocation exits nonzero with a tagged `GithubActionsPlanError`
+carrying `reason` and `remediation`. Repository problems such as an unreadable
+`--root` use the same `GithubActionsWorkflowError` as `github-actions:list`.
+
+| `reason` | Cause |
+| --- | --- |
+| `invalid-event` | `--event` is not `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, or `schedule`. |
+| `ref-required`, `invalid-ref` | A push needs `--ref`, given as a branch, `refs/heads/<branch>`, or `refs/tags/<tag>`. |
+| `base-ref-required` | A pull request needs `--base-ref`. |
+| `workflow-required` | `workflow_dispatch` and `workflow_call` need `--workflow`. |
+| `flag-not-applicable` | The flag named in `flag` does not apply to this event, such as `--base-ref` on a push. |
+| `invalid-input-flag`, `duplicate-input`, `input-invalid` | An `--input` is not `name=value`, repeats a name, or does not fit the declared input named in `input`. |
+| `invalid-var-flag` | A `--var` is not `name=value` or repeats a name. |
+| `conflicting-changed-files` | More than one of `--diff`, `--changed-file`, and `--no-changed-files`. |
+| `empty-changed-files` | A program passed `changedFiles: []`; a known-empty diff is `noChangedFiles: true`. |
+| `event-payload-unreadable`, `event-payload-invalid`, `event-payload-conflict` | The `--event-path` file is not a readable file of at most 256 KiB, is not a JSON object with GitHub's field types, or disagrees with a flag. |
+| `job-not-found` | No inspected workflow declares the `--job` ID. |
+| `matrix-requires-job`, `invalid-matrix-flag`, `matrix-no-match` | `--matrix` needs `--job`, must be `axis=value`, and must match at least one leg of a known matrix. |
+| `invalid-assume-flag`, `duplicate-assumption` | An `--assume` is not one of the [assumable paths](#plan-a-what-if-with---assume) with a valid value, or repeats a path. |
+| `assume-requires-workflow`, `assume-not-applicable` | A `needs` assumption needs `--workflow`, and a pull request field needs `--event pull_request`. |
+| `assume-undeclared`, `assume-conflict` | The workflow does not declare the assumed job or output, or the assumption contradicts the event, the workflow, or another assumption. |
+| `invalid-options` | A program passed options outside the documented set. |
+
+`--diff` fails with a tagged `GithubActionsGitChangesError` when it cannot
+read the comparison. It never shows git's own output. Each `reason` comes with
+a `remediation`, and every one can be worked around with `--changed-file`:
+
+| `reason` | Cause |
+| --- | --- |
+| `git-unavailable`, `timeout` | `git` is not on your `PATH`, or did not answer within 10 seconds. |
+| `not-a-work-tree`, `head-unborn` | The repository directory is not inside a git work tree you own, or its branch has no commit yet. |
+| `unknown-base` | The `--diff` base does not resolve to a commit in your clone. Run `git fetch` first if it exists only on a remote. |
+| `shallow-history`, `no-merge-base`, `incomplete-history` | The clone is shallow, the base and `HEAD` share no history, or commits the comparison needs are missing. Run `git fetch --unshallow`. |
+| `too-many-changes` | More than 3,000 changed files, past what GitHub's path filters consider. |
+| `undecodable-path` | A changed path is not valid UTF-8. |
+
+A workflow that fails to parse, a matrix over budget, or an unmodeled feature
+is report data with exit `0`, not a failed command.
+
+## Limits and what the plan does not do
+
+The plan reads the same bounded files as `github-actions:list`, with the same
+[limits](./github-actions-inspection.mdx#limits). It also caps each workflow at
+256 matrix legs. Report values pass Lando's secret redaction and are capped at
+512 bytes each; a matrix value over that is listed under the leg's `omitted`
+axes, a longer name or label shows as `[omitted]`, and `truncated` turns
+`true`. Reports never include `run` scripts or `with:` and `env:` values.
+
+The plan does not:
+
+- run jobs, fetch actions or reusable workflows, or read a Landofile or the network;
+- read git, except the local history `--diff` compares;
+- accept secrets, runner images, or concurrency settings;
+- model concurrency groups, deployment environments, OIDC tokens, runner image snapshots, reusable workflow bodies, or composite actions. These appear as `findings`.
+
+## Plan from an agent over MCP
+
+`lando mcp` serves `github-actions:list` and `github-actions:plan` as tools by
+default, because both only read. A tool call takes the same flags as the
+command. Set `appPath` to the repository you want to plan; without it, the call
+plans the directory `lando mcp` started in. A relative `root` or `event-path`
+resolves against that directory:
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"github-actions:plan","arguments":{"appPath":"../shop","flags":{"event":"push","ref":"main"}}}}
+```
+
+The result's `structuredContent` is the same envelope as
+`lando github-actions:plan --format=json`. [Drive Lando through MCP](../agent-native/mcp.mdx)
+shows how to start the server and read results.
+
+Both tools read local files with your user's permissions: `root` and `appPath`
+choose which workflow files are read, and `event-path` reads any JSON file you
+name. Values from that file, such as a ref or an input, can appear in the
+report. A `diff` flag runs `git` on your machine in the planned directory.
+Lando's secret redaction masks values it recognizes as secrets, but it is not a
+confidentiality guarantee for arbitrary file contents, so connect only clients
+you would let read those files.
+
+## Call the plan from a program
+
+The same operation is exported as `planWorkflows` from
+`@lando/github-actions/operations`. It takes the flags as one options object
+(`root`, `event`, `workflow`, `ref`, `baseRef`, `activity`, `changedFiles`,
+`noChangedFiles`, `inputs`, `vars`, `schedule`, `eventPath`, `job`, `matrix`,
+`assume`;
+the list-valued ones take `name=value` strings) and returns the report as an
+Effect. To plan a pull request from local git, call
+`readGitChanges({ root, base })` from the same module and pass its result as
+`gitComparison`; `planWorkflows` itself never runs git. The package is not
+published to npm, so import it from a program that runs inside a Lando source
+checkout, where Bun resolves it from the workspace.
+Relative `root` and `eventPath` values resolve against the program's working
+directory.
+
+<Guide>
+  <Scenario id="plan-push" render>
+    <Step name="plan-push-to-main">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event push --ref main" />
+    </Step>
+    <Hidden reason="The rendered plan is exactly the text the page shows">
+      <Step name="verify-rendered-push">
+        <Verify command="lando github-actions:plan --event push --ref main" expect={{ stdout: "GitHub Actions plan (offline): simulated push to refs/heads/main\n3 workflows: 1 matched, 2 not matched, 0 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  runtime runner  when build, lint succeed\n    runner waits on vars.DEPLOY_RUNNER\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n2 workflows do not declare push: docs.yml, release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-push-as-json">
+      <Run command="lando github-actions:plan --event push --ref main --format=json" />
+    </Step>
+    <Hidden reason="The JSON report carries the triggers, conditions, legs, runners, and findings the page describes">
+      <Step name="verify-push-report">
+        <Verify command="lando github-actions:plan --event push --ref main --jq '.result | {event, summary}'" expect={{ stdout: '{"event":{"name":"push","mode":"simulated","ref":"refs/heads/main","changedFiles":"unknown","vars":[],"assumptions":[]},"summary":{"workflows":3,"matched":1,"notMatched":2,"undetermined":0,"failed":0,"uninspected":0,"jobs":3,"legs":5}}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --jq '[.result.workflows[] | [.source.workflow, .trigger.status, .trigger.reason]]'" expect={{ stdout: '[[".github/workflows/ci.yml","matched","event-matched"],[".github/workflows/docs.yml","not-matched","event-not-declared"],[".github/workflows/release.yml","not-matched","event-not-declared"]]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --jq '[.result.workflows[0].jobs[] | {id, condition: .condition.status, legs: [.legs[] | [.name, .matrix, .runsOn]], findings: [.findings[].feature]}]'" expect={{ stdout: '[{"id":"build","condition":"always","legs":[[{"status":"known","value":"build (20)"},{"node":20},{"status":"known","labels":["ubuntu-latest"]}],[{"status":"known","value":"build (22)"},{"node":22},{"status":"known","labels":["ubuntu-latest"]}],[{"status":"known","value":"build (24)"},{"node":24},{"status":"known","labels":["ubuntu-latest"]}]],"findings":[]},{"id":"lint","condition":"when-needs-succeed","legs":[[{"status":"known","value":"lint"},{},{"status":"known","labels":["ubuntu-latest"]}]],"findings":[]},{"id":"deploy","condition":"when-needs-succeed","legs":[[{"status":"known","value":"deploy"},{},{"status":"runtime","depends":["vars"],"references":["vars.DEPLOY_RUNNER"]}]],"findings":["environment"]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --format=json" expect={{ stdout: { not: { regex: "npm test" } } }} />
+        <Verify command="lando github-actions:plan --event push --ref feature/x --jq '.result.workflows[0].trigger | {status, reason, line: .source.line}'" expect={{ stdout: '{"status":"not-matched","reason":"branch-filter","line":4}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --var DEPLOY_RUNNER=prod-box --jq '[.result.event.vars, .result.workflows[0].jobs[2].legs[0].runsOn]'" expect={{ stdout: '[["DEPLOY_RUNNER"],{"status":"known","labels":["prod-box"]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref refs/tags/v1.0.0 --jq '.result.workflows[0].trigger | {status, reason}'" expect={{ stdout: '{"status":"not-matched","reason":"ref-kind"}\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-pull-request-from-git" render>
+    <Step name="commit-a-feature-branch">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const repo = join(context.testDir, "demo-repo");
+const config = join(context.testDir, "empty.gitconfig");
+yield* Effect.promise(() => Bun.write(config, ""));
+const git = (cwd: string, ...args: string[]) => Effect.promise(async () => {
+  const child = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Lando", GIT_AUTHOR_EMAIL: "lando@example.test", GIT_COMMITTER_NAME: "Lando", GIT_COMMITTER_EMAIL: "lando@example.test" } });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  if (code !== 0) throw new Error("git " + args.join(" ") + ": " + stderr);
+});
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(join(repo, path), text));
+yield* git(repo, "init", "-q", "-b", "main");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Add workflows");
+yield* git(repo, "switch", "-q", "-c", "docs-intro");
+yield* write("docs/intro.md", "# Intro\n");
+yield* write("src/app.ts", "export {};\n");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Write the intro");
+yield* git(repo, "switch", "-q", "main");
+yield* write("later.md", "on main only\n");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Land something else on main");
+yield* git(repo, "switch", "-q", "docs-intro");
+yield* write("docs/draft.md", "not committed\n");
+yield* git(context.testDir, "clone", "-q", "--depth", "1", "--no-single-branch", Bun.pathToFileURL(repo).href, "shallow");`}
+        displayCode={`git switch -c docs-intro
+git add docs/intro.md src/app.ts
+git commit -m "Write the intro"`}
+      />
+    </Step>
+    <Step name="plan-pull-request-from-git">
+      <Run
+        runtime="library"
+        code={`const plan = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", "--event", "pull_request", ...flags]);
+lastRun = yield* plan("--diff", "main");
+expect({ exitCode: lastRun.exitCode, stdout: lastRun.stdout, stderr: lastRun.stderr }).toEqual({ exitCode: 0, stderr: "", stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\nChanges from git: main...HEAD (2 files).\n3 workflows: 2 matched, 1 not matched, 0 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  skipped: condition is false\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n.github/workflows/docs.yml  Docs  matched\n  build  ubuntu-latest\n\n1 workflow does not declare pull_request: release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\nChanged files are the committed changes since the merge base; workflow files\ncome from the working tree.\n" });
+const event = JSON.parse((yield* plan("--diff", "main", "--format=json")).stdout).result.event;
+expect(event).toMatchObject({ baseRef: "main", changedFiles: 2, gitComparison: { source: "caller-supplied-local-git", base: { ref: "main", branch: "main" } } });
+const { base, mergeBase, head } = event.gitComparison;
+expect([base.commit, mergeBase, head].every((id: string) => /^[0-9a-f]{40}$/.test(id))).toBe(true);
+expect(base.commit).not.toBe(mergeBase);
+const whatIf = JSON.parse((yield* plan("--diff", "main", "--base-ref", "release", "--format=json")).stdout).result;
+expect([whatIf.event.baseRef, whatIf.event.gitComparison.base.branch, whatIf.workflows[0].trigger.reason]).toEqual(["release", "main", "branch-filter"]);`}
+        displayCode="lando github-actions:plan --event pull_request --diff main"
+      />
+    </Step>
+    <Hidden reason="Flag combinations --diff refuses, git histories it cannot compare, and an empty comparison">
+      <Step name="refuse-diff">
+        <Run
+          runtime="library"
+          displayCode="lando github-actions:plan --event pull_request --diff main"
+          code={`const plan = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", ...flags, "--format=json"]).pipe(
+  Effect.map((run) => ({ exitCode: run.exitCode, ...JSON.parse(run.stdout) })),
+);
+expect(yield* plan("--event", "push", "--ref", "main", "--diff", "main")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "flag-not-applicable", flag: "--diff" } });
+expect(yield* plan("--event", "pull_request", "--diff", "main", "--changed-file", "a")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "conflicting-changed-files" } });
+expect(yield* plan("--event", "pull_request", "--diff", "missing")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "unknown-base" } });
+expect(yield* plan("--event", "pull_request", "--diff", "origin/main", "--root", "../shallow")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "shallow-history" } });
+expect(yield* plan("--event", "pull_request", "--diff", "main", "--root", "..")).toMatchObject({ exitCode: 1, error: { reason: "not-a-work-tree" } });
+expect(yield* plan("--event", "pull_request", "--diff", "HEAD")).toMatchObject({ exitCode: 0, result: { event: { changedFiles: "empty", baseRef: "docs-intro" } } });`}
+        />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-pull-request" render>
+    <Step name="plan-pull-request-with-changed-files">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts" />
+    </Step>
+    <Hidden reason="Changed files decide the path filter, and the base branch decides the branch filter">
+      <Step name="verify-changed-files">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts --jq '.result | {event: (.event | {baseRef, activity, changedFiles}), workflows: [.workflows[] | [.source.workflow, .trigger.status, .trigger.reason, .trigger.source]], deploy: (.workflows[0].jobs[2] | {condition, strategy})}'" expect={{ stdout: '{"event":{"baseRef":"main","activity":"opened","changedFiles":1},"workflows":[[".github/workflows/ci.yml","matched","event-matched",{"workflow":".github/workflows/ci.yml","line":5,"column":3}],[".github/workflows/docs.yml","not-matched","path-filter",{"workflow":".github/workflows/docs.yml","line":4,"column":5}],[".github/workflows/release.yml","not-matched","event-not-declared",{"workflow":".github/workflows/release.yml","line":3,"column":3}]],"deploy":{"condition":{"status":"never","source":{"workflow":".github/workflows/ci.yml","line":27,"column":9}},"strategy":{"status":"not-applicable"}}}\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --changed-file docs/intro.md --jq '.result.workflows[1].trigger.status'" expect={{ stdout: "matched\n" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref release --changed-file docs/a.md --jq '.result.workflows[0].trigger.reason'" expect={{ stdout: "branch-filter\n" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --activity closed --changed-file src/app.ts --jq '[.result.event.activity, .result.workflows[0].trigger.status]'" expect={{ stdout: '["closed","not-matched"]\n' }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-pull-request-without-changed-files">
+      <Run command="lando github-actions:plan --event pull_request --base-ref main" />
+    </Step>
+    <Hidden reason="Without changed files the path filter is undetermined, and a known-empty diff decides it">
+      <Step name="verify-undetermined-paths">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main" expect={{ stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\n3 workflows: 1 matched, 1 not matched, 1 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  skipped: condition is false\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n.github/workflows/docs.yml  Docs  undetermined\n  paths filter needs the changed files (.github/workflows/docs.yml:4:5)\n    This workflow filters on changed paths. Pass --changed-file <path> for\n    each changed file, or --no-changed-files when the diff is empty.\n\n1 workflow does not declare pull_request: release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --jq '[.result.summary, (.result.workflows[1].trigger | {status, reason, remediation})]'" expect={{ stdout: '[{"workflows":3,"matched":1,"notMatched":1,"undetermined":1,"failed":0,"uninspected":0,"jobs":3,"legs":4},{"status":"undetermined","reason":"changed-files-required","remediation":"This workflow filters on changed paths. Pass --changed-file <path> for each changed file, or --no-changed-files when the diff is empty."}]\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --no-changed-files --jq '[.result.event.changedFiles, .result.workflows[1].trigger.reason]'" expect={{ stdout: '["empty","path-filter"]\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-dispatch" render>
+    <Step name="plan-dispatch-with-inputs">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable" />
+    </Step>
+    <Hidden reason="Inputs are typed against their declarations and decide the job condition">
+      <Step name="verify-dispatch-inputs">
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable --jq '[.result.summary, (.result.workflows[0].jobs[0] | {id, condition, legCount})]'" expect={{ stdout: '[{"workflows":1,"matched":1,"notMatched":0,"undetermined":0,"failed":0,"uninspected":0,"jobs":1,"legs":1},{"id":"publish","condition":{"status":"always","source":{"workflow":".github/workflows/release.yml","line":16,"column":9}},"legCount":1}]\n' }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --jq '.result.workflows[0].jobs[0].condition.status'" expect={{ stdout: "never\n" }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input channel=nightly --jq '.error | {_tag, reason, input}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"input-invalid","input":"channel"}\n' }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input channel=nightly --format=json" expectExit={1} expect={{ stdout: { not: { regex: "nightly" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-schedule" render>
+    <Step name="plan-schedule-without-cron">
+      <UseFixture name="schedule-repo" />
+      <Run command="lando github-actions:plan --event schedule" />
+    </Step>
+    <Hidden reason="An unknown cron lists the declared crons; the page shows this exact text">
+      <Step name="verify-schedule-crons">
+        <Verify command="lando github-actions:plan --event schedule" expect={{ stdout: "GitHub Actions plan (offline): simulated schedule\n1 workflow: 0 matched, 0 not matched, 1 undetermined\n\n.github/workflows/nightly.yml  Nightly  undetermined\n  schedule trigger needs the cron that fired (.github/workflows/nightly.yml:3:3)\n    declares '0 6 * * *', '0 18 * * 1'; pass --schedule '<cron>'\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event schedule --jq '[.result.event.schedule, .result.workflows[0].trigger.reason, .result.workflows[0].trigger.crons]'" expect={{ stdout: '[null,"schedule-required",["0 6 * * *","0 18 * * 1"]]\n' }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-schedule-with-cron">
+      <Run command="lando github-actions:plan --event schedule --schedule '0 18 * * 1'" />
+    </Step>
+    <Hidden reason="A declared cron matches the scheduled workflow">
+      <Step name="verify-schedule-match">
+        <Verify command="lando github-actions:plan --event schedule --schedule '0 18 * * 1' --jq '[.result.event.schedule, .result.workflows[0].trigger.status]'" expect={{ stdout: '["0 18 * * 1","matched"]\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-matrix-filter" render>
+    <Step name="plan-one-job-one-leg">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event push --ref main --job build --matrix node=22" />
+    </Step>
+    <Hidden reason="Job and matrix selection keep one leg, and a known matrix with no match fails">
+      <Step name="verify-selection">
+        <Verify command="lando github-actions:plan --event push --ref main --job build --matrix node=22 --jq '[.result.workflows[0].jobs[] | {id, matrices: [.legs[].matrix]}]'" expect={{ stdout: '[{"id":"build","matrices":[{"node":22}]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --job build --matrix node=18 --jq '.error | {_tag, reason, axes}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"matrix-no-match","axes":["node"]}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --job publish --jq '[[.result.workflows[].source.workflow], .result.summary]'" expect={{ stdout: '[[".github/workflows/release.yml"],{"workflows":1,"matched":0,"notMatched":1,"undetermined":0,"failed":0,"uninspected":0,"jobs":0,"legs":0}]\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-decisive-conditions" render>
+    <Step name="plan-gated-jobs">
+      <UseFixture name="gate-repo" />
+      <Run command="lando github-actions:plan --event pull_request --base-ref main" />
+    </Step>
+    <Hidden reason="Gated jobs name the paths they wait on, and a skip carries down the chain">
+      <Step name="verify-gated-jobs">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main" expect={{ stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\n1 workflow: 1 matched, 0 not matched, 0 undetermined\n\n.github/workflows/ci.yml  CI  matched\n  changes  ubuntu-latest\n  test     ubuntu-latest  runtime condition\n    condition waits on needs.changes.outputs.app, the needed jobs' results\n  docs     ubuntu-latest  runtime condition\n    condition waits on needs.changes.outputs.docs, the needed jobs' results\n  deploy   skipped: condition is false\n  notify   ubuntu-latest  runtime condition\n    condition waits on the needed jobs' results\n  smoke    skipped: deploy is skipped\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --jq '[.result.workflows[0].jobs[] | {id, condition: (.condition | del(.source))}]'" expect={{ stdout: '[{"id":"changes","condition":{"status":"always"}},{"id":"test","condition":{"status":"runtime","depends":["needs","job-status"],"references":["needs.changes.outputs.app"]}},{"id":"docs","condition":{"status":"runtime","depends":["needs","job-status"],"references":["needs.changes.outputs.docs"]}},{"id":"deploy","condition":{"status":"never"}},{"id":"notify","condition":{"status":"runtime","depends":["job-status"]}},{"id":"smoke","condition":{"status":"never","because":[{"job":"deploy","result":"skipped"}]}}]\n' }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-with-assumptions">
+      <Run command="lando github-actions:plan --event pull_request --base-ref main --workflow .github/workflows/ci.yml --assume needs.changes.result=success --assume needs.changes.outputs.app=true --assume needs.changes.outputs.docs=false" />
+    </Step>
+    <Hidden reason="Assumed decisions are labeled, and assumptions need one workflow">
+      <Step name="verify-assumptions">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --workflow .github/workflows/ci.yml --assume needs.changes.result=success --assume needs.changes.outputs.app=true --assume needs.changes.outputs.docs=false" expect={{ stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\n1 workflow: 1 matched, 0 not matched, 0 undetermined\nAssuming needs.changes.result, needs.changes.outputs.app,\nneeds.changes.outputs.docs.\n\n.github/workflows/ci.yml  CI  matched\n  changes  ubuntu-latest\n  test     ubuntu-latest  (assumed)\n  docs     skipped: condition is false  (assumed)\n  deploy   skipped: condition is false\n  notify   ubuntu-latest  runtime condition\n    condition waits on the needed jobs' results\n  smoke    skipped: deploy is skipped\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\nRows marked (assumed) hold only under the --assume facts, not the event alone.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --workflow .github/workflows/ci.yml --assume needs.changes.result=success --assume needs.changes.outputs.app=true --assume needs.changes.outputs.docs=false --jq '[.result.event.assumptions, [.result.workflows[0].jobs[] | {id, condition: (.condition | del(.source))}]]'" expect={{ stdout: '[["needs.changes.result","needs.changes.outputs.app","needs.changes.outputs.docs"],[{"id":"changes","condition":{"status":"always"}},{"id":"test","condition":{"status":"always","assumed":true}},{"id":"docs","condition":{"status":"never","assumed":true}},{"id":"deploy","condition":{"status":"never"}},{"id":"notify","condition":{"status":"runtime","depends":["job-status"]}},{"id":"smoke","condition":{"status":"never","because":[{"job":"deploy","result":"skipped"}]}}]]\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --assume needs.changes.result=success --jq '.error | {_tag, reason, assumption}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"assume-requires-workflow","assumption":"needs.changes.result"}\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --workflow .github/workflows/ci.yml --assume needs.deploy.result=success --jq '.error | {_tag, reason, assumption}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"assume-conflict","assumption":"needs.deploy.result"}\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-event-payload" render>
+    <Step name="plan-from-payload">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event push --event-path event.json" />
+    </Step>
+    <Hidden reason="A relative payload path resolves against the invocation directory, and a disagreeing flag fails">
+      <Step name="verify-payload">
+        <Verify command="lando github-actions:plan --event push --event-path event.json --jq '[.result.event.mode, .result.event.ref, .result.workflows[0].trigger.status]'" expect={{ stdout: '["supplied","refs/heads/main","matched"]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref dev --event-path event.json --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"event-payload-conflict"}\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="cli-flag-errors" render={false} reason="Flag combinations the command refuses before planning, and a relative root">
+    <Step name="refuse-flag-combinations">
+      <UseFixture name="schedule-repo" />
+      <UseFixture name="demo-repo" />
+      <Verify command="lando github-actions:plan --event push --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"ref-required"}\n' }} />
+      <Verify command="lando github-actions:plan --event push --ref main --changed-file a --no-changed-files --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"conflicting-changed-files"}\n' }} />
+      <Verify command="lando github-actions:plan --event schedule --schedule '0 0 * * *' --changed-file a --jq '.error | {_tag, reason, flag}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"flag-not-applicable","flag":"--changed-file"}\n' }} />
+      <Verify command="lando github-actions:plan --event push --ref main --root ../schedule-repo --jq '[[.result.workflows[].source.workflow], .result.summary.notMatched]'" expect={{ stdout: '[[".github/workflows/nightly.yml"],1]\n' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="mcp-tool-call" render={false} reason="An MCP call plans the appPath directory, not the server's working directory">
+    <Step name="plan-through-mcp">
+      <UseFixture name="demo-repo" />
+      <UseFixture name="schedule-repo" />
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+const call = (id: number, args: string) => child.write('{"jsonrpc":"2.0","id":' + id + ',"method":"tools/call","params":{"name":"github-actions:plan","arguments":' + args + '}}\n').pipe(Effect.andThen(receive(id)));
+const result = Schema.decodeUnknownSync(Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }));
+const appPath = result((yield* call(3, '{"appPath":"../demo-repo","flags":{"event":"push","event-path":"event.json"}}')).result);
+expect(appPath).toMatchObject({ isError: false, structuredContent: { ok: true, command: "github-actions:plan", result: {
+  event: { name: "push", mode: "supplied", ref: "refs/heads/main" },
+  summary: { workflows: 3, matched: 1, notMatched: 2, jobs: 3, legs: 5 },
+} } });
+const session = result((yield* call(4, '{"flags":{"event":"schedule","schedule":"0 18 * * 1"}}')).result);
+expect(session).toMatchObject({ isError: false, structuredContent: { ok: true, result: { summary: { workflows: 1, matched: 1 } } } });
+const root = result((yield* call(5, '{"flags":{"event":"push","ref":"main","root":"../demo-repo"}}')).result);
+expect(root).toMatchObject({ isError: false, structuredContent: { ok: true, result: { summary: { workflows: 3, matched: 1 } } } });
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="plan-regressions" render={false} reason="Operation regressions for unmodeled events, runner groups, dependent matrices, and admission errors">
+    <Step name="unmodeled-event-alongside-push">
+      <Run
+        runtime="library"
+        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const workflows = join(context.testDir, ".github", "workflows");
+yield* Effect.promise(() => Bun.write(join(workflows, "ci.yml"), [
+  "on:",
+  "  push:",
+  "  release:",
+  "    types: [published]",
+  "concurrency: ci",
+  "jobs:",
+  "  build:",
+  "    runs-on:",
+  "      group: large-runners",
+  "      labels: [linux]",
+  "    steps:",
+  "      - run: echo build",
+  "  test:",
+  "    needs: build",
+  "    runs-on: ubuntu-latest",
+  "    strategy:",
+  "      matrix:",
+  "        shard: [1, 2]",
+  "    steps:",
+  "      - run: echo test",
+  "",
+].join("\n")));
+const report = yield* planWorkflows({ root: context.testDir, event: "push", ref: "main" });
+const [ci] = report.workflows;
+expect(ci?.trigger?.status).toBe("matched");
+expect(ci?.analysis).toEqual({ status: "planned" });
+expect(ci?.findings.map((finding) => finding.feature)).toEqual(["concurrency"]);
+expect(ci?.jobs[0]?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["linux"], group: "large-runners" });
+expect(ci?.jobs[1]).toMatchObject({ condition: { status: "when-needs-succeed" }, strategy: { status: "known" }, legCount: 2 });`}
+        displayCode="lando github-actions:plan --event push --ref main --format=json"
+      />
+    </Step>
+    <Step name="admission-errors">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const root = join(context.testDir, "demo-repo");
+const release = ".github/workflows/release.yml";
+yield* Effect.promise(() => Bun.write(join(root, "array.json"), "[1]"));
+const cases: ReadonlyArray<readonly [string, Parameters<typeof planWorkflows>[0]]> = [
+  ["invalid-options", { root, event: "push", ref: "main", unknown: true } as never],
+  ["invalid-event", { root, event: "release" } as never],
+  ["ref-required", { root, event: "push" }],
+  ["invalid-ref", { root, event: "push", ref: "refs/pull/1/merge" }],
+  ["base-ref-required", { root, event: "pull_request" }],
+  ["workflow-required", { root, event: "workflow_dispatch" }],
+  ["flag-not-applicable", { root, event: "push", ref: "main", schedule: "0 0 * * *" }],
+  ["invalid-input-flag", { root, event: "workflow_dispatch", workflow: release, inputs: ["dry_run"] }],
+  ["duplicate-input", { root, event: "workflow_dispatch", workflow: release, inputs: ["dry_run=true", "dry_run=false"] }],
+  ["input-invalid", { root, event: "workflow_dispatch", workflow: release, inputs: ["dry_run=maybe"] }],
+  ["invalid-var-flag", { root, event: "push", ref: "main", vars: ["DEPLOY_RUNNER"] }],
+  ["invalid-var-flag", { root, event: "push", ref: "main", vars: ["A=1", "A=2"] }],
+  ["conflicting-changed-files", { root, event: "push", ref: "main", changedFiles: ["a"], noChangedFiles: true }],
+  ["empty-changed-files", { root, event: "push", ref: "main", changedFiles: [] }],
+  ["event-payload-unreadable", { root, event: "push", eventPath: join(root, "missing.json") }],
+  ["event-payload-unreadable", { root, event: "push", eventPath: join(root, ".github") }],
+  ["event-payload-invalid", { root, event: "push", eventPath: join(root, ".lando.stop") }],
+  ["event-payload-invalid", { root, event: "push", eventPath: join(root, "array.json") }],
+  ["job-not-found", { root, event: "push", ref: "main", job: "missing" }],
+  ["matrix-requires-job", { root, event: "push", ref: "main", matrix: ["node=22"] }],
+  ["invalid-matrix-flag", { root, event: "push", ref: "main", job: "build", matrix: ["node"] }],
+];
+for (const [reason, options] of cases) {
+  const error = yield* Effect.flip(planWorkflows(options));
+  expect(error).toMatchObject({ _tag: "GithubActionsPlanError", reason, remediation: expect.any(String) });
+}`}
+        displayCode="lando github-actions:plan --event push"
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="call-from-a-program" render>
+    <Step name="plan-workflows-from-a-program">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const root = join(context.testDir, "demo-repo");
+const report = yield* planWorkflows({ root, event: "push", ref: "main" });
+expect(report.workflows.map((workflow) => [workflow.source.workflow, workflow.trigger?.status, workflow.trigger?.reason])).toEqual([
+  [".github/workflows/ci.yml", "matched", "event-matched"],
+  [".github/workflows/docs.yml", "not-matched", "event-not-declared"],
+  [".github/workflows/release.yml", "not-matched", "event-not-declared"],
+]);
+expect(report.workflows[0]?.jobs.map((job) => [job.id, job.condition.status, job.legCount])).toEqual([
+  ["build", "always", 3],
+  ["lint", "when-needs-succeed", 1],
+  ["deploy", "when-needs-succeed", 1],
+]);`}
+        displayCode={`import { Effect } from "effect";
+import { planWorkflows } from "@lando/github-actions/operations";
+
+const report = await Effect.runPromise(
+  planWorkflows({ root: "/path/to/your/repo", event: "push", ref: "main" }),
+);
+for (const workflow of report.workflows) {
+  console.log(workflow.source.workflow, workflow.trigger?.status, workflow.trigger?.reason);
+  for (const job of workflow.jobs) console.log("  ", job.id, job.condition.status, job.legCount);
+}`}
+      />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Inspect GitHub Actions workflows with Lando](./github-actions-inspection.mdx) lists what each workflow file declares and its file-level problems.
+- [Run Lando in GitHub Actions](../install/ci-github-actions.mdx) to run Lando itself inside CI.

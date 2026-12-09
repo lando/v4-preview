@@ -54,10 +54,10 @@ describe("toolbox decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "toolbox",
       services: {
         toolbox: {
           type: "lando",
-          primary: true,
           image: TOOLBOX_IMAGE,
           command: "sleep infinity",
         },
@@ -92,9 +92,9 @@ describe("toolbox decomposition", () => {
     },
   );
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

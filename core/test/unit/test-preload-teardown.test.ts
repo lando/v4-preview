@@ -212,6 +212,16 @@ test("record root", () => {
 describe("runner-owned test roots", () => {
   const rootsOf = (env: Readonly<Record<string, string | undefined>>) => rootEnvKeys.map((key) => env[key]);
 
+  test("a generic data root fills the caller-owned slot", async () => {
+    using caller = tempDir("lando-runner-caller-");
+    const env = childEnv({ LANDO_CONFIG__USER_DATA_ROOT: caller.path });
+    await withRunnerOwnedTestRoots({ env, live: false }, async (child) => {
+      expect(child.LANDO_USER_DATA_ROOT).toBeUndefined();
+      expect(child.LANDO_CONFIG__USER_DATA_ROOT).toBe(caller.path);
+      expect(child.LANDO_USER_CACHE_ROOT).toBeDefined();
+    });
+  });
+
   test("fills only unset keys under one tree that lasts until run settles, then removes it", async () => {
     using caller = tempDir("lando-runner-caller-");
     const env = { ...childEnv(), LANDO_USER_DATA_ROOT: caller.path };

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { setupBunSteps } from "./_bun-workflow.ts";
+import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection, ciResultSteps } from "./_ci-selection-workflow.ts";
+import { CI_GATE_NEEDS, applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -10,7 +10,9 @@ import {
   renderContainerHelperArm64Job,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
+import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { PROVIDER_IMAGES } from "./build-provider-images.ts";
 import {
@@ -22,6 +24,7 @@ import {
   isWindowsCiPlatform,
 } from "./ci-platforms.ts";
 import { type TestSelectionId, UNIT_SHARD_COUNT, testSelectionCommand } from "./test-selections.ts";
+import { SHARD_TIMING_ARTIFACT, SHARD_TIMING_FILENAME } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUTPUT = resolve(REPO_ROOT, ".github/workflows/ci.yml");
@@ -46,15 +49,8 @@ const staticCheckMatrixInclude = (): string => {
   return `        include: \${{ fromJSON(needs.selection.outputs.broad == 'true' && '${broad}' || '${fast}') }}`;
 };
 
-const renderLinuxX64MatrixGate = (jobId: string, matrixJobId: string): string => `  ${jobId}:
-    needs: [${matrixJobId}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
-`;
-
-const buildNeeds = `[static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
+const staticNeeds = `static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}`;
+const buildNeeds = `[${staticNeeds}, schema-snapshot, library-and-recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
 
 const timingStartStep = `      - name: Mark job start
         run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"`;
@@ -85,6 +81,7 @@ ${setupBunSteps}
         run: bun run codegen:check
 
       - name: Typecheck
+        if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
       - name: Native Windows private-file ACL tests
@@ -129,16 +126,9 @@ ${setupBunSteps}
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64 on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
 
 ${timingNoticeStep("static-checks/${{ matrix.platform }}/${{ matrix.runs-on }}", 35)}
-
-  static-checks:
-    needs: [static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
 `;
 
 const renderDarwinSignalTests = (): string => {
@@ -167,6 +157,9 @@ ${codegenStep}
 
       - name: Test exec umask behavior
         run: ${testSelectionCommand("exec-umask")}
+
+      - name: Test loopback forwarder shapes
+        run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
 };
 
@@ -193,16 +186,23 @@ ${codegenStep}
 ${containerHelperDownloadStep}
 
       - name: Unit test shard
+        id: unit-tests
+        env:
+          LANDO_TEST_SHARD_TIMINGS: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
         run: bun run test:unit:shard \${{ matrix.shard }}/${UNIT_SHARD_COUNT}
 
-${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
+      - name: Upload shard test timings
+        if: \${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}
+        uses: ${pinnedAction("actions/upload-artifact")}
+        continue-on-error: true
+        with:
+          name: ${SHARD_TIMING_ARTIFACT}-\${{ steps.unit-tests.outcome == 'failure' && 'failed-' || '' }}\${{ matrix.shard }}
+          path: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
 
-  unit-tests-linux-x64:
-    needs: [unit-tests-linux-x64-shard]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
+${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
 `;
 
 const renderTestIsolation = (): string => `  test-isolation-linux-x64:
@@ -286,6 +286,11 @@ ${renderSmokeCommands(platform)}
       - name: Verify compiled two-process native lock
         run: ${testSelectionCommand("compiled-native-lock")}
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+        run: ${testSelectionCommand("compiled-git-sources")}
+
       - name: Upload ${platform.id} binary
         if: always()
         uses: ${pinnedAction("actions/upload-artifact")}
@@ -319,6 +324,8 @@ ${codegenStep}
         run: ${testSelectionCommand("docs")}
 
       - name: Build docs
+        env:
+          LANDO_DOCS_CHECK_LAYOUT: \${{ needs.selection.outputs.broad == 'true' && 'all' || 'smoke' }}
         run: bun run docs:build
 
       - name: Confirm generated schema reference is published
@@ -374,6 +381,9 @@ ${setupBunSteps}
 
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
+
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
 
 ${timingNoticeStep("perf-budget-linux-x64", 10)}
 `;
@@ -524,15 +534,16 @@ const laneRun = (id: TestSelectionId, log: string): string =>
   `              ${testSelectionCommand(id)} 2>&1 | tee /tmp/lando-provider-test-logs/${log}.log || status=$?`;
 const laneRuns = (runs: readonly (readonly [TestSelectionId, string])[]): string =>
   runs.map(([id, log]) => laneRun(id, log)).join("\n");
-// `core/test/live` alone takes about 20 minutes, so the suites that drive the engine
-// directly get their own lane to keep each lane under its timeout cap.
-const providerLaneRuns =
-  laneRuns([
-    ["providers-engine-parity", "engine-parity"],
-    ["providers-core-live", "core-live"],
-  ]) +
+// `core/test/live` alone takes about 38 minutes, so its two halves get their own cells and the
+// suites that drive the engine directly get a third, keeping each cell near 20 minutes.
+const providerLaneRuns = laneRuns([
+  ["providers-engine-parity", "engine-parity"],
+  ["providers-core-live-1", "core-live-1"],
+]);
+const coreLiveLaneRuns =
+  laneRun("providers-core-live-2", "core-live-2") +
   `
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi`;
@@ -543,12 +554,15 @@ const engineLaneRuns = laneRuns([
   ["providers-ephemeral-data", "ephemeral-data-helpers"],
   ["providers-host-reachability", "host-reachability"],
   ["providers-listener-observation", "listener-observation"],
+  ["providers-create-roundtrip", "create-roundtrip"],
   ["proxy-traefik-certificate-live", "proxy-traefik-certificate-live"],
   ["file-sync-mutagen-live", "file-sync-mutagen-live"],
   ["providers-sqlite-integrity", "sqlite-integrity"],
   ["providers-sqlite-borrowed-mounts", "sqlite-borrowed-mounts"],
   ["providers-schedule", "schedule"],
   ["setup-elevation-terminal", "setup-elevation-terminal"],
+  // Package installs took 11–15 minutes on Ubuntu. Use the engine lane's spare time (#2839).
+  ["services-lando-package-installs", "service-lando-package-installs"],
 ]);
 
 const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
@@ -564,6 +578,9 @@ const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
 ${providerLaneRuns}
+              ;;
+            core-live)
+${coreLiveLaneRuns}
               ;;
             engine)
 ${engineLaneRuns}
@@ -587,6 +604,19 @@ ${laneRun("services-lando", "service-lando-integration")}
           ${testSelectionCommand("providers-mssql-activation")} 2>&1 | tee /tmp/lando-provider-test-logs/mssql-activation.log || status=$?
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT=1 bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/db-creds-apply/mssql-sa-and-database-name.test.ts 2>&1 | tee /tmp/lando-provider-test-logs/mssql-guide.log || status=$?
           exit "$status"
+
+      - name: Run refused router port regressions
+        if: \${{ !cancelled() && matrix.suite == 'engine' }}
+        env:
+          LANDO_SCENARIO_E2E_BINARY: \${{ github.workspace }}/dist/lando
+          LANDO_TEST_REQUIRE_PORT_REFUSAL: "1"
+        run: |
+          trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0; rm -f "$RUNNER_TEMP/lando-cap"' EXIT
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=1024
+          export LANDO_TEST_CAP_BINARY="$RUNNER_TEMP/lando-cap"
+          cp dist/lando "$LANDO_TEST_CAP_BINARY"
+          sudo setcap cap_net_bind_service=+ep "$LANDO_TEST_CAP_BINARY"
+          ${testSelectionCommand("router-refused-ports")}
 
       - name: Teardown Lando runtime
         if: always()
@@ -657,10 +687,7 @@ export const linuxRuntimeBundleJob = (hostKey: "linux-x64" | "linux-arm64"): str
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -743,7 +770,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
 `
     : "";
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
@@ -754,7 +781,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
     ? `provider-integration-${platform.id}/\${{ matrix.runs-on }}/\${{ matrix.suite }}`
     : `provider-integration-${platform.id}`;
 
-  const runnerJob = `  ${jobId}:
+  return `  ${jobId}:
     needs: ${platform.id === "windows-x64" ? `[build-windows-x64, runtime-bundle-win32-x64, ${CONTAINER_HELPER_JOB_ID}]` : platform.id === "linux-x64" ? `[build-linux-x64, runtime-bundle-linux-x64, ${CONTAINER_HELPER_JOB_ID}]` : `[build-${platform.id}, ${CONTAINER_HELPER_JOB_ID}]`}
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: ${platform.providerTimeoutMinutes}
@@ -793,21 +820,13 @@ ${providerIntegrationSteps(platform)}
 
 ${timingNoticeStep(timingLabel, platform.providerTimeoutMinutes)}
 `;
-
-  if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(
-  `provider-integration-${platform.id}`,
-  `provider-integration-${platform.id}-runner`,
-)}`;
 };
 
 // The @smoke [e2e] scenarios run serially against one real provider, so they are split across
 // shards that each start their own provider instead of sharing the generated-scenario job's clock.
-const GUIDE_E2E_SHARD_COUNT = 2;
+const GUIDE_E2E_SHARD_COUNT = 3;
 
-const guideScenarioRunCommand =
-  "bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**";
+const guideScenarioRunner = "bun run scripts/test-reporters/run-guide-scenarios.ts";
 const guideScenarioLiveOutputEnv = `          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"`;
 
 const renderLinuxGuideE2eProviderSetupSteps = (
@@ -869,6 +888,7 @@ ${landoManagedPodmanTeardownCommands}
 
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
+  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
   const matrixBlock = isLinuxX64
     ? `    strategy:
@@ -883,7 +903,7 @@ const renderGuideScenariosJob = (platform: CiPlatform): string => {
     : `guide-scenarios-${platform.id}`;
 
   const runnerJob = `  ${runnerJobId}:
-    needs: [static-checks]
+    needs: [${staticNeeds}]
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: 30
     steps:
@@ -922,19 +942,17 @@ ${codegenStep}
       - name: Run generated guide scenarios
         env:
 ${guideScenarioLiveOutputEnv}
-        run: ${guideScenarioRunCommand}
+        run: ${guideScenarioRunner} ${guideSelection}
 
 ${timingNoticeStep(timingLabel, 30)}
 `;
 
   if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(`guide-scenarios-${platform.id}`, `guide-scenarios-${platform.id}-runner`)}
-${renderGuideE2eJobs()}`;
+  return `${runnerJob}\n${renderGuideE2eJobs()}`;
 };
 
 const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
-    needs: [static-checks, build-linux-x64, runtime-bundle-linux-x64]
+    needs: [${staticNeeds}, build-linux-x64, runtime-bundle-linux-x64]
     strategy:
       fail-fast: false
       matrix:
@@ -956,8 +974,7 @@ ${codegenStep}
 ${linuxGuideScenarioE2eSteps}
 
 ${timingNoticeStep("guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }}", 30)}
-
-${renderLinuxX64MatrixGate("guide-e2e-linux-x64", "guide-e2e-linux-x64-runner")}`;
+`;
 
 const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-experiment:
     runs-on: ${LINUX_X64_TEST_RUNNER}
@@ -968,10 +985,7 @@ const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-ex
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Isolated global-store install experiment
         run: BUN_INSTALL_GLOBAL_STORE=1 bun install --linker=isolated --frozen-lockfile
@@ -985,20 +999,22 @@ export const renderCiWorkflow = (): string => {
   const providerIntegrationJobs = CI_PLATFORMS.map(renderProviderIntegrationJob).join("\n");
   const guideScenarioJobs = CI_PLATFORMS.map(renderGuideScenariosJob).join("\n");
 
-  return applyCiSelection(`${GENERATED_HEADER}
+  const workflow = applyCiSelection(`${GENERATED_HEADER}
 name: ci
 
 on:
   pull_request:
+${pullRequestActivities}
   merge_group:
   push:
     branches: [main]
   workflow_dispatch:
 
-# A new push to a pull request supersedes its running checks. Other events get
-# a group of their own, so every main commit keeps its run.
+# New PR commits cancel older runs for the same PR. First attempts for main
+# pushes share one group; newer pushes replace pending runs, not the active one.
+# Main retries, merge-group, and manual runs keep separate per-run groups.
 concurrency:
-  group: ci-\${{ github.event.pull_request.number || github.run_id }}
+  group: ci-\${{ github.event_name == 'push' && github.run_attempt == '1' && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -1030,10 +1046,36 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
+      - name: Regenerate paired Tomcat catalog
+        run: bun run codegen:tomcat-catalog
+
+      # Gitignored output that the Node service type imports, so bundled plugins need it first.
+      - name: Regenerate Node release table
+        run: bun run codegen:node-releases
+
+      # Gitignored output that container-runtime imports, so bundled plugins need it first.
+      - name: Regenerate provider images manifest
+        run: bun run codegen:provider-images
+
+      - name: Regenerate bundled plugins
+        run: bun run codegen:bundled-plugins
+
+      - name: Regenerate bundled recipes
+        run: bun run codegen:bundled-recipes
+
+      - name: Regenerate Mutagen versions manifest
+        run: bun run codegen:mutagen-versions
+
+      - name: Regenerate OpenTUI native catalog
+        run: bun run codegen:opentui-native-stubs
+
+      - name: Verify bundled codegen is current
+        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
+
 ${codegenStep}
 
-      - name: Regenerate schema artifact set
-        run: bun run codegen:schema-snapshot
+      - name: Verify schema artifact set
+        run: ${testSelectionCommand("schema-snapshot-artifacts")}
 
       - name: Verify committed schema fixture is current
         run: |
@@ -1066,45 +1108,7 @@ ${codegenStep}
 
 ${timingNoticeStep("schema-snapshot", 15)}
 
-  bundled-codegen:
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
-      - name: Regenerate paired Tomcat catalog
-        run: bun run codegen:tomcat-catalog
-
-      # Gitignored output that the Node service type imports, so bundled plugins need it first.
-      - name: Regenerate Node release table
-        run: bun run codegen:node-releases
-
-      # Gitignored output that container-runtime imports, so bundled plugins need it first.
-      - name: Regenerate provider images manifest
-        run: bun run codegen:provider-images
-
-      - name: Regenerate bundled plugins
-        run: bun run codegen:bundled-plugins
-
-      - name: Regenerate bundled recipes
-        run: bun run codegen:bundled-recipes
-
-      - name: Regenerate Mutagen versions manifest
-        run: bun run codegen:mutagen-versions
-
-      - name: Regenerate OpenTUI native catalog
-        run: bun run codegen:opentui-native-stubs
-
-      - name: Verify bundled codegen is current
-        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
-
-${timingNoticeStep("bundled-codegen", 15)}
-
-  library-api-tests-runner:
+  library-and-recipe-tests:
     strategy:
       fail-fast: false
       matrix:
@@ -1118,36 +1122,19 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
-${codegenStep}
+      - name: Regenerate derived sources
+        id: codegen
+        run: bun run codegen
 
       - name: Run library API tests
         run: ${testSelectionCommand("library")}
 
-${timingNoticeStep("library-api-tests/${{ matrix.runs-on }}", 15)}
-
-${renderLinuxX64MatrixGate("library-api-tests", "library-api-tests-runner")}
-  recipe-tests-runner:
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [${linuxX64RunnerList}]
-    runs-on: \${{ matrix.runs-on }}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
-${codegenStep}
-
       - name: Run recipe test layer
+        if: \${{ !cancelled() && steps.codegen.outcome == 'success' }}
         run: ${testSelectionCommand("recipes")}
 
-${timingNoticeStep("recipe-tests/${{ matrix.runs-on }}", 15)}
+${timingNoticeStep("library-and-recipe-tests/${{ matrix.runs-on }}", 15)}
 
-${renderLinuxX64MatrixGate("recipe-tests", "recipe-tests-runner")}
 ${guideScenarioJobs}
 ${buildJobs}
 ${linuxRuntimeBundleJob("linux-x64")}
@@ -1155,6 +1142,14 @@ ${linuxRuntimeBundleJob("linux-arm64")}
 ${windowsRuntimeBundleJob}
 ${perfBudgetJob}
 ${providerIntegrationJobs}`);
+  // Post-merge pushes are the only runs nobody watches; file their failures as an issue.
+  return `${workflow}
+${renderFailureReportJob({
+  needs: [...CI_GATE_NEEDS, "deploy-docs", "ci"],
+  condition: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  issue: { title: "main CI failure", assignee: "AaronFeledy" },
+})}
+`;
 };
 
 const main = async (): Promise<void> => {

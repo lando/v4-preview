@@ -11,10 +11,10 @@ A build step is a shell command Lando runs while it builds or starts a service. 
 
 ```yaml
 name: build-steps-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     user: node
     build:
       artifact:
@@ -82,11 +82,13 @@ For the image phase, Lando resolves every step's user during planning and only e
 
 Lando doesn't repeat a step whose work is still there. What "still there" means depends on the phase.
 
-A `build.artifact` step is part of the image. While its inputs are unchanged and the built image still exists, `lando start` reports the image build as cached, however often the containers come and go.
+A `build.artifact` step is part of the image. While its inputs are unchanged and the built image still exists, `lando start` reuses the image instead of building it, however often the containers come and go.
 
 Lando keeps the images of each service's five most recent image builds, so switching back to a recent version of a Dockerfile or build step reuses its image. Older ones are removed automatically after a build or a teardown. Lando never removes an image a container still uses, and it never removes images you pulled.
 
 Built images are shared. Another app whose service has the same build inputs reuses the image instead of building it again. So does a scratch fork, and so does the same app after you rename it.
+
+A service's `environment`, `command`, `entrypoint`, working directory, and mounts are not build inputs. Lando applies them when it creates the container, so two apps that differ only there, even in a hostname built from the app name, share one image. Change one of them and the next `lando start` replaces the container and reuses the image. A change that also touches a build input still builds the image again, for example an edit to a file in the build context or to a `build.artifact` step.
 
 The files in the build context are build inputs. When the context is the app folder, the Landofile is inside it, so editing the Landofile builds the image again. To keep unrelated files out of the build, point the build's `context` at a subfolder or list them in a `.dockerignore`, as you would for any Docker build.
 
@@ -132,7 +134,7 @@ lando logs --build
 
 Image build lines are labeled `[build]` and `build.app` lines `[build:<step id>]`. Secrets Lando knows about, and text shaped like `password=...`, `password: "..."`, `{"token": "..."}`, `scheme://user:pass@host`, or `Bearer ...`, are masked as `[redacted]` in the live lines and before the output is saved. Masking follows a value across line breaks, so a quoted secret that wraps onto the next line is still hidden. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If a value still has not closed at that limit or at the end of the step, Lando masks what it held and hides the rest of that value until its closing quote, for at most another 64 lines or 16 KiB, then shows later lines normally. A live line longer than 512 characters is cut there; the saved output keeps the line, up to 64 KiB.
 
-A step that `lando start` reports as cached prints nothing new, and `lando logs --build` still prints the output of the run that produced it. A successful `lando destroy` removes the app's saved build output along with its containers.
+A cached step prints nothing new, and `lando logs --build` still prints the output of the run that produced it. `lando start` names a cached step only when another step of the same build ran. When every step is cached it leaves the build out of its progress, and `lando start --renderer=plain` still lists each one. A successful `lando destroy` removes the app's saved build output along with its containers.
 
 Saved output belongs to the project folder, not to the app's `name`. A folder never prints output that another folder saved under the same name. Rename the app in its Landofile and the output you already saved stays with the folder.
 
@@ -179,6 +181,22 @@ lando app:cache:refresh
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="runtime-settings-reuse-image" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Changing only a service's environment recreates the container and reuses the built image">
+    <Step name="build-once">
+      <UseFixture name="build-steps-runtime-settings" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="change-environment">
+      <Run command="lando app:config:set services.app.environment.GREETING second" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"event\":\"build-step-skip\",\"payload\":\\{[^\\n]*\"serviceName\":\"app\"[^\\n]*\"phase\":\"artifact\"[^\\n]*\"reason\":\"up-to-date\"", not: { regex: "\"event\":\"pre-build\"[^\\n]*\"serviceName\":\"app\"" } } }} />
+      <Verify command="lando exec app -- printenv GREETING" expect={{ stdout: { regex: "^second\\n$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

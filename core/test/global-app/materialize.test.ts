@@ -59,7 +59,6 @@ const globalAppLayer = Layer.mergeAll(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make(provider.id)]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   ),
@@ -172,7 +171,7 @@ describe("GlobalAppService Landofile materialization", () => {
   test("regenerateDist emits sorted service ids and a schema-valid services block", async () => {
     await withTempRoots(async (dataRoot) => {
       const services: Record<string, ServiceConfig> = {
-        web: { type: "node", image: "node:lts", primary: true },
+        web: { type: "node", image: "node:lts" },
       };
 
       const result = await runWithGlobalApp(materializeDist(services));
@@ -184,7 +183,7 @@ describe("GlobalAppService Landofile materialization", () => {
         name: "global",
         runtime: 4,
         services: {
-          [ServiceName.make("web")]: { type: "node", image: "node:lts", primary: true },
+          [ServiceName.make("web")]: { type: "node", image: "node:lts" },
         },
       });
     });
@@ -296,8 +295,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain(`      DOUBLE_WRAPPED: '"hello"'`);
-      expect(content).toContain("      SINGLE_WRAPPED: \"'hello'\"");
       expect(parsed.services?.[ServiceName.make("web")]?.environment).toEqual({
         DOUBLE_WRAPPED: '"hello"',
         SINGLE_WRAPPED: "'hello'",
@@ -407,10 +404,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain("      - 'type: node'");
-      expect(content).toContain("      - 'source: target'");
-      expect(content).toContain("      - 'app:'");
-      expect(content).toContain("      - 'cache:'");
       expect(parsed.services?.[ServiceName.make("web")]?.cores).toEqual(["type: node", "app:"]);
       expect(parsed.services?.[ServiceName.make("web")]?.hostnames).toEqual(["source: target", "cache:"]);
     });

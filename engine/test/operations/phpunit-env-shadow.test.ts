@@ -27,7 +27,6 @@ const service = (
   name: name as ServicePlan["name"],
   type,
   provider: "lando" as ServicePlan["provider"],
-  primary: name === "appserver",
   environment,
   mounts: [],
   endpoints: [],

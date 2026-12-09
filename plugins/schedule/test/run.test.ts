@@ -5,19 +5,7 @@ import {
   PlanReplanRequiredError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  AppPlan,
-  type AppliedAppPlan,
-  CLONED_SERVICE_PROVENANCE_KEY,
-  type EngineIdentity,
-  LoadScopedLandofile,
-  ProviderId,
-  ServiceName,
-  ServicePlan,
-  appIdentityKey,
-} from "@lando/sdk/schema";
+import { AbsolutePath, type EngineIdentity, LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import {
   type ExecChunk,
   type ExecTarget,
@@ -29,11 +17,19 @@ import {
   UserAppResolver,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { spec } from "../src/commands/run.ts";
 import { ScheduleJobAmbiguousError, ScheduleJobNotFoundError } from "../src/errors.ts";
 import { runScheduleJob } from "../src/run-job.ts";
+import { scheduleStatePath } from "../src/scheduler-argv.ts";
+import {
+  APPLIED_APP_ROOT,
+  type AppliedJob,
+  type PlannedService,
+  engineIdentity as identity,
+  scheduleAppPlan,
+} from "./applied-plan-fixture.ts";
 
 const appRoot = AbsolutePath.make("/tmp/schedule-run");
 
@@ -61,73 +57,62 @@ const landofile = LoadScopedLandofile.make({
   },
 });
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-03T12:00:00Z"),
-  source: "run.test",
-  runtime: 4 as const,
-};
+// A manual run asks the sidecar's scheduler, at the state directory it was started with, to admit the job.
+const manualRun = (job: string, sidecar = "web-schedule") => [
+  "/run/lando/helper/engines/lando-scheduler",
+  "schedule-run",
+  "--state",
+  scheduleStatePath(APPLIED_APP_ROOT, sidecar),
+  "--job",
+  job,
+  "--",
+];
 
-const servicePlan = (name: string, clonedFrom?: string) =>
-  ServicePlan.make({
-    name: ServiceName.make(name),
-    type: "compose",
-    provider: ProviderId.make("lando"),
-    primary: name === "web",
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-    ...(clonedFrom === undefined
-      ? {}
-      : { provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { from: clonedFrom } } }),
+/** The Landofile with the web service's `ok` job replaced, as an edit made after the last restart. */
+const withWebJob = (job: AppliedJob) =>
+  LoadScopedLandofile.make({
+    ...landofile,
+    document: {
+      ...landofile.document,
+      services: {
+        ...landofile.document.services,
+        [ServiceName.make("web")]: {
+          type: "compose",
+          schedule: [job, ...webJobs.filter((entry) => entry.name !== "ok" && entry.name !== job.name)],
+        },
+      },
+    },
   });
 
-interface PlannedService {
-  readonly name: string;
-  readonly clonedFrom?: string;
-}
-
-const identity = (host: string): EngineIdentity => ({
-  fingerprint: host,
-  endpoint: `unix:///${host}/podman.sock`,
-});
+const webJobs: ReadonlyArray<AppliedJob> = [
+  { name: "ok", every: "@yearly", run: "echo ok" },
+  { name: "argv", every: "@yearly", run: ["echo", "ok"] },
+  { name: "dup", every: "@yearly", run: "true" },
+];
 
 const makePlan = (
   services: ReadonlyArray<PlannedService> = [
     { name: "web" },
-    { name: "web-schedule", clonedFrom: "web" },
-    { name: "web-schedule-1002", clonedFrom: "web" },
+    { name: "web-schedule", clonedFrom: "web", jobs: webJobs },
+    {
+      name: "web-schedule-1002",
+      clonedFrom: "web",
+      jobs: [{ name: "fail", every: "@yearly", run: "exit 3" }],
+    },
   ],
   recordedRoot?: AbsolutePath,
   recordedEngine?: EngineIdentity,
-): AppPlan & Pick<AppliedAppPlan, "engineIdentity"> => ({
-  ...AppPlan.make({
-    id: AppId.make("demo"),
-    name: "demo",
-    slug: "demo",
+) =>
+  scheduleAppPlan({
     root: appRoot,
-    ...(recordedRoot === undefined
-      ? {}
-      : { identity: { appRoot: recordedRoot, ownerKey: appIdentityKey("owner", recordedRoot) } }),
-    provider: ProviderId.make("lando"),
-    services: Object.fromEntries(
-      services.map(({ name, clonedFrom }) => [ServiceName.make(name), servicePlan(name, clonedFrom)]),
-    ),
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  }),
-  ...(recordedEngine === undefined ? {} : { engineIdentity: recordedEngine }),
-});
+    services,
+    ...(recordedRoot === undefined ? {} : { recordedRoot }),
+    ...(recordedEngine === undefined ? {} : { recordedEngine }),
+  });
 
 const makeRuntime = (
   options: {
+    readonly document?: typeof landofile;
     readonly applied?: boolean;
     readonly planServices?: ReadonlyArray<PlannedService>;
     readonly protection?: AppliedStateVersionError;
@@ -165,7 +150,6 @@ const makeRuntime = (
       }),
   };
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("unused"),
     appliedPlansFor: () => Effect.die("unused"),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (_root, _app, lookup) =>
@@ -180,8 +164,8 @@ const makeRuntime = (
     Layer.succeed(
       UserAppResolver,
       UserAppResolver.of({
-        current: Effect.succeed(landofile),
-        load: () => Effect.succeed(landofile),
+        current: Effect.succeed(options.document ?? landofile),
+        load: () => Effect.succeed(options.document ?? landofile),
       }),
     ),
     Layer.succeed(RuntimeProviderRegistry, registry),
@@ -308,7 +292,7 @@ describe("schedule:run", () => {
     expect(runtime.execs).toHaveLength(1);
   });
 
-  test("executes in the sidecar that runs the job, without a user or cwd override", async () => {
+  test("executes through the scheduler's client in the sidecar that runs the job, without a user or cwd override", async () => {
     const runtime = makeRuntime();
     await runtime.run("ok");
     const inherit = runtime.execs[0];
@@ -319,24 +303,93 @@ describe("schedule:run", () => {
       inherit === undefined || "user" in inherit.target,
       "the sidecar already runs as the job user",
     ).toBe(false);
-    expect(inherit?.command.command, "a string job must keep the shell wrapper").toEqual([
+    expect(inherit?.command.command, "a manual run waits on and records through the scheduler").toEqual([
+      ...manualRun("ok"),
       "sh",
       "-c",
       "echo ok",
     ]);
+    expect(inherit?.command.raw, "a job is a user payload, so its exec stays supervised").toBeUndefined();
     expect(
       inherit === undefined || "cwd" in inherit.command,
       "the sidecar default cwd is the timer cwd",
     ).toBe(false);
 
     await runtime.run("argv");
-    expect(runtime.execs[1]?.command.command, "a list job must run as argv").toEqual(["echo", "ok"]);
+    expect(runtime.execs[1]?.command.command, "a list job must run as argv").toEqual([
+      ...manualRun("argv"),
+      "echo",
+      "ok",
+    ]);
 
     await runtime.run("fail");
     expect(String(runtime.execs[2]?.target.service), "a user group must use its suffix name").toBe(
       "web-schedule-1002",
     );
-    expect(runtime.execs[2]?.command.command).toEqual(["sh", "-c", "exit 3"]);
+    expect(runtime.execs[2]?.command.command).toEqual([
+      ...manualRun("fail", "web-schedule-1002"),
+      "sh",
+      "-c",
+      "exit 3",
+    ]);
+  });
+
+  test("runs the Landofile's current command when only the job's run text changed", async () => {
+    const runtime = makeRuntime({
+      document: withWebJob({ name: "ok", every: "@hourly", run: "echo edited" }),
+    });
+    await runtime.run("ok");
+    expect(runtime.execs[0]?.command.command.slice(-3)).toEqual(["sh", "-c", "echo edited"]);
+  });
+
+  test("refuses a job whose overlap changed since the schedule was applied", async () => {
+    const runtime = makeRuntime({
+      document: withWebJob({ name: "ok", every: "@yearly", run: "echo ok", overlap: "allow" }),
+    });
+    const error = await runtime.runFailure("ok");
+    expect(error).toBeInstanceOf(PlanReplanRequiredError);
+    expect(error).toMatchObject({
+      operation: "schedule run",
+      remediation: expect.stringContaining("lando restart"),
+    });
+    if (error instanceof PlanReplanRequiredError) expect(error.message).toContain("overlap: allow");
+    expect(runtime.execs, "a changed policy must not reach the provider").toEqual([]);
+  });
+
+  test("refuses a job the running sidecar does not schedule", async () => {
+    const runtime = makeRuntime({ document: withWebJob({ name: "added", every: "@yearly", run: "true" }) });
+    const error = await runtime.runFailure("added");
+    expect(error).toBeInstanceOf(PlanReplanRequiredError);
+    if (error instanceof PlanReplanRequiredError) expect(error.message).toContain("web.added");
+    expect(runtime.execs).toEqual([]);
+  });
+
+  test("refuses a sidecar whose scheduler an earlier Lando started", async () => {
+    const runtime = makeRuntime({
+      planServices: [
+        { name: "web" },
+        {
+          name: "web-schedule",
+          clonedFrom: "web",
+          entrypoint: ["/usr/local/bin/supercronic", "/usr/local/etc/supercronic/crontab"],
+        },
+      ],
+    });
+    const error = await runtime.runFailure("ok");
+    expect(error).toBeInstanceOf(PlanReplanRequiredError);
+    expect(error).toMatchObject({ remediation: expect.stringContaining("lando restart") });
+    expect(runtime.execs).toEqual([]);
+  });
+
+  test("refuses a same-named clone another feature created", async () => {
+    const runtime = makeRuntime({
+      planServices: [
+        { name: "web" },
+        { name: "web-schedule", clonedFrom: "web", jobs: webJobs, feature: "other" },
+      ],
+    });
+    await expect(runtime.runFailure("ok")).resolves.toBeInstanceOf(PlanReplanRequiredError);
+    expect(runtime.execs).toEqual([]);
   });
 
   test("fails when the applied plan predates the job's sidecar", async () => {

@@ -27,7 +27,6 @@ const service = (name: "web" | "worker"): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},

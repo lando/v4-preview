@@ -75,7 +75,14 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
   ],
   [
     "app:config:edit",
-    { subcommand: "edit", filePath: "/demo/.lando.yml", changed: true, valid: true, dryRun: false },
+    {
+      subcommand: "edit",
+      filePath: "/demo/.lando.yml",
+      changed: true,
+      merged: false,
+      valid: true,
+      dryRun: false,
+    },
   ],
   [
     "app:config:set",
@@ -98,7 +105,14 @@ const globalConfigSuccessValues = new Map<string, unknown>([
   ["meta:global:config", { source: "global", path: "name", value: "global" }],
   [
     "meta:global:config:edit",
-    { subcommand: "edit", valid: true, changed: false, dryRun: false, filePath: "/global/.lando.yml" },
+    {
+      subcommand: "edit",
+      valid: true,
+      changed: false,
+      merged: false,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+    },
   ],
   [
     "meta:global:config:set",

@@ -4,6 +4,8 @@
  * Keep one scoped SourceSession alive through acquisition, preparation, and
  * publication so acquired trees remain leased while recipes use them.
  */
+
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { hostConfigReadPolicy } from "@lando/engine/services/config";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 import { service as processRunnerService } from "@lando/engine/services/process-runner";
@@ -56,6 +58,7 @@ export const retainedSourceTransports = Effect.fnUntraced(function* (registryUrl
       {
         trust: () => Effect.runPromise(resolveTrust(requestContext, injectedTrust, trustEnv)),
         systemCaPems: defaultSystemCaPems,
+        http: makeSourceGitHttp(Option.getOrUndefined(client), requestContext),
       },
     ),
     archive,

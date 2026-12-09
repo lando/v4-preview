@@ -18,10 +18,10 @@ Put `schedule:` under the service whose code and tools the jobs need. Save this 
 
 ```yaml
 name: schedule-demo
+primary: appserver
 services:
   appserver:
     type: "node:22"
-    primary: true
     environment:
       TZ: "America/Chicago"
     schedule:
@@ -33,14 +33,7 @@ services:
         run: ["node", "--version"]
 ```
 
-Each job takes these keys:
-
-| Key | What to write |
-| --- | --- |
-| `name` | A name unique within the service. Start with a letter, then use letters, digits, `_`, or `-`. |
-| `every` | When the job runs. See the forms below. |
-| `run` | The command. A string is a shell script that `sh` runs, so pipes and `$(...)` work and it can span several lines. A list runs as written, with no shell. |
-| `user` | Optional. The container user the job runs as. See [Choose the user](#choose-the-user). |
+See the [schedule job fields](../../reference/schemas/schedule-job.mdx) for the accepted keys. A string `run` is a shell script that `sh` runs, so pipes and `$(...)` work and it can span several lines. A list runs as written, with no shell. To change the container user, see [Choose the user](#choose-the-user). To let runs of one job overlap, see [Choose what happens when runs overlap](#choose-what-happens-when-runs-overlap).
 
 `every` accepts three forms:
 
@@ -48,7 +41,7 @@ Each job takes these keys:
 - A named schedule: `@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, or `@annually`.
 - `@every <duration>` with a whole number of seconds and a step that lines up with the clock: seconds or minutes that divide 60, or hours that divide 24. `@every 30s`, `@every 5m`, and `@every 6h` are valid. `@every 24h` means daily at midnight.
 
-Quote `every` values. A bare `@` or `*` at the start of a YAML value isn't a plain string.
+Quote `every` values. A bare `@` or `*` at the start of a YAML value isn't a plain string. Write `every` on one line, with spaces between the fields.
 
 A job can be several shell lines. Write `run` as a YAML block and Lando runs the lines as one script:
 
@@ -66,7 +59,7 @@ services:
 
 A job starts in the service's working directory, the directory the service's own process starts in. Lando service types such as `php:*` and `node:*` start in the app mount, `/app`. A `type: compose` service uses its image's `WORKDIR`.
 
-Keep secrets out of `run`. Lando writes job commands into the image it builds for the jobs, so a secret reference such as `${secret:API_TOKEN}` in `run` fails loading with `LandofileValidationError`. Bind the secret in the service's `environment` and read it as `$API_TOKEN` in a string `run`:
+Keep secrets out of `run`. Lando records each job's command in the container configuration of the service that runs it, where anyone who can inspect the container can read it, so a secret reference such as `${secret:API_TOKEN}` in `run` fails loading with `LandofileValidationError`. Bind the secret in the service's `environment` and read it as `$API_TOKEN` in a string `run`:
 
 ```yaml
 services:
@@ -89,15 +82,13 @@ Start the app:
 lando start
 ```
 
-The first start after you add a schedule takes longer, because Lando builds the scheduler into an image for the jobs. That build downloads the scheduler once and checks its SHA-256 before installing it. Nothing is downloaded when containers start.
-
-`lando info` now lists a second service, `appserver-schedule`. That's the sidecar that runs the jobs.
+`lando info` now lists a second service, `appserver-schedule`. That's the sidecar that runs the jobs. Its scheduler ships with Lando, so nothing is downloaded or installed in your image for it.
 
 <Guide>
 
 ## List the jobs
 
-`lando schedule:list` prints each job's service, name, schedule, next run time, timezone, user, and sidecar. It reads the Landofile, so it works before the app has started:
+`lando schedule:list` prints each job's service, name, schedule, next run time, timezone, user, and sidecar, and whether runs of the job may overlap. It reads the Landofile, so it works before the app has started. Until then, each job's scheduler state is `not-started`:
 
   <Scenario id="list-jobs" render>
     <Step name="scaffold">
@@ -112,6 +103,8 @@ The first start after you add a schedule takes longer, because Lando builds the 
       <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"timezone\":\\s*\"America/Chicago\"" } }} />
       <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"nextRun\":\\s*\"" } }} />
       <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"sidecar\":\\s*\"appserver-schedule\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"overlap\":\\s*\"skip\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"scheduler\":\\s*[{]\\s*\"state\":\\s*\"not-started\"" } }} />
     </Step>
     <Step name="list-one-service">
       <Run command="lando schedule:list --service appserver --format=json" />
@@ -123,7 +116,85 @@ With `--format=json` the result is `{ "jobs": [...] }`. `--service <name>` limit
 
 `sidecar` is the service that runs the job. Pass that name to `lando logs --service` to read the job's output, or to `lando exec` to open a shell where the job runs.
 
-A job whose calendar never occurs, such as `"0 0 31 2 *"` for February 31, is still listed. It has no next run.
+`nextRun` is a UTC time. Once the sidecar runs the job as the Landofile declares it, `nextRun` is the time the scheduler itself will start the job. Before that, Lando works it out from the Landofile with the scheduler's rules. A job whose calendar never occurs, such as `"0 0 31 2 *"` for February 31, is still listed. It has no next run.
+
+## See whether a job ran
+
+Once the app is running, `lando schedule:list` also reports what each job did. Lando reads that from the sidecar, so the list shows the same answer whether a run was timed or started with `lando schedule:run`:
+
+```sh
+lando schedule:list
+```
+
+Each job's line ends with its scheduler state and, after the job has run, its last result, such as `scheduler=running  last=failed(3)@2026-12-06T18:00:02Z  skipped=2`. When that last run failed or ended on a signal, the list prints up to five of the last lines it wrote under the job's line, each starting with `| `. Those lines come from the run's stderr, or from its stdout when it wrote nothing to stderr.
+
+The JSON result carries the details:
+
+| Field | What it tells you |
+| --- | --- |
+| `scheduler.state` | `running` while the sidecar runs the scheduler. `exited` (with `scheduler.exitCode`) when the scheduler stopped, `not-started` before the app's first start, and `not-applied` when the running app has no sidecar for the job yet. `unavailable` means Lando couldn't reach the container engine or inspect the sidecar, and `scheduler.detail` says why. When only the job history can't be read, the state stays as observed and `scheduler.detail` says the history is unavailable and why. |
+| `lastRun` | The most recent run that finished: `trigger` (`timer` or `manual`), `startedAt`, `finishedAt`, `outcome`, and `output`. `succeeded` exited 0, `failed` carries the `exitCode`, `signalled` carries the `signal`, and `interrupted` lost its process before the job ended, for example because the sidecar stopped. |
+| `lastRun.output` | The end of what the run printed: `stdout` and `stderr` each hold up to the last 4,096 bytes of that stream, and `stdoutTruncated` and `stderrTruncated` say whether the run printed more. An `interrupted` run has no output. |
+| `running` | Runs of the job going on right now, each with its `trigger` and `startedAt`. |
+| `skipped` | How many timed runs Lando skipped because the previous run was still going, and when the last skip happened. |
+| `applied` | `current` when the sidecar runs the job as the Landofile declares it, `pending-restart` when the Landofile changed since the last `lando start` or `lando restart`. |
+
+The times are UTC. Lando reads the sidecar's state without starting anything, so `lando schedule:list` still answers while the app is stopped. When the sidecar is stopped, the last result it recorded stays listed, and a run it never finished shows as `interrupted`.
+
+Lando redacts a run's output before the list shows it, in text, in JSON, and to MCP clients alike. A line such as `API_TOKEN=abc123` shows as `API_TOKEN=[redacted]`, and the app's own secret values are masked wherever they appear. When a stream printed more than Lando kept, its kept output starts mid-line, so Lando drops that partial first line: it may hold the end of a secret whose name was cut off.
+
+The scheduler keeps this history inside the sidecar, in a directory under `/tmp`. It survives `lando stop` and `lando start`. A change that recreates the sidecar starts a new history: editing `schedule:`, `lando rebuild`, and `lando destroy`. The exception is a service that mounts a volume or bind at `/tmp`: the sidecar shares that mount, so the history lives there and survives. A `tmpfs` at `/tmp` keeps the history private to the container, so `lando schedule:list` can't read it, and `scheduler.detail` says so.
+
+  <Scenario id="job-status" layer="e2e" timeout={600000} render={false} reason="Prove that timed runs, manual runs, redacted output tails, skips, allowed overlap, log lines, and a stopped scheduler appear as documented">
+    <Step name="scaffold">
+      <UseFixture name="schedule-status" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Run command="lando schedule:run report --format=json" expectExit={3} />
+      <Run command="lando exec appserver-schedule -- sleep 6" />
+    </Step>
+    <Step name="list-running">
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"tick\"(?:(?!\"name\":)[\\s\\S])*?\"applied\":\\s*\"current\",\\s*\"scheduler\":\\s*[{]\\s*\"state\":\\s*\"running\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"tick\"(?:(?!\"name\":)[\\s\\S])*?\"lastRun\":\\s*[{][^}]*\"trigger\":\\s*\"timer\"[^}]*\"outcome\":\\s*\"succeeded\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"slow\"(?:(?!\"name\":)[\\s\\S])*?\"skipped\":\\s*[{]\\s*\"count\":\\s*[1-9]" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\"(?:(?!\"name\":)[\\s\\S])*?\"lastRun\":\\s*[{][^}]*\"trigger\":\\s*\"manual\"[^}]*\"outcome\":\\s*\"failed\",\\s*\"exitCode\":\\s*3" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\"(?:(?!\"name\":)[\\s\\S])*?\"output\":\\s*[{]\\s*\"stdout\":\\s*\"report\\\\n\"" } }} />
+    </Step>
+    <Step name="list-allow">
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"parallel\"(?:(?!\"name\":)[\\s\\S])*?\"overlap\":\\s*\"allow\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { not: { regex: "\"name\":\\s*\"parallel\"(?:(?!\"name\":)[\\s\\S])*?\"skipped\"" } } }} />
+    </Step>
+    <Step name="redact-output">
+      <Verify command="lando schedule:run leak" expectExit={4} expect={{ stdout: { regex: "API_TOKEN=" } }} />
+      <Verify command="lando schedule:list" expect={{ stdout: { regex: "appserver[.]leak [^\\n]*last=failed[(]4[)][^\\n]*\\n    last stdout lines:\\n    [|] API_TOKEN=" } }} />
+      <Verify command="lando schedule:list" expect={{ stdout: { not: { regex: "not-a-secret" } } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"leak\"(?:(?!\"name\":)[\\s\\S])*?\"output\":\\s*[{]\\s*\"stdout\":\\s*\"API_TOKEN=" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { not: { regex: "not-a-secret" } } }} />
+      <Verify command="lando bun mcp-schedule-list.ts" expect={{ stdout: { regex: "\"name\":\"leak\"(?:(?!\"name\":)[\\s\\S])*?\"output\":[{]\"stdout\":\"API_TOKEN=" } }} />
+      <Verify command="lando bun mcp-schedule-list.ts" expect={{ stdout: { regex: "\"isError\":false" } }} />
+      <Verify command="lando bun mcp-schedule-list.ts" expect={{ stdout: { not: { regex: "not-a-secret" } } }} />
+    </Step>
+    <Step name="log-lines">
+      <Verify command="lando logs --service appserver-schedule" expect={{ stdout: { regex: "lando: started scheduled job tick [(]timer, run [0-9a-f]{8}[)]" } }} />
+      <Verify command="lando logs --service appserver-schedule" expect={{ stdout: { regex: "lando: scheduled job tick succeeded [(]run [0-9a-f]{8}, " } }} />
+      <Verify command="lando logs --service appserver-schedule" expect={{ stdout: { regex: "lando: skipped scheduled job slow: the run that started at " } }} />
+      <Verify command="lando logs --service appserver-schedule" expect={{ stdout: { regex: "lando: started scheduled job leak [(]manual, run [0-9a-f]{8}[)]" } }} />
+      <Verify command="lando logs --service appserver-schedule" expect={{ stdout: { not: { regex: "API_TOKEN" } } }} />
+    </Step>
+    <Step name="list-stopped">
+      <Run command="lando stop" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\"(?:(?!\"name\":)[\\s\\S])*?\"state\":\\s*\"exited\"(?:(?!\"name\":)[\\s\\S])*?\"lastRun\":\\s*[{][^}]*\"trigger\":\\s*\"manual\"" } }} />
+    </Step>
+    <Step name="history-kept-across-start">
+      <Run command="lando start" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\"(?:(?!\"name\":)[\\s\\S])*?\"state\":\\s*\"running\"(?:(?!\"name\":)[\\s\\S])*?\"lastRun\":\\s*[{][^}]*\"trigger\":\\s*\"manual\"[^}]*\"outcome\":\\s*\"failed\",\\s*\"exitCode\":\\s*3" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ## Run a job now
 
@@ -133,15 +204,19 @@ Don't wait for the clock while you're writing a job. Run it once by name:
 lando schedule:run report
 ```
 
-The job runs in the sidecar that schedules it, here `appserver-schedule`. A manual run is the same execution as a timed one: same container user, same working directory, same environment.
+The job runs in the sidecar that schedules it, here `appserver-schedule`. A manual run uses the same container user, working directory, environment, and `sh` as a timed one. It runs the job's current `run` from the Landofile, so you can edit a command and try it again without restarting.
 
-That means the app has to be running with the schedule applied. After you add a job, or change `user:` so the set of sidecars changes, run `lando restart` first. Otherwise the command fails with `PlanReplanRequiredError`. Its message names the job and the missing sidecar, and its remediation is to run `lando restart`. You get the same error, with the same fix, when the running service of that name isn't that job's sidecar.
+The job's output reaches your terminal as the job prints it: stdout on stdout, stderr on stderr. It doesn't go to the sidecar's log. `lando schedule:run` returns the job's exit code, and Lando records the run like a timed one: its result and the end of its output become the job's `lastRun` in `lando schedule:list`, with trigger `manual`.
 
-When the app is stopped, or the sidecar has exited, the command fails with `ServiceExecError`. Its message says the sidecar isn't running, and its remediation is to run `lando start`.
+A manual run follows the job's `overlap` setting. When a run of the job is already going and the job doesn't allow overlap, `lando schedule:run` waits for that run to finish, then starts. It prints one line on stderr while it waits, naming when the running run started. Press Ctrl+C to stop waiting: the command exits 130 and the job doesn't start later. Ctrl+C after the job has started stops the job and every process it started.
+
+A manual run needs the app running with the schedule applied. After you add a job, change its `overlap`, or change `user:` so the set of sidecars changes, run `lando restart` first. Otherwise the command fails with `PlanReplanRequiredError`. Its message names the job, and its remediation is to run `lando restart`. You get the same error, with the same fix, when the running service of that name isn't that job's sidecar.
+
+When the app is stopped, or the sidecar has exited, the command fails with `ServiceExecError`. Its message says the sidecar isn't running, and its remediation is to run `lando start`. If the scheduler in a running sidecar refuses the run or doesn't answer, the job doesn't run: the command exits 125 and prints one line on stderr that says why.
 
 If the app is recorded on a different container engine, `lando schedule:run` reports `AppPlacementError` with both connections and does not run the job. See [Restore the connection or drop the record](../setup/provider-selection.mdx#know-which-commands-refuse-a-different-engine).
 
-The job's output reaches your terminal as the job prints it: stdout on stdout, stderr on stderr. `lando schedule:run` returns the job's observed exit code. If the stream ends without a status, Lando reports `ServiceExecError` instead of success and does not run the job again. Check what the job changed before rerunning it.
+If the output stream ends without a status, Lando reports `ServiceExecError` instead of success and does not run the job again. Check what the job changed before rerunning it.
 
 Scripts and agents read the same run as stream frames. With `--format=ndjson`, every line on stdout is one JSON frame. Each `stdout` or `stderr` frame carries a piece of the job's output as it arrives, `event` frames report Lando's own lifecycle events, and the last line is a single `result` frame that holds the command envelope:
 
@@ -187,6 +262,28 @@ A name that no service uses fails with `ScheduleJobNotFoundError`, which lists t
     </Step>
   </Scenario>
 
+  <Scenario id="manual-run-waits" layer="e2e" timeout={600000} render={false} reason="A manual run of a skip job waits for the timed run holding it, and a changed overlap is refused until a restart">
+    <Step name="scaffold">
+      <UseFixture name="schedule-status" />
+    </Step>
+    <Step name="wait">
+      <Run command="lando start" />
+      <Run command="lando exec appserver-schedule -- sh -c 'i=0; until [ -e /tmp/held ] || [ $i -ge 150 ]; do i=$((i+1)); sleep 0.2; done; [ -e /tmp/held ]'" />
+      <Verify command="lando schedule:run hold" expect={{ stderr: { regex: "lando: waiting for scheduled job hold: the run that started at " } }} />
+      <Verify command="lando schedule:run parallel" expect={{ stderr: { not: { regex: "waiting for scheduled job" } } }} />
+    </Step>
+    <Step name="refuse-changed-overlap">
+      <Run command={`lando app:config:set services.appserver.schedule '[{"name":"tick","every":"@every 1s","run":"echo tick"},{"name":"slow","every":"@every 1s","run":"sleep 3","overlap":"allow"},{"name":"parallel","every":"@every 1s","run":"sleep 3","overlap":"allow"},{"name":"report","every":"@yearly","run":"echo report; exit 3"},{"name":"hold","every":"@every 1s","run":"if [ ! -e /tmp/held ]; then touch /tmp/held; sleep 60; fi"}]' --type json`} />
+      <Run command="lando schedule:run slow --format=json" expectExit={1} />
+      <Verify errorTag="PlanReplanRequiredError" expect={{ regex: "overlap: allow" }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"slow\"(?:(?!\"name\":)[\\s\\S])*?\"applied\":\\s*\"pending-restart\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 If two services use the same job name, the command fails with `ScheduleJobAmbiguousError`. Pass `--service` with the service the job is declared on, not the sidecar's name:
 
 ```sh
@@ -201,7 +298,9 @@ Timed runs write to the log of the sidecar that runs them. `lando schedule:list`
 lando logs --service appserver-schedule
 ```
 
-The log shows what each job printed, as the job printed it, with its stdout and stderr kept apart. Around that output the scheduler writes its own lines: one when a run starts and one when it ends, each naming the job's script, such as `/usr/local/etc/supercronic/jobs/heartbeat`. The end line says `job succeeded`, or `error running command: exit status 3` for a job that exited with 3.
+The log shows what each job printed, as the job printed it, with its stdout and stderr kept apart. Around that output the scheduler writes its own lines, each starting with `lando:` and naming the job. A run starts with a line such as `lando: started scheduled job heartbeat (timer, run 3f9c2a1b).` and ends with one such as `lando: scheduled job heartbeat succeeded (run 3f9c2a1b, 12ms).`, where `3f9c2a1b` stands for the start of that run's id. A manual run gets the same two lines, with `manual` in place of `timer`, but its output goes to the terminal that ran `lando schedule:run`, not to this log.
+
+To find out whether a job ran and how it ended, use `lando schedule:list` instead. It shows the end of a failed run's output too. See [See whether a job ran](#see-whether-a-job-ran).
 
 A job that sets `user:` logs to a sidecar with a longer name. See [Choose the user](#choose-the-user).
 
@@ -253,11 +352,9 @@ lando logs --service appserver-schedule-node
 
 The schedule zone for a service's jobs comes from `TZ` under that service's `environment:`, written there as a plain string. A leading `:` is ignored. Without it, jobs run on UTC. A `TZ` that arrives another way, such as an `env_file` or a value Lando computes, doesn't set the schedule zone. There is no app-wide timezone key; see [Set the timezone](./timezone.mdx).
 
-The schedule zone decides when jobs run, and `lando schedule:list` reports next runs in it. A job's own environment is the service's environment, unchanged, so with `TZ` set under `environment:` the timer and `date` inside a job agree.
+The schedule zone decides when jobs run, and `lando schedule:list` works out next runs in it. Lando times jobs with zone data that ships with Lando, so a job starts at the same moments whatever image the service uses. The image needs no timezone database for that.
 
-A zone other than UTC needs a timezone database in the image. Most Debian-based images ship one. Bare Alpine and Ubuntu images don't, so Lando installs it in the sidecar's image with the image's package manager, `apk` or `apt-get`. Your jobs then run in the zone you set without any change to the Landofile.
-
-Lando installs the database in the sidecar's image only. The service's own image stays as you built it, so a program in `appserver` itself still sees UTC until that image has the database too. On Alpine, add it to the service:
+What a job sees is up to the image. A job's environment is the service's, `TZ` included, so `date` inside a job reads the image's own timezone database, as the service's processes do. On an image without one, such as bare Alpine, `date` prints UTC even though the job started on Chicago time. To give the service and its jobs local time, add the database to the service's image. The sidecar has the same image build steps, so its jobs get it too:
 
 ```yaml
 services:
@@ -270,11 +367,35 @@ services:
           user: root
 ```
 
-When the sidecar's image still can't load the zone, `lando start` or `lando restart` fails while it builds that image. The error is one line that names the service and the `TZ` value. The usual cause is a misspelled zone name. If the package install itself failed, for example without network access, the package manager's error appears just above that line; fix it and run the same command again. An image with neither `apk` nor `apt-get` needs the timezone database in the service's `build.artifact`.
+`TZ` has to be a zone name spelled exactly as the zone database spells it, capitalization included. Lando checks it when it plans the app, before it builds or starts anything. A POSIX rule string such as `EST5EDT,M3.2.0,M11.1.0`, or `america/chicago` in lowercase, fails `lando start` with `LandofileValidationError`. The message names the service and its `TZ` value, and the remediation names a zone such as `America/Chicago` or `UTC`:
 
-Lando never swaps in UTC for a zone it can't load.
+  <Scenario id="rejected-zone" render>
+    <Step name="scaffold">
+      <UseFixture name="schedule-rejected-zone" />
+    </Step>
+    <Step name="start-rejected">
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "TZ=EST5EDT,M3[.]2[.]0,M11[.]1[.]0[\\s\\S]*America/Chicago" }} />
+    </Step>
+    <Hidden reason="A zone name in the wrong case is rejected the same way">
+      <Step name="start-rejected-case">
+        <Run command="lando app:config:set services.appserver.environment.TZ america/chicago" />
+        <Run command="lando start --format=json" expectExit={1} />
+        <Verify errorTag="LandofileValidationError" expect={{ regex: "TZ=america/chicago" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
 
-`TZ` has to be a zone name. A POSIX rule string such as `EST5EDT,M3.2.0,M11.1.0` fails the same build, with one line that asks for a zone name such as `America/Chicago` or `UTC`.
+Lando never swaps in UTC for a zone it can't use.
+
+## Know what happens when the clocks change
+
+Jobs run on wall-clock time in the schedule zone, so daylight saving changes move them. With `TZ: "America/Chicago"`:
+
+- When the clocks jump from 02:00 to 03:00, as on 2026-03-08, Lando reads a skipped time with the offset from before the jump. `30 2 * * *` runs at 03:30. `0 2 * * *` and `*/15 2 * * *` each run once, at 03:00.
+- When the hour from 01:00 to 02:00 happens twice, as on 2026-11-01, a job whose hour field is `*`, such as `*/5 * * * *`, `0 * * * *`, or `@every 1h` and shorter, runs in both passes, so an interval job never pauses for an hour. Every other job runs once, in the first pass: `30 1 * * *` and `*/15 1 * * *` run only before the clocks go back.
+
+`lando schedule:list` follows the same rules, so a `nextRun` it shows near a change is a time the scheduler keeps.
 
 ## Know what the sidecar shares
 
@@ -286,11 +407,11 @@ Some things stay with the parent only:
 - Healthchecks and certificates.
 - The parent's server process and its app build steps (`build.app`). Those run once, in the parent.
 
-The image needs a shell. Lando rejects the empty `scratch` image and `gcr.io/distroless/*` images when it plans the app. Any other image without a shell fails later, when Lando builds the sidecar's image.
+A job with a string `run` needs `sh` in the image. Lando rejects the empty `scratch` image and `gcr.io/distroless/*` images for those jobs when it plans the app. On any other image without `sh`, each run of a string job fails to start and `lando schedule:list` reports it `failed` with exit code 127. Jobs with a list `run` don't need a shell.
 
 ## Change or remove jobs
 
-Edit `schedule:`, then run `lando start` or `lando restart`. Lando rebuilds only the small layer that holds the job table. You don't need `lando rebuild`.
+Edit `schedule:`, then run `lando start` or `lando restart`. Lando recreates the sidecar with the new jobs. You don't need `lando rebuild`. Until then, `lando schedule:list` marks each job you added or changed as `pending-restart`.
 
 Whole-app `start`, `stop`, `restart`, `rebuild`, and `destroy` include the sidecar. `lando start --service appserver` starts the sidecar with its parent and applies schedule edits too. To rebuild one service and apply its schedule edits together, run `lando rebuild --service appserver`. That rebuild includes the service's sidecars and prerequisites.
 
@@ -298,19 +419,163 @@ Whole-app `start`, `stop`, `restart`, `rebuild`, and `destroy` include the sidec
 
 Delete the `schedule:` list and the next whole-app `start`, `restart`, or `rebuild` removes the sidecar. The result reports it under removed services.
 
-When Landofile layers both set `schedule:` on a service, the higher layer's list replaces the lower one. Jobs don't merge by name. `schedule: []` in a higher layer clears the list.
+## Change a job in a local layer
 
-## Know when a run is skipped
+Landofile layers merge a service's jobs by `name`. A job in a higher layer, such as `.lando.local.yml`, changes only the fields it sets on the lower job with the same name, so you don't copy the whole list to tweak one job. To run `report` every hour on your machine, save this as `.lando.local.yml` next to the `.lando.yml` from [Add jobs to a service](#add-jobs-to-a-service):
 
-A job never runs twice at once. Lando skips a run that comes due while the previous run of the same job is still going. If `heartbeat` starts at 12:00 and takes seven minutes, the 12:05 run is skipped and the job next runs at 12:10. Each skipped run adds a `not starting: job is still running` line to the sidecar's log. Different jobs don't wait for each other.
+```yaml fixture="schedule-local-every/.lando.local.yml"
+services:
+  appserver:
+    schedule:
+      - name: report
+        every: "@hourly"
+```
 
-`lando schedule:run` doesn't take part in this. It starts the job right away, even while a timed run of that job is going.
+List the jobs:
+
+  <Scenario id="local-layer-every" render>
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-every" />
+    </Step>
+    <Step name="list">
+      <Run command="lando schedule:list --format=json" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@hourly\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\",\\s*\"every\":\\s*\"@every 5m\"" } }} />
+    </Step>
+    <Hidden reason="The merged job keeps its inherited run and its place after heartbeat.">
+      <Step name="merged-config">
+        <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[\\s\\S]*\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@hourly\",\\s*\"run\":\\s*\\[\\s*\"node\",\\s*\"--version\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+`report` now runs `@hourly`. It keeps its `run` and its place in the list, and `heartbeat` doesn't change. Like any schedule edit, the change applies on the next `lando start` or `lando restart`.
+
+The same merge covers every job field:
+
+- A job whose name no lower layer uses is added after the inherited jobs, in the order the higher layer lists them.
+- `user:` on a matched job moves it to that user's sidecar, as in [Choose the user](#choose-the-user).
+- A `run` you set replaces the inherited `run` whole, string or list.
+- To drop one inherited job, override the list as shown in [Drop inherited jobs](#drop-inherited-jobs).
+- Lando matches only literal names. If a job in either layer has a `name` that is a template, such as `"{{ env.JOB }}"`, the higher layer's list replaces the lower list.
+- A name used twice in one layer still fails with `LandofileValidationError`. Merging never combines two jobs from the same layer.
+
+<Scenario id="local-layer-merge" render={false} reason="Prove appended names, a replaced run, and a moved user on a merged job.">
+  <Step name="scaffold">
+    <UseFixture name="schedule-local-merge" />
+  </Step>
+  <Step name="list">
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[\\s\\S]*\"name\":\\s*\"report\"[\\s\\S]*\"name\":\\s*\"nightly\"" } }} />
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"0 6 \\* \\* 1-5\"[^}]*\"sidecar\":\\s*\"appserver-schedule-node\"" } }} />
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[^}]*\"sidecar\":\\s*\"appserver-schedule\"" } }} />
+    <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\\[\\s*\"node\",\\s*\"-e\",\\s*\"console.log[(]1[)]\"\\s*\\]" } }} />
+  </Step>
+</Scenario>
+
+  <Scenario id="local-layer-duplicate-name" render={false} reason="A name repeated in one layer must not collapse into one job during the merge.">
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-duplicate" />
+    </Step>
+    <Step name="list-rejected">
+      <Run command="lando schedule:list --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "report[^,]* is already used on this service" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-layer-template-name" render={false} reason="A template job name has no merge identity, so the local list replaces the inherited one.">
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-template-name" />
+    </Step>
+    <Step name="list">
+      <Verify command="lando schedule:list --format=json" env={{ SCHEDULE_JOB: "report" }} expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@daily\"" } }} />
+      <Verify command="lando schedule:list --format=json" env={{ SCHEDULE_JOB: "report" }} expect={{ stdout: { regex: "^(?![\\s\\S]*heartbeat)" } }} />
+    </Step>
+  </Scenario>
+
+### Drop inherited jobs
+
+To replace the inherited jobs instead of merging into them, put `!override` on the list in the higher layer:
+
+```yaml fixture="schedule-local-override/.lando.local.yml"
+services:
+  appserver:
+    schedule: !override
+      - name: nightly
+        every: "@daily"
+        run: "echo nightly"
+```
+
+Only `nightly` runs. `heartbeat` and `report` are gone.
+
+To turn off every inherited job, clear the list:
+
+```yaml fixture="schedule-local-clear/.lando.local.yml"
+services:
+  appserver:
+    schedule: []
+```
+
+The next whole-app `start`, `restart`, or `rebuild` removes the sidecar.
+
+Listing only some jobs in a higher layer no longer drops the others: they merge in. If a local layer relied on that to turn jobs off, add `!override` to its list.
+
+  <Scenario id="local-layer-override" render={false} reason="Prove an overriding local list drops the inherited jobs.">
+    <Step name="override">
+      <UseFixture name="schedule-local-override" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"nightly\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"(heartbeat|report)\")" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-layer-clear" render={false} reason="Prove an empty local list leaves the service with no jobs.">
+    <Step name="clear">
+      <UseFixture name="schedule-local-clear" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"jobs\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+## Choose what happens when runs overlap
+
+By default a job never runs twice at once. When a run comes due while the previous run of the same job is still going, Lando skips it. If `heartbeat` starts at 12:00 and takes seven minutes, the 12:05 run is skipped and the job next runs at 12:10. Each skip adds one line, starting `lando: skipped scheduled job heartbeat:`, to the sidecar's log and counts toward the job's `skipped` in `lando schedule:list`. Different jobs don't wait for each other.
+
+Set `overlap: allow` on a job that is safe to run more than once at a time. Lando then starts every run on time, even while earlier ones are still going:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: ping
+        every: "@every 1m"
+        run: "curl -fsS https://status.example.com/ping"
+        overlap: allow
+```
+
+`overlap` takes `skip`, the default, or `allow`. A changed `overlap` takes effect on the next `lando start` or `lando restart`, like any other schedule edit.
+
+A manual run follows the same setting:
+
+| `overlap` | A timed run that comes due while a run is going | `lando schedule:run` while a run is going |
+| --- | --- | --- |
+| `skip` (default) | Skipped and counted | Waits, then runs |
+| `allow` | Starts | Starts |
+
+Timed runs that come due while a manual run of a `skip` job is going are skipped too.
+
+## Know which runs Lando doesn't replay
 
 Lando doesn't catch up on missed runs. Runs that were due while the app was stopped aren't replayed. After your laptop sleeps, at most the one run that was already pending can start late when it wakes. Earlier missed runs are skipped.
 
 `@every` follows the clock, not the moment the app started. At 12:02, `@every 5m` next runs at 12:05.
 
-When you stop the app, a run that is in progress gets the sidecar's stop grace period, 10 seconds by default, to finish. After that Lando ends it.
+When you stop the app, the scheduler sends each timed run that is in progress `SIGTERM`, and the run gets the sidecar's stop grace period, 10 seconds by default, to finish. A run still going after that ends with the container, and `lando schedule:list` reports it as `interrupted`.
+
+## Notice a scheduler that stopped
+
+The scheduler is the sidecar's only process, so if it exits, the sidecar stops and no job runs until it starts again. `lando schedule:list` shows that next to each job of that sidecar: `scheduler=exited(1)` on the job's line, and in JSON a `scheduler.state` of `exited` with the `scheduler.exitCode` and a `scheduler.remediation` to run `lando start`, which starts the stopped sidecar again. The jobs' last results stay listed.
+
+The sidecar uses the same `restart:` policy as its parent service. A service you set to `restart: unless-stopped` gets a scheduler that comes back on its own. Lando adds no restart policy of its own, so without one a stopped scheduler stays stopped until the next `lando start`.
+
+The scheduler exits right away when it can't start: when it can't create or write its history directory under `/tmp`, for example on an image without a writable `/tmp`, when neither Lando's zone data nor the image's timezone database has the service's zone, or when it can't read its job table. The sidecar then stops, `lando schedule:list` shows it `exited`, and its log has one line that starts with `lando: scheduled jobs cannot start:` and names the cause. When the job table is the cause, that line tells you to run `lando restart`.
 
 ## Fix a rejected schedule
 
@@ -328,12 +593,22 @@ Lando checks `schedule:` whenever it loads the Landofile. An `@every` value that
 
 For every seven minutes within each hour, write `every: "*/7 * * * *"`. Two jobs with the same name on one service fail the same way. `lando app:config:lint` reports these errors without starting anything.
 
-Lando also has the scheduler check the finished job table while it builds the sidecar's image. A table the scheduler would reject fails that build on `lando start` or `lando restart`, not later in the running sidecar.
+An `every` that holds a line break, a tab, or another control character fails the same way, with a message that asks for the schedule on one line:
+
+  <Scenario id="rejected-line-break" render={false} reason="A newline in every is rejected at the cadence path when the Landofile loads">
+    <Step name="scaffold">
+      <UseFixture name="schedule-multiline-every" />
+    </Step>
+    <Step name="list-rejected">
+      <Run command="lando schedule:list --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "on one line" }} />
+    </Step>
+  </Scenario>
 
 </Guide>
 
 ## Next
 
 - [Set the timezone](./timezone.mdx) for `TZ` on a service
-- [Run build steps as root or as your app user](./build-steps.mdx) for what the sidecar's image build repeats
+- [Run build steps as root or as your app user](./build-steps.mdx) for the image build steps the sidecar shares
 - [Run commands inside a service](../cli/exec.mdx) for `lando exec` and `--user`

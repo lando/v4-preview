@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { type Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSshAgentServiceConfig } from "../../src/global-service.ts";
+import { Effect } from "effect";
+import sshAgentGlobalService from "../../src/global-service.ts";
 
 const empty = Buffer.from("000000050c00000000", "hex");
 // One Ed25519 public-key blob and an empty comment, framed as SSH_AGENT_IDENTITIES_ANSWER.
@@ -23,7 +24,7 @@ for (const scenario of [
   test.skipIf(process.platform === "win32")(`declared sidecar readiness: ${scenario.name}`, async () => {
     if (Bun.which("ssh-add") === null)
       throw new Error("OpenSSH ssh-add is required for the POSIX sidecar readiness test.");
-    const readiness = createSshAgentServiceConfig().readiness;
+    const readiness = (await Effect.runPromise(sshAgentGlobalService)).readiness;
     const command = readiness === false ? undefined : readiness?.command;
     if (command === undefined || typeof command === "string") throw new Error("Expected a readiness argv.");
     const root = await mkdtemp(join(tmpdir(), "ssh-reply-"));

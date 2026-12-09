@@ -1,6 +1,7 @@
 import { Context, type Effect, type Schema } from "effect";
 
 import type {
+  CapabilityError,
   PluginLoadError,
   PluginManifestError,
   ServiceTypeCollisionError,
@@ -27,6 +28,7 @@ import type { RegisteredCommand } from "../schema/registered-command.ts";
 import type { GeneratedCertificateEndpoint } from "../schema/service-resolution.ts";
 import type { AppFeatureDefinition } from "./app-features.ts";
 import type { ServiceFeatureDefinition } from "./features.ts";
+import type { ProviderPlacement } from "./provider.ts";
 
 export type { RegisteredCommand } from "../schema/registered-command.ts";
 
@@ -92,11 +94,10 @@ export interface ServiceTypeInput {
   readonly appName?: string;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string;
-  readonly provider?: ProviderId;
-  readonly primary?: boolean;
   readonly metadata: typeof PlanMetadata.Encoded;
   readonly host?: ServiceTypeHostFacts | undefined;
-  readonly capabilities?: ProviderCapabilities;
+  /** The plan's provider and its capabilities; absent when no capability set is known. */
+  readonly placement?: ProviderPlacement;
   readonly projectFiles?: ReadonlyArray<ServiceTypeProjectFileInput>;
   readonly parentResolution?: ServiceTypeResolution | undefined;
 }
@@ -216,7 +217,14 @@ export interface ServiceType {
     service: Pick<ServiceConfig, "port" | "framework" | "via" | "type">,
   ) => PortNumber | undefined;
   readonly schema: Schema.Codec<unknown, unknown>;
-  readonly resolve: (input: ServiceTypeInput) => Effect.Effect<ServiceTypeResolution, ServiceTypeError>;
+  /**
+   * Fails with {@link CapabilityError}, naming `input.placement.provider`, when the configuration
+   * needs a provider capability that `input.placement` lacks, so callers can ask a provider that may
+   * have it. Every other refusal is a {@link ServiceTypeError}.
+   */
+  readonly resolve: (
+    input: ServiceTypeInput,
+  ) => Effect.Effect<ServiceTypeResolution, ServiceTypeError | CapabilityError>;
 }
 
 export class CommandRegistry extends Context.Service<

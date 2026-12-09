@@ -12,7 +12,7 @@ test("prepares the retained authored snapshot without rereading the changed sour
   try {
     // Given
     const file = join(root, ".lando.yml");
-    const content = "name: snapshot\nservices:\n  web:\n    working_dir: /original\n    primary: wrong\n";
+    const content = "name: snapshot\nservices:\n  web:\n    working_dir: /original\n    init: wrong\n";
     await Bun.write(file, content);
     const acquired = await Effect.runPromise(prepareLandofileSource(file));
     await Bun.write(file, "name: replaced\n");
@@ -21,7 +21,7 @@ test("prepares the retained authored snapshot without rereading the changed sour
     // Then
     expect(prepared.value.value).toMatchObject({
       name: "snapshot",
-      services: { web: { working_dir: "/original", primary: "wrong" } },
+      services: { web: { working_dir: "/original", init: "wrong" } },
     });
     expect(prepared.value.provenance.documents).toEqual([
       {
@@ -29,10 +29,11 @@ test("prepares the retained authored snapshot without rereading the changed sour
         form: "yaml",
         layer: "canonical",
         content,
-        digest: sha256Hex(content),
+        digest: acquired.digest,
         document: acquired.value,
       },
     ]);
+    expect(acquired.digest).toBe<string>(sha256Hex(content));
     expect(acquired.value).toMatchObject({ services: { web: { working_dir: "/original" } } });
   } finally {
     await rm(root, { recursive: true, force: true });

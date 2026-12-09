@@ -37,14 +37,16 @@ export const listAppliedPlanInventory = (
     Effect.flatMap((ids) =>
       Effect.forEach(ids, (appId) => inspect(appId).pipe(Effect.map((read) => ({ appId, read })))),
     ),
-    Effect.map(
-      (reads): AppliedStateInventory => ({
-        plans: reads.flatMap(({ read }) => (read.status === "readable" ? [read.plan] : [])),
-        unreadable: reads.flatMap(({ appId, read }) =>
-          read.status === "unreadable" || read.status === "newer-version"
-            ? [unreadableEntryFromRead(read, appId)]
-            : [],
-        ),
-      }),
-    ),
+    Effect.map(appliedPlanInventoryFromReads),
   );
+
+export const appliedPlanInventoryFromReads = (
+  reads: ReadonlyArray<{ readonly appId: AppId; readonly read: AppliedPlanRead }>,
+): AppliedStateInventory => ({
+  plans: reads.flatMap(({ read }) => (read.status === "readable" ? [read.plan] : [])),
+  unreadable: reads.flatMap(({ appId, read }) =>
+    read.status === "unreadable" || read.status === "newer-version"
+      ? [unreadableEntryFromRead(read, appId)]
+      : [],
+  ),
+});

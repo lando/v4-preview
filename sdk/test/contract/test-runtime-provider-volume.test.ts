@@ -55,7 +55,6 @@ const sharedPlan = {
     [worker]: {
       ...database,
       name: worker,
-      primary: false,
       mounts: [{ type: "volume", target: sharedDestination, store: sharedStore, readOnly: false }],
     },
   },

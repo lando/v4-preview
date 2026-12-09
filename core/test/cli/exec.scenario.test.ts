@@ -54,15 +54,10 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const makeService = (
-  name: string,
-  primary = false,
-  environment: Readonly<Record<string, string>> = {},
-): ServicePlan => ({
+const makeService = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment,
   mounts: [],
@@ -74,13 +69,14 @@ const makeService = (
   extensions: {},
 });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): CurrentExecutableAppPlan => ({
+const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): CurrentExecutableAppPlan => ({
   valueModel: 1,
   id: AppId.make("scenario"),
   name: "scenario",
   slug: "scenario",
   root: AbsolutePath.make("/tmp/scenario"),
   provider: providerId,
+  ...(primaryName === undefined ? {} : { primaryService: ServiceName.make(primaryName) }),
   services: Object.fromEntries(services.map((service) => [String(service.name), service])),
   routes: [],
   stores: [],
@@ -245,7 +241,6 @@ const makeLayer = (options: {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(options.provider),
       }),
     ),
@@ -258,7 +253,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
     { argv: ["--service", "database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "psql"], service: "database", command: ["psql"] },
-    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "psql"] },
+    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "--", "psql"] },
     { argv: ["database", "--user", "root", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["web", "--", "-tool"], service: "web", command: ["-tool"] },
     { argv: ["-s", "web", "--", "-tool"], service: "web", command: ["-tool"] },
@@ -266,7 +261,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
     // A `--` before the first word makes that word the program, even when a service has its name.
     { argv: ["--", "database", "--version"], service: "web", command: ["database", "--version"] },
   ])("#2171 routes CLI exec argv $argv literally to $service", async ({ argv, service, command }) => {
-    const plan = makePlan([makeService("web", true), makeService("database")]);
+    const plan = makePlan([makeService("web"), makeService("database")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const input = compiledCommandInputFromArgv("app:exec", argv);
 
@@ -285,7 +280,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   test.each([[["web", "-c", "echo hi"]], [["web", "--user", "root", "whoami"]]])(
     "#2171 rejects %j: a dash command right after a positional service",
     async (argv) => {
-      const plan = makePlan([makeService("web", true)]);
+      const plan = makePlan([makeService("web")], "web");
       const { provider, calls } = makeProvider([]);
       const input = compiledCommandInputFromArgv("app:exec", argv);
 
@@ -301,7 +296,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   );
 
   test("#2171 preserves dash command argv for library calls without CLI provenance", async () => {
-    const plan = makePlan([makeService("web", true)]);
+    const plan = makePlan([makeService("web")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     const result = await Effect.runPromise(
@@ -316,7 +311,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
 
   test("executes the named MCP argument vector without shell reparsing", async () => {
     // Given: a real command spec and a provider recording exact argument boundaries.
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "proof" }]);
     const command = ["appserver", "--", "printf", "%s", "one argument", "--flag", ""];
     const registrySpec: LandoCommandSpec = execSpec;
@@ -338,7 +333,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("returns verbatim exit code, stdout, and stderr from RuntimeProvider.exec", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 5, stdout: "ok-1\nok-2\n", stderr: "warn\n" }]);
     const landofile: LandofileShape = { name: "scenario" };
 
@@ -360,7 +355,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("resolves to the primary service when --service is omitted", async () => {
-    const plan = makePlan([makeService("web", true), makeService("database")]);
+    const plan = makePlan([makeService("web"), makeService("database")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "" }]);
 
     await Effect.runPromise(
@@ -374,7 +369,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("fails with ToolingExecError when the requested service is unknown", async () => {
-    const plan = makePlan([makeService("web", true), makeService("database")]);
+    const plan = makePlan([makeService("web"), makeService("database")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     const exit = await Effect.runPromiseExit(
@@ -411,7 +406,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("fails with ToolingExecError on empty command", async () => {
-    const plan = makePlan([makeService("web", true)]);
+    const plan = makePlan([makeService("web")], "web");
     const { provider, calls } = makeProvider([]);
 
     const exit = await Effect.runPromiseExit(
@@ -428,7 +423,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("peels a leading service name from command when --service is omitted", async () => {
-    const plan = makePlan([makeService("appserver", true), makeService("database")]);
+    const plan = makePlan([makeService("appserver"), makeService("database")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "ok\n" }]);
 
     const result = await Effect.runPromise(
@@ -444,7 +439,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("peels a leading service name and drops a leftover argv terminator", async () => {
-    const plan = makePlan([makeService("appserver", true), makeService("database")]);
+    const plan = makePlan([makeService("appserver"), makeService("database")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "ok\n" }]);
 
     const result = await Effect.runPromise(
@@ -460,7 +455,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("does not peel a single positional that matches a service name", async () => {
-    const plan = makePlan([makeService("ls", true)]);
+    const plan = makePlan([makeService("ls")], "ls");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await Effect.runPromise(
@@ -474,7 +469,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("keeps nested text execution detached from host stdin and TTY", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const input = {
       argv: ["true"],
@@ -495,7 +490,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("direct CLI text execution attaches redirected host stdin", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const input = {
       argv: ["true"],
@@ -517,7 +512,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("honors explicit tty without attaching host stdin", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await Effect.runPromise(
@@ -532,7 +527,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
 
   test("forwards attached terminal facts without synthesizing TERM", async () => {
     // Given
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     // When
@@ -556,7 +551,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
 
   test("forced PTY without attachment gets dimensions but no invented terminal identity", async () => {
     // Given
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const savedColumns = process.env.COLUMNS;
     const savedLines = process.env.LINES;
@@ -584,7 +579,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("attaches a provided stdin stream without requiring interactive TTY mode", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const stdinStream = {
       [Symbol.asyncIterator]: async function* () {},
@@ -606,7 +601,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("does not allocate a TTY when tty is false", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await Effect.runPromise(
@@ -619,7 +614,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("threads --user through to provider.exec", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await Effect.runPromise(
@@ -632,7 +627,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("plain execApp stays renderer-silent while returning captured stderr", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider } = makeProvider([{ exitCode: 1, stdout: "", stderr: "boom\n" }]);
 
     const io = createBufferedRendererIO();
@@ -652,7 +647,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("the CLI boundary emits captured stderr verbatim", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider } = makeProvider([{ exitCode: 1, stdout: "", stderr: "boom\n" }]);
     const io = createBufferedRendererIO();
 
@@ -672,7 +667,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("provider stderr is returned in the typed result for library callers without a renderer", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider } = makeProvider([{ exitCode: 1, stdout: "", stderr: "boom\n" }]);
 
     const result = await Effect.runPromise(
@@ -685,7 +680,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("threads --cwd through to provider.exec spec", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await Effect.runPromise(
@@ -698,13 +693,12 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
   });
 
   test("unknown --service fails with ToolingExecError even when provider selection would also fail", async () => {
-    const plan = makePlan([makeService("web", true)]);
+    const plan = makePlan([makeService("web")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const failingRegistry = Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () =>
           Effect.fail(
             new ProviderUnavailableError({
@@ -770,7 +764,7 @@ describe("execApp — host agent-context env forwarding", () => {
   };
 
   test("forwards present agent markers from the host env into the exec request", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CLAUDECODE: "1", OPENCODE: undefined, CI: "true", AGENT: undefined }, () =>
@@ -785,7 +779,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("omits the env entirely when no agent markers are present", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CLAUDECODE: undefined, OPENCODE: undefined, CI: undefined, AGENT: undefined }, () =>
@@ -800,7 +794,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("explicit exec env wins over a forwarded agent value (precedence)", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CI: "host", CLAUDECODE: "1", OPENCODE: undefined, AGENT: undefined }, () =>
@@ -815,7 +809,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("service env wins over a forwarded agent value (precedence)", async () => {
-    const plan = makePlan([makeService("appserver", true, { CI: "service" })]);
+    const plan = makePlan([makeService("appserver", { CI: "service" })], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CI: "host", CLAUDECODE: "1", OPENCODE: undefined, AGENT: undefined }, () =>
@@ -830,7 +824,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("global agentEnv.allow forwards an extra name and agentEnv.deny suppresses a built-in", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const fooKey = "FOO_TOKEN";
     const savedFoo = process.env[fooKey];
@@ -857,7 +851,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("Landofile agentEnv:false opts the app out of all forwarding", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CLAUDECODE: "1", CI: "true", AGENT: undefined }, () =>
@@ -874,7 +868,7 @@ describe("execApp — host agent-context env forwarding", () => {
   test.each([false, true])(
     "resolved app targets use captured policy enabled=%s without discovery",
     async (enabled) => {
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([{ exitCode: 0 }]);
       let discoveries = 0;
 
@@ -912,7 +906,7 @@ describe("execApp — host agent-context env forwarding", () => {
   );
 
   test("LANDO_AGENT_ENV=0 disables forwarding for a single invocation", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const offKey = "LANDO_AGENT_ENV";
     const saved = process.env[offKey];
@@ -934,7 +928,7 @@ describe("execApp — host agent-context env forwarding", () => {
   });
 
   test("global agentEnv.enabled:false disables forwarding", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CLAUDECODE: "1", CI: "true", AGENT: undefined }, () =>
@@ -1013,7 +1007,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   } as const;
 
   test("TTY without attached facts forwards dimensions only, not host TERM fingerprints", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost }, () =>
@@ -1032,7 +1026,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("TTY with attached facts forwards TERM and COLORTERM, not program fingerprints", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost }, () =>
@@ -1057,7 +1051,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("TTY with attached facts sizes the PTY from the host terminal", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost }, () =>
@@ -1075,7 +1069,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("TTY off leaves capability vars absent even when set on the host", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost }, () =>
@@ -1090,7 +1084,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("TTY off keeps agent-env clean of capability fingerprints", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost, CLAUDECODE: "1" }, () =>
@@ -1105,7 +1099,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("explicit empty/override wins over attached terminal facts", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost }, () =>
@@ -1130,7 +1124,7 @@ describe("execApp — interactive TTY terminal-capability env", () => {
   });
 
   test("does not forward random HOST_* or other junk", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ ...capabilityHost, HOST_SECRET: "shh", HOST_FOO: "nope" }, () =>

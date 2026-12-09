@@ -58,7 +58,6 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
           name: service,
           type: "php:8.3",
           provider: providerId,
-          primary: true,
           sqlite: { path: "db.sqlite" },
           artifact: { kind: "ref", ref: "php:8.3" },
           environment: {},
@@ -140,7 +139,6 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: () => Effect.succeed([recorded]),
           readAppliedPlanStrict: () =>
             scenario === "protected receipt" ? Effect.fail(protection) : Effect.succeed(recorded),

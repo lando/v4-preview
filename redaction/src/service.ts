@@ -13,11 +13,7 @@ import { Context, Effect, Inspectable, Layer, Redactable } from "effect";
 import { expandRedactionValues } from "./exact-values.ts";
 import { collectSecretEnvValues } from "./heuristic-values.ts";
 
-export {
-  collectPublicCredentialValues,
-  collectSecretEnvValues,
-  collectSecretStructuralValues,
-} from "./heuristic-values.ts";
+export { collectSecretEnvValues, collectSecretStructuralValues } from "./heuristic-values.ts";
 
 export interface RedactionForProfileOptions {
   readonly redactionTokens?: Iterable<string> | undefined;

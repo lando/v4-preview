@@ -92,8 +92,8 @@ test("stop preserves attributed exit facts and request timing through its public
 
 test("stop reports only services whose running container it stopped", async () => {
   // Given a two-service app where worker's container is already gone and cron's already exited.
-  const worker = { ...web, name: ServiceName.make("worker"), primary: false };
-  const cron = { ...web, name: ServiceName.make("cron"), primary: false };
+  const worker = { ...web, name: ServiceName.make("worker") };
+  const cron = { ...web, name: ServiceName.make("cron") };
   const twoServices = { ...plan, services: { ...plan.services, [worker.name]: worker, [cron.name]: cron } };
   const containers = [
     { service: cron.name, containerId: "cron-1", action: "already-stopped" as const },

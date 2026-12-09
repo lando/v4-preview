@@ -4,16 +4,16 @@
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "sdk"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -61,6 +61,7 @@
     "./renderer": "./src/renderer/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./secrets": "./src/secrets/index.ts",
+    "./settings": "./src/settings/index.ts",
     "./template": "./src/template/index.ts",
     "./tool-provisioning": "./src/tool-provisioning/index.ts",
     "./verified-stream": "./src/verified-stream/index.ts",
@@ -88,6 +89,7 @@
   },
   "devDependencies": {
     "@types/semver": "^7.8.0",
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "yaml": "2.9.1"
   }
 }

@@ -29,7 +29,6 @@ const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan => ({
   name: ServiceName.make("web"),
   type: "php:8.3",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   ...(projectUser === undefined ? {} : { projectUser }),
   home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },
@@ -49,6 +48,7 @@ const planAt = (root: string, web: ServicePlan): AppPlan => ({
   slug: "tooling-exact",
   root: AbsolutePath.make(root),
   provider: web.provider,
+  primaryService: web.name,
   services: { [web.name]: web },
   routes: [],
   stores: [],
@@ -64,7 +64,6 @@ const enclosing = planAt("/tmp/tooling-exact", service({ name: "www-data", uid: 
 test("tooling identity never borrows an enclosing app's project user", async () => {
   const seen: ToolingInvocation[] = [];
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("unused"),
     list: Effect.succeed([nested.provider]),
     readAppliedPlanStrict: () => Effect.succeed(enclosing),
   });

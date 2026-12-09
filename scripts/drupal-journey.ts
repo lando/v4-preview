@@ -19,6 +19,10 @@ export const DRUPAL_JOURNEY_STEP_IDS = [
   "composer-json",
   "drush-bin",
   "drush-version",
+  "dr-version",
+  "site-install",
+  "drush-uri",
+  "dr-cache-rebuild",
   "destroy",
 ] as const;
 
@@ -59,11 +63,27 @@ export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): reado
       argv: [binary, "exec", "appserver", "--", "test", "-x", "/app/vendor/bin/drush"],
     },
     { id: "drush-version", argv: [binary, "drush", "--version"] },
+    { id: "dr-version", argv: [binary, "dr", "--version"] },
+    {
+      id: "site-install",
+      // The bundled mariadb service creates user and password `lando` and a database named after the app.
+      argv: [
+        binary,
+        "drush",
+        "site:install",
+        "minimal",
+        `--db-url=mysql://lando:lando@database/${name}`,
+        "-y",
+      ],
+    },
+    { id: "drush-uri", argv: [binary, "drush", "status", "--field=uri"] },
+    { id: "dr-cache-rebuild", argv: [binary, "dr", "cache:rebuild"] },
     { id: "destroy", argv: [binary, "destroy", "-y"] },
   ];
 };
 
-const stdoutHasUrl = (stdout: string): boolean => stdout.includes("http://") || stdout.includes("https://");
+const httpUrls = (text: string): readonly string[] =>
+  (text.match(/https?:\/\/[^\s"'<>,;)]+/gu) ?? []).map((url) => url.replace(/[./]+$/u, ""));
 
 export const classifyDrupalJourney = (
   steps: readonly DrupalJourneyStepResult[],
@@ -82,9 +102,13 @@ export const classifyDrupalJourney = (
     }
   }
 
-  const info = steps.find((step) => step.id === "info");
-  if (info === undefined || !stdoutHasUrl(info.stdout)) {
+  const appUrls = httpUrls(steps.find((step) => step.id === "info")?.stdout ?? "");
+  if (appUrls.length === 0) {
     return failed("Info stdout did not include an http(s) URL.");
+  }
+  const drushUrl = httpUrls(steps.find((step) => step.id === "drush-uri")?.stdout ?? "")[0];
+  if (drushUrl === undefined || !appUrls.includes(drushUrl)) {
+    return failed("Drush URI did not match the app URL.");
   }
 
   return { outcome: "passed", exitCode: 0 };
@@ -136,6 +160,7 @@ const main = async (args: readonly string[]): Promise<void> => {
     evidence: {
       info: evidenceFor(steps, "info"),
       drush: evidenceFor(steps, "drush-version"),
+      dr: evidenceFor(steps, "dr-version"),
     },
   } as const;
 

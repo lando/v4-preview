@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
 import { commonContainerLabels } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
@@ -49,9 +49,9 @@ test.each([undefined, "previous-declaration"])(
     const previous = { ...service, ...(previousId === undefined ? {} : { serviceTypeId: previousId }) };
     const desired = { ...service, serviceTypeId: "derived-web" };
     const desiredPlan = { ...plan, services: { web: desired } };
-    const snapshot = { labels: commonContainerLabels(plan, previous) };
+    const snapshot = { labels: Result.getOrThrow(commonContainerLabels(plan, previous)) };
     // When
-    const reasons = bringUpRecreateReasons(desiredPlan, desired, snapshot);
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(desiredPlan, desired, snapshot));
     // Then
     expect(reasons).toEqual([]);
   },

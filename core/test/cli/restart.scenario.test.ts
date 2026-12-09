@@ -112,7 +112,6 @@ const servicePlan = (name: "web"): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -325,7 +324,6 @@ const makeRestartLayer = (
         resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: appliedRecord }),
         appliedPlansFor: () => Effect.succeed([appliedRecord]),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(appliedRecord),
       }),
@@ -473,7 +471,6 @@ describe("lando restart", () => {
       ...web,
       name: ServiceName.make("redis"),
       type: "redis",
-      primary: false,
       endpoints: [{ kind: "published", port: 6379, protocol: "tcp", name: "redis", publication: {} }],
     };
     const plannedApp: AppPlan = { ...plan, services: { [web.name]: web, [redis.name]: redis } };

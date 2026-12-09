@@ -55,10 +55,10 @@ describe("node-api decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "api",
       services: {
         api: {
           type: "node:{{ recipe.node }}",
-          primary: true,
           port: 3000,
           environment: {
             API_FRAMEWORK: "{{ recipe.framework }}",
@@ -120,9 +120,9 @@ describe("node-api decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

@@ -16,6 +16,14 @@ export type CodegenCommand = {
   readonly cwd: string;
 };
 
+/**
+ * Generated module every generator reaches through `@lando/sdk/schema`. The catalog
+ * rewrites it in place, so a generator that imports the SDK while that write is in
+ * flight can observe a truncated module. `groupCodegenWaves` therefore runs this
+ * entry alone in the first wave, ahead of every other entry.
+ */
+export const CODEGEN_FOUNDATION_ID = "core-service-env-catalog";
+
 /** Ordered source of truth for codegen execution and output ownership. */
 export const CODEGEN_CATALOG = [
   {
@@ -26,7 +34,6 @@ export const CODEGEN_CATALOG = [
   },
   {
     id: "build-guide-scenarios",
-    dependsOn: ["core-service-env-catalog"],
     ownership: "derived",
     script: "build-guide-scenarios.ts",
     workspace: "repo",
@@ -58,17 +65,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports `@lando/sdk/schema`, which re-exports generated/core-service-env.ts.
-    // Sharing a wave with that catalog writer lets the import observe a truncated
-    // file (`Bun.write` is not atomic).
-    dependsOn: ["core-service-env-catalog"],
     id: "mutagen-versions",
     ownership: "committed-pin",
     script: "build-mutagen-versions.ts",
     workspace: "repo",
   },
   {
-    dependsOn: ["core-service-env-catalog"],
     id: "docker-cli-versions",
     ownership: "committed-pin",
     script: "build-docker-cli-versions.ts",
@@ -112,7 +114,6 @@ export const CODEGEN_CATALOG = [
   },
   {
     id: "bundled-recipes",
-    dependsOn: ["core-service-env-catalog"],
     ownership: "derived",
     script: "build-bundled-recipes.ts",
     workspace: "repo",
@@ -162,7 +163,7 @@ export const CODEGEN_CATALOG = [
   },
   {
     // Bake the runtime catalog before command modules import the bootstrap layers.
-    dependsOn: ["core-service-env-catalog", "author-dependency-worker"],
+    dependsOn: ["author-dependency-worker"],
     id: "schema-deprecations",
     ownership: "derived",
     script: "build-schema-deprecations.ts",
@@ -183,10 +184,6 @@ export const CODEGEN_CATALOG = [
     ],
   },
   {
-    // Imports `@lando/sdk/schema`, which re-exports generated/core-service-env.ts.
-    // Sharing a wave with that catalog writer lets the import observe a truncated
-    // file (`Bun.write` is not atomic).
-    dependsOn: ["core-service-env-catalog"],
     id: "compiled-decoders",
     ownership: "derived",
     script: "build-compiled-decoders.ts",
@@ -204,7 +201,6 @@ export const CODEGEN_CATALOG = [
       "setup-plugin-flags",
       "mcp-allowlist",
       "host-proxy-allowlist",
-      "core-service-env-catalog",
       "command-registry-manifest",
     ],
   },
@@ -213,7 +209,8 @@ export const CODEGEN_CATALOG = [
     ownership: "derived",
     script: "build-persisted-schema-snapshot.ts",
     workspace: "repo",
-    dependsOn: ["core-service-env-catalog"],
+    // Imports the container-runtime persisted stores, which reach the generated provider images.
+    dependsOn: ["provider-images"],
   },
   {
     id: "command-reference",
@@ -244,15 +241,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports CONFIG_LINT_RULES from @lando/sdk/schema; see core-service-env-catalog consumers.
-    dependsOn: ["core-service-env-catalog"],
     id: "config-lint-rule-reference",
     ownership: "derived",
     script: "build-config-lint-rule-reference.ts",
     workspace: "repo",
   },
   {
-    dependsOn: ["core-service-env-catalog"],
     id: "warning-code-reference",
     ownership: "derived",
     script: "build-warning-code-reference.ts",
@@ -265,7 +259,6 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    dependsOn: ["core-service-env-catalog"],
     id: "php-base-images",
     ownership: "derived",
     script: "build-php-base-images.ts",
@@ -294,6 +287,12 @@ export const CODEGEN_CATALOG = [
     id: "dependency-audit-workflow",
     ownership: "committed-workflow",
     script: "build-dependency-audit-workflow.ts",
+    workspace: "repo",
+  },
+  {
+    id: "ci-timing-report-workflow",
+    ownership: "committed-workflow",
+    script: "build-ci-timing-report-workflow.ts",
     workspace: "repo",
   },
   {
@@ -336,6 +335,12 @@ export const CODEGEN_CATALOG = [
     id: "node-releases-bump-workflow",
     ownership: "committed-workflow",
     script: "build-node-releases-bump-workflow.ts",
+    workspace: "repo",
+  },
+  {
+    id: "test-timings-refresh-workflow",
+    ownership: "committed-workflow",
+    script: "build-test-timings-refresh-workflow.ts",
     workspace: "repo",
   },
   {
@@ -394,6 +399,14 @@ export const groupCodegenWaves = (
   const knownIds = new Set(catalog.map((entry) => entry.id));
   const remaining = new Set(knownIds);
   const waves: CodegenCatalogEntry[][] = [];
+  const foundation = catalog.filter((entry) => entry.id === CODEGEN_FOUNDATION_ID);
+
+  // Every other entry implicitly depends on the foundation, so it is placed alone
+  // ahead of the dependency-ordered waves below.
+  if (foundation.length > 0) {
+    waves.push(foundation);
+    for (const entry of foundation) remaining.delete(entry.id);
+  }
 
   while (remaining.size > 0) {
     const ready = catalog.filter((entry) => {

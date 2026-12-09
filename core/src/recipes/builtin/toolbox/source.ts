@@ -10,11 +10,11 @@ export const source = {
   tags: ["tools", "starter"],
   config: {
     runtime: 4,
-    services: { toolbox: { type: "lando", primary: true, image: TOOLBOX_IMAGE, command: "sleep infinity" } },
+    primary: "toolbox",
+    services: { toolbox: { type: "lando", image: TOOLBOX_IMAGE, command: "sleep infinity" } },
   },
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run `lando start` to boot the toolbox service, or run one-shot tools against it.",
     },
   ],

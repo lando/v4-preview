@@ -2,6 +2,7 @@ import {
   type AppPlan,
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
+  type InstallationRouterConfig,
   type RouterConfig,
 } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
@@ -109,7 +110,7 @@ const toSetupRouter = (
     : { httpsFallbacks: merged.httpsPorts.slice(1) }),
 });
 
-const resolveGlobalRouter: Effect.Effect<RouterConfig | undefined> = Effect.gen(function* () {
+const resolveGlobalRouter: Effect.Effect<InstallationRouterConfig | undefined> = Effect.gen(function* () {
   const configOpt = yield* Effect.serviceOption(ConfigService);
   if (configOpt._tag === "None") return undefined;
   return yield* configOpt.value.load.pipe(Effect.map((config) => config.router));
@@ -120,6 +121,7 @@ export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{
   readonly router: RouterConfig;
   readonly routerPin: RouterPin;
+  readonly portHelper: boolean;
   readonly enabled: boolean;
 }> {
   const globalRouter = yield* resolveGlobalRouter;
@@ -127,6 +129,7 @@ export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
   return {
     router: toSetupRouter(merged, globalRouter, landofileRouter),
     routerPin: extractRouterPins(landofileRouter),
+    portHelper: globalRouter?.portHelper ?? true,
     enabled: merged.enabled,
   };
 });

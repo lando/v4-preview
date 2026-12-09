@@ -89,7 +89,6 @@ test.each([
           makeTestRuntimeProviderRegistry({
             resolveAppliedPlan: () => Effect.succeed(plan),
             list: Effect.succeed([provider.id]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(provider),
           }),
         ),
@@ -170,7 +169,6 @@ test.each([true, false])(
               resolveAppliedPlan: () =>
                 Effect.succeed(globalPlanAt(root, converged && publishesReadiness ? readiness : undefined)),
               list: Effect.succeed([provider.id]),
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),

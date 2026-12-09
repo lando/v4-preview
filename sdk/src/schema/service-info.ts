@@ -8,6 +8,7 @@ import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
 import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
 import { ServiceRoute } from "./service-route.ts";
 
@@ -133,6 +134,22 @@ const ServiceInfoReadiness = Schema.Struct({
   }),
 });
 
+export const ServiceStopObservation = Schema.Struct({
+  signal: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Stop signal the container was created with: a `SIG` name such as `SIGTERM` whatever spelling the runtime used, the number of a realtime signal, or the runtime's own value when Lando does not recognize it.",
+  }),
+  gracePeriodSeconds: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ).annotate({
+    description: "Seconds the runtime waits after the stop signal before it kills what is still running.",
+  }),
+}).annotate({
+  description:
+    "Stop settings read from the service container's inspection; a value the runtime did not report is omitted.",
+});
+export type ServiceStopObservation = typeof ServiceStopObservation.Type;
+
 export const ServiceInfo = Schema.Struct({
   listenerAuthority: Schema.optionalKey(ListenerAuthority).annotate({
     description: "Planned listener ownership and configuration advice, without claiming an observation.",
@@ -144,6 +161,10 @@ export const ServiceInfo = Schema.Struct({
   provider: Schema.String,
   primary: Schema.Boolean,
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",
+  }),
   artifact: Schema.optionalKey(ServiceInfoArtifact).annotate({
     description: "Selected artifact identity without build context, arguments, or inline source.",
   }),
@@ -196,6 +217,11 @@ export const ServiceInfo = Schema.Struct({
   creds: Schema.optionalKey(ServiceCredsDisplay).annotate({
     description: "Service login credentials surfaced by `lando info` when the service publishes them.",
   }),
+  stop: Schema.optionalKey(ServiceStopObservation).annotate({
+    description:
+      "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
+  }),
+  createConfig: Schema.optionalKey(ServiceCreateConfig),
 });
 export type ServiceInfo = typeof ServiceInfo.Type;
 

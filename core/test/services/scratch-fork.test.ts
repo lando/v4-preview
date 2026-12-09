@@ -55,7 +55,6 @@ import * as AppCacheService from "@lando/engine/cache/service";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import { ScratchRegistry, makeScratchRegistry } from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
@@ -71,6 +70,7 @@ import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -147,10 +147,10 @@ const forkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    depends_on:",
   "      - database",
@@ -167,10 +167,10 @@ const routedForkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    routes:",
   "      - hostname: forkme.lndo.site",
@@ -183,10 +183,10 @@ const unroutedForkLandofile = [
   "provider: lando",
   "router:",
   "  enabled: false",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    routes:",
   "      - hostname: forkme.lndo.site",
@@ -255,7 +255,7 @@ const makeScratchForkLayer = (
   options: {
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
-    readonly onCapabilities?: () => void;
+    readonly onSelect?: (target: AppPlan | ProviderId | undefined) => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
     readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;
@@ -357,9 +357,9 @@ const makeScratchForkLayer = (
     AppPlanner,
     Effect.map(AppPlanner, (planner) =>
       AppPlanner.of({
-        plan: (landofile, capabilities, planOptions) =>
+        plan: (landofile, planOptions) =>
           planner
-            .plan(landofile, capabilities, planOptions)
+            .plan(landofile, planOptions)
             .pipe(
               Effect.map((plan) =>
                 options.requiredGlobalServices === undefined
@@ -384,11 +384,11 @@ const makeScratchForkLayer = (
         options.onProviderList?.();
         return [providerId];
       }),
-      capabilities: Effect.sync(() => {
-        options.onCapabilities?.();
-        return capabilities;
-      }),
-      select: () => Effect.succeed(provider),
+      select: (target) =>
+        Effect.sync(() => {
+          options.onSelect?.(target);
+          return provider;
+        }),
     }),
   );
   const scratchRegistryLive = (() => {
@@ -732,8 +732,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         await Bun.write(
           join(dir, ".lando.ts"),
           `export default {
-        name: "shared", router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", home: false, primary: true }
+        name: "shared", router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false }
         }
       };`,
         );
@@ -768,7 +768,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     "rejects an unsatisfied version constraint for the %s before provider capabilities",
     async (_label, source) => {
       await withTempProject(['lando: "<0.0.0"', forkLandofile].join("\n"), async (dir) => {
-        let capabilitiesCalls = 0;
+        let selectCalls = 0;
         const { outcome, scratches } = await Effect.runPromise(
           Effect.gen(function* () {
             const service = yield* ScratchAppService;
@@ -780,8 +780,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             Effect.scoped,
             Effect.provide(
               makeScratchForkLayer(dir, [], [], {
-                onCapabilities: () => {
-                  capabilitiesCalls += 1;
+                onSelect: () => {
+                  selectCalls += 1;
                 },
               }),
             ),
@@ -790,7 +790,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
 
         expect(outcome._tag).toBe("Failure");
         if (outcome._tag === "Failure") expect(outcome.failure._tag).toBe("LandofileVersionConstraintError");
-        expect(capabilitiesCalls).toBe(0);
+        expect(selectCalls).toBe(0);
         expect(scratches).toEqual([]);
       });
     },
@@ -803,11 +803,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         Effect.gen(function* () {
           const landofileService = yield* LandofileService;
           const planner = yield* AppPlanner;
-          const registry = yield* RuntimeProviderRegistry;
           const service = yield* ScratchAppService;
           const landofile = yield* withDiscoveryCwd(dir, landofileService.discover);
-          const sourceCapabilities = yield* registry.capabilities;
-          const sourcePlan = yield* planner.plan(landofile, sourceCapabilities);
+          const sourcePlan = yield* planner.plan(landofile);
           const sourceSnapshot = JSON.stringify(sourcePlan);
           const handle = yield* Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true }));
           return { handle, sourcePlan, sourceSnapshot };
@@ -836,15 +834,37 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     });
   });
 
+  test("plans and starts a fork on the provider it names", async () => {
+    await withTempProject(forkLandofile, async (dir) => {
+      const appliedPlans: AppPlan[] = [];
+      const selectedById: Array<ProviderId | undefined> = [];
+      await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (service) =>
+          Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true })),
+        ).pipe(
+          Effect.provide(
+            makeScratchForkLayer(dir, appliedPlans, [], {
+              onSelect: (target) => {
+                if (typeof target !== "object") selectedById.push(target);
+              },
+            }),
+          ),
+        ),
+      );
+      expect(appliedPlans.map((plan) => plan.provider)).toEqual([providerId]);
+      expect(new Set(selectedById)).toEqual(new Set([providerId]));
+    });
+  });
+
   test("two cwd forks from a subdirectory get distinct owner roots and keep source-relative inputs", async () => {
     const yaml = [
       "name: forkme",
       "runtime: 4",
       "provider: lando",
+      "primary: appserver",
       "services:",
       "  appserver:",
       "    image: node:20-alpine",
-      "    primary: true",
       "    home: false",
       "    environment:",
       "      SOURCE_TOKEN: from-source",
@@ -878,7 +898,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(first.app.root).toBe(left.root);
       expect(second.app.root).toBe(right.root);
       for (const plan of [left, right]) {
-        const primary = Object.values(plan.services).find((service) => service.primary === true);
+        const name = plan.primaryService;
+        const primary = name === undefined ? undefined : plan.services[name];
         if (primary === undefined) throw new Error("expected a primary service");
         expect(serviceAppMount(primary)?.source).toBe(sub);
         expect(primary.mounts.find((mount) => mount.target === "/etc/project")).toMatchObject({
@@ -899,10 +920,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         "provider: lando",
         "router:",
         "  enabled: false",
+        "primary: appserver",
         "services:",
         "  appserver:",
         "    image: node:20-alpine",
-        "    primary: true",
         "    home: false",
         "    mounts:",
         "      - ./config:/etc/project",
@@ -933,9 +954,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
               ),
             ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans))),
           );
-          const primary = Object.values(appliedPlans.at(0)?.services ?? {}).find(
-            (service) => service.primary === true,
-          );
+          const applied = appliedPlans.at(0);
+          const name = applied?.primaryService;
+          const primary = name === undefined ? undefined : applied?.services[name];
           const root = isolate === "cwd" ? cwd : await realpath(String(appliedPlans.at(0)?.root));
           expect(serviceAppMount(primary ?? { mounts: [] })?.source).toBe(root);
           expect(primary?.mounts.find((mount) => mount.target === "/etc/project")).toMatchObject({
@@ -1406,8 +1427,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           runtime: 4,
           router: { enabled: false },
           includes: ["./local.yml", { source: "github:acme/shared", path: "fragment.yml" }],
+          primary: "appserver",
           services: { appserver: {
-            type: "compose", image: "alpine", primary: true, home: false,
+            type: "compose", image: "alpine", home: false,
             environment: { COMPILED_AT: ctx.cwd, MODULE: marker }
           } }
         });`;
@@ -1484,7 +1506,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         name: ctx.cwd === ${JSON.stringify(dir)} ? "source-name" : "copied-name",
         router: { enabled: false },
         services: ctx.cwd === ${JSON.stringify(dir)} ? false : {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { COPY_ONLY: "yes" } }
         }
       });`,
@@ -1517,7 +1539,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           export default () => Effect.succeed(defineLandofile({
             name: "symlinked",
             router: { enabled: false },
-            services: { appserver: { type: "compose", image: "alpine", primary: true,
+            primary: "appserver",
+            services: { appserver: { type: "compose", image: "alpine",
               home: false, environment: { MODULE: basename(marker) } } }
           }));
         `,
@@ -1550,8 +1573,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         join(dir, ".lando.ts"),
         `
         import { label } from "./helper.tsx";
-        export default { router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+        export default { router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { MODULE: label } }
         } };
       `,
@@ -1670,8 +1693,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           join(dir, ".lando.ts"),
           `
         import marker from ${JSON.stringify(alias)};
-        export default { name: "aliased", router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+        export default { name: "aliased", router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { MODULE: marker } }
         } };
       `,
@@ -1862,15 +1885,15 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const evaluatedSource = Symbol.for(evaluationKey);
       const source = `export default (ctx) => {
         if (ctx.cwd === ${JSON.stringify(dir)}) globalThis[Symbol.for(${JSON.stringify(evaluationKey)})] = true;
-        return { name: "global", services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false }
+        return { name: "global", primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false }
         } };
       };`;
       await writeFile(join(dir, ".lando.ts"), source);
       const applied: AppPlan[] = [];
       const destroyCalls: DestroyCall[] = [];
       const routes: RouteRecorder = { applied: [], removed: [] };
-      let capabilitiesCalls = 0;
+      let selectCalls = 0;
       let providerListCalls = 0;
       try {
         const { outcome, listing } = await Effect.runPromise(
@@ -1888,8 +1911,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             Effect.scoped,
             Effect.provide(
               makeScratchForkLayer(dir, applied, destroyCalls, {
-                onCapabilities: () => {
-                  capabilitiesCalls += 1;
+                onSelect: () => {
+                  selectCalls += 1;
                 },
                 onProviderList: () => {
                   providerListCalls += 1;
@@ -1907,8 +1930,15 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             cause: { _tag: "AppIdReservedError" },
           },
         });
-        expect({ capabilitiesCalls, providerListCalls, applied, destroyCalls, listing, routes }).toEqual({
-          capabilitiesCalls: 0,
+        expect({
+          selectCalls,
+          providerListCalls,
+          applied,
+          destroyCalls,
+          listing,
+          routes,
+        }).toEqual({
+          selectCalls: 0,
           providerListCalls: 0,
           applied: [],
           destroyCalls: [],
@@ -1979,9 +2009,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       );
       expect(String(appliedPlans.at(0)?.root)).not.toBe(dir);
       expect(String(appliedPlans.at(0)?.root)).toContain(join("scratch", result.handle.id, "root"));
-      const primaryService = Object.values(appliedPlans.at(0)?.services ?? {}).find(
-        (service) => service.primary,
-      );
+      const applied = appliedPlans.at(0);
+      const name = applied?.primaryService;
+      const primaryService = name === undefined ? undefined : applied?.services[name];
       expect(String(primaryService === undefined ? undefined : serviceAppMount(primaryService)?.source)).toBe(
         dir,
       );

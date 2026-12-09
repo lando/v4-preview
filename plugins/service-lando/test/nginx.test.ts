@@ -71,6 +71,16 @@ const expectUploadDirGuard = (command: string, globs = ["sites/*/files"]): void 
   expect(command).not.toContain("deny all;");
 };
 
+// PHP's own ini decides request size. Front-controller uploads enter via `location /`,
+// so the directive must sit at server scope, ahead of every location.
+const expectServerScopeUnlimitedBody = (command: string): void => {
+  const directive = "\n  client_max_body_size 0;\n";
+  expect(command.split("client_max_body_size")).toHaveLength(2);
+  expect(command).toContain(directive);
+  expect(command.indexOf(directive)).toBeGreaterThan(command.indexOf("server {"));
+  expect(command.indexOf(directive)).toBeLessThan(command.indexOf("location / {"));
+};
+
 const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
   let rejected = false;
   await promise.then(
@@ -132,6 +142,7 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("absolute_redirect off;");
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expect(command).not.toContain("fastcgi_pass");
+    expect(command).not.toContain("client_max_body_size");
     expectSharedErrorPagesBuildStep(plan);
     expect(plan.extensions["@lando/core/service-features"]).toMatchObject({
       buildSteps: expect.arrayContaining([
@@ -234,7 +245,6 @@ describe("nginx ServiceType", () => {
   test("uses the authored service name in endpoint and lando env", async () => {
     const plan = await composeNginxPlan({ type: "nginx" }, "proxy");
 
-    expect(plan.primary).toBe(false);
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "proxy", primary: true },
     ]);
@@ -400,6 +410,29 @@ describe("nginx PHP FastCGI preset", () => {
     expect([...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1])).toEqual(["/tmp/lando-nginx.conf"]);
   });
 
+  test("leaves the request-body limit to PHP for every request the server receives", async () => {
+    // Given / When: nginx fronts a PHP-FPM backend with the generated config.
+    const plan = await composeNginxPlan({ type: "nginx", backend: "appserver", webroot: "/app/web" });
+
+    // Then: nginx imposes no body cap of its own, so a large upload reaches PHP.
+    expectServerScopeUnlimitedBody(planCommandText(plan.command));
+  });
+
+  test.each(["command", "entrypoint"] as const)(
+    "adds no request-body directive when %s is authored",
+    async (field) => {
+      // Given / When: authored startup replaces the generated FastCGI launcher.
+      const plan = await composeNginxPlan({
+        type: "nginx",
+        backend: "appserver",
+        [field]: ["nginx", "-g", "daemon off;"],
+      });
+
+      // Then: the author's nginx configuration stays untouched.
+      expect(JSON.stringify([plan.command, plan.entrypoint])).not.toContain("client_max_body_size");
+    },
+  );
+
   test("denies PHP under authored uploadDirs inside the FastCGI location", async () => {
     const plan = await composeNginxPlan({
       type: "nginx",
@@ -516,6 +549,17 @@ describe("nginx PHP FPM app-feature wire", () => {
     expectPhpFpmPathInfoWire(commandText(commands.get("edge")));
     expect(commandText(commands.get("edge"))).not.toContain("location ~* ^/");
     expect(commands.get("appserver")).toBeUndefined();
+  });
+
+  test("wired FastCGI command leaves the request-body limit to PHP", async () => {
+    const { context, commands } = applyWire([
+      viewOf({ serviceName: "appserver", serviceType: "php:8.3", via: "fpm" }),
+      viewOf({ serviceName: "edge", serviceType: "nginx", backend: "appserver" }),
+    ]);
+
+    await Effect.runPromise(nginxPhpFpmWireFeature.apply(context));
+
+    expectServerScopeUnlimitedBody(commandText(commands.get("edge")));
   });
 
   test("wired FastCGI command denies authored uploadDirs inside the PHP location", async () => {

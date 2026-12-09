@@ -34,10 +34,10 @@ const validInput: RecipeDecomposeInput = { producer: laravelProducer, options: d
 const decomposer = laravelDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const expected = {
   runtime: 4,
+  primary: "appserver",
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      primary: true,
       framework: "laravel",
       uploadDirs: ["storage"],
       webroot: "{{ recipe.webroot }}",
@@ -60,7 +60,7 @@ const expected = {
     },
     database: { type: "{{ recipe.database }}" },
     cache: { type: "redis" },
-    node: { type: "node:22", primary: false, endpoints: [] },
+    node: { type: "node:22", endpoints: [] },
   },
   tooling: {
     artisan: {
@@ -214,8 +214,10 @@ describe("Laravel deterministic decomposition", () => {
   test("publishes a complete, digest-consistent migratable snapshot", async () => {
     // Given published YAML; when decoded; then its declarative inventory and identity agree.
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring Laravel up." },
+    expect(manifest.messages).toEqual([
+      {
+        text: "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists.",
+      },
     ]);
     expect(manifest.snapshot).toEqual(laravelSnapshot);
     expect(manifest.snapshot?.assets).toEqual([]);

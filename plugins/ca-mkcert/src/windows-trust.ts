@@ -1,11 +1,10 @@
 /**
  * The Windows certificate store as seen from WSL. Edge and Chrome on Windows read it, not the Linux
- * stores, so a WSL user reaching Lando from a Windows browser needs the root there too. Lando only
- * inspects it, through WSL interop and Windows' `certutil.exe`; importing it needs a Windows
- * security prompt, so the remediation hands the user a command to run in Windows.
+ * stores. Inspection through WSL interop is read-only; setup may separately plan an import
+ * into the Windows user store.
  */
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
@@ -13,17 +12,28 @@ import { type Context, Effect, Result } from "effect";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { sha1Hex } from "./host-trust.ts";
 import { PROBE_TIMEOUT_MS } from "./system-trust.ts";
+import {
+  DESKTOP_PROBE,
+  WSL_POWERSHELL,
+  parseDesktop,
+  parseWindowsStoreHit,
+  powershellArgs,
+  thumbprintProbeArgs,
+} from "./windows-store-probe.ts";
 
 export interface WindowsTrustPaths {
   /** Files whose presence means WSL can run Windows programs. */
   readonly interop: ReadonlyArray<string>;
   /** Where `certutil.exe` lives when it is not on PATH. */
   readonly certutil: string;
+  /** Where `powershell.exe` lives when it is not on PATH. */
+  readonly powershell: string;
 }
 
 export const WSL_WINDOWS_TRUST_PATHS: WindowsTrustPaths = {
   interop: ["/proc/sys/fs/binfmt_misc/WSLInterop", "/proc/sys/fs/binfmt_misc/WSLInterop-late"],
   certutil: "/mnt/c/Windows/System32/certutil.exe",
+  powershell: WSL_POWERSHELL,
 };
 
 const exists = (path: string): Promise<boolean> =>
@@ -38,14 +48,22 @@ const STORE = {
   location: "CurrentUser\\Root",
 };
 
-/** certutil.exe scope flags and the store each probes; the user store is where remediation adds the root. */
-const SCOPES: ReadonlyArray<readonly [scope: ReadonlyArray<string>, location: string]> = [
-  [["-user"], STORE.location],
-  [[], "LocalMachine\\Root"],
-];
+const LOCATION = {
+  CurrentUser: STORE.location,
+  LocalMachine: "LocalMachine\\Root",
+} as const;
 
 const INTEROP_REMEDIATION =
   "Make sure WSL can run Windows programs (interop is enabled and `certutil.exe` is reachable), then run `lando doctor`.";
+
+type WindowsStoreProbe =
+  | { readonly state: "trusted"; readonly location: string }
+  | { readonly state: "missing" }
+  | {
+      readonly state: "unknown";
+      readonly reason: "interop-unavailable" | "inspection-failed";
+      readonly detail: string;
+    };
 
 export interface WindowsTrustOptions {
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
@@ -58,14 +76,6 @@ export const makeWindowsTrust = ({ processRunner, env, platform, paths }: Window
   const run = (cmd: string, args: ReadonlyArray<string>) =>
     processRunner.run({ cmd, args, timeoutMs: PROBE_TIMEOUT_MS }).pipe(Effect.result);
 
-  const unavailable = (detail: string): TrustStoreStatus => ({
-    ...STORE,
-    state: "unknown",
-    reason: "interop-unavailable",
-    detail,
-    remediation: INTEROP_REMEDIATION,
-  });
-
   const locate = Effect.promise(async () => {
     if (platform !== "linux") return undefined;
     const interop = await Promise.all(paths.interop.map(exists));
@@ -74,7 +84,68 @@ export const makeWindowsTrust = ({ processRunner, env, platform, paths }: Window
       certutil:
         Bun.which("certutil.exe", { PATH: env.PATH ?? "" }) ??
         ((await exists(paths.certutil)) ? paths.certutil : null),
+      powershell:
+        Bun.which("powershell.exe", { PATH: env.PATH ?? "" }) ??
+        ((await exists(paths.powershell)) ? paths.powershell : null),
     };
+  });
+
+  const probe = Effect.fnUntraced(function* (
+    powershell: string | null,
+    root: string,
+  ): Effect.fn.Return<WindowsStoreProbe> {
+    if (powershell === null) {
+      return {
+        state: "unknown",
+        reason: "interop-unavailable",
+        detail: `Lando could not find powershell.exe on PATH or at ${paths.powershell}.`,
+      };
+    }
+    const sha1 = sha1Hex(root);
+    if (sha1 === undefined) {
+      return {
+        state: "unknown",
+        reason: "inspection-failed",
+        detail: "The local CA is not a readable certificate.",
+      };
+    }
+    const ran = yield* run(powershell, thumbprintProbeArgs(sha1));
+    if (Result.isFailure(ran)) {
+      return {
+        state: "unknown",
+        reason: "interop-unavailable",
+        detail: `Lando could not run powershell.exe: ${ran.failure.message}`,
+      };
+    }
+    const hit = parseWindowsStoreHit(ran.success.exitCode, ran.success.stdout);
+    if (hit === "CurrentUser" || hit === "LocalMachine") {
+      return { state: "trusted", location: LOCATION[hit] };
+    }
+    if (hit === "missing") return { state: "missing" };
+    return {
+      state: "unknown",
+      reason: "inspection-failed",
+      detail: `powershell.exe could not inspect the Windows Root stores (exit ${ran.success.exitCode}).`,
+    };
+  });
+
+  const hasDesktop = Effect.fnUntraced(function* (powershell: string): Effect.fn.Return<boolean> {
+    const ran = yield* run(powershell, powershellArgs(DESKTOP_PROBE));
+    return Result.isSuccess(ran) && parseDesktop(ran.success.exitCode, ran.success.stdout);
+  });
+
+  const tempDirectory = Effect.gen(function* () {
+    const read = yield* run("cmd.exe", ["/c", "echo", "%TEMP%"]);
+    if (Result.isFailure(read) || read.success.exitCode !== 0) return undefined;
+    const windows = read.success.stdout.trim();
+    // Only a drive path is suitable for the import; never stage through a WSL UNC path.
+    if (!/^[A-Z]:\\/iu.test(windows) || /[\r\n]/u.test(windows)) return undefined;
+    const converted = yield* run("wslpath", ["-u", windows]);
+    if (Result.isFailure(converted) || converted.success.exitCode !== 0) return undefined;
+    const linux = converted.success.stdout.trim();
+    if (!isAbsolute(linux) || /[\r\n]/u.test(linux)) return undefined;
+    const directory = yield* Effect.result(Effect.tryPromise(() => stat(linux)));
+    return Result.isSuccess(directory) && directory.success.isDirectory() ? { windows, linux } : undefined;
   });
 
   /** A non-elevated command the user can paste into Windows PowerShell. */
@@ -90,32 +161,39 @@ export const makeWindowsTrust = ({ processRunner, env, platform, paths }: Window
   });
 
   return {
+    locate,
+    probe,
+    hasDesktop,
+    tempDirectory,
+    remediation,
     /** The Windows store's view of `root` when running under WSL; no row elsewhere. Reads only. */
-    inspect: Effect.fn("WindowsTrust.inspect")(function* (caroot: string, root: string) {
+    inspect: Effect.fn("WindowsTrust.inspect")(function* (
+      caroot: string,
+      root: string,
+    ): Effect.fn.Return<ReadonlyArray<TrustStoreStatus>> {
       const located = yield* locate;
       if (located === undefined) return [];
-      if (located.certutil === null) {
-        return [unavailable(`Lando could not find certutil.exe on PATH or at ${paths.certutil}.`)];
-      }
-      const sha1 = sha1Hex(root);
-      if (sha1 === undefined) return [unavailable("The local CA is not a readable certificate.")];
-      for (const [scope, location] of SCOPES) {
-        const ran = yield* run(located.certutil, [...scope, "-store", "Root", sha1]);
-        if (Result.isFailure(ran))
-          return [unavailable(`Lando could not run certutil.exe: ${ran.failure.message}`)];
-        if (ran.success.exitCode === 0) {
-          return [{ ...STORE, location, state: "trusted" } satisfies TrustStoreStatus];
+      const status = yield* probe(located.powershell, root);
+      switch (status.state) {
+        case "trusted":
+          return [{ ...STORE, ...status }];
+        case "unknown":
+          return [{ ...STORE, ...status, remediation: INTEROP_REMEDIATION }];
+        case "missing":
+          return [
+            {
+              ...STORE,
+              state: "untrusted",
+              reason: "missing",
+              detail: "Neither the Windows user nor machine Root store holds the local CA.",
+              remediation: yield* remediation(caroot),
+            },
+          ];
+        default: {
+          const exhaustive: never = status;
+          return exhaustive;
         }
       }
-      return [
-        {
-          ...STORE,
-          state: "untrusted",
-          reason: "missing",
-          detail: "Neither the Windows user nor machine Root store holds the local CA.",
-          remediation: yield* remediation(caroot),
-        } satisfies TrustStoreStatus,
-      ];
     }),
   };
 };

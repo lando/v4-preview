@@ -10,10 +10,10 @@ export const source = {
   tags: ["jekyll", "ruby", "static"],
   config: {
     runtime: 4,
+    primary: "builder",
     services: {
       builder: {
         type: "ruby:3.3",
-        primary: true,
         framework: "none",
         build: {
           artifact: [
@@ -40,7 +40,5 @@ export const source = {
       },
     },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to serve the Jekyll site." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to serve the Jekyll site." }],
 } as const satisfies RecipeSource;

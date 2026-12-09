@@ -6,6 +6,7 @@ import {
   GeneratedCertificateEndpoint,
   PortNumber,
   RoutePlan,
+  canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -85,12 +86,40 @@ describe("endpoint publication intent", () => {
     expect(Result.isFailure(result)).toBe(true);
   });
 
-  test.each(["localhost", "999.1.1.1", "127.0.0.1:8080", ""])(
-    "rejects invalid bind address %p",
-    (bindAddress) => {
-      expect(Result.isFailure(Schema.decodeUnknownResult(BindAddress)(bindAddress))).toBe(true);
-    },
-  );
+  test.each([
+    "localhost",
+    "999.1.1.1",
+    "127.0.0.01",
+    "127.0.0.1:8080",
+    "",
+    "::1]/a/[",
+    "[::1]",
+    "fe80::1%eth0",
+    "::1 ",
+    "1::2::3",
+    "1:2:3:4:5:6:7:8:9",
+    "1:2:3:4:5:6:7",
+    "1.2.3.4::",
+    "::12345",
+  ])("rejects invalid bind address %p", (bindAddress) => {
+    expect(Result.isFailure(Schema.decodeUnknownResult(BindAddress)(bindAddress))).toBe(true);
+  });
+
+  test.each([
+    ["0.0.0.0", "0.0.0.0"],
+    ["::", "::"],
+    ["::1", "::1"],
+    ["0:0:0:0:0:0:0:1", "::1"],
+    ["0000:0000:0000:0000:0000:0000:0000:0001", "::1"],
+    ["FE80::A", "fe80::a"],
+    ["2001:db8:0:0:1:0:0:1", "2001:db8::1:0:0:1"],
+    ["1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"],
+    ["::ffff:127.0.0.1", "::ffff:7f00:1"],
+    ["1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"],
+  ])("accepts whole address %p and keeps its spelling, canonically %p", (bindAddress, canonical) => {
+    expect(Schema.decodeUnknownSync(BindAddress)(bindAddress)).toBe(bindAddress);
+    expect(canonicalBindAddress(bindAddress)).toBe(canonical);
+  });
 
   test.each([1, 65535])("accepts boundary port %i", (port) => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(PortNumber)(port))).toBe(true);

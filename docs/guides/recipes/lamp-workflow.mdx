@@ -17,7 +17,7 @@ lando start
 
 The named init creates `lamp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. Apache serves PHP on `appserver`, and MariaDB is up after start. Drop an `index.php` in the project root, then open a URL from `lando info`.
 
-If something else owns 80 or 443, Lando picks the next free port (usually `:8080` / `:8443`) and `lando info` shows it. Once the app is running, `lando open --print` prints that same URL, port included.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. Once the app is running, `lando open --print` prints that same URL, port included.
 
 ## Serve a simple PHP page
 
@@ -53,7 +53,7 @@ lando mariadb -e 'SELECT 1 AS ok;'
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: none`, port `80`, webroot `.`, `allowOverride: true`, Composer 2, HTTP and HTTPS routes, depends on `database` |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site on the LAMP recipe](./craft-workflow.mdx) shows `create-project` installing a project. |
+| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. Other init answers: `database=mysql:8.0`, `composer=2.7.7` or `composer=false`, and `webroot=public`.
 
@@ -102,7 +102,7 @@ The recipe has one database service, so neither command needs `--service`. A `.g
 
 ## Change PHP, database, or webroot later
 
-Init answers set the first Landofile. After that, edit `.lando.yml` and start. See [Change a LAMP stack after init](../lamp-stack-variants/) for MariaDB to MySQL or PostgreSQL swaps and the export you still need before a database swap.
+Init answers set the first Landofile. After that, edit `.lando.yml` and start. See [Change a LAMP stack after init](./lamp-stack-variants.mdx) for MariaDB to MySQL or PostgreSQL swaps and the export you still need before a database swap.
 
 ## Check the config and tear down
 
@@ -166,12 +166,12 @@ Init answers set the first Landofile. After that, edit `.lando.yml` and start. S
 
 ## Next
 
-- [Run a Craft CMS site on the LAMP recipe](./craft-workflow.mdx)
-- [LAMP recipe](../../../recipes/lamp/)
-- [Change a LAMP stack after init](../lamp-stack-variants/)
+- [Run a Craft CMS site](./craft-workflow.mdx)
+- [LAMP recipe](../../../recipes/lamp/README.mdx)
+- [Change a LAMP stack after init](./lamp-stack-variants.mdx)
 - [Run a TYPO3 site on the LAMP recipe](./typo3-workflow.mdx)
-- [Add PHP](../../services/php/)
-- [Add Apache](../../services/apache/)
-- [Add MariaDB](../../services/mariadb/)
-- [Install an extra PHP extension](../../services/php-customization/)
-- [Import and export app databases](../../tooling/db-import-export/)
+- [Add PHP](../services/php.mdx)
+- [Add Apache](../services/apache.mdx)
+- [Add MariaDB](../services/mariadb.mdx)
+- [Install an extra PHP extension](../services/php-customization.mdx)
+- [Import and export app databases](../tooling/db-import-export.mdx)

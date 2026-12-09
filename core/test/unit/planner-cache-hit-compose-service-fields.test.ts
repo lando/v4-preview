@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { deserialize } from "node:v8";
 import { CapabilityError } from "@lando/core/errors";
 import { LandofileShape, type ProviderCapabilities, ServiceName } from "@lando/core/schema";
-import { AppPlanner, PathsService } from "@lando/core/services";
+import { PathsService } from "@lando/core/services";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "@lando/engine/cache/app-plan";
 import { appPlanCachePath } from "@lando/engine/cache/paths";
 import * as AppCacheService from "@lando/engine/cache/service";
@@ -13,7 +13,7 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { literalLandofile } from "../_support/value-contracts.ts";
 
@@ -51,9 +51,9 @@ test("Given a cached plan with profiles, when support is omitted, then the cache
   );
   const runPlan = (capabilities: ProviderCapabilities) =>
     Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalLandofile(landofile, appRoot), capabilities),
-      ).pipe(Effect.provide(plannerLayer)),
+      planWithCapabilities(literalLandofile(landofile, appRoot), capabilities).pipe(
+        Effect.provide(plannerLayer),
+      ),
     );
 
   try {

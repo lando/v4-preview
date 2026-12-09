@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServiceName, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistry from "../../src/plugins/registry.ts";
@@ -25,7 +24,7 @@ test("a catalog type override does not grant identity to a Compose include's cus
     const plan = await Effect.runPromise(
       Effect.gen(function* () {
         const compiled = yield* loadLandofileLayers(root, join(root, ".lando.yml"));
-        return yield* (yield* AppPlanner).plan(compiled, TestRuntimeProvider.capabilities);
+        return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
       }).pipe(
         Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
         Effect.provide(PluginRegistry.layer),
@@ -62,8 +61,7 @@ test.each([
       Effect.gen(function* () {
         const lint = yield* appConfigLint({ cwd: root });
         const compiled = yield* loadLandofileLayers(root, join(root, ".lando.yml"));
-        const planner = yield* AppPlanner;
-        const plan = yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
+        const plan = yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
         return { lint, plan };
       }).pipe(
         Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),

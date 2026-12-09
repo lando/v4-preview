@@ -75,7 +75,6 @@ export const web: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -111,6 +110,7 @@ export const plan: AppPlan = {
     dataName: "test-start",
   },
   provider: providerId,
+  primaryService: web.name,
   services: { [web.name]: web },
   routes: [],
   stores: [],
@@ -419,7 +419,6 @@ export const makeHarness = (
       }),
     ...(options.resourceOwnership === undefined ? {} : { resourceOwnership: options.resourceOwnership }),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(capabilities),
     select: selectProvider,
     resolveAppliedPlan: (
       root: AbsolutePath,
@@ -460,7 +459,7 @@ export const makeHarness = (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, _capabilities, options) =>
+        plan: (landofile, options) =>
           Effect.succeed(
             landofile.document.name === "global"
               ? globalAdmission.globalPlan

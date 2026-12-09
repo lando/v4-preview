@@ -40,7 +40,7 @@ describe("CLI lifecycle adapters", () => {
     }
 
     // Then
-    expect(activeCommandId).toBe("meta:version");
+    expect(activeCommandId()).toBe("meta:version");
     const invocation = getActiveCommandInvocation();
     expect(invocation).toMatchObject({
       commandId: "meta:version",
@@ -65,7 +65,7 @@ describe("CLI lifecycle adapters", () => {
     }
 
     // Then
-    expect(activeCommandId).toBe("app:missing-lifecycle-test-tool");
+    expect(activeCommandId()).toBe("app:missing-lifecycle-test-tool");
     expect(getActiveCommandInvocation()).toMatchObject({
       commandId: "app:missing-lifecycle-test-tool",
       argv: [],

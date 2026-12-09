@@ -46,7 +46,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "nginx",
   provider: plan.provider,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
   mounts: [],
@@ -340,7 +339,7 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   // Legacy fingerprint is unlabeled; the replacement must carry a new create config.
   expect(createdLabels?.["dev.lando.create-config"]).toBeDefined();
   expect(createdLabels?.["dev.lando.create-config"]).not.toBe(
-    commonContainerLabels(old, service)["dev.lando.create-config"],
+    Result.getOrThrow(commonContainerLabels(old, service))["dev.lando.create-config"],
   );
   expect([...volumes.keys()]).toEqual([...stores.map(({ name }) => name), peerStore.name]);
   const adopted = await Effect.runPromise(inventory.load(old.root));

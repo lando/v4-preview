@@ -53,7 +53,6 @@ export const planWith = (
           name,
           type: "test",
           provider: providerId,
-          primary: rawName === "web",
           artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
           environment: {},
           mounts: [],
@@ -84,7 +83,6 @@ export const makeLayer = (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

@@ -32,6 +32,7 @@ export const deferredRouter = Effect.fnUntraced(function* (
   );
   return RouterService.of({
     ...identity,
+    portSelection: Effect.flatMap(resolve, (router) => router.portSelection ?? Effect.succeed(undefined)),
     prepare: (config) => Effect.flatMap(forSetup, (router) => router.prepare?.(config) ?? Effect.void),
     planHostChanges: (config) =>
       Effect.flatMap(resolve, (router) => router.planHostChanges?.(config) ?? Effect.succeed([])),

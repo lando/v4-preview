@@ -12,13 +12,16 @@ import { Option, Predicate, Schema } from "effect";
 import { migrateAppliedInit } from "./applied-init-migrate.ts";
 import { migrateAppliedNames } from "./applied-names-migrate.ts";
 import { visitAppliedNetworkVocabulary } from "./applied-network-vocabulary.ts";
+import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
 
 /**
  * Durable applied-plan frame version: v9 added keepAlive intent; v10 RouteText descriptors; v12
  * planned listen ports; v13 route fact members on RouteText parts; v14 optional data-version contracts.
- * v15 adds publicPort and scheme members on RouteText parts.
+ * v15 adds publicPort and scheme members on RouteText parts; v16 adds optional service dotenv.
+ * v17 replaces per-service primary flags with one optional plan-level service name.
+ * v18 adds inline mounts: read-only files whose content the plan carries.
  */
-export const APPLIED_STATE_VERSION = 16;
+export const APPLIED_STATE_VERSION = 18;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -275,17 +278,15 @@ export const migrateAppliedPlanWithCoordinate = (
   // pullPolicy, and v6 records predate the optional project-user plan fields. v8 predates keepAlive
   // intent, v8 and v9 predate RouteText environment values, v11 predates the optional
   // plannedPort, v12 predates the optional RouteText part member, and v13 predates optional
-  // service dataVersion. v14 predates the publicPort and scheme members, and v15 predates the optional
-  // service dotenv. These additions need no rewrite.
+  // service dataVersion. v14 predates the publicPort and scheme members, v15 predates the optional
+  // service dotenv, and v17 predates inline mounts. These additions need no rewrite.
   // No v5 record holds a Compose pull_policy knob, because no provider ever declared it.
   const initialized =
     fromVersion >= 3 ? raw : migrateAppliedInit(fromVersion === 1 ? migrateV1PlanRaw(raw) : raw);
   const transformed = fromVersion >= 4 ? initialized : migrateAppliedNames(initialized);
   const migrated = visitAppliedNetworkVocabulary(transformed, fromVersion < 8);
   if (typeof migrated === "string") return migrated;
-  // Historical events are invocation intent, not part of the realized plan.
-  const { events: _events, ...applied } = migrated;
-  return Option.getOrElse(decodePlan(applied), () => "plan");
+  return Option.getOrElse(decodePlan(projectHistoricalAppliedPlan(migrated)), () => "plan");
 };
 
 export const migrateAppliedPlan = (raw: unknown, fromVersion: number): AppliedAppPlan | null => {

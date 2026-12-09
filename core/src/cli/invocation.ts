@@ -1,58 +1,12 @@
-import { normalizeCompiledCommandArgv } from "./compiled-normalize";
 import {
-  type LandoFlagEntry,
-  type LandoFlagMatch,
-  type LandoFlagSpelling,
-  landoControlRole,
-  matchLandoFlag,
-} from "./lando-flags";
-
-/**
- * The one lexical contract for a CLI invocation.
- *
- * Nothing outside this module decides whether a token is Lando's. The table in
- * `lando-flags.ts` is the dispatcher-owned surface; `resolveInvocationHead`
- * finds the command name through it, and `splitInvocation` partitions argv into
- * the tokens Lando reads and the tokens the command receives.
- *
- * Original adjacency is authoritative: a flag's value is the token next to it
- * in what the user typed. Removing a flag never makes two tokens adjacent.
- */
-
-export interface CommandClaim {
-  /** Whether the flag takes the adjacent token as its value. */
-  readonly takesNext: boolean;
-}
-
-/**
- * How one owner reads the tokens after its command name. `reservedOutput` is
- * data, not an owner-kind check: the built-in and plugin policies reserve the
- * output spellings before any definition can claim them.
- */
-export interface OwnerPolicy {
-  readonly tail: "none" | "command" | "all";
-  /** Whether the command declares the flag `token` spells, and whether it takes the adjacent token. */
-  readonly claims: (token: string, next: string | undefined) => CommandClaim | undefined;
-  /** Table spellings the walker gives Lando before asking claims. */
-  readonly reservedOutput: ReadonlyArray<LandoFlagSpelling>;
-}
-
-/** A command's own tokens, in typed order, with Lando's removed. */
-export interface CommandTokens {
-  readonly argv: ReadonlyArray<string>;
-  /** Index in `argv` where the verbatim tail starts, or the `--` that ends Lando's reading; `argv.length` when there is neither. */
-  readonly tailStart: number;
-}
-
-export interface TokenSplit {
-  /** Lando's selection tokens (flag plus value) in typed order. */
-  readonly globals: ReadonlyArray<string>;
-  /** Lando's own help and version flags as typed, in order. They are in neither `globals` nor `command`. */
-  readonly controls: ReadonlyArray<string>;
-  readonly help: boolean;
-  readonly version: boolean;
-  readonly command: CommandTokens;
-}
+  type OwnerPolicy,
+  type TokenSplit,
+  requestsHelp,
+  requestsVersion,
+  splitCommandTokens,
+} from "./command-tokens";
+import { normalizeCompiledCommandArgv } from "./compiled-normalize";
+import { type LandoFlagMatch, matchLandoFlag } from "./lando-flags";
 
 export interface InvocationHead {
   /** Index of the last command-name token; unused when there is no owner. */
@@ -143,6 +97,10 @@ export const resolveInvocationHead = (argv: ReadonlyArray<string>): InvocationHe
   };
 };
 
+/** Without a declaration for the owner, a bare `-` anywhere after the command word may be a payload. */
+export const possiblePayloadStdout = (argv: ReadonlyArray<string>, head: InvocationHead): boolean =>
+  head.commandId !== undefined && argv.slice(head.commandEndIndex + 1).includes("-");
+
 export interface InvocationSplit extends TokenSplit {
   /** The subset of `globals` typed after the command name, for owner-aware errors. */
   readonly globalsAfterName: ReadonlyArray<string>;
@@ -151,127 +109,10 @@ export interface InvocationSplit extends TokenSplit {
 const isLandoOwned = (match: LandoFlagMatch): boolean =>
   match.flag.role === "selection" || match.flag.role === "reserved";
 
-const inScope = (flag: LandoFlagEntry, lando: "all" | "output" | "none"): boolean =>
-  lando === "all" || (lando === "output" && flag.output === true);
-
-/** Push a Lando-owned occurrence and, when it consumed one, its adjacent value. */
-const pushOwned = (
-  target: string[],
-  tokens: ReadonlyArray<string>,
-  index: number,
-  token: string,
-  consumed: 0 | 1,
-): void => {
-  target.push(token);
-  const value = tokens[index + 1];
-  if (consumed === 1 && value !== undefined) target.push(value);
-};
-
-const requestsHelp = (controls: ReadonlyArray<string>): boolean =>
-  controls.some((control) => landoControlRole(control) === "help");
-
-const requestsVersion = (controls: ReadonlyArray<string>): boolean =>
-  controls.some((control) => landoControlRole(control) === "version");
-
-const collectTokens = (tokens: ReadonlyArray<string>): string[] => {
-  const collected: string[] = [];
-  for (const token of tokens) if (token !== undefined) collected.push(token);
-  return collected;
-};
-
 /**
- * Classify the tokens typed after a command name. `lando` selects which table
- * flags are read: "all" for the dispatcher, "output" (only output flags) and
- * "none" for callers that have no dispatcher to act on the rest.
- */
-export const splitCommandTokens = (
-  tokens: ReadonlyArray<string>,
-  policy: OwnerPolicy,
-  lando: "all" | "output" | "none" = "all",
-): TokenSplit => {
-  if (policy.tail === "all") {
-    return {
-      globals: [],
-      controls: [],
-      help: false,
-      version: false,
-      command: { argv: collectTokens(tokens), tailStart: 0 },
-    };
-  }
-
-  const hasSeparator = policy.tail === "command" && tokens.includes("--");
-  const reservedOutput = new Set(policy.reservedOutput);
-  const globals: string[] = [];
-  const controls: string[] = [];
-  const argv: string[] = [];
-  let tailStart = -1;
-
-  const takeTail = (from: number): void => {
-    tailStart = argv.length;
-    for (let index = from; index < tokens.length; index += 1) {
-      const token = tokens[index];
-      if (token !== undefined) argv.push(token);
-    }
-  };
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token === undefined) continue;
-    if (token === "--") {
-      takeTail(index);
-      break;
-    }
-
-    const match = lando === "none" ? undefined : matchLandoFlag(token, tokens[index + 1]);
-    if (match !== undefined && reservedOutput.has(match.flag.spelling)) {
-      pushOwned(globals, tokens, index, token, match.consumed);
-      index += match.consumed;
-      continue;
-    }
-
-    const claim = policy.claims(token, tokens[index + 1]);
-    if (claim !== undefined) {
-      argv.push(token);
-      if (claim.takesNext) {
-        const value = tokens[index + 1];
-        if (value !== undefined) {
-          argv.push(value);
-          index += 1;
-        }
-      }
-      continue;
-    }
-
-    if (match !== undefined && inScope(match.flag, lando)) {
-      if (match.flag.role === "help" || match.flag.role === "version") controls.push(token);
-      else pushOwned(globals, tokens, index, token, match.consumed);
-      index += match.consumed;
-      continue;
-    }
-
-    // A typed `--` wins over the first positional, so exec's
-    // service-before-the-separator form keeps its boundary.
-    if (policy.tail === "command" && !hasSeparator && (token === "-" || !token.startsWith("-"))) {
-      takeTail(index);
-      break;
-    }
-    argv.push(token);
-  }
-
-  return {
-    globals,
-    controls,
-    help: requestsHelp(controls),
-    version: requestsVersion(controls),
-    command: { argv, tailStart: tailStart === -1 ? argv.length : tailStart },
-  };
-};
-
-/**
- * Split the whole invocation: the tokens up to and between command words are
- * classified from the table (`--` terminates, help and version end the head
- * scan), and everything after the command name is delegated to
- * `splitCommandTokens`.
+ * Classify tokens up to and between command words, then delegate the command
+ * region to `splitCommandTokens`. A flag's value comes from its original
+ * neighbor in argv, not an adjacency created by removing other tokens.
  */
 export const splitInvocation = (
   argv: ReadonlyArray<string>,
@@ -306,9 +147,11 @@ export const splitInvocation = (
       index += 1;
       continue;
     }
-    const match = matchLandoFlag(token, argv[index + 1]);
+    const next = argv[index + 1];
+    const match = matchLandoFlag(token, next);
     if (match !== undefined && isLandoOwned(match)) {
-      pushOwned(globals, argv, index, token, match.consumed);
+      globals.push(token);
+      if (match.consumed === 1 && next !== undefined) globals.push(next);
       index += 1 + match.consumed;
       continue;
     }
@@ -331,6 +174,16 @@ export const splitInvocation = (
     command: {
       argv: [...preCommand, ...afterName.command.argv],
       tailStart: preCommand.length + afterName.command.tailStart,
+      ...(afterName.command.unknownShortOptions === undefined
+        ? {}
+        : {
+            unknownShortOptions: new Map(
+              [...afterName.command.unknownShortOptions].map(([position, option]) => [
+                preCommand.length + position,
+                option,
+              ]),
+            ),
+          }),
     },
     globalsAfterName: afterName.globals,
   };

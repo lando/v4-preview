@@ -46,7 +46,6 @@ const web = (input: {
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: input.artifact,
   ...(input.pullPolicy === undefined ? {} : { pullPolicy: input.pullPolicy }),
   environment: {},
@@ -81,7 +80,6 @@ const layer = (provider: RuntimeProviderShape) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

@@ -108,8 +108,7 @@ describe("runServiceCompositionContract", () => {
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(input.name),
             type: "test",
-            provider: input.provider ?? ProviderId.make("test"),
-            primary: false,
+            provider: input.placement?.provider ?? ProviderId.make("test"),
             artifact: { kind: "ref", ref: "alpine:3.20" },
             environment: {},
             mounts: [],

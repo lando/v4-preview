@@ -6,7 +6,7 @@ import { AbsolutePath, PortablePath, ProviderId, ServiceName, type ServicePlan }
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { buildKeyForService } from "../../src/services/build-key.ts";
+import { appBuildKeyForStep, buildKeyForService } from "../../src/services/build-key.ts";
 
 const providerId = ProviderId.make("test");
 
@@ -21,7 +21,6 @@ const service = (input: Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds">
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -41,8 +40,8 @@ const key = (plan: ServicePlan, runtime: RuntimeProviderShape = provider()) =>
   Effect.runPromise(buildKeyForService(runtime, plan));
 
 describe("buildKeyForService", () => {
-  test("invalidates when app mount includes change", async () => {
-    // Given the same service and native app mount with different include policy.
+  test("keeps runtime-only service settings out of the image key", async () => {
+    // Given two services whose image inputs match but whose container settings differ.
     const appMount = {
       type: "bind" as const,
       role: "app" as const,
@@ -53,12 +52,53 @@ describe("buildKeyForService", () => {
       excludes: [],
       includes: [],
     };
-    // When deriving the service build keys.
-    const before = await key(service({ mounts: [appMount] }));
-    const after = await key(service({ mounts: [{ ...appMount, includes: [".git"] }] }));
-    // Then policy changes invalidate the cached service artifact.
-    expect(after).not.toBe(before);
+    const base = service({
+      artifact: { kind: "ref", ref: "node:22" },
+      environment: { ALLOWED_HOSTS: "web.first.lndo.site", TOKEN: "${secret:NPM_TOKEN}" },
+      mounts: [appMount],
+    });
+    const changed = service({
+      artifact: { kind: "ref", ref: "node:22" },
+      environment: { ALLOWED_HOSTS: "web.second.lndo.site", TOKEN: "${secret:OTHER_TOKEN}", EXTRA: "1" },
+      command: ["npm", "run", "dev"],
+      entrypoint: ["/lando-entrypoint"],
+      workingDirectory: PortablePath.make("/srv"),
+      mounts: [
+        { ...appMount, includes: [".git"] },
+        { ...appMount, source: AbsolutePath.make("/workspace/data"), target: PortablePath.make("/data") },
+      ],
+    });
+
+    // When deriving the image keys.
+    const before = await key(base);
+    const after = await key(changed);
+
+    // Then the containers differ but the image they start from is the same.
+    expect(after).toBe(before);
   });
+
+  test("keeps the provider-visible environment and bind-mount policy in app-step keys", () => {
+    const appMount = {
+      type: "bind" as const,
+      role: "app" as const,
+      source: AbsolutePath.make("/workspace/app"),
+      target: PortablePath.make("/app"),
+      readOnly: false,
+      realization: "passthrough" as const,
+      excludes: [],
+      includes: [],
+    };
+    const base = service({ environment: { NODE_ENV: "production" }, mounts: [appMount] });
+    const appKey = (input: ServicePlan) =>
+      appBuildKeyForStep({ command: ["npm", "ci"], service: input, stepId: "install" });
+
+    expect(appKey({ ...base, environment: { NODE_ENV: "development" } })).not.toBe(appKey(base));
+    expect(appKey({ ...base, mounts: [{ ...appMount, includes: [".git"] }] })).not.toBe(appKey(base));
+    expect(appKey({ ...base, environment: { ...base.environment, LANDO_APP_ROOT: "/tmp/b" } })).toBe(
+      appKey({ ...base, environment: { ...base.environment, LANDO_APP_ROOT: "/tmp/a" } }),
+    );
+  });
+
   test("invalidates on recipe and service artifact inputs", async () => {
     const context = await mkdtemp(join(tmpdir(), "lando-build-key-input-a-"));
     const otherContext = await mkdtemp(join(tmpdir(), "lando-build-key-input-b-"));
@@ -82,8 +122,6 @@ describe("buildKeyForService", () => {
         artifact: { ...baseArtifact, context: AbsolutePath.make(otherContext) },
       }),
     ).not.toBe(await key(base));
-    expect(await key({ ...base, command: ["php", "-v"] })).not.toBe(await key(base));
-    expect(await key({ ...base, entrypoint: ["/lando-entrypoint"] })).not.toBe(await key(base));
   });
 
   test("invalidates on redirect log-source build-step inputs", async () => {
@@ -168,7 +206,7 @@ describe("buildKeyForService", () => {
     expect(changed).toBe(first);
   });
 
-  test("invalidates on base image, build args, provider identity, and provider-visible env", async () => {
+  test("invalidates on base image, build args, and provider identity", async () => {
     const context = await mkdtemp(join(tmpdir(), "lando-build-key-args-"));
     await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
     const base = service({
@@ -210,22 +248,20 @@ describe("buildKeyForService", () => {
         artifact: { kind: "ref", ref: "php:8.2-apache-bookworm", digest: "sha256:second" },
       }),
     );
-    expect(await key({ ...base, environment: { NODE_ENV: "development" } })).not.toBe(await key(base));
-    expect(
-      await key({ ...base, environment: { ...base.environment, LANDO_APP_ROOT: "/tmp/scratch-b" } }),
-    ).toBe(await key({ ...base, environment: { ...base.environment, LANDO_APP_ROOT: "/tmp/scratch-a" } }));
   });
 
-  test("hashes secret reference names without hashing resolved secret values", async () => {
+  test("hashes secret reference names in app-step keys without hashing resolved secret values", () => {
+    const appKey = (input: ServicePlan) =>
+      appBuildKeyForStep({ command: ["true"], service: input, stepId: "app" });
     const token = service({ environment: { TOKEN: "${secret:NPM_TOKEN}" } });
     const sameToken = service({ environment: { TOKEN: "${secret:NPM_TOKEN}" } });
     const otherToken = service({ environment: { TOKEN: "${secret:OTHER_TOKEN}" } });
 
-    expect(await key(sameToken)).toBe(await key(token));
-    expect(await key(otherToken)).not.toBe(await key(token));
+    expect(appKey(sameToken)).toBe(appKey(token));
+    expect(appKey(otherToken)).not.toBe(appKey(token));
   });
 
-  test("excludes proxy environment case-insensitively while retaining CA digests", async () => {
+  test("retains CA digests in the image key without their host paths or proxy environment", async () => {
     const withInputs = (proxyKey: string, proxyValue: string, caDigest: string, caPath = "/host/a.pem") =>
       service({
         environment: { [proxyKey]: proxyValue, NODE_ENV: "production" },

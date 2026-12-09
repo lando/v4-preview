@@ -90,7 +90,6 @@ const servicePlan = (name: "web"): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -111,6 +110,7 @@ const plan: AppPlan = {
   slug: "shell-scenario",
   root: AbsolutePath.make("/tmp/shell-scenario"),
   provider: providerId,
+  primaryService: web.name,
   services: { [web.name]: web },
   routes: [],
   stores: [],
@@ -189,7 +189,6 @@ const layer = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
       }),
     ),
@@ -220,7 +219,6 @@ const layerWithPlan = (appPlan: AppPlan, provider: RuntimeProviderShape) =>
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, appPlan)),
       }),
     ),
@@ -310,7 +308,6 @@ describe("shellApp — shell modes", () => {
     const recorded = { ...currentTestPlan(plan), engineIdentity: engine("first") };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       readAppliedPlanStrict: () => Effect.succeed(recorded),
       select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
     });

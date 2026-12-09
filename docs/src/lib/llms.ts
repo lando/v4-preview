@@ -1,7 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { projectGuidePresentation, propsOf as staticPropsOf } from "@lando/core/docs/guide-compiler";
+import {
+  SERIALIZED_FIXTURE_FILES,
+  firstGuideFixture,
+  guideFixtureRoots,
+  isSerializedElement,
+  projectGuidePresentation,
+  propsOf as staticPropsOf,
+} from "@lando/core/docs/guide-compiler";
 
 import { GuideId } from "@lando/sdk/docs/components";
 import { Schema } from "effect";
@@ -43,7 +50,6 @@ export class LlmsSerializeError extends Error {
 }
 
 const KNOWN_COMPONENTS = new Set(Object.keys(guideComponentVocabulary));
-const DROPPED = new Set(["Hidden", "Skip", "Cleanup", "Inspect", "Fetch"]);
 const UNWRAPPED = new Set(["Guide", "Scenario", "Step", "Tabs"]);
 
 const FRONTMATTER = /^\uFEFF?---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/;
@@ -67,8 +73,6 @@ const propsOf = (node: JsxElement, file: string): Map<string, PropValue> => {
 };
 const text = (value: PropValue): string | undefined =>
   typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-const isFalse = (value: PropValue): boolean => value === false;
-
 const at = (node: Nodes, file: string): string =>
   node.position === undefined ? file : `${file}:${node.position.start.line}`;
 
@@ -101,11 +105,17 @@ const containedPath = (root: string, candidate: string): string => {
 const fixtureNodes = (name: string, options: SerializeOptions, node: Nodes): RootContent[] => {
   if (!Schema.is(GuideId)(name))
     throw new LlmsSerializeError(`Invalid fixture name in ${at(node, options.file)}`);
-  for (const root of options.fixtureRoots ?? []) {
-    const directory = containedPath(root, resolve(root, name));
-    if (!existsSync(directory)) continue;
+  function* sources() {
+    for (const root of options.fixtureRoots ?? []) {
+      const directory = containedPath(root, resolve(root, name));
+      if (existsSync(directory)) yield { name, root, directory };
+    }
+  }
+  const source = firstGuideFixture(name, sources());
+  if (source !== undefined) {
+    const { root, directory } = source;
     const nodes: RootContent[] = [];
-    for (const candidate of [".lando.yml", "recipe.yml", ".lando.ts", ".lando.stop", "package.json"]) {
+    for (const candidate of SERIALIZED_FIXTURE_FILES) {
       const path = containedPath(root, resolve(directory, candidate));
       if (!existsSync(path)) continue;
       nodes.push(
@@ -172,7 +182,7 @@ const replaceComponent = (node: JsxElement, options: SerializeOptions, source: s
     throw new LlmsSerializeError(`Unknown MDX component <${name}> in ${at(node, options.file)}`);
   }
   const props = propsOf(node, options.file);
-  if (isFalse(props.get("render")) || DROPPED.has(name)) return [];
+  if (!isSerializedElement(name, props.get("render"))) return [];
   if (/^[a-z]/.test(name)) {
     if (["br", "hr"].includes(name)) return [{ type: "html", value: `<${name}>` } satisfies Html];
     if (!["div", "span", "section", "article", "details", "summary", "p", "kbd", "sup", "sub"].includes(name))
@@ -305,10 +315,9 @@ export const serializeDocsPage = (source: string, options: SerializeOptions): st
 export const fixtureRootsFor = (docsRoot: string, frontmatter: Record<string, unknown>): string[] => {
   const id = typeof frontmatter.id === "string" ? frontmatter.id : undefined;
   if (id !== undefined && !Schema.is(GuideId)(id)) throw new LlmsSerializeError("Invalid guide fixture id");
-  return [
-    ...(id === undefined ? [] : [containedPath(docsRoot, resolve(docsRoot, "guides", id, "fixtures"))]),
-    containedPath(docsRoot, resolve(docsRoot, "guides", "fixtures")),
-  ];
+  return guideFixtureRoots(id, resolve(docsRoot, "guides")).map(({ dir }) =>
+    containedPath(docsRoot, resolve(dir)),
+  );
 };
 
 export type LlmsPage = {
@@ -364,7 +373,7 @@ export const renderLlmsIndex = (
   const lines = [
     "# Lando",
     "",
-    "> Lando 4 (Core4) documentation: install, configure Landofiles, run services, and script the CLI.",
+    "> Lando 4 preview documentation: install, configure Landofiles, run services, and script the CLI.",
     "",
     "## Machine-readable references",
     "",

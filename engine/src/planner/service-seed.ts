@@ -1,14 +1,9 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
+import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type {
-  CompilationContext,
-  LandofileShape,
-  ProviderCapabilities,
-  ServiceConfig,
-} from "@lando/sdk/schema";
+import type { CompilationContext, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
 import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
@@ -50,8 +45,7 @@ export interface ServiceSeedInput {
   readonly registeredServiceTypeIds: ReadonlyArray<string>;
   readonly metadata: ServiceTypeInput["metadata"];
   readonly host: ServiceTypeInput["host"];
-  readonly provider: ServiceTypeInput["provider"];
-  readonly capabilities?: ProviderCapabilities;
+  readonly placement: ServiceTypeInput["placement"];
   /**
    * Isolable load failures whose destinations are already known. A service with any blocked path is
    * unavailable before ordering and type resolution; reasons stay off the issues channel.
@@ -158,16 +152,18 @@ export const resolveSeed = Effect.fnUntraced(function* (
       appRoot,
       appName,
       ...(input.dataName === undefined ? {} : { dataName: input.dataName }),
-      primary: name === "web",
       metadata: input.metadata,
       ...(input.host === undefined ? {} : { host: input.host }),
-      ...(input.provider === undefined ? {} : { provider: input.provider }),
-      ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+      ...(input.placement === undefined ? {} : { placement: input.placement }),
       projectFiles,
     })
     .pipe(
       Effect.flatMap((raw) => normalizeConnectionClients(serviceType, name, { raw })),
-      mapFailures((error) => servicePlanError({ appRoot, serviceName: name, cause: error, projectFiles })),
+      mapFailures((error) =>
+        error instanceof CapabilityError
+          ? error
+          : servicePlanError({ appRoot, serviceName: name, cause: error, projectFiles }),
+      ),
     );
   const command = contribution.normalizedConfig.command;
   let resolution = contribution;

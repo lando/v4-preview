@@ -67,7 +67,6 @@ const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): Servic
   name: ServiceName.make(name),
   type: name === "node" ? "node:lts" : name,
   provider: providerId,
-  primary: name === "node",
   artifact: {
     kind: "ref",
     ref:
@@ -333,7 +332,6 @@ const makeInfoLayer = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -861,7 +859,6 @@ describe("lando info — resolved log sources", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(caps),
           select: () => Effect.succeed(provider),
         }),
       ),

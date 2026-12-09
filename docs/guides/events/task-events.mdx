@@ -15,10 +15,10 @@ and its event steps run on the host because they use `service: ":host"`.
 
 ```yaml
 name: task-events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 tooling:
   build:
     service: ":host"
@@ -203,7 +203,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
     </Step>
     <Step name="refresh-unknown-event">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.pre-deploy" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"events\",\\s*\"pre-deploy\"\\s*\\]" }} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "pre-build" }} />
     </Step>
     <Step name="cleanup-unknown-event">

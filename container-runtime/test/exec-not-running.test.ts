@@ -27,7 +27,6 @@ const plan = {
       name: service,
       type: "node",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "node:22-alpine" },
       environment: {},
       mounts: [],

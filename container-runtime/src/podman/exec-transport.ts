@@ -7,7 +7,7 @@ import {
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, ContainerHelperTarget, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EventService,
@@ -17,6 +17,7 @@ import {
   type ProviderError,
 } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Ref, type Scope, Stream } from "effect";
+import { containerHelperDelivery, hasContainerHelperMount } from "../container-helper.ts";
 import {
   type EngineHttpApi,
   type EngineHttpRequest,
@@ -25,12 +26,16 @@ import {
   isSuccessStatus,
 } from "../engine-api.ts";
 import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
-import { observeExecTarget } from "../exec-refusal.ts";
+import { type ExecTargetObservation, type InspectMounts, observeExecTarget } from "../exec-refusal.ts";
+import type { ResolveContainerHelper } from "../log-source-binding.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
-import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
+import { makeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
+import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
 import {
+  EXEC_UMASK_COMPENSATION,
+  EXEC_UMASK_IF_ZERO_FLAG,
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
   type ExecUmaskProbeResult,
@@ -72,10 +77,15 @@ export interface ExecOptions {
   readonly ctx: ProviderErrorContext;
   /** Skip umask probe and wrap. Internal probes set this; argv matching must not. */
   readonly raw?: boolean;
+  /** With both, a container that has the helper mount compensates its umask through `exec-direct`. */
+  readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
+  readonly helperTarget?: ContainerHelperTarget | undefined;
   readonly onWarn?: (message: string) => void;
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
+  /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
+  readonly outputCancelled?: () => boolean;
   /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
   readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
 }
@@ -380,11 +390,11 @@ const rawExecCommand = (command: ReadonlyArray<string>): CommandSpec => ({
   raw: true,
 });
 
-/** The inspection a wrapped exec already makes for its umask cache also refuses a stopped container. */
+/** The inspection that finds the helper mount and keys the umask cache also refuses a stopped container. */
 const inspectExecTarget = Effect.fnUntraced(function* (
   session: ExecSession,
   plan: AppPlan,
-): Effect.fn.Return<string | undefined, ServiceExecError> {
+): Effect.fn.Return<Extract<ExecTargetObservation, { _tag: "inconclusive" }>, ServiceExecError> {
   const observed = yield* observeExecTarget(session.api, containerName(plan, session.service));
   switch (observed._tag) {
     case "not-running":
@@ -392,7 +402,7 @@ const inspectExecTarget = Effect.fnUntraced(function* (
         serviceNotRunning(session.ctx, session.service.name, observed.containerState),
       );
     case "inconclusive":
-      return observed.containerId;
+      return observed;
     default:
       return observed satisfies never;
   }
@@ -462,6 +472,23 @@ const resolveExecUmask = Effect.fnUntraced(function* (
   return probed;
 });
 
+/** The helper path when the inspected mounts prove this CLI's helper is bound; otherwise the probe runs. */
+const mountedHelperExecutable = (
+  mounts: typeof InspectMounts.Type | undefined,
+  options: ExecOptions,
+): Effect.Effect<string | undefined> => {
+  const { resolveContainerHelper, helperTarget } = options;
+  if (mounts === undefined || resolveContainerHelper === undefined || helperTarget === undefined)
+    return Effect.succeed(undefined);
+  return resolveContainerHelper(helperTarget).pipe(
+    Effect.map((helper) => {
+      const delivery = containerHelperDelivery(helper);
+      return hasContainerHelperMount(mounts, delivery) ? delivery.executable : undefined;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+};
+
 const resolveExecCommand = Effect.fnUntraced(function* (
   session: ExecSession,
   plan: AppPlan,
@@ -473,7 +500,25 @@ const resolveExecCommand = Effect.fnUntraced(function* (
     return command;
   }
 
-  const containerId = options.containerId ?? (yield* inspectExecTarget(session, plan));
+  const observed =
+    options.containerId === undefined
+      ? yield* inspectExecTarget(session, plan)
+      : { containerId: options.containerId, mounts: undefined };
+  const helper = yield* mountedHelperExecutable(observed.mounts, options);
+  if (helper !== undefined)
+    return {
+      ...command,
+      command: [
+        helper,
+        "exec-direct",
+        EXEC_UMASK_IF_ZERO_FLAG,
+        EXEC_UMASK_COMPENSATION,
+        "--",
+        ...command.command,
+      ],
+    };
+
+  const containerId = observed.containerId;
   const umaskResult = yield* resolveExecUmask(session, plan, target, options, containerId);
   if (umaskResult.status !== "ok" || !isWorldWritableUmask(umaskResult.umask)) {
     return command;
@@ -536,7 +581,11 @@ export const execStream = (
       ),
     ).pipe(
       Stream.flatMap((execId) => {
-        const decodeChunk = makeRuntimeAttachDecoder();
+        const decoder = makeAttachDecoder();
+        const diagnostics = makeExecAttachDiagnostics(
+          session.containerId ?? containerName(plan, service),
+          execId,
+        );
         let controlOutputAt: Ref.Ref<number> | undefined;
         const completionAbort = new AbortController();
         const resizeEvents = command.terminalResize ?? Stream.empty;
@@ -568,7 +617,8 @@ export const execStream = (
                 }
               : {}),
           },
-          onResponseHead: () => {
+          onResponseHead: (status) => {
+            diagnostics.evidence.httpStatus = status;
             responseHeadArrived = true;
             options.onExecStarted?.();
             signalResponseStarted();
@@ -576,6 +626,7 @@ export const execStream = (
         }).pipe(
           Stream.tap((chunk) =>
             Effect.gen(function* () {
+              diagnostics.evidence.attachBytes += chunk.byteLength;
               if (options.validateAttach !== undefined && controlOutputAt !== undefined)
                 yield* Ref.set(controlOutputAt, yield* Clock.currentTimeMillis);
               return yield* Effect.try({
@@ -591,15 +642,15 @@ export const execStream = (
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
           command.tty === true
-            ? Stream.map((chunk): ExecChunk => ({ kind: "stdout", chunk }))
+            ? Stream.map((chunk): ExecChunk => diagnostics.decoded({ kind: "stdout", chunk }))
             : options.validateAttach !== undefined
               ? Stream.drain
               : Stream.flatMap((chunk) =>
                   Stream.fromIterable(
-                    decodeChunk(chunk).flatMap((frame) => {
+                    decoder.feed(chunk).flatMap((frame) => {
                       const previous = pendingDiagnostic;
                       pendingDiagnostic = undefined;
-                      const output = { kind: frame.stream, chunk: frame.payload };
+                      const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
                       const text = textDecoder.decode(frame.payload);
                       // Delay only the daemon's exact attach-copy frame until completion is proven.
                       if (
@@ -607,6 +658,7 @@ export const execStream = (
                         frame.stream === "stderr" &&
                         PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
                       ) {
+                        diagnostics.evidence.stdinCopyError = true;
                         pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
                         return previous === undefined ? [] : [previous];
                       }
@@ -710,7 +762,19 @@ export const execStream = (
                         details: { stage: "control-attach-end" },
                         cause,
                       }),
-                  }),
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        if (command.signal?.aborted === true) return Effect.interrupt;
+                        if (options.outputCancelled?.() === true) return Effect.void;
+                        return decoder.finish.pipe(
+                          mapFailures((cause) =>
+                            execFailure(session, { message: cause.message, details: cause.details, cause }),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ).pipe(Stream.drain),
               ),
               Stream.concat(
@@ -742,6 +806,17 @@ export const execStream = (
                               ),
                             )
                           : inspectExec(session, execId),
+                    ),
+                    Effect.tap((exitCode) =>
+                      diagnostics.complete(
+                        session.ctx,
+                        exitCode,
+                        recoveredExitCode !== undefined
+                          ? "reset"
+                          : session.api.execAttachNeedsInspectCompletion === true
+                            ? "inspect-poll"
+                            : "eof",
+                      ),
                     ),
                     Effect.map((exitCode) => ({ exitCode })),
                   ),
@@ -794,32 +869,3 @@ export const exec = Effect.fn("RuntimeProvider.exec")(function* (
     );
   return { exitCode, stdout, stderr };
 }, Effect.scoped);
-
-/** Private preparation path: only umask probes use unsupervised transport. */
-export const prepareExecCommand = (
-  plan: AppPlan,
-  target: ExecTarget,
-  command: CommandSpec,
-  options: ExecOptions,
-): Effect.Effect<{ readonly command: CommandSpec; readonly umask?: string }, ExecError, Scope.Scope> => {
-  const service = plan.services[target.service];
-  if (service === undefined) return Effect.fail(missingService(options.ctx, target, "exec"));
-  if (options.api === undefined) return Effect.fail(missingApi(options.ctx, "exec"));
-  return resolveExecUmask(
-    {
-      api: options.api,
-      ctx: options.ctx,
-      service,
-      ...(target.user === undefined ? {} : { user: target.user }),
-    },
-    plan,
-    target,
-    options,
-    options.containerId,
-  ).pipe(
-    Effect.map((result) => ({
-      command,
-      ...(result.status === "ok" && isWorldWritableUmask(result.umask) ? { umask: "0022" } : {}),
-    })),
-  );
-};

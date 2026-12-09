@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { LandoEvent } from "@lando/sdk/services";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Cause, Effect, type Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -107,7 +108,8 @@ const seedAcquisition = (
   files.set(
     acquisitionStateFile(paths),
     `${JSON.stringify({
-      mode: "occupied-hop",
+      mode: "fallback",
+      fallbackReasons: { http: "occupied", https: "occupied" },
       httpPort: fields.httpPort,
       httpsPort: fields.httpsPort,
       notices: [],
@@ -229,6 +231,80 @@ const makeStartupService = (store: ReturnType<typeof memoryFiles>, failure: "wat
 };
 
 describe("setup router lists", () => {
+  test("Given the Linux bind needs the helper, When only prepare runs, Then the helper warning explains the new fallback", async () => {
+    const store = memoryFiles();
+    const notices: LandoEvent[] = [];
+    const denied = { bind: bind("EACCES"), forward: forward("failure") };
+    const deps = makeDeps(store, {
+      http: denied,
+      https: denied,
+      httpBinds: { 80: bind("EACCES") },
+      httpsBinds: { 443: bind("EACCES") },
+    });
+    if (deps.socketProxy === undefined) throw new Error("socket proxy fixture is unavailable");
+    const service = makeTraefikRouterService({
+      ...deps,
+      socketProxy: { ...deps.socketProxy, hasHostSystemd: () => true },
+      events: {
+        publish: (event) => Effect.sync(() => void notices.push(event)),
+      },
+    });
+    if (service.prepare === undefined) throw new Error("prepare is unavailable");
+
+    await Effect.runPromise(service.prepare({ defaultDomain: "lndo.site" }));
+
+    expect(notices.filter((event) => event._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+        context: { reason: "setup-needed", httpPort: "8080", httpsPort: "8443" },
+      },
+    ]);
+    expect(notices.filter((event) => event._tag === "message.info")).toMatchObject([
+      { body: expect.stringMatching(/^Using ports 8080 and 8443\./u) },
+    ]);
+  });
+
+  test.each(["setup", "prepare before setup"] as const)(
+    "Given macOS denies preferred loopback binds, When %s runs, Then one info event explains the persisted fallback",
+    async (entry) => {
+      // Given
+      const store = memoryFiles();
+      const events: LandoEvent[] = [];
+      const service = makeTraefikRouterService({
+        paths: { ...paths, platform: "darwin" },
+        stateStore: makeAckStore([]),
+        certificateAuthority: makeTestCertificateAuthority(),
+        fileSystem: store.fileSystem,
+        globalApp: { ensureRunning: () => Effect.succeed([]) },
+        probeBind: (host, port) =>
+          Effect.succeed(bind(host === LOOPBACK && (port === 80 || port === 443) ? "EACCES" : "success")),
+        probeForward: () => Effect.succeed({ kind: "success" }),
+        events: { publish: (event: LandoEvent) => Effect.sync(() => void events.push(event)) },
+      });
+
+      // When
+      const config = { defaultDomain: "lndo.site" };
+      if (entry === "prepare before setup") {
+        if (service.prepare === undefined) throw new Error("prepare is unavailable");
+        await Effect.runPromise(service.prepare(config));
+        expect(events.filter((event) => event._tag === "message.info")).toHaveLength(1);
+      }
+      await Effect.runPromise(Effect.scoped(service.setup(config)));
+
+      // Then
+      expect(readJson(store.files)).toMatchObject({
+        mode: "fallback",
+        httpPort: 8080,
+        httpsPort: 8443,
+        fallbackReasons: { http: "permission-denied", https: "permission-denied" },
+      });
+      expect(events.filter((event) => event._tag === "message.info")).toMatchObject([
+        { body: expect.stringMatching(/80\b.*127\.0\.0\.1.*8080[\s\S]*443\b.*127\.0\.0\.1.*8443/u) },
+      ]);
+      expect(events.filter((event) => event._tag === "message.warn")).toEqual([]);
+    },
+  );
+
   test("Given occupied 80/443 and free 9090/9443, When setup receives router lists, Then acquisition chooses 9090/9443", async () => {
     // Given: 80/443 occupied; custom try lists [9090,9091] and [9443,9444] bind.
     const store = memoryFiles();
@@ -264,7 +340,6 @@ describe("setup router lists", () => {
     // Then: chosen ports come from config.router, not compiled defaults.
     expect(readJson(store.files).httpPort).toBe(9090);
     expect(readJson(store.files).httpsPort).toBe(9443);
-    expect(readJson(store.files).notices).toEqual([]);
   });
 
   test("Given httpPort without fallbacks, When setup runs, Then acquisition prefers that port not 80", async () => {
@@ -291,7 +366,6 @@ describe("setup router lists", () => {
     // Then: httpPort replaced the preferred candidate; 80 was not chosen.
     expect(readJson(store.files).httpPort).toBe(9080);
     expect(readJson(store.files).httpsPort).toBe(9443);
-    expect(readJson(store.files).notices).toEqual([]);
   });
 });
 

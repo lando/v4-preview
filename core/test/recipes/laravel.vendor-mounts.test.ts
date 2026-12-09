@@ -10,8 +10,8 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName, bindSyncIgnores, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
 
@@ -45,13 +45,11 @@ test.each([
 
     // When the production planner resolves storage and app binds.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (service) =>
-        service.plan(compiled, {
-          ...TestRuntimeProvider.capabilities,
-          bindMountPerformance: slow ? "slow" : "native",
-          fileSyncTargets: "prepared-volume",
-        }),
-      ).pipe(Effect.provide(planner)),
+      planWithCapabilities(compiled, {
+        ...TestRuntimeProvider.capabilities,
+        bindMountPerformance: slow ? "slow" : "native",
+        fileSyncTargets: "prepared-volume",
+      }).pipe(Effect.provide(planner)),
     );
 
     // Then every service that mounts the app shares vendor, with no includes needed.
@@ -86,14 +84,12 @@ test.each([
     expect(node).toMatchObject({
       type: "node:22",
       artifact: { kind: "ref", ref: "node:22" },
-      primary: false,
       workingDirectory: "/app",
       endpoints: [],
       routes: [],
     });
     expect(landofile.services?.[ServiceName.make("node")]).toEqual({
       type: "node:22",
-      primary: false,
       endpoints: [],
     });
     expect(node?.healthcheck).toBeUndefined();

@@ -123,29 +123,53 @@ const DEPRECATION_NOTICE_JSON_SCHEMA = {
 } as const;
 
 export const DeprecationNoticeJsonShape = Schema.Struct({
-  since: SemverString.annotateKey({
+  since: SemverString.annotate({
+    description: "First release where this surface is deprecated (major.minor.patch).",
+  }).annotateKey({
     description: "First release where this surface is deprecated (major.minor.patch).",
   }),
-  removeIn: Schema.optionalKey(SemverString).annotateKey({
-    description: "Release that removes the surface; must be later than since when set.",
-  }),
-  severity: DeprecationSeverity.pipe(
-    withDefaultKey("warn", {
-      description: "How strongly callers are told to stop using the surface (default warn).",
+  removeIn: Schema.optionalKey(
+    SemverString.annotate({
+      description: "Release that removes the surface; must be later than since when set.",
     }),
   ).annotateKey({
-    description: "How strongly callers are told to stop using the surface (default warn).",
+    description: "Release that removes the surface; must be later than since when set.",
   }),
-  replacement: Schema.optionalKey(Schema.String).annotateKey({
+  severity: DeprecationSeverity.annotate({
+    description: "How strongly callers are told to stop using the surface (default warn).",
+  })
+    .pipe(
+      withDefaultKey("warn", {
+        description: "How strongly callers are told to stop using the surface (default warn).",
+      }),
+    )
+    .annotateKey({
+      description: "How strongly callers are told to stop using the surface (default warn).",
+    }),
+  replacement: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Preferred replacement surface or migration target, when one exists.",
+    }),
+  ).annotateKey({
     description: "Preferred replacement surface or migration target, when one exists.",
   }),
-  note: Schema.String.annotateKey({
+  note: Schema.String.annotate({
+    description: "Human-readable explanation of the deprecation and what to do next.",
+  }).annotateKey({
     description: "Human-readable explanation of the deprecation and what to do next.",
   }),
-  docsUrl: Schema.optionalKey(OptionalHttpUrl).annotateKey({
+  docsUrl: Schema.optionalKey(
+    OptionalHttpUrl.annotate({
+      description: "Absolute http(s) URL with migration or replacement documentation.",
+    }),
+  ).annotateKey({
     description: "Absolute http(s) URL with migration or replacement documentation.",
   }),
-  ticket: Schema.optionalKey(Schema.String).annotateKey({
+  ticket: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Tracker id or URL for the deprecation or removal work.",
+    }),
+  ).annotateKey({
     description: "Tracker id or URL for the deprecation or removal work.",
   }),
 }).annotate({

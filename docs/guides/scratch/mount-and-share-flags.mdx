@@ -9,9 +9,14 @@ tags: [docs, scratch, mount, storage]
 # Mount the working directory into a scratch
 
 Use `--mount-cwd=<path>` when a scratch needs the files in your current host
-directory. It bind-mounts `$PWD` at that container path in the scratch's primary
-service, so this is shared access to your files, not an isolated copy. The
-separate `--share-global-storage` flag joins the shared cross-app network.
+directory. It bind-mounts `$PWD` at that container path in the scratch's
+[primary service](../landofile/your-landofile.mdx#choose-the-default-service):
+the one `primary:` names, otherwise the only service, otherwise `web`. This is
+shared access to your files, not an isolated copy. A scratch with several
+services, none of them named `web`, and no `primary:` has no target, so
+`--mount-cwd` fails with `ScratchAppError` before anything starts. Set
+`primary: <service>` at the top level of the recipe or Landofile.
+The separate `--share-global-storage` flag joins the shared cross-app network.
 
 ```sh
 lando scratch:start --from lamp --yes --detach --mount-cwd=/srv/site
@@ -94,7 +99,7 @@ Mounts with absolute sources pass through in every mode. Under `full` and recipe
 lando scratch:start --fork --detach --isolate=full --exclude=coverage/ --no-local-overrides
 ```
 
-Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, `.DS_Store`, and symlinks into them. Repeat `--exclude` to add patterns for one fork, or [save them in `.lando/fork-ignore`](./fork-existing-app.mdx#leave-the-same-paths-out-of-every-fork) for every fork. A pattern like `*.log` matches at any depth. A leading or inner slash, as in `/build` or `build/cache/`, anchors it to the app root. A trailing `/` matches only directories.
+Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, `.DS_Store`, and symlinks into them. Repeat `--exclude` to add patterns for one fork, or [save them in `.lando/fork-ignore`](./fork-existing-app.mdx#leave-the-same-paths-out-of-every-fork) for every fork. A pattern like `*.log` matches at any depth, and `/build` matches only at the app root. [Pattern syntax](./fork-existing-app.mdx#pattern-syntax) lists the wildcards and anchoring rules.
 
 Use `--exclude` only with a full fork. Other modes, recipe starts, and invalid values fail before creation (`ScratchAppError`, exit 1). Pass up to 128 nonblank patterns of at most 512 UTF-8 bytes each, with no control characters. `--exclude=` is invalid; a bare `--exclude` with no value is a usage error (`MalformedCliFlagValueError`, exit 2).
 
@@ -113,7 +118,7 @@ lando scratch:start --fork --detach --no-hostname-suffix
 lando scratch:start --fork --detach --hostname=api.example.test
 ```
 
-Recipe scratches skip post-init hooks by default. Add `--run-post-init` when the recipe needs them. Add `--keep-on-failure` to skip automatic cleanup after a failed start so you can inspect what was created and destroy it yourself.
+Add `--keep-on-failure` to skip automatic cleanup after a failed start so you can inspect what was created and destroy it yourself.
 
 ## Next
 
@@ -211,7 +216,7 @@ expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
       <Run runtime="library" displayCode={'lando scratch --fork --source app --mount-cwd=/caller --detach'} code={`
 const { join } = yield* Effect.promise(() => import("node:path"));
 const caller = context.testDir;
-yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n    home: false\n    appMount: /app\n"));
+yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n    appMount: /app\n"));
 const cases = [
   { flags: ["--mount-cwd=/caller"], target: "/caller", appMount: "copy" },
   { flags: ["--isolate=full", "--mount-cwd=/caller"], target: "/caller", appMount: "copy" },

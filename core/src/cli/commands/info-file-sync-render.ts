@@ -1,6 +1,6 @@
 import type { SummaryField, SummaryRow, SummarySection } from "@lando/renderer/summary";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { FileSyncInfo, FileSyncPolicyInfo, FileSyncPolicyReason } from "@lando/sdk/schema";
-import { escapeDiagnosticText } from "../diagnostic-text.ts";
 
 const reasons = {
   "explicit-engine": "Selected in global config",

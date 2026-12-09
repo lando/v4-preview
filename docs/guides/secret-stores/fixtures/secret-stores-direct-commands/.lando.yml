@@ -1,8 +1,8 @@
 name: secret-direct-commands
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       ASSETS_TOKEN: '${secret:ASSETS_TOKEN}'
     build:

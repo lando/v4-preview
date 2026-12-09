@@ -65,12 +65,17 @@ export const captureHostExecutionContext = (
     readonly cwd?: string;
     readonly env?: Readonly<Record<string, string>>;
     readonly replaceEnv?: boolean;
+    readonly unsetEnv?: ReadonlyArray<string>;
   },
   host = { cwd: process.cwd(), env: process.env, platform: process.platform },
 ): CapturedHostExecutionContext => {
-  const parent = input.replaceEnv === true ? {} : { ...host.env };
-  const overrides = { ...input.env };
   const keyOf = (key: string) => (host.platform === "win32" ? key.toUpperCase() : key);
+  const unset = new Set(input.unsetEnv?.map(keyOf));
+  const parent =
+    input.replaceEnv === true
+      ? {}
+      : Object.fromEntries(Object.entries(host.env).filter(([key]) => !unset.has(keyOf(key))));
+  const overrides = { ...input.env };
   const env: Record<string, string> = {};
   const spellings = new Map<string, string>();
   for (const source of [parent, overrides]) {

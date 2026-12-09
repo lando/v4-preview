@@ -31,6 +31,7 @@ const EXPECTED_BUNDLED_PLUGIN_NAMES: ReadonlyArray<string> = [
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
+  "@lando/github-actions",
   "@lando/lando4",
   "@lando/lando3",
 ];
@@ -1338,7 +1339,7 @@ describe("PluginRegistryLayer.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(PluginLoadError);
-        expect(failure.value.pluginName).toBe("not-bundled");
+        expect(failure.value).toMatchObject({ pluginName: "not-bundled" });
       }
     }
   });

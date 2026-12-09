@@ -75,13 +75,12 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "lamp-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
 
       const landofile = await discoverFrom(result.directory);
@@ -110,7 +109,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       const expected = await previewBuiltinRecipe("lamp", "option-parity-lamp", {
         name: "option-parity-lamp",
@@ -140,7 +139,6 @@ describe("recipe option parity", () => {
           drupal: "10",
           webroot: "web",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -181,7 +179,6 @@ describe("recipe option parity", () => {
         recipe: "wordpress",
         nonInteractive: true,
         answers: { name: "wp-adjacent", php: "8.3", redis: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const wordpressFile = await discoverFrom(wordpress.directory);
       expect(wordpressFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
@@ -194,7 +191,6 @@ describe("recipe option parity", () => {
         recipe: "lemp",
         nonInteractive: true,
         answers: { name: "lemp-adjacent", php: "8.3" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const lempFile = await discoverFrom(lemp.directory);
       expect(lempFile.services?.[ServiceName.make("web")]?.type).toBe("nginx");
@@ -209,7 +205,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-adjacent", php: "8.3", database: "postgres:16", worker: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const laravelFile = await discoverFrom(laravel.directory);
       expect(laravelFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
@@ -228,7 +223,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "drupal-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
@@ -247,7 +241,6 @@ describe("recipe option parity", () => {
         recipe: "drupal",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -261,7 +254,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -276,7 +268,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "cms-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
@@ -309,7 +300,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "contrib-defaults", project: "example" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       // Allows room for Chrome, test environment, and contrib tooling, but not an embedded scaffold script.
@@ -337,6 +327,42 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        full: false,
+        recipe: "wordpress-plugin",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "plugin-defaults", slug: "example" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.webroot).toBe(PortablePath.make("/app"));
+      expect(appserver?.framework).toBe("wordpress");
+      expect(appserver?.mounts).toEqual(["site:/app"]);
+      expect(appserver?.appMount).toEqual({
+        target: "/app/wp-content/plugins/example",
+      });
+      expect(landofile.events).toEqual({ "post-start": [{ task: "wordpress-plugin-sync" }] });
+      expect(landofile.tooling?.["wordpress-plugin-sync"]).toMatchObject({
+        arguments: false,
+        cmd: [
+          "/run/lando/helper/engines/lando-container-helper",
+          "wordpress-plugin-sync",
+          "plugin",
+          "example",
+          "latest",
+        ],
+      });
+      expect(landofile.tooling?.phpunit).toMatchObject({
+        wrapper: true,
+        cmd: [":php-local", "phpunit"],
+      });
+    });
+  });
+
   test("composer false emits a boolean and drops composer tooling", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
@@ -345,7 +371,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "no-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toMatch(/composer:\s+false\b/);
@@ -365,7 +390,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "laravel-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -400,7 +424,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "symfony-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -438,7 +461,6 @@ describe("recipe option parity", () => {
           webroot: "./public/",
           worker: "true",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -468,7 +490,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-scheduler", scheduler: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toEqual([
@@ -491,7 +512,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(noComposer).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -502,7 +522,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(relativeWebroot).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -517,12 +536,11 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "backdrop-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: backdrop");
       expect(yaml).toContain("allowOverride: true");
@@ -553,12 +571,11 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "joomla-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: joomla");
       expect(yaml).toContain("joomla:");
@@ -575,6 +592,49 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("craft --yes fills php 8.4, webroot web, mysql dotenv, and craft cli", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        full: false,
+        recipe: "craft",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "craft-defaults" },
+      });
+      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
+      expect(yaml).toContain('type: "php:{{ recipe.php }}"');
+      expect(yaml).toContain('composer: "2"');
+      expect(yaml).toContain("webroot: web");
+      expect(yaml).toContain('type: "{{ recipe.database }}"');
+      expect(yaml).toContain("framework: craft");
+      expect(yaml).toContain("CRAFT_DB_DRIVER: mysql");
+      expect(yaml).toContain("CRAFT_DB_PASSWORD:");
+      expect(yaml).toContain("PRIMARY_SITE_URL:");
+      expect(Bun.YAML.parse(yaml)).toMatchObject({
+        tooling: {
+          craft: { cmd: [":php-local", "craft"] },
+          "craft-install": {
+            cmd: [
+              ":php-local",
+              "craft",
+              "install",
+              "--site-url={{ services.appserver.url }}",
+              "--interactive=0",
+            ],
+          },
+        },
+      });
+      expect(yaml).not.toContain("via:");
+
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
+      expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("web");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
+    });
+  });
+
   test("mean --yes fills node lts, mongodb, npm start, and express scaffold files", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
@@ -584,7 +644,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "mean-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "node:{{ recipe.node }}"');
@@ -613,7 +672,6 @@ describe("recipe option parity", () => {
         recipe: "mean",
         nonInteractive: true,
         answers: { name: "mean-redis", node: "22", redis: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain("type: redis");
@@ -633,7 +691,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "php85-incompat", php: "8.5", composer: "2.7.7" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
       const error = await promise.catch((cause: unknown) => cause);

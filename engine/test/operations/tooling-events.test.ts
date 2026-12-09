@@ -58,7 +58,6 @@ const service = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("test"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -100,6 +99,7 @@ const harness = (input: {
     slug: "tooling-events",
     root: AbsolutePath.make(process.cwd()),
     provider: service.provider,
+    primaryService: service.name,
     services: { [service.name]: service },
     routes: [],
     fileSync: [],
@@ -201,7 +201,6 @@ const harness = (input: {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([service.provider]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () =>
           Effect.sync(() => {
             selections.push("select");

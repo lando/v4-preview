@@ -83,6 +83,7 @@ const resolve = (
         configService: undefined,
         fileSystem: undefined,
         pathsService: undefined,
+        placement: () => Effect.succeed(undefined),
         unavailableSites,
       });
     }).pipe(Effect.provide(registry)),

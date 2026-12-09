@@ -1,3 +1,4 @@
+import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
 import {
   assertMcpAllowlistSafe,
   filterMcpDefaultAllowlist,
@@ -9,19 +10,31 @@ import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import type { McpCommandEntry, McpCommandSpec } from "@lando/mcp/registry";
 import type { McpDiagnostic } from "@lando/mcp/service";
 import { McpToolInputError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
+import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
 import { appConfigMcpSpecs } from "../../command-specs/app/config";
-import { escapeDiagnosticText } from "../../diagnostic-text";
-import type { PluginCommandDiagnostic } from "../../plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import type { LandoCommandSpec } from "../../spec/command-spec";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
+
+/**
+ * The built-in ownership facts every MCP surface decides with: the dispatcher's built-in ids and
+ * aliases, plus the MCP-only read views that replace `app:config`.
+ */
+export const MCP_BUILT_IN_COMMAND_FACTS: BuiltInCommandFacts = {
+  ...BUILT_IN_COMMAND_FACTS,
+  ids: [...BUILT_IN_COMMAND_FACTS.ids, ...appConfigMcpSpecs.map((spec) => spec.id)],
+};
 
 export interface McpCommandRegistry {
   readonly commandEntries: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "command" }>>;
   readonly toolingEntries?: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "tooling" }>> | undefined;
   readonly diagnostics?: readonly PluginCommandDiagnostic[];
   readonly toolingUnavailable?: readonly McpDiagnostic[];
+  /** Every task id the app's index holds, including internal and disabled ones. */
+  readonly toolingClaims?: readonly string[];
   readonly generation?: McpAppGeneration;
 }
 
@@ -50,7 +63,12 @@ export const mcpRegistryWithToolingEntries = (
   commands: Parameters<typeof toolingCatalogFromCache>[1],
 ): McpCommandRegistry => {
   const catalog = toolingCatalogFromCache("projection", commands);
-  return { ...registry, toolingEntries: catalog.entries, toolingUnavailable: catalog.unavailable };
+  return {
+    ...registry,
+    toolingEntries: catalog.entries,
+    toolingUnavailable: catalog.unavailable,
+    toolingClaims: catalog.claims,
+  };
 };
 
 export const knownIdsOf = (registry: McpCommandRegistry): ReadonlySet<string> =>

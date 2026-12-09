@@ -16,6 +16,7 @@ import { evolveHistoricalDeprecationNotice } from "./x-extension-deprecation-not
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
@@ -24,10 +25,14 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIncludeChecksum } from "./x-extension-include-checksum-proof.ts";
 import { evolveHistoricalIncludeWhen } from "./x-extension-include-when-proof.ts";
+import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
+import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
+import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { evolveSchemaParity } from "./x-extension-schema-parity-proof.ts";
 import { evolveHistoricalServiceCreds } from "./x-extension-service-creds-proof.ts";
@@ -44,7 +49,13 @@ import {
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { typedCaptured } from "./x-extension-typed-checkpoint.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
-import { WIRE_TARGETS, atWirePath, tightenWireString, wireObject } from "./x-extension-wire-proof.ts";
+import {
+  WIRE_TARGETS,
+  atWirePath,
+  evolveHistoricalRecipeSecretReferences,
+  tightenWireString,
+  wireObject,
+} from "./x-extension-wire-proof.ts";
 
 const capture = wireObject(
   await Bun.file(resolve(import.meta.dirname, "fixtures/x-extension-wire.base.json")).json(),
@@ -145,19 +156,30 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalPackageCache(
-    evolveHistoricalDotenv(
-      evolveHistoricalRouteMembers(
-        evolveSchemaParity(
-          evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
-          source,
+  const expected = evolveHistoricalIni(
+    evolveHistoricalEnvironmentName(
+      evolveHistoricalScheduleOverlap(
+        evolveHistoricalPrimary(
+          evolveHistoricalMountCreateHostPath(
+            evolveHistoricalPackageCache(
+              evolveHistoricalDotenv(
+                evolveHistoricalRouteMembers(
+                  evolveSchemaParity(
+                    evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+                    source,
+                  ),
+                  "authoring",
+                ),
+              ),
+            ),
+          ),
         ),
-        "authoring",
       ),
     ),
   );
-  evolvedTypedCache.set(source, expected);
-  return expected;
+  const result = source === "input" ? evolveHistoricalRecipeSecretReferences(expected) : expected;
+  evolvedTypedCache.set(source, result);
+  return result;
 };
 const artifactCache = new Map<string, ReturnType<typeof loadNormalizedArtifact>>();
 const currentArtifact = (surface: string) => {
@@ -238,9 +260,19 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalPackageCache(
-      evolveHistoricalDotenv(
-        evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+    const repaired = evolveHistoricalIni(
+      evolveHistoricalEnvironmentName(
+        evolveHistoricalScheduleOverlap(
+          evolveHistoricalPrimary(
+            evolveHistoricalMountCreateHostPath(
+              evolveHistoricalPackageCache(
+                evolveHistoricalDotenv(
+                  evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
     const current = schemaAt(
@@ -256,6 +288,23 @@ describe("embedded wire closed x-* artifact repair", () => {
     expect(jsonEquals(repaired, aliased)).toBe(true);
     expect(Object.hasOwn(aliased, "$ref")).toBe(false);
     expect(jsonEquals(repaired, drifted)).toBe(false);
+  });
+
+  test("refuses to narrow an altered historical recipe secret record", () => {
+    const { input } = typedCaptured;
+    if (!Array.isArray(input.anyOf)) throw new Error("Missing captured input union");
+    const anyOf = input.anyOf.map((entry) => {
+      if (!isJsonObject(entry) || !isJsonObject(entry.properties)) return entry;
+      if (!("secretAnswers" in entry.properties)) return entry;
+      const record = wireObject(entry.properties.secretAnswers);
+      return {
+        ...entry,
+        properties: { ...entry.properties, secretAnswers: { ...record, minProperties: 1 } },
+      };
+    });
+    expect(() => evolveHistoricalRecipeSecretReferences({ ...input, anyOf })).toThrow(
+      "Historical recipe secret answers differ from the reviewed wire schema",
+    );
   });
 
   for (const [id, path, source] of WIRE_TARGETS) {

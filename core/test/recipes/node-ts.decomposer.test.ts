@@ -59,7 +59,7 @@ describe("node-ts decomposition", () => {
       services: {
         web: {
           type: 'node:{{ default(env.LANDO_NODE_VERSION, "lts") }}',
-          environment: { NODE_ENV: '{{ default(env.NODE_ENV, "development") }}' },
+          environment: { LOG_LEVEL: '{{ default(env.LOG_LEVEL, "info") }}' },
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
         },
       },
@@ -111,7 +111,7 @@ describe("node-ts decomposition", () => {
 
   test("publishes the canonical Landofile target used by the init pipeline", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

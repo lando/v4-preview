@@ -1,8 +1,10 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { defaultRoutes, postgresUrl } from "../source-web.ts";
 
+// Keep DJANGO_SETTINGS_MODULE out of the container environment so manage.py,
+// pytest.ini / pyproject.toml, and config/celery.py select the settings module
+// instead of shadowing non-`config` projects or dedicated test settings.
 const environment = {
-  DJANGO_SETTINGS_MODULE: "config.settings",
   DATABASE_URL: postgresUrl,
   REDIS_URL: "redis://cache:6379",
 } as const;
@@ -98,10 +100,9 @@ export const source = {
       config: { services: { worker: { environment: { DATABASE_URL: "sqlite:////app/db.sqlite3" } } } },
     },
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
-      text: "Run 'lando start' inside the new app directory to start the containers. Once Django is installed, run 'lando django runserver 0.0.0.0:8000' to serve the app.",
+      text: "Run 'lando start' inside the new app directory to start the containers. With Celery, install Django with 'lando pip' before that start so the worker stays down until the project exists. Once Django is installed, run 'lando django runserver 0.0.0.0:8000' to serve the app.",
     },
   ],
 } as const satisfies RecipeSource;

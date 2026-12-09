@@ -9,6 +9,7 @@ import { parseInitSourceFlags } from "../../src/cli/commands/init-source.ts";
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
 import { flattenRecipe } from "../../src/recipes/manifest/flatten.ts";
 import { readRemoteParent } from "../../src/recipes/manifest/parent-source.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 import { makeGitRecipeTransport, withRecipeSources } from "../_support/recipe-source-session.ts";
 
 const MANIFEST =
@@ -124,7 +125,7 @@ describe("recipe git ref propagation", () => {
                 extends: "github:owner/repo@v9",
                 config: { runtime: 4 },
               },
-              { sources: session },
+              { sources: session, recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") },
             ),
           );
           expect(calls[0]?.ref).toBe("v9");

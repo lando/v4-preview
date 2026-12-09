@@ -15,7 +15,7 @@ curl -fsSL https://get.lando.dev/install.sh | LANDO_INSTALL_SKIP_SETUP=1 sh
 eval "$("$HOME/.local/share/lando/bin/lando" shellenv)"
 ```
 
-To pin an exact version instead, pick a release tag from [AaronFeledy/core4 releases](https://github.com/AaronFeledy/core4/releases), download its `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx). Then run the following from the checked-out app directory containing its Landofile:
+To pin an exact version instead, pick a release tag from [lando/v4-preview releases](https://github.com/lando/v4-preview/releases), download its `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx). Then run the following from the checked-out app directory containing its Landofile:
 
 ```sh
 lando --version
@@ -43,10 +43,10 @@ For a minimal Node app, save this as `.lando.yml` in the checked-out app directo
 
 ```yaml
 name: ci-github-actions-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 <Guide>

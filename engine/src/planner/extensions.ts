@@ -27,16 +27,9 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
   service: ServiceConfig,
 ): S => {
   // Native start_interval comes only from healthcheck (not readiness): Compose
-  // start_interval stays lossless; Lando startIntervalSeconds becomes "<n>s".
+  // start_interval stays lossless; Lando startIntervalSeconds lowers as numeric seconds.
   const healthcheck = service.healthcheck === false ? undefined : service.healthcheck;
-  const startInterval =
-    healthcheck === undefined
-      ? undefined
-      : healthcheck.start_interval !== undefined
-        ? healthcheck.start_interval
-        : healthcheck.startIntervalSeconds === undefined
-          ? undefined
-          : `${healthcheck.startIntervalSeconds}s`;
+  const startInterval = healthcheck?.start_interval ?? healthcheck?.startIntervalSeconds;
   const hasDependencyRestart =
     service.depends_on?.some((dependency) => dependency.restart !== undefined) ?? false;
   const authoredExtensions = Object.entries(service).filter(([key]) => key.startsWith("x-"));
@@ -110,12 +103,19 @@ const serviceFeatureDataTrees = (
     : [];
 };
 
-export const toAppFeatureDraft = (
-  name: string,
-  servicePlan: ServicePlan,
-  serviceResolution: ServiceTypeResolution,
-  featureIds: ReadonlyArray<string>,
-): AppFeatureServiceDraft => {
+export const toAppFeatureDraft = ({
+  name,
+  servicePlan,
+  serviceResolution,
+  featureIds,
+  primary,
+}: {
+  readonly name: string;
+  readonly servicePlan: ServicePlan;
+  readonly serviceResolution: ServiceTypeResolution;
+  readonly featureIds: ReadonlyArray<string>;
+  readonly primary: boolean;
+}): AppFeatureServiceDraft => {
   const appMount = serviceAppMount(servicePlan);
   return {
     name: servicePlan.name,
@@ -123,7 +123,7 @@ export const toAppFeatureDraft = (
     type: servicePlan.type,
     serviceType: servicePlan.type,
     provider: servicePlan.provider,
-    primary: servicePlan.primary,
+    primary,
     base: serviceResolution.base,
     framework: serviceResolution.normalizedConfig.framework,
     featureIds,
@@ -152,6 +152,7 @@ export const toAppFeatureDraft = (
           return role === "app" ? [] : [intent];
         }
         case "tmpfs":
+        case "inline":
           return [mount];
         case "volume":
           return [];
@@ -187,7 +188,6 @@ export const servicePlanFromDraft = (
   name: draft.name,
   type: draft.type,
   provider: draft.provider,
-  primary: draft.primary,
   ...pickDraftOptionalServicePlanFields(draft),
   environment: sortRecord(draft.environment),
   ...(draft.sqlite !== undefined

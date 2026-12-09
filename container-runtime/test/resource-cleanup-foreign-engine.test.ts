@@ -39,7 +39,6 @@ const plan = (id: string, appRoot: AbsolutePath = root, provider: ProviderId = p
       name: ServiceName.make("web"),
       type: "compose",
       provider,
-      primary: true,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
       mounts: [],

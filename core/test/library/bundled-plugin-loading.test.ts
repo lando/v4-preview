@@ -23,6 +23,7 @@ const fullBundledPluginNames = [
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
+  "@lando/github-actions",
   "@lando/lando4",
   "@lando/lando3",
 ] as const;

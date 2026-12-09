@@ -57,17 +57,16 @@ describe("hugo decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "builder",
       services: {
         builder: {
           type: "node:lts",
-          primary: true,
           build: { artifact: [...HUGO_BUILD_ARTIFACT] },
           command: "hugo server --bind 0.0.0.0 --port {{ service.port }}",
           port: 1313,
         },
         web: {
           type: "static:nginx",
-          primary: false,
           appMount: { target: "/app" },
           webroot: "public",
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
@@ -110,22 +109,20 @@ describe("hugo decomposition", () => {
     },
   );
 
-  test("publishes the site scaffold inventory with declared files and postInit", () => {
+  test("publishes the site scaffold inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([
       ...Object.keys(HUGO_SCAFFOLD).map((dest) => ({
-        src: `assets/${dest}`,
+        src: `assets/${dest}${dest === "hugo.toml" ? ".tmpl" : ""}`,
         dest,
-        template: dest === "hugo.toml",
       })),
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual(
       Object.entries(HUGO_SCAFFOLD)
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([dest, content]) => ({
           dest,
           digest: recipeAssetDigest(content),
-          template: dest === "hugo.toml",
         })),
     );
   });

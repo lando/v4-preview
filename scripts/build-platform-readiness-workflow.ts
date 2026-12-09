@@ -20,11 +20,42 @@ const {
   renderBundleSteps,
   renderLinuxLandoPrereqs,
   renderSetupStep,
-} = createJourneyWorkflowBuilder("platform-readiness");
+} = createJourneyWorkflowBuilder("platform-readiness", { dispatchOnBranches: true });
+
+const darwinRouteProof = (cell: PlatformReadinessCell, binary: string): string => `
+      - name: Verify the macOS router over HTTP and HTTPS
+        working-directory: scripts/fixtures/darwin-loopback-forwarder
+        run: |
+          BINARY="$GITHUB_WORKSPACE/${binary}"
+          MODE=$("$BINARY" doctor --format=json --section=subsystems | jq -er '.result.checks[] | select(.name == "router" and .status == "pass") | .context.acquisitionMode')
+          [ "$MODE" = helper ]${cell.provider === "docker" ? ' || [ "$MODE" = direct ]' : ""}
+          "$BINARY" start
+          "$BINARY" info --format=json > "$RUNNER_TEMP/darwin-router-info.json"
+          host=darwin-loopback-forwarder.lndo.site
+          for scheme in http https; do
+            if [ "$scheme" = http ]; then port=80; else port=443; fi
+            URL=$(jq -er --arg scheme "$scheme" --arg host "$host" '[.result.services[] | select(.service == "web") | .routes[] | select(.binding == "assigned" and .state == "active" and .protocol == $scheme and .host == $host)][0].url' "$RUNNER_TEMP/darwin-router-info.json")
+            [ "$URL" = "$scheme://$host" ] || [ "$URL" = "$scheme://$host/" ]
+            curl --fail --silent --show-error --insecure --noproxy '*' --retry 5 --retry-all-errors --resolve "$host:$port:127.0.0.1" "$URL" > "$RUNNER_TEMP/darwin-router-$scheme.html"
+            grep -Fq 'Welcome to nginx!' "$RUNNER_TEMP/darwin-router-$scheme.html"
+          done
+`;
+
+const darwinTeardown = (binary: string): string => `run: |
+          [ -x ${binary} ] || exit 0
+          BINARY="$GITHUB_WORKSPACE/${binary}"
+          (cd scripts/fixtures/darwin-loopback-forwarder && "$BINARY" destroy --yes) || true
+          "$BINARY" uninstall --purge --yes
+          for scheme in http https; do
+            label="dev.lando.loopback-forwarder.$scheme"
+            test ! -e "$HOME/Library/LaunchAgents/$label.plist"
+            if launchctl print "gui/$(id -u)/$label"; then exit 1; fi
+          done`;
 
 const renderJob = (cell: PlatformReadinessCell): string => {
   const platform = ciPlatformFor(cell.id);
   const binary = `dist/${platform.binaryName}`;
+  const darwin = cell.id.startsWith("darwin-");
   return `  platform-readiness-${cell.id}:
 ${renderCadenceIf(cell.cadence)}    needs: [${CONTAINER_HELPER_JOB_ID}]
     runs-on: ${renderRunsOn(cell.runsOn)}
@@ -44,10 +75,10 @@ ${renderSetupStep(cell, binary)}
 
       - name: Run platform-readiness doctor
         run: bun run scripts/platform-readiness-doctor.ts --binary ${binary} --report \${{ runner.temp }}/platform-readiness-doctor.json
-
+${darwin ? darwinRouteProof(cell, binary) : ""}
       - name: Teardown
         if: always()
-        run: ${binary} poweroff || true
+        ${darwin ? darwinTeardown(binary) : `run: ${binary} poweroff || true`}
 
       - name: Upload platform-readiness evidence
         if: always()

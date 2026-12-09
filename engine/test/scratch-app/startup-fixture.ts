@@ -12,6 +12,7 @@ import {
   PathsService,
   RouterService,
   type RouterServiceShape,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   StateStore,
@@ -20,7 +21,6 @@ import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import {
   SCRATCH_REGISTRY_VERSION,
   ScratchRegistry,
@@ -152,7 +152,6 @@ const makeFixture = async (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([source.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -197,7 +196,7 @@ const makeFixture = async (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, _capabilities, options) =>
+        plan: (landofile, options) =>
           (options?.kind === "scratch" ? (planScratch ?? Effect.void) : Effect.void).pipe(
             Effect.as({
               ...source,

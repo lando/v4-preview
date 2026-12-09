@@ -262,7 +262,6 @@ const makeFixture = async (directory: string) => {
     appliedPlansFor: () => Effect.succeed(applied === undefined ? [] : [applied]),
     resolveAppliedPlan: () => Effect.succeed(applied),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.sync(() => capabilities),
     select: () => Effect.succeed(provider),
   });
   const state = makeTestStateStore();
@@ -343,7 +342,6 @@ const makeFixture = async (directory: string) => {
                     name: ServiceName.make(name),
                     type: "compose",
                     provider: providerId,
-                    primary: false,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
                     environment: {},
                     mounts: [],

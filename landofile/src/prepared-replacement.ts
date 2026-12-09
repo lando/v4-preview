@@ -1,12 +1,12 @@
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { publishIncludeProposals } from "./include-session.ts";
 import { landofileLayerPaths } from "./layers.ts";
 import { provenanceOf } from "./provenance.ts";
 import { compileLandofileReplacement } from "./replacement.ts";
+import { landofileSourceDigest, sameSourceDigest } from "./source-file.ts";
 
 const identity = async (path: string): Promise<string> => {
   try {
@@ -22,7 +22,7 @@ const identity = async (path: string): Promise<string> => {
 const sourceState = async (file: string) => {
   const target = await identity(file);
   try {
-    return { file, target, digest: sha256Hex(await readFile(file)) };
+    return { file, target, digest: landofileSourceDigest(await readFile(file)) };
   } catch (cause) {
     if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
     return { file, target, digest: undefined };
@@ -65,10 +65,20 @@ const prepareReplacement = Effect.fn("Landofile.prepareReplacement")(function* (
   });
   const valid =
     documents.every((source) =>
-      sources.some((current) => current.file === source.file && current.digest === source.digest),
+      sources.some(
+        (current) =>
+          current.file === source.file &&
+          current.digest !== undefined &&
+          sameSourceDigest(current.digest, source.digest),
+      ),
     ) &&
     references.every((source) =>
-      sources.some((current) => current.file === source.absolutePath && current.digest === source.sha256),
+      sources.some(
+        (current) =>
+          current.file === source.absolutePath &&
+          current.digest !== undefined &&
+          sameSourceDigest(current.digest, source.sha256),
+      ),
     );
   if (!valid) return yield* Effect.fail(failure(undefined));
   const expected = new Map([...sources, ...before].map((source) => [source.file, source]));
@@ -84,7 +94,19 @@ const prepareReplacement = Effect.fn("Landofile.prepareReplacement")(function* (
       }),
       catch: failure,
     });
-    if (current.root !== root || canonicalJson(current.sources) !== canonicalJson([...expected.values()]))
+    if (
+      current.root !== root ||
+      current.sources.some((source) => {
+        const witness = expected.get(source.file);
+        return (
+          witness === undefined ||
+          source.target !== witness.target ||
+          (source.digest === undefined
+            ? witness.digest !== undefined
+            : witness.digest === undefined || !sameSourceDigest(source.digest, witness.digest))
+        );
+      })
+    )
       return yield* Effect.fail(failure(undefined));
   });
   yield* verify();

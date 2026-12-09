@@ -2,56 +2,10 @@ import { Result, Schema } from "effect";
 import { RecipeDecomposeError } from "../errors/recipe.ts";
 import type { RecipeManifest } from "../schema/recipe.ts";
 import { RecipeOptionValue, type RecipeSourceKind } from "../schema/recipe-identity.ts";
-import type { RecipeOptionType } from "../schema/recipe-snapshot.ts";
+import { type RecipeOptionType, optionValueMatchesDescriptor } from "../schema/recipe-option.ts";
 import { validateSnapshotTemplate } from "./snapshot-template.ts";
 
-/**
- * Match a value against the closed serializable option-descriptor vocabulary.
- * Invalid regular-expression sources are unsupported rather than thrown errors;
- * numeric options must be finite and optional descriptors alone accept absence.
- */
-export const optionValueMatchesDescriptor = (descriptor: RecipeOptionType, value: unknown): boolean => {
-  switch (descriptor.kind) {
-    case "string": {
-      if (
-        typeof value !== "string" ||
-        value.length < (descriptor.minLength ?? 0) ||
-        value.length > (descriptor.maxLength ?? Number.POSITIVE_INFINITY)
-      )
-        return false;
-      if (descriptor.pattern === undefined) return true;
-      try {
-        return new RegExp(descriptor.pattern).test(value);
-      } catch (error) {
-        if (error instanceof SyntaxError) return false;
-        throw error;
-      }
-    }
-    case "number":
-      return (
-        typeof value === "number" &&
-        Number.isFinite(value) &&
-        value >= (descriptor.min ?? Number.NEGATIVE_INFINITY) &&
-        value <= (descriptor.max ?? Number.POSITIVE_INFINITY) &&
-        (!descriptor.integer || Number.isInteger(value))
-      );
-    case "boolean":
-      return typeof value === "boolean";
-    case "enum":
-      return descriptor.values.some((candidate) => candidate === value);
-    case "array":
-      return (
-        Array.isArray(value) &&
-        value.length >= (descriptor.minItems ?? 0) &&
-        value.length <= (descriptor.maxItems ?? Number.POSITIVE_INFINITY) &&
-        value.every((item: unknown) => optionValueMatchesDescriptor(descriptor.items, item))
-      );
-    case "optional":
-      return value === undefined || optionValueMatchesDescriptor(descriptor.inner, value);
-    default:
-      return descriptor satisfies never;
-  }
-};
+export { optionValueMatchesDescriptor };
 
 /**
  * Merge defaults below answers and reject undeclared, missing, or mistyped options.
@@ -117,8 +71,6 @@ export const recipeMigratability = (
     manifest.snapshot.identity.manifestVersion !== manifest.version
   )
     return { status: "nonmigratable", reason: "identity-mismatch" };
-  if (manifest.prompts?.some((prompt) => prompt.choicesFrom !== undefined))
-    return { status: "nonmigratable", reason: "unsupported-option-type" };
   const snapshot = manifest.snapshot;
   if (
     Object.entries(snapshot.defaults).some(([name, value]) => {

@@ -487,6 +487,19 @@ describe("parseExpression errors", () => {
     expect(result.failure.column).toBe(4);
   });
 
+  test.each([
+    ['{{ app.name "s3cret" }}', "Unexpected string literal after expression."],
+    ["{{ app.name extra }}", 'Unexpected token "extra" after expression.'],
+    ["${HOST:=s3cret}", 'Unsupported shell parameter operator ":=".'],
+    ["${HOST.s3cret}", 'Unsupported shell parameter operator ".".'],
+    ["${HOST s3cret}", "Shell parameter names must be identifiers."],
+  ])("describes the failing token in %s without echoing authored text", (source, message) => {
+    // When
+    const result = parseExpressionEither(source, { filePath });
+    // Then
+    expect(Result.isFailure(result) && result.failure.message).toBe(message);
+  });
+
   test("reports first-line errors with the base column offset", () => {
     expectExpressionError("{{ @ }}", { line: 4, column: 10 }, { line: 4, column: 13 });
   });

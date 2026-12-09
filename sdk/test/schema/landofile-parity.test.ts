@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { parseLandofile } from "@lando/sdk/landofile";
 import { compileRecipeSource } from "@lando/sdk/recipes";
 import { BuildBlock, RecipeManifest, getJsonSchema } from "@lando/sdk/schema";
 import { LandofileStandardSchema, RecipeManifestStandardSchema } from "@lando/sdk/schema/standard";
@@ -44,7 +45,7 @@ const curated = [
   ...invalidServiceKeys,
   {
     id: "bad-service-key-and-bodies",
-    input: { name: "demo", services: { "bad/name": { image: 5 }, web: { primary: "maybe" } } },
+    input: { name: "demo", services: { "bad/name": { image: 5 }, web: { allowOverride: "maybe" } } },
   },
   { id: "empty-healthcheck-command", input: { name: "demo", services: { web: { healthcheck: "" } } } },
   { id: "empty-healthcheck-argv", input: { name: "demo", services: { web: { healthcheck: [] } } } },
@@ -111,14 +112,16 @@ const GAP_CLASS = {
   "compose-port-out-of-range": "out-of-range:services.*.ports[]",
   "invalid-semver-range": "invalid-range:lando",
   "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml": "invalid-interval:services.*.schedule",
+  "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml":
+    "control-character:services.*.schedule",
   "docs/guides/expressions/fixtures/expressions-plan-time-typed-field/.lando.yml":
     "expression-scope:typed-field",
   "docs/guides/expressions/fixtures/expressions-service-port-misuse/.lando.yml":
     "expression-scope:service-field",
   "notice-removal-not-after-since": "version-order:tooling.*.deprecated",
-  "planner-boolean": "expression-scope:services.*.primary",
-  "proxy-boolean": "expression-scope:services.*.primary",
-  "services-boolean": "expression-scope:services.*.primary",
+  "planner-boolean": "expression-scope:services.*.allowOverride",
+  "proxy-boolean": "expression-scope:services.*.allowOverride",
+  "services-boolean": "expression-scope:services.*.allowOverride",
   "static-number-at-text": "expression-helper-type:name",
   "quoted-delimiters": "expression-quotes:typed-field",
   "adjacent-object-braces": "expression-object-braces:typed-field",
@@ -141,6 +144,26 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
   [
     "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml",
     "Clock-aligned @every steps and five-field cron are decoder filters the editor schema cannot express.",
+  ],
+  [
+    "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml",
+    "Rejecting control characters in a cron expression is part of the same decoder filter, which JSON Schema does not see.",
+  ],
+  [
+    "docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml",
+    "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
+  ],
+  [
+    "docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml",
+    "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
+  ],
+  [
+    "docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml",
+    "Unknown helper and scope names require parsed expression analysis.",
+  ],
+  [
+    "docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml",
+    "Plan-time result kinds at text sites require parsed expression analysis.",
   ],
   [
     "docs/guides/expressions/fixtures/expressions-plan-time-typed-field/.lando.yml",
@@ -186,6 +209,10 @@ const RUNTIME_PUBLISHED_GAPS = new Map<string, string>([
   [
     "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml",
     "Clock-aligned @every steps and five-field cron are decoder filters; JSON Schema cannot express either rule.",
+  ],
+  [
+    "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml",
+    "Rejecting control characters in a cron expression is part of the same decoder filter, which JSON Schema does not see.",
   ],
   ["notice-removal-not-after-since", "JSON Schema cannot compare the removeIn and since versions."],
 ]);
@@ -238,8 +265,14 @@ const inputValid = [
       tooling: { old: { cmd: "echo", deprecated: { since: "1.2.0", note: "Use new." } } },
     },
   },
-  { id: "recipe-boolean", input: { name: "demo", services: { web: { primary: "{{ recipe.flag }}" } } } },
-  { id: "env-boolean", input: { name: "demo", services: { web: { primary: "{{ boolean(env.FLAG) }}" } } } },
+  {
+    id: "recipe-boolean",
+    input: { name: "demo", services: { web: { allowOverride: "{{ recipe.flag }}" } } },
+  },
+  {
+    id: "env-boolean",
+    input: { name: "demo", services: { web: { allowOverride: "{{ boolean(env.FLAG) }}" } } },
+  },
   { id: "env-number", input: { name: "demo", router: { httpPort: "{{ number(env.PORT) }}" } } },
   { id: "env-number-pipe", input: { name: "demo", router: { httpPort: "{{ env.PORT | number }}" } } },
   { id: "recipe-array", input: { name: "demo", services: { web: { ports: "{{ recipe.ports }}" } } } },
@@ -250,7 +283,7 @@ const inputValid = [
   { id: "trim-markers", input: { name: "demo", router: { httpPort: "{{- number(env.PORT) -}}" } } },
   {
     id: "quoted-delimiters",
-    input: { name: "demo", services: { web: { primary: '{{ eq("}}", "}}") }}' } } },
+    input: { name: "demo", services: { web: { allowOverride: '{{ eq("}}", "}}") }}' } } },
   },
   {
     id: "adjacent-object-braces",
@@ -262,7 +295,7 @@ const inputInvalid = [
   ...invalidServiceKeys,
   {
     id: "bad-service-key-and-bodies",
-    input: { name: "demo", services: { "bad/name": { image: 5 }, web: { primary: "maybe" } } },
+    input: { name: "demo", services: { "bad/name": { image: 5 }, web: { allowOverride: "maybe" } } },
   },
   {
     id: "notice-removal-not-after-since",
@@ -275,7 +308,7 @@ const inputInvalid = [
   },
   { id: "disabled-tooling-string", input: { tooling: { retired: "disabled" } } },
   { id: "empty-tooling-string", input: { tooling: { retired: "" } } },
-  { id: "plain-boolean", input: { name: "demo", services: { web: { primary: "maybe" } } } },
+  { id: "plain-boolean", input: { name: "demo", services: { web: { allowOverride: "maybe" } } } },
   { id: "plain-number", input: { name: "demo", router: { httpPort: "abc" } } },
   {
     id: "surrounding-spaces",
@@ -286,19 +319,19 @@ const inputInvalid = [
     input: { name: "demo", router: { httpPort: "  {{- number(env.PORT) -}}  " } },
   },
   { id: "trailing-newline", input: { name: "demo", router: { httpPort: "{{ number(env.PORT) }}\n" } } },
-  { id: "planner-boolean", input: { name: "demo", services: { web: { primary: "{{ app.flag }}" } } } },
-  { id: "proxy-boolean", input: { name: "demo", services: { web: { primary: "{{ proxy.flag }}" } } } },
+  { id: "planner-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ app.flag }}" } } } },
+  { id: "proxy-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ proxy.flag }}" } } } },
   {
     id: "services-boolean",
-    input: { name: "demo", services: { web: { primary: "{{ boolean(services.web.flag) }}" } } },
+    input: { name: "demo", services: { web: { allowOverride: "{{ boolean(services.web.flag) }}" } } },
   },
   {
     id: "composite-boolean",
-    input: { name: "demo", services: { web: { primary: "x{{ recipe.flag }}" } } },
+    input: { name: "demo", services: { web: { allowOverride: "x{{ recipe.flag }}" } } },
   },
   {
     id: "two-boolean-interpolations",
-    input: { name: "demo", services: { web: { primary: "{{ recipe.a }}{{ recipe.b }}" } } },
+    input: { name: "demo", services: { web: { allowOverride: "{{ recipe.a }}{{ recipe.b }}" } } },
   },
   { id: "static-number-at-text", input: { name: "{{ number(env.PORT) }}" } },
   ...curated.filter(({ id }) =>
@@ -315,9 +348,15 @@ const inputInvalid = [
 
 const structuralFixtureOverrides = new Map([
   ["docs/guides/expressions/fixtures/expressions-typed-values/.lando.yml", false],
-  ["docs/guides/config-views/fixtures/layered/.lando.yml", false],
+  ["docs/guides/config-views/fixtures/layered/.lando.yml", true],
   // Structurally valid; load-time public URL admission refuses it.
   ["docs/guides/expressions/fixtures/expressions-url-tooling-refused/.lando.yml", true],
+  // Malformed expressions are still strings at text sites; parsing them refuses them.
+  ["docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml", true],
+  ["docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml", true],
+  // Unknown names and site refusals are still strings at text sites; analysis refuses them.
+  ["docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml", true],
+  ["docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml", true],
 ]);
 
 async function loadCorpus() {
@@ -331,16 +370,21 @@ async function loadCorpus() {
   const fixtures = await Promise.all(
     paths.map(async (id) => {
       const content = await Bun.file(new URL(id, root)).text();
+      // A document the Landofile parser refuses never reaches a schema stage.
+      const parsed = Effect.runSync(Effect.result(parseLandofile({ file: id, cwd: "/", content })));
+      if (Result.isFailure(parsed)) return [];
       const authoring = expectInvalidReason(content) === undefined;
-      return {
-        id,
-        input: Bun.YAML.parse(content),
-        authoring,
-        runtime: structuralFixtureOverrides.get(id) ?? authoring,
-      };
+      return [
+        {
+          id,
+          input: Bun.YAML.parse(content),
+          authoring,
+          runtime: structuralFixtureOverrides.get(id) ?? authoring,
+        },
+      ];
     }),
   );
-  return { paths, fixtures };
+  return { paths, fixtures: fixtures.flat() };
 }
 
 function expectAuthoringStages(
@@ -432,7 +476,7 @@ test("corpus and curated inputs carry explicit per-stage Landofile verdicts", as
       expect(decoderIssues(decoded, input).map(({ path }) => path)).toEqual([
         ["services", "bad/name"],
         ["services", "bad/name", "image"],
-        ["services", "web", "primary"],
+        ["services", "web", "allowOverride"],
       ]);
     }
   }

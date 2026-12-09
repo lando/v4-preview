@@ -99,7 +99,6 @@ const fixture = () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -186,7 +185,6 @@ const realStoreFixture = async () => {
         name: ServiceName.make("web"),
         type: "compose",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "alpine:3.20" },
         environment: {},
         mounts: [],
@@ -238,7 +236,6 @@ const realStoreFixture = async () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

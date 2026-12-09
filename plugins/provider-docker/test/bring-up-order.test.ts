@@ -24,7 +24,6 @@ const service = (
   name: ServiceName.make(name),
   type: "test",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "alpine:3.22" },
   environment: {},
   mounts: [],

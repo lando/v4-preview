@@ -32,7 +32,7 @@ test("selected rebuild overlays the running host-proxy session and requests adop
         ...web,
         extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
       },
-      [ServiceName.make("other")]: { ...web, name: ServiceName.make("other"), primary: false },
+      [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
     },
   };
   const applied: AppPlan[] = [];
@@ -109,7 +109,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
           ...web,
           extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
         },
-        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other"), primary: false },
+        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
       },
     };
     const applied: AppPlan[] = [];

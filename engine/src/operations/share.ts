@@ -14,7 +14,7 @@ import {
   AppPlanner,
   LandofileService,
   type PathsService,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
   type StateStore,
   type TunnelError,
   TunnelService,
@@ -98,11 +98,8 @@ const resolvePlan = Effect.fnUntraced(function* (
 ): Effect.fn.Return<AppPlan, AppPlanResolutionError, ShareServices> {
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  const capabilities = yield* registry.capabilities;
-  return yield* planner.plan(landofile, capabilities);
+  return yield* AppPlanner.use((planner) => planner.plan(landofile));
 });
 
 /**
@@ -111,7 +108,8 @@ const resolvePlan = Effect.fnUntraced(function* (
  */
 export const defaultTunnelTarget = (plan: AppPlan): TunnelTargetType => {
   const routes = routerEnabled(plan) ? plan.routes : [];
-  const primary = Object.values(plan.services).find((service) => service.primary);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   const preferred = primary === undefined ? [] : primaryRouteCandidates(routes, primary);
   const candidates = preferred.length > 0 ? preferred : routes;
   // A tunnelled public authority is one hostname and path, regardless of how many

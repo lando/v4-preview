@@ -13,7 +13,6 @@ import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/err
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   CurrentExecutableAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
@@ -261,11 +260,10 @@ const serviceNotRegistered = (id: string): PluginLoadError =>
   });
 
 const makeServicePlan = (providerId: ProviderId): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlan)({
+  ServicePlan.make({
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],
@@ -282,13 +280,14 @@ const makeAppPlan = (input: {
   readonly providerId: ProviderId;
 }): CurrentExecutableAppPlan => {
   const service = makeServicePlan(input.providerId);
-  return Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
+  return CurrentExecutableAppPlan.make({
     valueModel: 1,
     id: AppId.make(slugFromName(input.name)),
     name: input.name,
     slug: slugFromName(input.name),
     root: AbsolutePath.make(input.root),
     provider: input.providerId,
+    primaryService: service.name,
     services: { [service.name]: service },
     routes: [],
     stores: [],
@@ -322,12 +321,6 @@ const matchesTrustedRoot = (trustedRoot: string, candidate: string): boolean => 
 const makeScratchId = (base: string): string => {
   const normalized = slugFromName(base).replace(/^scratch-+/u, "");
   return `scratch-${normalized}-000000`;
-};
-
-const primaryServiceName = (plan: AppPlan): string => {
-  const service =
-    Object.values(plan.services).find((candidate) => candidate.primary) ?? Object.values(plan.services)[0];
-  return service?.name ?? "appserver";
 };
 
 const registryEntriesFrom = (
@@ -675,7 +668,6 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
 
   const runtimeProviderRegistryService = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(runtimeProvider.capabilities),
     select: (target) =>
       Effect.succeed(
         outputRegisteredTestProvider(runtimeProvider, typeof target === "object" ? target : undefined),
@@ -832,7 +824,8 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     run: (invocation, plan) =>
       Effect.succeed({
         tool: invocation.tool,
-        service: invocation.service ?? primaryServiceName(plan),
+        service:
+          invocation.service ?? plan.primaryService ?? Object.values(plan.services)[0]?.name ?? "appserver",
         exitCode: 0,
         stdout: "",
         stderr: "",

@@ -1,8 +1,8 @@
 name: build-steps-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     user: node
     build:
       artifact:

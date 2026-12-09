@@ -30,12 +30,19 @@ lando plugin:add @lando/plugin-php
 lando plugin:add @lando/plugin-php@1.2.3 --trust
 ```
 
-`--trust` and `-y` skip the trust prompt and persist that name. Without prior
-trust or `--trust`, behavior depends on the package: a package with a non-empty
-`postinstall` script is unpacked as untrusted and its script is skipped. A package
-without that script takes the trust-prompt path and fails with
-`InteractionRequiredError` when no interaction is available. See
-[Trust plugin postinstall](./trust-postinstall.mdx).
+`--trust` skips the trust prompt and saves that name, so later adds of the same
+package don't ask again. It is the only flag that grants trust: `plugin:add`
+has no `--yes`, because a blanket "yes" shouldn't let third-party code run on
+your host.
+
+Without prior trust or `--trust`, behavior depends on the package. A package
+with a non-empty `postinstall` script is unpacked as untrusted and its script is
+skipped. A package without that script asks you to trust it. If you answer no,
+or no terminal is available to ask (for example in a CI job or another
+script), the add fails with `PluginTrustRequiredError` and the plugin isn't
+installed. The error's `reason` is `declined` or `non-interactive`, and its
+remediation names the `--trust` command to run once you've reviewed the
+package. See [Trust plugin postinstall](./trust-postinstall.mdx).
 
 Lando checks the downloaded tarball against the first hash in the registry's
 `dist.integrity` before anything is unpacked. When that hash is missing,
@@ -182,6 +189,73 @@ Check the flags available in your installed version without contacting a registr
     <Step name="check-install-trust-flag">
       <Run command="lando plugin:add --help" />
       <Verify command="lando plugin:add --help" expect={{ stdout: { regex: "--trust" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="plugin-add-trust-consent" render={false} reason="Prove only --trust grants plugin trust, against a local registry">
+    <Step name="grant-trust-only-with-trust-flag">
+      <Run runtime="library" displayCode="lando plugin:add @guide/lando-plugin-trust --trust --format=json" code={`const { mkdir, readFile, stat, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const name = "@guide/lando-plugin-trust";
+const root = join(context.testDir, "registry");
+const packageDir = join(root, "package");
+yield* Effect.promise(() => mkdir(packageDir, { recursive: true }));
+yield* Effect.promise(() => writeFile(join(packageDir, "package.json"), JSON.stringify({
+  name,
+  version: "1.0.0",
+  landoPlugin: { name, version: "1.0.0", api: 4, entry: "index.js" },
+})));
+yield* Effect.promise(() => writeFile(join(packageDir, "index.js"), "export {};" + String.fromCharCode(10)));
+const tar = Bun.spawn(["tar", "-czf", "package.tgz", "package"], { cwd: root, stdout: "ignore", stderr: "pipe" });
+const tarCode = yield* Effect.promise(() => tar.exited);
+expect(tarCode).toBe(0);
+const archive = yield* Effect.promise(() => readFile(join(root, "package.tgz")));
+const integrity = "sha512-" + new Bun.CryptoHasher("sha512").update(archive).digest("base64");
+const { makeMintingCertificateAuthority } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const { Redacted } = yield* Effect.promise(() => import("effect"));
+const authority = makeMintingCertificateAuthority();
+const leaf = yield* authority.issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
+const caPath = join(root, "ca.pem");
+yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+  fetch: (request) => {
+    const url = new URL(request.url);
+    if (url.pathname === "/package.tgz") return new Response(archive);
+    return Response.json({
+      "dist-tags": { latest: "1.0.0" },
+      versions: { "1.0.0": { dist: { tarball: url.origin + "/package.tgz", integrity } } },
+    });
+  },
+});
+yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
+const env = { NPM_CONFIG_REGISTRY: server.url.href, LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]) };
+const installed = () => Effect.promise(() =>
+  stat(join(context.testDir, "host", "data", "plugins", name, "1.0.0")).then(() => true, () => false));
+const add = (...flags: ReadonlyArray<string>) => context.runCli(["plugin:add", name, ...flags, "--format=json"], { env });
+
+const withYes = yield* add("--yes");
+expect(withYes.exitCode, withYes.stdout + withYes.stderr).toBe(2);
+expect(JSON.parse(withYes.stdout).error).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--yes" });
+expect(yield* installed()).toBe(false);
+
+const untrusted = yield* add();
+expect(untrusted.exitCode, untrusted.stdout + untrusted.stderr).toBe(1);
+const refusal = JSON.parse(untrusted.stdout).error;
+expect(refusal).toMatchObject({ _tag: "PluginTrustRequiredError", plugin: name, reason: "non-interactive" });
+expect(refusal.remediation).toContain("lando plugin:add " + name + " --trust");
+expect(yield* installed()).toBe(false);
+
+const trusted = yield* add("--trust");
+expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
+expect(JSON.parse(trusted.stdout).result).toMatchObject({ pluginName: name, trusted: true, trustSource: "flag" });
+expect(yield* installed()).toBe(true);
+
+const saved = yield* context.runCli(["plugin:trust", "list", "--format=json"], { env });
+expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);
+expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(name);
+`} />
     </Step>
   </Scenario>
 </Guide>

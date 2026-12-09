@@ -27,13 +27,23 @@ lando init --source=git --url=<git-url>
 ```
 
 Fetches the repository's default branch, then reads `recipe.yml` from its
-root. Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
+root. Lando fetches HTTP and HTTPS repositories itself, so you don't need Git
+installed for them. SSH URLs and local repository paths use host Git.
+Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
 `--url=https://github.com/acme/lando-recipes.git@v2.1.0`. Add `--path` when
 `recipe.yml` lives in a subdirectory of a monorepo:
 
 ```sh
 lando init --source=git --url=<git-url> --path=packages/my-recipe
 ```
+
+A private HTTPS repository uses the credentials your Git credential helper
+stores for that server: when the server asks for credentials, Lando retries the
+fetch through host Git, which signs in with them, or with your SSH keys when
+your Git config rewrites that server's HTTPS URLs to SSH. That needs Git
+installed, and it never prompts. If no stored credentials work, init fails with
+`RecipeSourceError` kind `auth`. Store credentials for the server (on GitHub,
+`gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL.
 
 ## tarball
 

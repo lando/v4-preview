@@ -1,3 +1,4 @@
+import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Context, Effect, Semaphore } from "effect";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -6,6 +7,7 @@ import type * as McpServer from "effect/ai/McpServer";
 import { type McpAppGeneration, generationEntries } from "./apps";
 import {
   type McpAllowPolicy,
+  type McpOwnershipFacts,
   isMcpEntryAuthorized,
   isMcpToolingAuthorized,
   selectMcpOwners,
@@ -49,22 +51,23 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
   /** Session-wide owners (built-ins and, with tooling on, tooling tasks). */
   readonly entries: ReadonlyArray<McpCommandEntry>;
   readonly unavailable: readonly McpDiagnostic[];
+  readonly toolingClaims: readonly string[];
+  readonly builtInCommands: BuiltInCommandFacts;
   readonly handle: (toolId: string) => ToolHandler;
   readonly sessionKey?: string;
   readonly redactor: Redactor;
 }) {
-  const sessionIds = new Set(
-    input.entries.flatMap((entry) => {
-      switch (entry.kind) {
-        case "command":
-          return [entry.spec.id];
-        case "tooling":
-          return [];
-        default:
-          return entry satisfies never;
-      }
-    }),
-  );
+  const sessionCommands = input.entries.flatMap((entry) => {
+    switch (entry.kind) {
+      case "command":
+        return [entry];
+      case "tooling":
+        return [];
+      default:
+        return entry satisfies never;
+    }
+  });
+  const sessionIds = new Set(sessionCommands.map((entry) => entry.spec.id));
   const variants = new Map<string, Map<string, McpToolVariant>>();
   const published = new Map<string, ReadonlySet<string>>();
   const projected = new WeakSet<McpAppGeneration>();
@@ -85,12 +88,22 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
         }
       }),
       unavailable: input.unavailable,
+      claims: input.toolingClaims,
     },
     selected: undefined,
     advertised: new Map(),
     diagnostics: { revision: 0, diagnostics: [], omittedDiagnosticCount: 0 },
   });
   const authorized = (entry: McpCommandEntry) => isMcpEntryAuthorized(input.policy, entry);
+  // Every indexed task keeps its id from a plugin, whether or not it is a tool.
+  const ownershipOf = (tooling: McpToolingCatalog): McpOwnershipFacts => ({
+    builtInCommands: input.builtInCommands,
+    toolingClaims: [
+      ...tooling.entries.map((entry) => entry.spec.id),
+      ...tooling.unavailable.map((record) => record.commandId),
+      ...tooling.claims,
+    ],
+  });
 
   const setVariant = (toolId: string, slot: string, variant: McpToolVariant) => {
     const slots = variants.get(toolId) ?? new Map<string, McpToolVariant>();
@@ -119,7 +132,13 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
     return previous === undefined ? ("added" as const) : ("changed" as const);
   });
 
-  for (const entry of selectMcpOwners(input.entries))
+  // A built-in keeps its id from a same-id task, as in dispatch; a task keeps its id from a plugin.
+  const toolingOwnersOf = (tooling: McpToolingCatalog) =>
+    selectMcpOwners<McpCommandEntry>([...sessionCommands, ...tooling.entries], ownershipOf(tooling)).filter(
+      (entry) => entry.kind === "tooling",
+    );
+
+  for (const entry of selectMcpOwners(input.entries, ownershipOf(snapshot.tooling)))
     if (authorized(entry)) setVariant(entry.spec.id, SESSION_VARIANT, makeToolVariant(entry, undefined));
 
   const update = Effect.fnUntraced(function* (value: {
@@ -133,25 +152,24 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
       value.session === true || generation.key === input.sessionKey ? generation : snapshot.selected;
     const announced: { added: string[]; changed: string[] } = { added: [], changed: [] };
     const changed = new Set<string>();
-    const toolingIds = new Set([
-      ...tooling.entries.map((entry) => entry.spec.id),
-      ...tooling.unavailable.map((entry) => entry.commandId),
-    ]);
+    const ownership = ownershipOf(tooling);
+    const toolingIds = new Set((ownership.toolingClaims ?? []).filter((id) => !sessionIds.has(id)));
     if (!projected.has(generation) || tooling.revision !== snapshot.tooling.revision) {
       projected.add(generation);
       for (const [toolId, slots] of variants) if (slots.delete(generation.key)) changed.add(toolId);
-      for (const entry of generationEntries(generation, new Set([...sessionIds, ...toolingIds]))) {
+      for (const entry of selectMcpOwners(generationEntries(generation, sessionIds), ownership)) {
         if (!authorized(entry)) continue;
         setVariant(entry.spec.id, generation.key, makeToolVariant(entry, generation.key));
         changed.add(entry.spec.id);
       }
     }
     if (tooling.revision !== snapshot.tooling.revision) {
-      for (const entry of snapshot.tooling.entries) {
+      // Only the slots tasks held: a built-in that kept its id from a same-id task keeps its slot.
+      for (const entry of toolingOwnersOf(snapshot.tooling)) {
         variants.get(entry.spec.id)?.delete(SESSION_VARIANT);
         changed.add(entry.spec.id);
       }
-      for (const entry of tooling.entries) {
+      for (const entry of toolingOwnersOf(tooling)) {
         if (!authorized(entry)) continue;
         setVariant(entry.spec.id, SESSION_VARIANT, makeToolVariant(entry, undefined));
         changed.add(entry.spec.id);
@@ -208,6 +226,8 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
     /** Contracts currently advertised for `toolId`. */
     advertised: (toolId: string): ReadonlySet<string> => snapshot.advertised.get(toolId) ?? new Set<string>(),
     refresh,
+    /** The facts that decide owners for the current tooling snapshot. */
+    ownership: () => ownershipOf(snapshot.tooling),
     toolingOwner: (toolId: string) => snapshot.tooling.entries.find((entry) => entry.spec.id === toolId),
     /** Identity of the contract a selected owner would advertise. */
     signatureOf: (entry: McpCommandEntry, appKey: string): string => {

@@ -10,10 +10,10 @@ export const source = {
   tags: ["eleventy", "static", "node"],
   config: {
     runtime: 4,
+    primary: "builder",
     services: {
       builder: {
         type: "node:lts",
-        primary: true,
         command: [":node-install-run", "start"],
         port: 8080,
       },
@@ -28,8 +28,6 @@ export const source = {
       },
     },
   },
-  files: [{ src: "templates/package.json.tmpl", dest: "package.json", template: true }],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to serve the Eleventy site." },
-  ],
+  files: [{ src: "templates/package.json.tmpl", dest: "package.json" }],
+  messages: [{ text: "Run 'lando start' inside the new app directory to serve the Eleventy site." }],
 } as const satisfies RecipeSource;

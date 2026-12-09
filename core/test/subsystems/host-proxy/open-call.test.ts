@@ -11,10 +11,10 @@ const routedApp = async () => {
   await writeFile(
     join(fixtureData.call.app.root, ".lando.yml"),
     `name: demo
+primary: appserver
 services:
   appserver:
     type: nginx
-    primary: true
     routes:
       - demo.lndo.site
       - "*.demo.lndo.site/docs"

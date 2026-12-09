@@ -10,7 +10,7 @@ test("preparation preserves authored forms and original alias origins inside ove
       web: override({
         working_dir: "/site",
         appMount: "/site",
-        primary: "{{ recipe.flag }}",
+        init: "{{ recipe.flag }}",
         env_file: ["local.env"],
       }),
     },
@@ -23,7 +23,7 @@ test("preparation preserves authored forms and original alias origins inside ove
       web: override({
         working_dir: "/site",
         appMount: "/site",
-        primary: "{{ recipe.flag }}",
+        init: "{{ recipe.flag }}",
         env_file: ["local.env"],
       }),
     },

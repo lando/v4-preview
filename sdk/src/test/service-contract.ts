@@ -126,7 +126,6 @@ export const runServiceCompositionContract = Effect.fnUntraced(function* (
     appRoot,
     appName,
     ...(input.providerId === undefined ? {} : { provider: input.providerId }),
-    primary: false,
     metadata: {
       resolvedAt: DateTime.formatIso(DateTime.makeUnsafe("2026-05-10T18:51:00Z")),
       source: "@lando/sdk/test/service-composition-contract",

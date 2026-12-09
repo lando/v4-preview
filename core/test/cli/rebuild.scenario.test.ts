@@ -110,7 +110,6 @@ const servicePlan = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -362,7 +361,6 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
               : { kind: "absent" as const },
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -444,7 +442,6 @@ const makeCachedBuildLayer = () => {
         ),
       appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

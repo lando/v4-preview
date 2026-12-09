@@ -246,7 +246,6 @@ describe("resolveLandofileEventPlan", () => {
             name: ServiceName.make("db"),
             type: "postgres",
             provider: ProviderId.make("test"),
-            primary: false,
             artifact: { kind: "ref", ref: "postgres:16" },
             environment: { DB_PASSWORD: "hunter2-secret" },
             mounts: [],

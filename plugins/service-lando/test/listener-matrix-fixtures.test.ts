@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { Effect, Exit, Schema } from "effect";
 
 import { serviceTypes } from "../src/index.ts";
@@ -36,8 +36,6 @@ describe("listener matrix fixtures are Landofiles the planner accepts", () => {
           service,
           appName: "matrix",
           appRoot: "/srv/apps/matrix",
-          provider: ProviderId.make("lando"),
-          primary: false,
           metadata: {
             resolvedAt: "2026-11-16T00:00:00Z",
             source: "@lando/service-lando/test/listener-matrix-fixtures",

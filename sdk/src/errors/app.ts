@@ -1,6 +1,15 @@
 import { Schema } from "effect";
 import { AppRef } from "../schema/networking.ts";
 
+/** An implicit start must not resume an unfinished attempt for a different scope. */
+export class PendingStartScopeError extends Schema.TaggedError<PendingStartScopeError>()(
+  "PendingStartScopeError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export class AppDataIdentityError extends Schema.TaggedError<AppDataIdentityError>()("AppDataIdentityError", {
   appRoot: Schema.String.annotate({
     description: "Canonical app folder whose durable data identity could not be established.",
@@ -85,7 +94,15 @@ export class AppLockTimeoutError extends Schema.TaggedError<AppLockTimeoutError>
 
 export class AppResolveError extends Schema.TaggedError<AppResolveError>()("AppResolveError", {
   message: Schema.String,
-  reason: Schema.Literals(["ambiguous", "mismatch", "missing-root", "unknown-id", "not-found"]),
+  reason: Schema.Literals([
+    "ambiguous",
+    "mismatch",
+    "missing-root",
+    "unknown-id",
+    "not-found",
+    "provider-unavailable",
+    "plan-failed",
+  ]),
   /** The selector field(s) involved in the failure, for diagnostics. */
   detail: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),

@@ -7,7 +7,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { DateTime, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { commonContainerLabels } from "../src/plan.ts";
 
@@ -20,7 +20,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:latest" },
   environment: { TOKEN: "${secret:TEST}" },
   mounts: [],
@@ -44,7 +43,8 @@ const plan = (value: ServicePlan): AppPlan => ({
   metadata,
   extensions: {},
 });
-const fingerprint = (value: ServicePlan) => commonContainerLabels(plan(value), value)[CREATE_CONFIG_LABEL];
+const fingerprint = (value: ServicePlan) =>
+  Result.getOrThrow(commonContainerLabels(plan(value), value))[CREATE_CONFIG_LABEL];
 
 test("separates active and literal environment bytes in create identity", () => {
   // Given / When

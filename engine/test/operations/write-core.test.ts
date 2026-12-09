@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
 
 import { setAtPath, unsetAtPath } from "../../src/config-write/dot-path.ts";
-import { parseConfigPath, parseConfigValue } from "../../src/config-write/write-core.ts";
+import { parseConfigPath } from "../../src/config-write/selector.ts";
+import { parseConfigValue } from "../../src/config-write/write-core.ts";
 
 const FILE = "/tmp/.lando.yml";
 

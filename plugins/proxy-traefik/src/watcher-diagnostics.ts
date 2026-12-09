@@ -3,10 +3,12 @@
  * Operates only on already-captured log text; no IO, Effect, or platform reads.
  */
 
+import type { HostPlatform } from "@lando/sdk/schema";
+
 export type WatcherFailureClass = "inotify-limit" | "disk" | "permission" | "other";
 
 export const WATCHER_FAILURE_SUMMARIES = {
-  "inotify-limit": "the inotify limit was reached",
+  "inotify-limit": "inotify or file-descriptor resources could not be allocated",
   disk: "the filesystem reported an error",
   permission: "access was denied",
   other: "the file watcher failed",
@@ -29,11 +31,21 @@ export type WatcherRemediation = {
 
 const START_MARKER = "starting provider *file.provider";
 
+const DIRECTORY_READ_MARKERS = [
+  // Initial read before watching.
+  "unable to read directory",
+  // Reread after a watched change.
+  "reading directory",
+] as const;
+
 const CONTEXT_MARKERS = [
   "error creating file watcher",
   "error adding file watcher",
-  "unable to read directory",
+  ...DIRECTORY_READ_MARKERS,
 ] as const;
+
+const readsDirectory = (lower: string): boolean =>
+  DIRECTORY_READ_MARKERS.some((marker) => lower.includes(marker));
 
 const hasContextMarker = (lower: string): boolean => CONTEXT_MARKERS.some((marker) => lower.includes(marker));
 
@@ -52,13 +64,13 @@ const classifyLine = (line: string): WatcherFailureClass | undefined => {
     return "inotify-limit";
   }
 
-  // 2. ENOSPC from inotify_add_watch means fs.inotify.max_user_watches is exhausted,
-  // NOT that the disk is full. Must run before the directory-read ENOSPC -> disk rule.
+  // 2. Watch-allocation ENOSPC covers exhausted watches or kernel allocation failure.
+  // Must run before the directory-read ENOSPC -> disk rule.
   if (lower.includes("error adding file watcher") && lower.includes("no space left on device")) {
     return "inotify-limit";
   }
 
-  // 3. Permission (any context marker, including unable to read directory).
+  // 3. Permission (any context marker, including directory reads).
   if (lower.includes("permission denied")) {
     return "permission";
   }
@@ -73,7 +85,7 @@ const classifyLine = (line: string): WatcherFailureClass | undefined => {
   }
 
   // 5. Real disk ENOSPC when reading the directory (not inotify_add_watch).
-  if (lower.includes("unable to read directory") && lower.includes("no space left on device")) {
+  if (readsDirectory(lower) && lower.includes("no space left on device")) {
     return "disk";
   }
 
@@ -111,13 +123,13 @@ export const classifyWatcherFailure = (
 
 export const watcherHostLabel = (input: {
   readonly providerId: string;
-  readonly platform: "darwin" | "linux" | "win32" | "wsl";
+  readonly platform: HostPlatform;
 }): string => {
   switch (input.platform) {
     case "linux":
       return "this Linux host";
     case "wsl":
-      return "this WSL distribution";
+      return "WSL";
     case "darwin":
     case "win32":
       if (input.providerId === "lando") {
@@ -130,24 +142,27 @@ export const watcherHostLabel = (input: {
 export const watcherRemediations = (
   failureClass: WatcherFailureClass,
   watcherHost: string,
+  platform: HostPlatform,
 ): ReadonlyArray<WatcherRemediation> => {
   switch (failureClass) {
     case "inotify-limit":
       return [
         {
           kind: "manual",
-          description: `Reduce what is being watched on ${watcherHost} by stopping other Lando apps or file watchers, then run lando global:restart.`,
+          description:
+            platform === "wsl"
+              ? "WSL 2 distributions share one kernel. Stop unnecessary watchers under the same user ID across all distributions, including editors and sync tools, then run lando global:restart."
+              : `Stop unnecessary file watchers on ${watcherHost}, then run lando global:restart.`,
           command: "lando global:restart",
         },
         {
           kind: "manual",
-          description: `Read the current inotify limits on ${watcherHost}.`,
+          description: `Read the configured inotify limits on ${watcherHost}. These limits do not show current usage.`,
           command: "cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances",
         },
         {
           kind: "manual",
-          description: `An administrator can raise the inotify limits on ${watcherHost} with sysctl. Lando never changes sysctl for you.`,
-          command: "sysctl fs.inotify.max_user_watches=524288",
+          description: `If allocation still fails, ask an administrator to inspect inotify usage, file-descriptor limits, and kernel resources on ${platform === "wsl" ? "the shared WSL kernel" : watcherHost} before changing limits. Lando never changes sysctl for you.`,
         },
       ];
     case "permission":
@@ -188,3 +203,12 @@ export const watcherRemediations = (
       ];
   }
 };
+
+export const watcherRemediationText = (entries: ReadonlyArray<WatcherRemediation>): string =>
+  entries
+    .map(({ description, command }) =>
+      command !== undefined && !description.includes(command)
+        ? `${description} Run \`${command}\`.`
+        : description,
+    )
+    .join(" ");

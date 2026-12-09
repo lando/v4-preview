@@ -28,7 +28,6 @@ const makeService = (name: ServiceName) => ({
   name,
   type: "node",
   provider: providerId,
-  primary: name === web,
   artifact: { kind: "ref" as const, ref: "node:22-alpine" },
   command: ["node", "-e", "console.log('ready')"],
   environment: {},
@@ -89,7 +88,6 @@ const provide = (provider: RuntimeProviderShape) =>
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

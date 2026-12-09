@@ -6,11 +6,6 @@ import { ConfigTranslateInput, type RecipeDecomposeInput } from "@lando/sdk/sche
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { drupalCmsInstallCommand } from "../../src/recipes/builtin/drupal-cms/commands.ts";
-import {
-  DRUPAL_CMS_PHP_INI,
-  DRUPAL_CMS_PHP_INI_PATH,
-  DRUPAL_CMS_PHP_INI_TARGET,
-} from "../../src/recipes/builtin/drupal-cms/php-config.ts";
 import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
 
 const {
@@ -70,14 +65,14 @@ describe("drupal-cms decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "drupal",
           environment: {
             LANDO_DRUPAL_CMS_DB_URL:
-              "mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+              '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
           },
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
@@ -85,9 +80,6 @@ describe("drupal-cms decomposition", () => {
           uploadDirs: ["sites/*/files"],
           port: 80,
           depends_on: ["database"],
-          mounts: [
-            { source: `./${DRUPAL_CMS_PHP_INI_PATH}`, target: DRUPAL_CMS_PHP_INI_TARGET, readOnly: true },
-          ],
           build: {
             artifact: [
               { run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" },
@@ -103,6 +95,12 @@ describe("drupal-cms decomposition", () => {
           service: "appserver",
           description: "Run Drush inside the appserver service.",
           cmd: [":drupal-local", "drush"],
+          wrapper: true,
+        },
+        dr: {
+          service: "appserver",
+          description: "Run dr inside the appserver service.",
+          cmd: [":drupal-local", "dr"],
           wrapper: true,
         },
         composer: {
@@ -141,58 +139,37 @@ describe("drupal-cms decomposition", () => {
   });
 
   test("selects the PostgreSQL install command and the nginx edge for nondefault options", () => {
-    const authoring = authoringOf(alternatives) as {
-      services: Record<string, unknown>;
-      tooling: { "drupal-cms-install": { cmd: string } };
-    };
-    expect(Object.keys(authoring.services).sort()).toEqual(["appserver", "database", "edge"]);
-    expect(authoring.services.appserver).toMatchObject({
-      primary: true,
+    const { primary, services: authoredServices } = authoringOf(alternatives);
+    const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(authoredServices);
+    expect(primary).toBe("appserver");
+    expect(Object.keys(services).sort()).toEqual(["appserver", "database", "edge"]);
+    expect(services.appserver).toMatchObject({
       via: "fpm",
       build: {
         artifact: [{ run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" }],
       },
     });
-    expect(authoring.services.edge).not.toHaveProperty("primary");
-    expect(authoring.services.edge).toHaveProperty("routes");
-    expect(authoring.services.edge).toMatchObject({ uploadDirs: ["sites/*/files"] });
-    expect(authoring.services.appserver).toMatchObject({
+    expect(services.edge).not.toHaveProperty("primary");
+    expect(services.edge).toHaveProperty("routes");
+    expect(services.edge).toMatchObject({ uploadDirs: ["sites/*/files"] });
+    expect(services.appserver).toMatchObject({
       environment: {
         LANDO_DRUPAL_CMS_DB_URL:
-          "pgsql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+          '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
       },
     });
   });
 
-  test("includes an editable PHP memory limit asset and mount for Apache and FPM", () => {
-    expect(DRUPAL_CMS_PHP_INI).toBe("memory_limit = 512M\n");
-    expect(DRUPAL_CMS_PHP_INI_TARGET < "/usr/local/etc/php/conf.d/zz-custom.ini").toBe(true);
-    expect(manifest.files).toContainEqual({
-      src: "assets/drupal-cms.ini",
-      dest: DRUPAL_CMS_PHP_INI_PATH,
-      template: false,
-    });
-
+  test("routes the site through the appserver for Apache and the edge for FPM", () => {
     for (const options of [defaults, alternatives]) {
       const authoring = authoringOf(options) as {
         services: {
-          appserver: {
-            primary?: boolean;
-            routes?: ReadonlyArray<unknown>;
-            mounts: ReadonlyArray<{ source: string; target: string; readOnly: boolean }>;
-          };
-          edge?: { primary?: boolean; routes?: ReadonlyArray<unknown> };
+          appserver: { routes?: ReadonlyArray<unknown> };
+          edge?: { routes?: ReadonlyArray<unknown> };
         };
       };
-      expect(authoring.services.appserver.mounts).toContainEqual({
-        source: `./${DRUPAL_CMS_PHP_INI_PATH}`,
-        target: DRUPAL_CMS_PHP_INI_TARGET,
-        readOnly: true,
-      });
-      expect(authoring.services.appserver.primary).toBe(true);
       if (options.webserver === "nginx") {
         expect(authoring.services.appserver.routes).toBeUndefined();
-        expect(authoring.services.edge?.primary).toBeUndefined();
         expect(authoring.services.edge?.routes).toEqual([
           { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
         ]);
@@ -296,11 +273,9 @@ describe("drupal-cms decomposition", () => {
     }
   });
 
-  test("publishes the PHP ini asset with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH, template: false },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes declared messages and no auxiliary files", () => {
+    expect(manifest.files ?? []).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual(drupalCmsSnapshot.assets);
   });
 

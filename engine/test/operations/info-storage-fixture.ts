@@ -18,7 +18,6 @@ export const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("podman"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -88,7 +87,6 @@ export const runInfo = async (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([selectedPlan.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () =>
         Effect.sync(() => {
           calls.push("select");

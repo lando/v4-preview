@@ -36,7 +36,6 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
         full: false,
         recipe: "lamp",
         interaction: prompter,
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       expect(result.appName).toBe("lib-app");
@@ -57,7 +56,6 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
           cwd: dir,
           full: false,
           recipe: "lamp",
-          postInitIO: { out: () => {}, err: () => {} },
         }),
       );
 

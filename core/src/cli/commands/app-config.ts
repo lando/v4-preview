@@ -123,6 +123,7 @@ export const renderAppConfigResult = (
         key: "key" in result ? result.key : undefined,
         changed: "changed" in result ? result.changed : undefined,
         dryRun: result.dryRun,
+        merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "Landofile",
         value: "value" in result ? result.value : undefined,
       }) ?? tableRender(result)
@@ -160,6 +161,8 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
         name: result.landofile.name ?? "",
         root: (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd()),
         services: result.landofile.services ?? {},
+        primary: result.landofile.primary,
+        uncertainPaths: "pendingPaths" in inspected ? inspected.pendingPaths : undefined,
         ...(result.landofile.events === undefined ? {} : { events: result.landofile.events }),
       });
       return { ...result, ...(hostEvents.length === 0 ? {} : { hostEvents }) };

@@ -124,10 +124,10 @@ describe.serial("compiled CLI stock nginx", () => {
             "runtime: 4",
             `provider: ${provider}`,
             ...(docker ? ["router:", "  enabled: false"] : []),
+            "primary: web",
             "services:",
             "  web:",
             "    type: nginx",
-            "    primary: true",
             "    port: 8123",
             "    webroot: public",
             ...(docker
@@ -155,7 +155,7 @@ describe.serial("compiled CLI stock nginx", () => {
           const startedWeb = started.servicesStarted.find((service) => service.name === "web");
           const address = docker
             ? startedWeb?.connections.find(
-                (row) => row.binding === "assigned" && row.source === "publication",
+                (row) => row.binding === "assigned" && row.source === "publication" && row.url !== undefined,
               )
             : startedWeb?.routes.filter(isAddressedRoute).find((row) => row.host === hostname);
           if (address === undefined) throw new Error(`start reported no host URL for ${name}`);

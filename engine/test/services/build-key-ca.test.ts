@@ -11,7 +11,6 @@ test("keys CA descriptors by digest and archive name but not host path", async (
     name: ServiceName.make("web"),
     type: "node",
     provider: providerId,
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],

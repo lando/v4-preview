@@ -125,7 +125,7 @@ for (const landofilePresent of [true, false]) {
             return "desired";
           }),
         (app) => `unchanged:${app}`,
-        resolveDesiredAppTarget,
+        resolveDesiredAppTarget("available"),
       );
       // When
       const result = await Effect.runPromise(
@@ -155,7 +155,7 @@ test("calls onDesired when desired resolution succeeds", async () => {
           { kind: "absent", root: AbsolutePath.make(root), landofilePresent: true },
           (desired) => Effect.succeed(desired.plan),
           () => planAt("/tmp/wrong"),
-          resolveDesiredAppTarget,
+          resolveDesiredAppTarget("available"),
         ),
       ).pipe(Effect.provide(harness.layer)),
     );
@@ -1407,7 +1407,7 @@ describe("Landofile events on applied-state teardown", () => {
   > => (operation === "stop" ? stopApp() : destroyApp());
   const withWeb = (plan: AppPlan): AppPlan => ({
     ...plan,
-    services: { [web.name]: { ...web, primary: true } },
+    services: { [web.name]: { ...web } },
   });
 
   test.each(["stop", "destroy"] as const)(

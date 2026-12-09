@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  fallbackPortNotices,
   formatOccupiedPortWarning,
-  occupiedHopNotices,
   systemdServiceFromCgroup,
   warningFromHolder,
 } from "../src/occupied-port-warning.ts";
@@ -96,23 +96,20 @@ describe("formatOccupiedPortWarning", () => {
   });
 });
 
-describe("occupiedHopNotices", () => {
+describe("fallbackPortNotices", () => {
   test("aggregates both occupied ports with one remediation", () => {
     // Given: both preferred ports hop to fallbacks.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 8080,
-      httpsPort: 8443,
-      http: { occupied: true, holder: "caddy" },
-      https: { occupied: true, holder: "caddy" },
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "caddy" } },
+      https: { preferred: 443, chosen: 8443, reason: "occupied", holder: { holder: "nginx" } },
     });
     // Then: both fallbacks are named.
     expect(notices).toMatchObject([
       {
         kind: "occupied",
-        message: expect.stringMatching(/80.*8080[\s\S]*443.*8443/),
+        message: expect.stringMatching(/\b80\b.*Caddy.*\b8080\b[\s\S]*\b443\b.*nginx.*\b8443\b/),
         remediation: expect.stringContaining("alternate URL is available"),
       },
     ]);
@@ -120,14 +117,11 @@ describe("occupiedHopNotices", () => {
 
   test("names the unchanged port without calling it occupied", () => {
     // Given: only HTTP hopped, so HTTPS keeps its preferred port.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 8080,
-      httpsPort: 443,
-      http: { occupied: true, holder: "nginx" },
-      https: { occupied: false },
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "nginx" } },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
     });
     // Then: one warning names both chosen ports and claims only 80 is in use.
     expect(notices).toHaveLength(1);
@@ -140,14 +134,11 @@ describe("occupiedHopNotices", () => {
 
   test("names the unchanged HTTP port when only HTTPS hopped", () => {
     // Given: only HTTPS hopped, so HTTP keeps its preferred port.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 80,
-      httpsPort: 8443,
-      http: { occupied: false },
-      https: { occupied: true, holder: "caddy" },
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 80, reason: undefined, holder: {} },
+      https: { preferred: 443, chosen: 8443, reason: "occupied", holder: { holder: "caddy" } },
     });
     // Then: the warning names both chosen ports and claims only 443 is in use.
     expect(notices).toHaveLength(1);
@@ -158,23 +149,59 @@ describe("occupiedHopNotices", () => {
     expect(message).not.toContain("Port 80 is in use");
   });
 
-  test("names a protocol that hopped without occupancy evidence", () => {
+  test("explains a refused bind in the same notice as a true occupancy warning", () => {
     // Given: HTTP hopped because nginx holds 80, and HTTPS hopped because 443 refused the bind.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 8080,
-      httpsPort: 8443,
-      http: { occupied: true, holder: "nginx" },
-      https: { occupied: false },
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "nginx" } },
+      https: { preferred: 443, chosen: 8443, reason: "permission-denied", holder: {} },
     });
     // Then: the one warning names the occupied port and both chosen ports.
     expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("occupied");
     const message = notices[0]?.message ?? "";
-    expect(message).toContain("80");
-    expect(message).toContain("Using HTTPS port 8443");
+    expect(message).toMatch(/\b80\b.*nginx.*\b8080\b/);
+    expect(message).toMatch(/host.*bind.*\b443\b.*127\.0\.0\.1.*\b8443\b/i);
     expect(message).not.toContain("Port 443 is in use");
+  });
+
+  test("reports denied binds as info and omits only the scheme already explained by the helper", () => {
+    const notices = fallbackPortNotices({
+      bindAddress: "::1",
+      http: {
+        preferred: 80,
+        chosen: 8080,
+        reason: "permission-denied",
+        holder: {},
+        skipPermissionDetail: true,
+      },
+      https: { preferred: 443, chosen: 8443, reason: "permission-denied", holder: {} },
+    });
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("info");
+    const message = notices[0]?.message ?? "";
+    expect(message).toMatch(/host.*Lando.*bind.*\b443\b.*::1.*\b8443\b/i);
+    expect(message).toMatch(/\b8080\b/);
+    expect(message).not.toMatch(/\b80\b/);
+    expect(message).toContain("lando info");
+  });
+
+  test.each([
+    { reason: "unknown" },
+    { reason: "retained" },
+    { reason: "permission-denied", skipPermissionDetail: true },
+  ] as const)("reports a neutral port selection for $reason without separate detail", (fallback) => {
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, holder: { holder: "caddy" }, ...fallback },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
+    });
+
+    expect(notices).toMatchObject([
+      { kind: "info", message: expect.stringMatching(/^Using ports 8080 and 443\..*lando info/) },
+    ]);
   });
 });
 

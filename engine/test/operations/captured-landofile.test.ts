@@ -47,12 +47,12 @@ const fixture = (
     slug: "captured",
     root: AbsolutePath.make(process.cwd()),
     provider: providerId,
+    primaryService: name,
     services: {
       [name]: {
         name,
         type: "node",
         provider: providerId,
-        primary: true,
         environment: {},
         ...(options.projectUser === undefined ? {} : { projectUser: options.projectUser }),
         mounts: [],
@@ -114,7 +114,6 @@ const fixture = (
         resolveAppliedPlan: () => Effect.succeed(options.applied === true ? plan : undefined),
         readAppliedPlanStrict: () => Effect.succeed(options.applied === true ? plan : undefined),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

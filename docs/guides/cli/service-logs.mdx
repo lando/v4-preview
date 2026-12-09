@@ -15,6 +15,10 @@ Read a service’s console output and declared log files from your app directory
 lando logs --service appserver
 ```
 
+`-s appserver` and `-sappserver` are short for the same thing. Whatever follows `-s` in the same token is the service name.
+
+Keep Lando's help and version flags separate: `lando logs -fv` is an unknown flag error, not a request for Lando's version.
+
 That prints a snapshot for the service, reading its native console once and
 merging any followed files. File-source lines carry their source id; unfiltered
 console lines omit it. A catalog alias does not add another copy of console
@@ -112,7 +116,7 @@ it does not substitute their console output.
 
 Without `--follow`, a file source emits a bounded snapshot and reaches EOF. Followers survive common log rotation (rename+create and copytruncate) and keep per-source order. Interrupting `lando logs` releases every follower. Lines are redacted once before they reach the CLI.
 
-Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
+Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below, an indented YAML block scalar (`private_key: |`), or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote or the end of the indented block. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
 
 For scripts, `lando logs --format=json` emits a buffered frame stream. Its
 terminal `result` frame carries the app name at `envelope.result.app` and the
@@ -195,6 +199,14 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"logs\":\\s*\\[\\{[^}]*\"path\":\\s*\"/tmp/app.log\"[^}]*\"id\":\\s*\"applog\"[^}]*\"timestamps\":\\s*true" } }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="An attached short value reaches service selection, not unknown-flag validation">
+      <Step name="attached-short-service">
+        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "service web is not in the app plan" } }} />
+      </Step>
+      <Step name="reject-bundled-version">
+        <Verify command="lando logs -fv --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCliFlagError\"[\\s\\S]*\"flag\":\"-v\"" } }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="start-failure-tail" layer="e2e" tags={["@smoke"]} timeout={180000} render={false} reason="Check that an exited service's error line survives the later lines in its start-failure tail">

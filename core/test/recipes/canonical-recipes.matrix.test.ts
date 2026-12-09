@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppPlanner, LandofileService, PathsService } from "@lando/core/services";
+import { LandofileService, PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
+import { type LoadScopedLandofile, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
@@ -23,7 +24,7 @@ interface CanonicalAnswers {
 
 const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   "node-postgres": { name: "node-postgres-canon" },
-  wordpress: { name: "wp-canon", extras: { php: "8.3", redis: "false" } },
+  wordpress: { name: "wp-canon", extras: { php: "8.3", redis: "false", cron: "true" } },
   laravel: {
     name: "laravel-canon",
     extras: { php: "8.3", database: "postgres:16", worker: "true", scheduler: "true" },
@@ -45,11 +46,21 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
     extras: { node: "lts", database: "postgres", auth: "none" },
   },
   django: { name: "django-canon", extras: { celery: "true" } },
-  drupal: { name: "drupal-canon", extras: { php: "8.3", database: "mariadb:11.4" } },
-  "drupal-cms": { name: "drupal-cms-canon", extras: { php: "8.3", database: "mariadb:11.4" } },
+  drupal: {
+    name: "drupal-canon",
+    extras: { php: "8.3", database: "mariadb:11.4", cron: "true", testing: "true", webroot: "docroot" },
+  },
+  "drupal-cms": {
+    name: "drupal-cms-canon",
+    extras: { php: "8.3", database: "postgres:16", cron: "true", testing: "true", webserver: "nginx" },
+  },
   "drupal-contrib": {
     name: "drupal-contrib-canon",
     extras: { php: "8.3", database: "mariadb:11.4", project: "example" },
+  },
+  "wordpress-plugin": {
+    name: "wordpress-plugin-canon",
+    extras: { php: "8.3", database: "mariadb:11.4", slug: "example" },
   },
   fastapi: { name: "fastapi-canon" },
   rails: { name: "rails-canon" },
@@ -60,6 +71,7 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   "node-ts": { name: "node-ts-canon" },
   toolbox: { name: "toolbox-canon" },
   backdrop: { name: "backdrop-canon", extras: { php: "8.3", database: "mysql:8.0" } },
+  craft: { name: "craft-canon", extras: { php: "8.3", database: "mysql:8.0" } },
   joomla: { name: "joomla-canon", extras: { php: "8.3", database: "mysql:8.0" } },
   mean: { name: "mean-canon", extras: { node: "22", redis: "true" } },
 };
@@ -79,6 +91,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   drupal: "appserver",
   "drupal-cms": "appserver",
   "drupal-contrib": "appserver",
+  "wordpress-plugin": "appserver",
   fastapi: "web",
   rails: "web",
   jekyll: "builder",
@@ -88,6 +101,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   "node-ts": "web",
   toolbox: "toolbox",
   backdrop: "appserver",
+  craft: "appserver",
   joomla: "appserver",
   mean: "api",
 };
@@ -159,7 +173,7 @@ const discoverFrom = async (cwd: string): Promise<LoadScopedLandofile> => {
 
 const planLandofile = (landofile: LoadScopedLandofile) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, providerCapabilities)).pipe(
+    planWithCapabilities(landofile, providerCapabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
@@ -168,7 +182,15 @@ const planLandofile = (landofile: LoadScopedLandofile) =>
     ),
   );
 
-const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "NODE_ENV"] as const;
+const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "LOG_LEVEL"] as const;
+const FORBIDDEN_CONTAINER_SELECTOR_ENV = [
+  "NODE_ENV",
+  "RAILS_ENV",
+  "DJANGO_SETTINGS_MODULE",
+  "FLASK_APP",
+  "APP_ENV",
+  "SYMFONY_ENV",
+] as const;
 
 const withScrubbedRecipeEnv = async <T>(run: () => Promise<T>): Promise<T> => {
   const scrubbed = DETERMINISTIC_RECIPE_ENV_KEYS;
@@ -237,7 +259,6 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           nonInteractive: true,
           answers,
           userDataRoot: join(dir, "lando-data"),
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName, `[${recipeId}] initApp.appName`).toBe(answersEntry.name);
 
@@ -252,6 +273,11 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           expect(handle.size, `[${recipeId}] generated file ${dest} is empty at ${path}`).toBeGreaterThan(0);
         }
 
+        if (recipeId === "drupal-contrib")
+          await writeFile(
+            join(result.directory, ".lando.local.yml"),
+            "recipe:\n  options:\n    database: postgres\n",
+          );
         await withScrubbedRecipeEnv(async () => {
           const landofile = await discoverFrom(result.directory);
           expect(landofile.document.name, `[${recipeId}] discovered landofile.name`).toBe(answersEntry.name);
@@ -262,6 +288,54 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           });
 
           const appPlan = await planLandofile(landofile);
+          if (recipeId === "drupal" || recipeId === "drupal-cms" || recipeId === "drupal-contrib") {
+            const environment = appPlan.services[ServiceName.make("appserver")]?.environment;
+            const url =
+              recipeId === "drupal"
+                ? "mysql://lando:lando@database:3306/drupal-canon"
+                : `pgsql://lando:lando@database:5432/${answersEntry.name}`;
+            expect(environment?.SIMPLETEST_DB).toBe(url);
+            if (recipeId === "drupal-cms") expect(environment?.LANDO_DRUPAL_CMS_DB_URL).toBe(url);
+          }
+          if (recipeId === "drupal" || recipeId === "drupal-cms" || recipeId === "wordpress") {
+            const appserver = landofile.document.services?.[ServiceName.make("appserver")];
+            expect(appserver?.schedule).toEqual([
+              recipeId === "wordpress"
+                ? {
+                    name: "wp-cron",
+                    every: "*/5 * * * *",
+                    run: ["wp", "cron", "event", "run", "--due-now"],
+                    user: "www-data",
+                  }
+                : {
+                    name: "drupal-cron",
+                    every: "@hourly",
+                    run: "cd /app && exec vendor/bin/drush cron",
+                    user: "www-data",
+                  },
+            ]);
+            const sidecar = appPlan.services[ServiceName.make("appserver-schedule-www-data")];
+            expect(sidecar?.user).toBe("www-data");
+            expect(sidecar?.workingDirectory).toBe(
+              PortablePath.make(
+                recipeId === "drupal" ? "/app/docroot" : recipeId === "drupal-cms" ? "/app/web" : "/app",
+              ),
+            );
+            if (recipeId !== "wordpress") {
+              expect(sidecar?.environment.DRUSH_OPTIONS_URI).toEqual({
+                _tag: "RouteText",
+                parts: [{ service: recipeId === "drupal" ? "appserver" : "edge", encoding: "raw" }],
+              });
+            }
+          }
+          for (const planned of Object.values(appPlan.services)) {
+            for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
+              expect(
+                planned.environment[key],
+                `[${recipeId}/${planned.name}] must not export ${key} in container environment`,
+              ).toBeUndefined();
+            }
+          }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
           if (recipeId === "laravel") {
             const appserver = appPlan.services[ServiceName.make("appserver")];
@@ -288,6 +362,27 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
               ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
             }
           }
+          if (recipeId === "rails") {
+            const web = appPlan.services[ServiceName.make("web")];
+            expect(web?.environment.RAILS_ENV).toBeUndefined();
+            expect(web?.environment.DATABASE_URL).toBeUndefined();
+            expect(web?.environment.RAILS_LOG_TO_STDOUT).toBe("true");
+            if (sqlite) {
+              for (const key of ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD"]) {
+                expect(web?.environment[key]).toBeUndefined();
+              }
+            } else {
+              expect(web?.environment).toMatchObject({
+                PGHOST: "database",
+                PGPORT: "5432",
+                PGUSER: "lando",
+              });
+              expect(web?.environment.PGPASSWORD).toBeDefined();
+              expect(appPlan.services[ServiceName.make("database")]?.connection?.creds.database).toBe(
+                "app_development",
+              );
+            }
+          }
           if (recipeId === "hugo" || recipeId === "jekyll") {
             const builder = Object.values(appPlan.services).find((service) => service.name === "builder");
             expect(builder?.command).toBe(
@@ -300,10 +395,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             answersEntry.name,
           );
           expect(appPlan.services, `[${recipeId}] AppPlanner.plan returned no services record`).toBeDefined();
-          const primaries = Object.values(appPlan.services).filter((service) => service.primary);
           const expectedPrimary = EXPECTED_PRIMARY_SERVICE[recipeId];
           expect(
-            primaries.map((service) => String(service.name)),
+            appPlan.primaryService === undefined ? [] : [String(appPlan.primaryService)],
             `[${recipeId}] default exec target`,
           ).toEqual(expectedPrimary === undefined ? [] : [expectedPrimary]);
         });

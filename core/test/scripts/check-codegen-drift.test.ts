@@ -32,7 +32,7 @@ const GITIGNORED_DERIVED_PATHS = [
   "core/src/cli/generated",
   "container-runtime/src/generated/provider-images.ts",
   "core/src/plugins/generated",
-  "core/src/recipes/bundled.ts",
+  "scaffold/src/generated",
   "dist/command-schemas",
   "dist/schemas",
   "docs/reference/schemas",

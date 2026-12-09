@@ -6,7 +6,10 @@ import { makeGitTransport } from "@lando/source-acquisition/git";
 import { Effect } from "effect";
 import { resolveGitRecipeSource } from "../../src/recipes/git-source";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 import { makeTestProcessRunner, withRecipeSources } from "../_support/recipe-source-session.ts";
+
+const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 // Top-level keys must start at column 0 after `config:` so they are siblings, not nested.
 const yaml = (id: string, extra = "") =>
@@ -62,7 +65,9 @@ test("retains repository-wide acquisition evidence when a remote child inherits 
           path: "child",
           sources: session,
         });
-        const resolution = await Effect.runPromise(resolveRecipeSource(acquired, { sources: session }));
+        const resolution = await Effect.runPromise(
+          resolveRecipeSource(acquired, { sources: session, recipeTsConsent: refuseRecipeTs }),
+        );
         expect(resolution.sources.map(({ value }) => value.id)).toEqual(["parent", "child"]);
         expect(resolution.sources.map(({ evidence }) => evidence.transport)).toEqual([
           { kind: "git", commit: acquired.commitSha },
@@ -102,7 +107,9 @@ for (const hop of ["initial", "subsequent"] as const) {
             sources: session,
           });
           await expect(
-            Effect.runPromise(resolveRecipeSource(acquired, { sources: session })),
+            Effect.runPromise(
+              resolveRecipeSource(acquired, { sources: session, recipeTsConsent: refuseRecipeTs }),
+            ),
           ).rejects.toBeTruthy();
         },
       );

@@ -4,7 +4,6 @@ import { dirname, resolve } from "node:path";
 import { containerHelperDelivery } from "@lando/container-runtime/container-helper";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { serviceContainerName } from "@lando/container-runtime/plan";
-import { rememberExecUmask } from "@lando/container-runtime/podman/exec-umask";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeDockerApiClient } from "@lando/provider-docker";
 import {
@@ -64,7 +63,6 @@ export const execCancellationFixture = async (user?: string) => {
         name: service,
         type: "node",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "alpine:3.20" },
         environment: {},
         mounts: [],
@@ -134,8 +132,6 @@ export const execCancellationFixture = async (user?: string) => {
           ]),
         }),
     };
-    const containerId = await docker(["inspect", "--format", "{{.Id}}", container]);
-    rememberExecUmask(api, containerId, { status: "ok", umask: "0000" }, user);
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",

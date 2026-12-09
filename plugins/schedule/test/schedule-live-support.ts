@@ -6,12 +6,12 @@ import { Schema } from "effect";
 import { ScheduleListResult, ScheduleRunResult as ScheduleRunResultSchema } from "../src/schemas.ts";
 
 /**
- * Debian with named users and a timezone database. Its image declares
- * `STOPSIGNAL SIGWINCH` for Apache, which the scheduler ignores, so this cell
- * also proves a sidecar is not stopped with its parent image's signal.
+ * Debian with named users. Its image declares `STOPSIGNAL SIGWINCH` for Apache,
+ * which the scheduler ignores, so this cell also proves a sidecar is not
+ * stopped with its parent image's signal.
  */
 export const DEBIAN_IMAGE = "php:8.3-apache";
-/** No timezone database, so this cell proves the sidecar build installs one. */
+/** No zone database, so this cell proves the scheduler times jobs with the zone data it carries. */
 export const ALPINE_IMAGE = "alpine:3.22";
 export const IMAGES = [DEBIAN_IMAGE, ALPINE_IMAGE] as const;
 
@@ -64,13 +64,9 @@ export interface RunResult {
   readonly stderr: string;
 }
 
-export const runCli = async (
-  cell: ProviderCell,
-  cwd: string,
-  argv: ReadonlyArray<string>,
-  timeoutMs = 120_000,
-): Promise<RunResult> => {
-  const child = Bun.spawn([...command, ...argv], {
+/** Starts the CLI without waiting, for a caller that signals it. */
+export const startCli = (cell: ProviderCell, cwd: string, argv: ReadonlyArray<string>, timeoutMs = 120_000) =>
+  Bun.spawn([...command, ...argv], {
     cwd,
     env: cell.env,
     stdin: "ignore",
@@ -79,6 +75,14 @@ export const runCli = async (
     timeout: timeoutMs,
     killSignal: "SIGKILL",
   });
+
+export const runCli = async (
+  cell: ProviderCell,
+  cwd: string,
+  argv: ReadonlyArray<string>,
+  timeoutMs = 120_000,
+): Promise<RunResult> => {
+  const child = startCli(cell, cwd, argv, timeoutMs);
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -135,6 +139,19 @@ export const RunEnvelope = Schema.Struct({
   error: Schema.optional(Schema.Struct({ exitCode: Schema.optional(Schema.Number) })),
 });
 export const ListEnvelope = Schema.Struct({ ok: Schema.Literal(true), result: ScheduleListResult });
+
+/** `schedule:list` keyed by job name. */
+export const listJobs = async (cell: ProviderCell, cwd: string, what: string) =>
+  new Map(
+    decodeLastLine(
+      ListEnvelope,
+      expectSuccess(
+        await runCli(cell, cwd, ["schedule:list", "--format=json"]),
+        `lando schedule:list ${what}`,
+      ).stdout,
+      "schedule:list",
+    ).result.jobs.map((job) => [job.name, job]),
+  );
 export const LogsEnvelope = Schema.Struct({
   envelope: Schema.Struct({
     ok: Schema.Literal(true),
@@ -154,15 +171,36 @@ export const StopEnvelope = Schema.Struct({
   }),
 });
 
-export const waitForText = async (path: string, timeoutMs: number, what: string): Promise<string> => {
+const pollFile = async (
+  path: string,
+  timeoutMs: number,
+  what: string,
+  ready: (text: string) => boolean,
+): Promise<string> => {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     const file = Bun.file(path);
-    if (await file.exists()) return await file.text();
+    if (await file.exists()) {
+      const text = await file.text();
+      if (ready(text)) return text;
+    }
     await Bun.sleep(500);
   }
   throw new Error(`timed out after ${timeoutMs}ms waiting for ${what} at ${path}`);
 };
+
+/** Waits for a `touch` marker, whose content is always empty. */
+export const waitForFile = async (path: string, timeoutMs: number, what: string): Promise<void> => {
+  await pollFile(path, timeoutMs, what, () => true);
+};
+
+/**
+ * Waits for an evidence file to hold text. A job's `> file` redirect creates the
+ * file before the command writes, and the next tick truncates it again, so an
+ * empty read means "not written yet".
+ */
+export const waitForText = (path: string, timeoutMs: number, what: string): Promise<string> =>
+  pollFile(path, timeoutMs, what, (text) => text.length > 0);
 
 export const reserveLoopbackPort = (): number => {
   const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -172,114 +210,6 @@ export const reserveLoopbackPort = (): number => {
   return port;
 };
 
-export type ScheduleMode = "full" | "edited" | "none";
-
-const SCHEDULE_ZONE = "America/Chicago";
-
-/** Every abbreviation `date +%Z` can report for that zone as seasons change. */
-export const SCHEDULE_ZONE_ABBREVIATIONS: ReadonlyArray<string> = ["CST", "CDT"];
-
-const identityProbe = (prefix: string): string =>
-  `id -u; id -g; echo $HOME; pwd; date +%Z; mkdir -p /app; id -u > /app/${prefix}-uid.txt; id -g > /app/${prefix}-gid.txt; echo $HOME > /app/${prefix}-home.txt; pwd > /app/${prefix}-pwd.txt; date +%Z > /app/${prefix}-tz.txt`;
-
-const jobsFor = (mode: ScheduleMode, image: string): ReadonlyArray<string> => {
-  if (mode === "none") return [];
-  const touched = mode === "edited" ? "/app/restarted.txt" : "/app/scheduled.txt";
-  // A block scalar proves a multi-line job runs as one script: the second line
-  // produces the file this suite waits for after the restart.
-  return [
-    "    schedule:",
-    "      - name: tick",
-    '        every: "@every 1s"',
-    "        run: |",
-    `          ${identityProbe("scheduled")}`,
-    `          touch ${touched}`,
-    "      - name: vendor",
-    '        every: "@every 1s"',
-    '        run: "if [ -f /app/vendor/marker ] && [ ! -f /app/vendor-seen.txt ]; then cp /app/vendor/marker /app/vendor-seen.txt; fi"',
-    "      - name: chatty",
-    '        every: "@every 1s"',
-    '        run: "echo chatty-out; echo chatty-err >&2"',
-    // Outlasts its one-second interval. A run that finds the lock started while
-    // another was going, which the scheduler must never allow.
-    "      - name: slow",
-    '        every: "@every 1s"',
-    "        run: |",
-    "          mkdir /tmp/slow-lock 2>/dev/null || { touch /app/overlapped.txt; exit 0; }",
-    "          if [ -f /app/slow-first.txt ]; then touch /app/slow-second.txt; else touch /app/slow-first.txt; fi",
-    "          sleep 3",
-    "          rmdir /tmp/slow-lock",
-    "      - name: second",
-    '        every: "@every 1s"',
-    '        user: "1002"',
-    `        run: "touch /app/other.txt && ${identityProbe("other")}"`,
-    ...(image === DEBIAN_IMAGE
-      ? [
-          "      - name: named",
-          '        every: "@every 1s"',
-          '        user: "nobody"',
-          `        run: "touch /app/nobody.txt && ${identityProbe("nobody")}"`,
-        ]
-      : []),
-    "      - name: yearly",
-    '        every: "@yearly"',
-    '        run: "echo yearly-ran"',
-    "      - name: failing",
-    '        every: "@yearly"',
-    '        run: "echo failing-stdout; exit 3"',
-  ];
-};
-
-/** Idles until either image's stop signal arrives, so no authored service waits out the grace period. */
-const IDLE_COMMAND = `    command: ["sh", "-c", "trap 'exit 0' TERM WINCH; while :; do sleep 1; done"]`;
-
-export const landofile = (input: {
-  readonly appName: string;
-  readonly image: string;
-  readonly port: number;
-  readonly mode: ScheduleMode;
-}): string =>
-  [
-    `name: ${input.appName}`,
-    "runtime: 4",
-    "agentEnv: false",
-    "sshAgent:",
-    "  sidecar: false",
-    "gpgAgent:",
-    "  forward: false",
-    "router:",
-    "  enabled: false",
-    "services:",
-    "  web:",
-    "    type: compose",
-    `    image: ${input.image}`,
-    IDLE_COMMAND,
-    '    user: "1001"',
-    "    home: false",
-    "    appMount:",
-    "      target: /app",
-    "      excludes: [vendor]",
-    "    environment:",
-    `      TZ: ${SCHEDULE_ZONE}`,
-    "    ports:",
-    `      - "127.0.0.1:${input.port}:80"`,
-    "    depends_on:",
-    "      - db",
-    ...jobsFor(input.mode, input.image),
-    "  db:",
-    "    type: compose",
-    `    image: ${input.image}`,
-    IDLE_COMMAND,
-    "    home: false",
-    "    appMount: false",
-    "",
-  ].join("\n");
-
-export const sidecarNames = (image: string): ReadonlyArray<string> =>
-  image === DEBIAN_IMAGE
-    ? ["web-schedule", "web-schedule-1002", "web-schedule-nobody"]
-    : ["web-schedule", "web-schedule-1002"];
-
 export const infoFor = async (cell: ProviderCell, appRoot: string) => {
   const info = expectSuccess(
     await runCli(cell, appRoot, ["info", "--format=json"]),
@@ -287,3 +217,48 @@ export const infoFor = async (cell: ProviderCell, appRoot: string) => {
   );
   return decodeLastLine(InfoEnvelope, info.stdout, `lando info on ${cell.label}`).result.services;
 };
+
+/** stdout of a command run in a service, which must succeed. */
+export const execIn = async (
+  cell: ProviderCell,
+  appRoot: string,
+  service: string,
+  script: string,
+): Promise<string> =>
+  expectSuccess(
+    await runCli(cell, appRoot, ["exec", service, "--", "sh", "-c", script]),
+    `lando exec ${service} -- sh -c ${JSON.stringify(script)}`,
+  ).stdout;
+
+/** The scheduler's own record in a sidecar, as it wrote it. */
+export const schedulerRecord = async (cell: ProviderCell, appRoot: string, sidecar: string) =>
+  decodeLastLine(
+    SchedulerRecord,
+    await execIn(cell, appRoot, sidecar, "cat /tmp/lando-schedule-*/status.json"),
+    `the ${sidecar} run record`,
+  );
+const SchedulerRecord = Schema.Struct({
+  jobs: Schema.Record(Schema.String, Schema.Struct({ nextRun: Schema.optional(Schema.String) })),
+});
+
+export interface ProcessEntry {
+  readonly pid: number;
+  readonly comm: string;
+  readonly state: string;
+  readonly ppid: number;
+}
+
+/** Every process in a service's container, from `/proc/<pid>/stat`. */
+export const processesIn = async (
+  cell: ProviderCell,
+  appRoot: string,
+  service: string,
+): Promise<ReadonlyArray<ProcessEntry>> =>
+  (await execIn(cell, appRoot, service, 'for f in /proc/[0-9]*/stat; do cat "$f" 2>/dev/null; echo; done'))
+    .split("\n")
+    .flatMap((line) => {
+      const match = /^(\d+) \((.*)\) (\S) (\d+) /u.exec(line);
+      return match === null
+        ? []
+        : [{ pid: Number(match[1]), comm: match[2] ?? "", state: match[3] ?? "", ppid: Number(match[4]) }];
+    });

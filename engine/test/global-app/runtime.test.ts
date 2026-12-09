@@ -13,8 +13,54 @@ import { GlobalAppService, RuntimeProviderRegistry, type RuntimeProviderShape } 
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import * as GlobalAppRuntime from "../../src/global-app/runtime.ts";
+import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
+
+test("publication readiness describes the desired engine, not the observed global provider", async () => {
+  const harness = makeHarness({ globalServiceIds: ["traefik"] });
+  const old = harness.globalAdmission.globalPlan;
+  const docker = ProviderId.make("docker");
+  const started: string[] = [];
+  const runtime = GlobalAppRuntime.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          ...harness.runtimeProviderRegistry,
+          // Observation may see an old plan that strict creation does not adopt.
+          appliedPlansFor: (root, options) =>
+            Effect.succeed(root === old.root && options?.observe === true ? [old] : []),
+          select: (target) => {
+            const id = typeof target === "string" ? target : (target?.provider ?? old.provider);
+            return Effect.succeed({
+              ...TestRuntimeProvider,
+              id,
+              engineIdentity: { fingerprint: `${id}-storage`, endpoint: id },
+              capabilities: { ...TestRuntimeProvider.capabilities, rootless: id !== docker },
+              ensureReady: Effect.sync(() => void started.push(id)),
+            });
+          },
+        }),
+      ),
+    ),
+    Layer.provide(harness.layer),
+    Layer.provide(BunFileSystem.layer),
+  );
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const global = yield* GlobalAppService;
+      if (global.publishEngine === undefined) return yield* Effect.die("missing publication engine");
+      return { observed: yield* global.providerId, engine: yield* global.publishEngine({ ready: true }) };
+    }).pipe(Effect.provide(runtime), Effect.provideService(HostProviderOverride, docker)),
+  );
+
+  expect(result).toEqual({
+    observed: old.provider,
+    engine: { providerId: docker, fingerprint: "docker-storage", rootless: false },
+  });
+  expect(started).toEqual([docker]);
+});
 
 test.each(["idle", "running", "foreign", "stopped", "status-error", "list-error", "restart-error"] as const)(
   "global reload preserves runtime state and failures for %s",
@@ -112,68 +158,74 @@ test.each(["idle", "running", "foreign", "stopped", "status-error", "list-error"
   },
 );
 
+/** A Docker global app whose local Traefik publishes 8080 and 8443 on `bindAddress`. */
+const dockerGlobalPublications = (input: { readonly labeled: boolean; readonly bindAddress: string }) => {
+  const harness = makeHarness({ globalServiceIds: ["traefik"] });
+  const base = harness.globalAdmission.globalPlan;
+  const dataRoot = AbsolutePath.make(harness.userDataRoot);
+  const docker = ProviderId.make("docker");
+  const plan = { ...base, provider: docker, identity: { ...planAppIdentity(base), dataRoot } };
+  const service = ServiceName.make("traefik");
+  const ports = [80, 443, 8080, 8443].map((port) => PortNumber.make(port));
+  const row = (
+    appRoot: AbsolutePath,
+    labels: Readonly<Record<string, string>>,
+    hostPorts: readonly number[],
+  ) => ({
+    app: plan.id,
+    appRoot,
+    labels: {
+      "dev.lando.app": "global",
+      "dev.lando.app-root": appRoot,
+      "dev.lando.service": service,
+      ...labels,
+    },
+    service,
+    providerId: docker,
+    status: "running" as const,
+    containerId: appRoot,
+    publications: {
+      status: "present" as const,
+      bindings: hostPorts.map((hostPort) => ({
+        bindAddress: input.bindAddress,
+        port: PortNumber.make(hostPort),
+        hostPort: PortNumber.make(hostPort),
+        transport: "tcp" as const,
+      })),
+    },
+  });
+  const provider: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    id: docker,
+    list: () =>
+      Effect.succeed([
+        row(
+          AbsolutePath.make("/other-data-root/global"),
+          { [LANDO_DATA_ROOT_LABEL]: "/other-data-root" },
+          [80, 443],
+        ),
+        row(plan.root, input.labeled ? { [LANDO_DATA_ROOT_LABEL]: dataRoot } : {}, [8080, 8443]),
+      ]),
+  };
+  const runtime = GlobalAppRuntime.layer.pipe(
+    Layer.provide(
+      Layer.succeed(RuntimeProviderRegistry, {
+        ...harness.runtimeProviderRegistry,
+        appliedPlansFor: (root) => Effect.succeed(root === plan.root ? [plan] : []),
+        resolveAppliedPlan: (root) => Effect.succeed(root === plan.root ? plan : undefined),
+        select: () => Effect.succeed(provider),
+      }),
+    ),
+    Layer.provide(harness.layer),
+    Layer.provide(BunFileSystem.layer),
+  );
+  return { runtime, service, ports };
+};
+
 test.each([true, false])(
   "Docker credits local ports only with the local data-root label (%s)",
   async (labeled) => {
-    const harness = makeHarness({ globalServiceIds: ["traefik"] });
-    const base = harness.globalAdmission.globalPlan;
-    const dataRoot = AbsolutePath.make(harness.userDataRoot);
-    const docker = ProviderId.make("docker");
-    const plan = { ...base, provider: docker, identity: { ...planAppIdentity(base), dataRoot } };
-    const service = ServiceName.make("traefik");
-    const ports = [80, 443, 8080, 8443].map((port) => PortNumber.make(port));
-    const row = (
-      appRoot: AbsolutePath,
-      labels: Readonly<Record<string, string>>,
-      hostPorts: readonly number[],
-    ) => ({
-      app: plan.id,
-      appRoot,
-      labels: {
-        "dev.lando.app": "global",
-        "dev.lando.app-root": appRoot,
-        "dev.lando.service": service,
-        ...labels,
-      },
-      service,
-      providerId: docker,
-      status: "running" as const,
-      containerId: appRoot,
-      publications: {
-        status: "present" as const,
-        bindings: hostPorts.map((hostPort) => ({
-          bindAddress: "0.0.0.0",
-          port: PortNumber.make(hostPort),
-          hostPort: PortNumber.make(hostPort),
-          transport: "tcp" as const,
-        })),
-      },
-    });
-    const provider: RuntimeProviderShape = {
-      ...TestRuntimeProvider,
-      id: docker,
-      list: () =>
-        Effect.succeed([
-          row(
-            AbsolutePath.make("/other-data-root/global"),
-            { [LANDO_DATA_ROOT_LABEL]: "/other-data-root" },
-            [80, 443],
-          ),
-          row(plan.root, labeled ? { [LANDO_DATA_ROOT_LABEL]: dataRoot } : {}, [8080, 8443]),
-        ]),
-    };
-    const runtime = GlobalAppRuntime.layer.pipe(
-      Layer.provide(
-        Layer.succeed(RuntimeProviderRegistry, {
-          ...harness.runtimeProviderRegistry,
-          appliedPlansFor: (root) => Effect.succeed(root === plan.root ? [plan] : []),
-          resolveAppliedPlan: (root) => Effect.succeed(root === plan.root ? plan : undefined),
-          select: () => Effect.succeed(provider),
-        }),
-      ),
-      Layer.provide(harness.layer),
-      Layer.provide(BunFileSystem.layer),
-    );
+    const { runtime, service, ports } = dockerGlobalPublications({ labeled, bindAddress: "0.0.0.0" });
     const owned = await Effect.runPromise(
       Effect.gen(function* () {
         const global = yield* GlobalAppService;
@@ -185,3 +237,22 @@ test.each([true, false])(
     expect(owned).toEqual(labeled ? [8080, 8443] : []);
   },
 );
+
+test.each([
+  { requested: "0:0:0:0:0:0:0:1", owned: [8080, 8443] as number[] },
+  { requested: "::2", owned: [] as number[] },
+])("credits router ports published on $requested by address, not spelling", async ({ requested, owned }) => {
+  // Given a runtime that reports the router bindings as ::1.
+  const { runtime, service, ports } = dockerGlobalPublications({ labeled: true, bindAddress: "::1" });
+  // When
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const global = yield* GlobalAppService;
+      if (global.observePublishPorts === undefined)
+        return yield* Effect.die("missing port observation operation");
+      return yield* global.observePublishPorts(service, ports, requested);
+    }).pipe(Effect.provide(runtime)),
+  );
+  // Then
+  expect([...observed.owned]).toEqual(owned);
+});

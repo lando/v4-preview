@@ -32,12 +32,37 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
   job: `provider-integration-${id}${id === "linux-x64" ? "-runner" : ""}`,
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
+const servicePackageInstalls = ["plugins/service-lando/test/package-installs.integration.test.ts"] as const;
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
-const separatelySelectedLiveTests = [mssqlActivation, ...setupElevationTerminal];
+const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
+const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
+// CI runs `core/test/live` in two matrix cells. This half ends with the poweroff suite, so the
+// second half starts from a powered-off runtime as it did in one cell. The files keep the order
+// the Ubuntu runner's directory walk gave them, because some suites still depend on file order
+// (#2231). New files join the second half.
+const coreLiveFirstHalf = [
+  "core/test/live/start-scanner-live.integration.test.ts",
+  "core/test/live/convergence-cli.test.ts",
+  "core/test/live/dump-stdio-live.integration.test.ts",
+  "core/test/live/secret-postgres-live.integration.test.ts",
+  "core/test/live/shared-engine-data-roots-live.integration.test.ts",
+  "core/test/live/scratch-fork-live.integration.test.ts",
+  "core/test/live/database-credentials-live.integration.test.ts",
+  "core/test/live/mssql-transfer-failure-live.integration.test.ts",
+  "core/test/live/mcp-command-completion-live.integration.test.ts",
+  "core/test/live/git-worktree-apps-live.integration.test.ts",
+  "core/test/live/data-root-isolation-live.integration.test.ts",
+  "core/test/live/global-traefik-live.integration.test.ts",
+  "core/test/live/config-drift-live.integration.test.ts",
+  "core/test/live/mariadb-snapshot-journey-live.integration.test.ts",
+  "core/test/live/service-certificates-live.integration.test.ts",
+  "core/test/live/built-image-reclamation-live.integration.test.ts",
+  "core/test/live/poweroff-live.integration.test.ts",
+];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -103,6 +128,13 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
   },
   {
+    id: "loopback-forwarder-darwin",
+    paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
+    needs: "Unprivileged macOS GUI launchd domain and free TCP ports 80 and 443",
+  },
+  {
     id: "compiled-opentui",
     paths: ["core/test/build/opentui-compiled-acceptance.integration.test.ts"],
     jobs: builds,
@@ -128,8 +160,17 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_COMPILED_CLI and native terminal",
   },
   {
+    id: "compiled-git-sources",
+    paths: ["core/test/build/git-sources-compiled.integration.test.ts"],
+    jobs: builds,
+    needs: "LANDO_TEST_COMPILED_CLI and Git only for the fixture server",
+  },
+  {
     id: "compiled-template-rendering",
-    paths: ["core/test/build/template-rendering-compiled.integration.test.ts"],
+    paths: [
+      "core/test/build/template-rendering-compiled.integration.test.ts",
+      "core/test/build/recipe-support-files-compiled.integration.test.ts",
+    ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",
   },
@@ -177,12 +218,19 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET",
   },
   {
-    id: "providers-core-live",
+    id: "providers-core-live-1",
     usesInheritedLivePodmanRoots: true,
-    paths: ["core/test/live/"],
-    ignore: separatelySelectedLiveTests,
+    paths: coreLiveFirstHalf,
     jobs: live,
     needs: "Live provider socket and compiled CLI; shared-engine-data-roots uses the explicit Podman socket",
+  },
+  {
+    id: "providers-core-live-2",
+    usesInheritedLivePodmanRoots: true,
+    paths: ["core/test/live/"],
+    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstHalf],
+    jobs: live,
+    needs: "Live provider socket and compiled CLI",
   },
   {
     id: "providers-mssql-activation",
@@ -219,6 +267,13 @@ export const TEST_SELECTIONS = [
   {
     id: "services-lando",
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
+    ignore: servicePackageInstalls,
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+  },
+  {
+    id: "services-lando-package-installs",
+    paths: servicePackageInstalls,
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
   },
@@ -245,9 +300,18 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-listener-observation",
-    paths: ["container-runtime/test/listener-observation.integration.test.ts"],
+    paths: [
+      "container-runtime/test/listener-observation.integration.test.ts",
+      "container-runtime/test/publish-refusal.integration.test.ts",
+    ],
     jobs: live,
-    needs: "LANDO_TEST_PODMAN_SOCKET",
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
+  },
+  {
+    id: "providers-create-roundtrip",
+    paths: ["container-runtime/test/create-inspect-replan.integration.test.ts"],
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
     id: "proxy-traefik-certificate-live",
@@ -257,6 +321,13 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+  },
+  {
+    id: "router-refused-ports",
+    paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
+    jobs: live,
+    needs:
+      "Linux with privileged low ports, rootless Podman, rootful Docker, plain and capability-enabled CLI",
   },
   {
     id: "file-sync-mutagen-live",
@@ -283,16 +354,23 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET or LANDO_TEST_DOCKER_SOCKET",
   },
   {
+    id: "schema-snapshot-artifacts",
+    paths: ["core/test/build/schema-snapshot-artifacts.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "ci.yml", job: "schema-snapshot" }],
+    needs: "Generated schema artifacts from bun run codegen",
+  },
+  {
     id: "library",
     paths: ["core/test/library/", "sdk/test/library/"],
     unit: "exclude",
-    jobs: [{ workflow: "ci.yml", job: "library-api-tests-runner" }],
+    jobs: [{ workflow: "ci.yml", job: "library-and-recipe-tests" }],
   },
   {
     id: "recipes",
     paths: ["core/test/recipes/", "core/test/cli/init.canonical-recipes.test.ts"],
     unit: "exclude",
-    jobs: [{ workflow: "ci.yml", job: "recipe-tests-runner" }],
+    jobs: [{ workflow: "ci.yml", job: "library-and-recipe-tests" }],
   },
   {
     id: "docs",
@@ -421,6 +499,18 @@ export const TEST_SELECTIONS = [
 
 export const TEST_PRESETS = [
   {
+    id: "schema-contracts",
+    kind: "preset",
+    ignore: ["**/*.integration.test.ts"],
+    paths: [
+      "sdk/test/schema/",
+      "core/test/build/x-extension-*.test.ts",
+      "core/test/build/schema-snapshot.test.ts",
+      "core/test/build/schema-compatibility*.test.ts",
+      "scripts/schema-compatibility/",
+    ],
+  },
+  {
     id: "effect-upgrade",
     kind: "preset",
     ignore: ["**/*.integration.test.ts"],
@@ -434,6 +524,7 @@ export const TEST_PRESETS = [
       "container-runtime/test/",
       "http-client/test/",
       "plugins/sql/test/",
+      "plugins/schedule/test/schedule-occurrences.test.ts",
       "core/test/cli/doctor-chaos.test.ts",
       "core/test/cli/doctor-database-credentials.test.ts",
       "core/test/cli/doctor-layer-build-characterization.test.ts",

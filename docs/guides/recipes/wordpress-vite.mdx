@@ -23,7 +23,6 @@ services:
   node:
     type: "node:22"
     port: 5173
-    primary: false
     environment:
       DEV_SERVER_ORIGIN: "{{ service.origin }}"
       DEV_SERVER_HOST: "{{ service.hostname }}"
@@ -59,7 +58,7 @@ lando exec node -- printenv DEV_SERVER_ORIGIN DEV_SERVER_HOST DEV_SERVER_PORT DE
 lando exec appserver -- printenv VITE_DEV_SERVER_URL
 ```
 
-When something else owns 443, each URL carries the port the router took, such as `:8443`, `DEV_SERVER_PORT` is that port, and the curl commands below need it too. If the router later moves to another port, the next `lando start` recreates both services with the new values.
+When the router isn't on port 443, `lando info` shows the port it chose, usually `:8443`. `DEV_SERVER_PORT` is that port, and the curl commands below need it too. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. If the router later moves to another port, the next `lando start` recreates both services with the new values.
 
 ## Scaffold a Vite theme
 

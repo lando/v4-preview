@@ -21,6 +21,7 @@ import {
   type GlobalResolution,
   projectEffectiveGlobalResolution,
   readGlobalResolution,
+  withGlobalPrimaryExclusions,
   withGlobalResolutionCapabilities,
 } from "../global-app/resolution.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
@@ -123,7 +124,13 @@ export const loadGlobalPlan = Effect.fnUntraced(function* (
   const planner = yield* AppPlanner;
   const plan = yield* withDiscoveryCwd(
     paths.root,
-    planner.plan(landofile, provider.capabilities, { kind: "global" }),
+    withGlobalPrimaryExclusions(
+      loaded.resolution,
+      planner.plan(landofile, {
+        kind: "global",
+        capabilities: { placed: { provider: providerId, capabilities: provider.capabilities } },
+      }),
+    ),
   );
 
   return { materialized: true, paths, landofile, plan };

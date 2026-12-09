@@ -24,10 +24,10 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "api",
     services: {
       api: {
         type: "node:{{ recipe.node }}",
-        primary: true,
         port: 3000,
         environment: { API_FRAMEWORK: "{{ recipe.framework }}" },
         routes: defaultRoutes,
@@ -53,7 +53,5 @@ export const source = {
       },
     },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the Node API up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the Node API up." }],
 } as const satisfies RecipeSource;

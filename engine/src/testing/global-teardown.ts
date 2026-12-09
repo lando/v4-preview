@@ -49,12 +49,12 @@ export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): A
   root,
   identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
   provider: ProviderId.make("lando"),
+  primaryService: ServiceName.make("ssh-agent"),
   services: {
     [ServiceName.make("ssh-agent")]: {
       name: ServiceName.make("ssh-agent"),
       type: "lando",
       provider: ProviderId.make("lando"),
-      primary: true,
       artifact: { kind: "ref", ref: "ssh-agent:test" },
       ...(readiness === undefined ? {} : { readiness }),
       environment: {},
@@ -332,7 +332,6 @@ export const globalTeardownHarness = async (
         readAppliedPlanStrict: ({ id }) =>
           Effect.map(provider.appliedPlans, (plans) => plans.find((plan) => plan.id === id)),
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (target) => {
           if (target !== undefined && typeof target !== "string") selectedRoots.push(target.root);
           return Effect.succeed(provider);

@@ -1,44 +1,55 @@
-import { Effect } from "effect";
+import { Effect, Graph, Option } from "effect";
 import type { LanguageSource } from "../language/errors.ts";
-import { planningError } from "./errors.ts";
+import { type PlanningError, planningError } from "./errors.ts";
 
 export interface GraphJob {
   readonly id: string;
   readonly needs: readonly string[];
   readonly source?: LanguageSource;
 }
-export const validateJobGraph = (jobs: readonly GraphJob[], source?: LanguageSource) =>
-  Effect.try({
-    try: (): readonly string[] => {
-      if (jobs.length > 256) throw planningError("job-limit", source);
-      const byId = new Map<string, GraphJob>();
-      for (const job of jobs) {
-        if (byId.has(job.id)) throw planningError("duplicate-job", job.source ?? source);
-        if (job.id.length > 256 || job.needs.length > 256) throw planningError("job-limit", source);
-        byId.set(job.id, job);
+const check = (jobs: readonly GraphJob[], source?: LanguageSource): PlanningError | undefined => {
+  if (jobs.length > 256) return planningError("job-limit", source);
+  const ids = new Set<string>();
+  for (const job of jobs) {
+    if (ids.has(job.id)) return planningError("duplicate-job", job.source ?? source);
+    if (job.id.length > 256 || job.needs.length > 256) return planningError("job-limit", source);
+    ids.add(job.id);
+  }
+  for (const job of jobs)
+    for (const need of job.needs) {
+      if (need === job.id) return planningError("self-needs", job.source ?? source);
+      if (!ids.has(need)) return planningError("unknown-needs", job.source ?? source);
+    }
+  return undefined;
+};
+
+/** Order jobs so every `needs` entry precedes its dependents; independent jobs keep declared order. */
+export const validateJobGraph = (
+  jobs: readonly GraphJob[],
+  source?: LanguageSource,
+): Effect.Effect<readonly string[], PlanningError> => {
+  const invalid = check(jobs, source);
+  if (invalid !== undefined) return Effect.fail(invalid);
+  const indices = new Map<string, Graph.NodeIndex>();
+  const graph = Graph.directed<GraphJob, undefined>((mutable) => {
+    for (const job of jobs) indices.set(job.id, Graph.addNode(mutable, job));
+    for (const job of jobs)
+      for (const need of job.needs) {
+        const from = indices.get(need);
+        const to = indices.get(job.id);
+        if (from !== undefined && to !== undefined) Graph.addEdge(mutable, from, to, undefined);
       }
-      for (const job of jobs)
-        for (const need of job.needs) {
-          if (need === job.id) throw planningError("self-needs", job.source ?? source);
-          if (!byId.has(need)) throw planningError("unknown-needs", job.source ?? source);
-        }
-      const visiting = new Set<string>();
-      const visited = new Set<string>();
-      const order: string[] = [];
-      const visit = (id: string): void => {
-        if (visiting.has(id)) throw planningError("needs-cycle", byId.get(id)?.source ?? source);
-        if (visited.has(id)) return;
-        visiting.add(id);
-        for (const need of byId.get(id)?.needs ?? []) visit(need);
-        visiting.delete(id);
-        visited.add(id);
-        order.push(id);
-      };
-      for (const job of jobs) visit(job.id);
-      return order;
-    },
-    catch: (error) =>
-      error instanceof Error && "_tag" in error && error._tag === "PlanningError"
-        ? (error as ReturnType<typeof planningError>)
-        : planningError("graph-invalid", source),
   });
+  const cycle = Graph.findCycle(graph);
+  if (Option.isSome(cycle)) {
+    const members = cycle.value.path.flatMap((index) => Option.toArray(Graph.getNode(graph, index)));
+    return Effect.fail(
+      planningError(
+        "needs-cycle",
+        members[0]?.source ?? source,
+        members.map((job) => job.id),
+      ),
+    );
+  }
+  return Effect.succeed(Array.from(Graph.values(Graph.topo(graph)), (job) => job.id));
+};

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { HealthcheckTargetUnsupportedError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -9,11 +8,11 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
+import { DateTime, Effect, Result } from "effect";
+import { commonContainerLabels, containerCreateBodyFragment } from "../src/service-create-request.ts";
 import { compileServiceProbe } from "../src/service-probe.ts";
-import { runServiceStartSchedule } from "../src/service-start-schedule.ts";
+import { type ScheduledStart, runServiceStartSchedule } from "../src/service-start-schedule.ts";
+import { loweringFailure } from "./support/lowering.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
@@ -32,7 +31,6 @@ const service: ServicePlan = {
   name: ServiceName.make("db"),
   type: "mongodb",
   provider: ProviderId.make("test"),
-  primary: false,
   artifact: { kind: "ref", ref: "mongo:7" },
   environment: {},
   mounts: [],
@@ -66,15 +64,13 @@ test.each([{ executionTarget: "host" as const }, { user: ContainerUser.make("100
     // Given
     const lifecycle = { ...service, healthcheck: { ...cheap, ...execution } };
     // When
-    const create = () => containerCreateBodyFragment(plan, lifecycle);
-    const compose = () =>
-      renderCompose(
-        { ...plan, services: { [service.name]: lifecycle } },
-        { providerId: "test", remediation: "retry", env: {} },
-      );
+    const created = containerCreateBodyFragment(plan, lifecycle);
     // Then
-    expect(create).toThrow(HealthcheckTargetUnsupportedError);
-    expect(compose).toThrow(HealthcheckTargetUnsupportedError);
+    expect(loweringFailure(created)).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "healthcheck",
+      field: "healthcheck.target",
+    });
   },
 );
 
@@ -84,15 +80,11 @@ test.each([{ executionTarget: "host" as const }, { user: ContainerUser.make("100
     // Given
     const lifecycle = { ...service, readiness: { ...cheap, command: ["private-ready"], ...execution } };
     // When
-    const body = containerCreateBodyFragment(plan, lifecycle);
-    const compose = renderCompose(
-      { ...plan, services: { [service.name]: lifecycle } },
-      { providerId: "test", remediation: "retry", env: {} },
-    );
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan, lifecycle));
     // Then
-    expect(body.Healthcheck).toEqual(containerCreateBodyFragment(plan, service).Healthcheck);
-    expect(compose).not.toContain("private-ready");
-    expect(compose).toContain('- "bash"');
+    expect(body.Healthcheck).toEqual(
+      Result.getOrThrow(containerCreateBodyFragment(plan, service)).Healthcheck,
+    );
   },
 );
 
@@ -108,7 +100,7 @@ test("executes targeted argv with declared host and port while preserving litera
       "literal argument",
     ],
   };
-  const command = compileServiceProbe(probe, plan, service);
+  const command = Result.getOrThrow(compileServiceProbe(probe, plan, service));
   if (command === undefined) throw new Error("Expected compiled command");
   const child = Bun.spawn([...command], { stdout: "pipe", stderr: "pipe" });
   expect(await child.exited).toBe(0);
@@ -116,7 +108,7 @@ test("executes targeted argv with declared host and port while preserving litera
 });
 
 test("preserves untargeted custom commands without injecting a target", async () => {
-  const command = compileServiceProbe({ ...cheap, command: 'printf "%s" custom' });
+  const command = Result.getOrThrow(compileServiceProbe({ ...cheap, command: 'printf "%s" custom' }));
   if (command === undefined) throw new Error("Expected compiled command");
   const child = Bun.spawn([...command], { stdout: "pipe", stderr: "pipe" });
   expect(await child.exited).toBe(0);
@@ -136,14 +128,20 @@ test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap 
     runServiceStartSchedule(
       { ...plan, services: { [db.name]: db, [api.name]: api } },
       {
-        startService: (value) =>
-          Effect.sync(() => {
-            started.push(value.name);
-            return { changed: true };
-          }),
+        startService: (value, admit) =>
+          Effect.flatMap(
+            admit,
+            (admission): Effect.Effect<ScheduledStart> =>
+              admission._tag === "Blocked"
+                ? Effect.succeed({ changed: false, gateBlocked: true as const })
+                : Effect.sync(() => {
+                    started.push(value.name);
+                    return { changed: true };
+                  }),
+          ),
         execHealthcheck: (value, probe) =>
           Effect.sync(() => {
-            observed.push([...(compileServiceProbe(probe, plan, value) ?? [])]);
+            observed.push([...(Result.getOrThrow(compileServiceProbe(probe, plan, value)) ?? [])]);
             return { exitCode };
           }),
         waitForExit: () => Effect.die("no completion dependency"),
@@ -157,20 +155,16 @@ test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap 
   expect(result._tag).toBe("Settled");
 });
 
-test("keeps native and Compose health cheap with the same compiler target", () => {
-  const native = containerCreateBodyFragment(plan, service);
+test("keeps native health cheap with the shared compiler target", () => {
+  const native = Result.getOrThrow(containerCreateBodyFragment(plan, service));
   expect(native.Healthcheck).toMatchObject({
     Test: ["CMD", "env", "LANDO_PROBE_HOST=db", "LANDO_PROBE_PORT=27017", "bash", "-c", "exit 0"],
   });
-  const compose = renderCompose(plan, { providerId: "test", remediation: "retry", env: {} });
-  expect(compose).toContain('"LANDO_PROBE_HOST=db"');
-  expect(compose).toContain('"LANDO_PROBE_PORT=27017"');
-  expect(compose).not.toContain('"strong"');
 });
 
 test("fingerprints startup command and canonical shared target changes without environment changes", () => {
   const fingerprint = (app: AppPlan, value: ServicePlan) =>
-    commonContainerLabels(app, value)["dev.lando.create-config"];
+    Result.getOrThrow(commonContainerLabels(app, value))["dev.lando.create-config"];
   expect(fingerprint(plan, service)).not.toBe(
     fingerprint(plan, { ...service, readiness: { ...cheap, target, command: ["changed"] } }),
   );
@@ -187,10 +181,12 @@ test("fingerprints logical listener identity but not descriptive target aliases"
     endpoints: [...service.endpoints, { kind: "internal" as const, protocol: "tcp" as const, port: 27018 }],
   };
   const fingerprint = (targetPort: number, names: readonly string[], primary: boolean) =>
-    commonContainerLabels(plan, {
-      ...value,
-      readiness: { ...cheap, command: ["ready"], target: { ...target, port: targetPort, names, primary } },
-    })["dev.lando.create-config"];
+    Result.getOrThrow(
+      commonContainerLabels(plan, {
+        ...value,
+        readiness: { ...cheap, command: ["ready"], target: { ...target, port: targetPort, names, primary } },
+      }),
+    )["dev.lando.create-config"];
   expect(fingerprint(27017, [], false)).not.toBe(fingerprint(27018, [], false));
   expect(fingerprint(27017, [], false)).toBe(fingerprint(27017, ["renamed"], true));
 });

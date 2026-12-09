@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { LandoEvent } from "@lando/sdk/events";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, EventService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Context, DateTime, Effect, Exit, Layer, Result, Schema, Scope } from "effect";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Result, Schema, Scope } from "effect";
 import "../../src/runtime/bundled-plugins";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import {
@@ -17,6 +17,7 @@ import { type LandoGenerationRuntime, makeLandoGenerationRuntime } from "../../s
 import {
   DELIVERIES_KEY,
   type FixtureApp,
+  LAZY_LOAD_HOOK_KEY,
   fixtureDeliveries,
   fixtureRoot,
   lazyCommandSource,
@@ -26,6 +27,7 @@ import {
 const roots: string[] = [];
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, DELIVERIES_KEY);
+  Reflect.deleteProperty(globalThis, LAZY_LOAD_HOOK_KEY);
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
@@ -53,7 +55,7 @@ const sessionRuntime = (session: FixtureApp, layers: ReadonlyArray<Layer.Layer<n
 /** Open a session host and its generation manager inside the surrounding scope. */
 const openSession = Effect.fnUntraced(function* (runtime: LandoGenerationRuntime) {
   const host = yield* Layer.build(runtime.host);
-  return yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+  return yield* makeMcpAppGenerations({ runtime, host });
 });
 
 /** One call's acquisition, with its own discovery memo. */
@@ -61,7 +63,7 @@ const acquireIn = (apps: McpAppGenerations, directory: string) =>
   withAppDiscovery(directory, apps.acquire(directory));
 
 const plan = (generation: McpAppGenerationRecord, app: FixtureApp, type: string) =>
-  Context.get(generation.context, AppPlanner).plan(
+  planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
       document: Schema.decodeUnknownSync(LandofileShape)({
@@ -73,7 +75,7 @@ const plan = (generation: McpAppGenerationRecord, app: FixtureApp, type: string)
       context: { appRoot: AbsolutePath.make(app.root), env: {} },
     }),
     TestRuntimeProvider.capabilities,
-  );
+  ).pipe(Effect.provideService(AppPlanner, Context.get(generation.context, AppPlanner)));
 
 test("each app's generation plans with that app's plugins, and the session app keeps its own", async () => {
   // Given two apps whose app-local plugins contribute different service types
@@ -242,6 +244,61 @@ test("a command module that failed to load recovers after the missing file is cr
     entry: { spec: { id: "fixture:lazy" }, plugin: { name: "@example/app-b" } },
   });
   expect(second.context).not.toBe(first.context);
+}, 30_000);
+
+test("a call retrying a failed command when its plugin reloads lands on the rebuilt generation (#2823)", async () => {
+  // Given app B whose lazy command failed to load in the generation this session holds
+  const parent = await fixtureRoot("refresh-reload");
+  roots.push(parent);
+  const a = await writeFixtureApp(parent, "a", { commands: ["fixture:shared"], serviceType: "a-thing" });
+  const b = await writeFixtureApp(parent, "b", {
+    commands: ["fixture:shared"],
+    serviceType: "b-thing",
+    lazyCommand: "fixture:lazy",
+  });
+  await writeFile(b.lazyModule, lazyCommandSource("fixture:lazy"));
+  const original = await Bun.file(b.entry).text();
+
+  const { held, retried, rebuilt } = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const retrying = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        // The build and the warm call's retry fail; the next retry waits until the test resumes it.
+        const loads: Array<() => Promise<void>> = [
+          () => Promise.reject(new Error("lazy module unavailable")),
+          () => Promise.reject(new Error("lazy module unavailable")),
+          () => {
+            Deferred.doneUnsafe(retrying, Effect.void);
+            return Effect.runPromise(Deferred.await(resume));
+          },
+        ];
+        Reflect.set(globalThis, LAZY_LOAD_HOOK_KEY, () => loads.shift()?.());
+        const apps = yield* openSession(sessionRuntime(a));
+        const held = yield* Effect.scoped(acquireIn(apps, b.root));
+        const call = yield* Effect.forkChild(Effect.scoped(acquireIn(apps, b.root)));
+        yield* Deferred.await(retrying);
+        // When the plugin entry changes and another call rebuilds while the first is still retrying
+        yield* Effect.promise(() => writeFile(b.entry, `${original}\nexport const edited = true;\n`));
+        const rebuilt = yield* Effect.scoped(acquireIn(apps, b.root)).pipe(
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () => Effect.die(new Error("the retrying call kept its lease through the reload drain")),
+          }),
+          Effect.ensuring(Deferred.succeed(resume, undefined)),
+        );
+        return { held, retried: yield* Fiber.join(call), rebuilt };
+      }),
+    ),
+  );
+
+  // Then the retrying call selects from the rebuilt generation, where the command loaded
+  expect(held.commands.get("fixture:lazy")?._tag).toBe("Failed");
+  expect(retried.context).toBe(rebuilt.context);
+  expect(retried.commands.get("fixture:lazy")).toMatchObject({
+    _tag: "Eligible",
+    entry: { spec: { id: "fixture:lazy" }, plugin: { name: "@example/app-b" } },
+  });
 }, 30_000);
 
 test("fifty subscriber reloads leave only the current generation registered", async () => {

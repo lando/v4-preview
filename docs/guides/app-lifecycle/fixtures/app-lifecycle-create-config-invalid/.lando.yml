@@ -1,0 +1,6 @@
+name: app-lifecycle-create-config-invalid
+services:
+  web:
+    type: node:22
+    logging:
+      driver: passthrough

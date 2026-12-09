@@ -4,16 +4,16 @@
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "container-runtime"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -26,6 +26,7 @@
     "./streams": "./src/streams.ts",
     "./tar": "./src/tar.ts",
     "./plan": "./src/plan.ts",
+    "./service-create-description": "./src/service-create-description.ts",
     "./create-fingerprint": "./src/create-fingerprint.ts",
     "./physical-publications": "./src/physical-publications.ts",
     "./image-build": "./src/image-build.ts",
@@ -41,6 +42,7 @@
     "./volume-ownership": "./src/volume-ownership.ts",
     "./planned-volume-proof": "./src/planned-volume-proof.ts",
     "./testing/storage-lifecycle": "./test/support/storage-lifecycle.ts",
+    "./testing/inline-mount": "./test/support/inline-mount.ts",
     "./testing/native-init": "./test/support/native-init.ts",
     "./testing/build-output-contract": "./test/support/build-output-contract.ts",
     "./testing/volume-archive-fake": "./test/support/volume-archive-fake.ts",
@@ -87,7 +89,6 @@
     "./podman/bring-up": "./src/podman/bring-up.ts",
     "./podman/bring-up-recreate": "./src/podman/bring-up-recreate.ts",
     "./podman/bring-down": "./src/podman/bring-down.ts",
-    "./podman/compose": "./src/podman/compose.ts",
     "./podman/compose-knobs": "./src/podman/compose-knobs.ts",
     "./podman/volume-prune": "./src/podman/volume-prune.ts",
     "./podman/inspect": "./src/podman/inspect.ts",
@@ -95,7 +96,6 @@
     "./podman/exec": "./src/podman/exec.ts",
     "./podman/exec-umask": "./src/podman/exec-umask.ts",
     "./podman/crun-exec-oom-score-adj": "./src/podman/crun-exec-oom-score-adj.ts",
-    "./testing/exec-umask": "./test/support/exec-umask.ts",
     "./testing/exec-supervision": "./test/support/exec-supervision.ts",
     "./podman/logs": "./src/podman/logs.ts",
     "./podman/machine-ssh-bridge": "./src/podman/machine-ssh-bridge.ts",
@@ -107,6 +107,7 @@
     "./podman/container-events": "./src/podman/container-events.ts",
     "./podman/version-floor": "./src/podman/version-floor.ts",
     "./provider-assembly": "./src/provider-assembly.ts",
+    "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
     "./purge-placement": "./src/purge-placement.ts"
   },

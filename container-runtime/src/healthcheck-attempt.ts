@@ -8,7 +8,7 @@ import {
   probeTargetError,
 } from "@lando/sdk/schema";
 import type { ApplyOptions } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const unsupportedHealthcheckTarget = (
@@ -56,17 +56,14 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
       if (invalid !== undefined) return yield* Effect.fail(invalid);
       if (probe.kind !== "none" && probe.executionTarget === "host" && executeReadinessAttempt === undefined)
         return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe));
-      if (probe.executionTarget !== "host")
-        yield* Effect.try({
-          try: () => compileServiceProbe(probe, plan, service),
-          catch: (cause) =>
-            new ProviderConfigError({
-              providerId: String(plan.provider),
-              operation: "readiness.preflight",
-              message: `Service ${service.name} has an invalid ${role} probe.`,
-              remediation:
-                cause instanceof Error ? cause.message : `Review the service's ${role} configuration.`,
-            }),
+      if (probe.executionTarget === "host") continue;
+      const compiled = compileServiceProbe(probe, plan, service);
+      if (Result.isFailure(compiled))
+        return yield* new ProviderConfigError({
+          providerId: String(plan.provider),
+          operation: "readiness.preflight",
+          message: `Service ${service.name} has an invalid ${role} probe.`,
+          remediation: compiled.failure.message,
         });
     }
   }

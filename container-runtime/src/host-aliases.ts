@@ -1,6 +1,4 @@
-import { ServiceConfig, type ServicePlan } from "@lando/sdk/schema";
-import { quoteYamlScalar, yamlMappingKeyText } from "@lando/sdk/yaml";
-import { Result, Schema } from "effect";
+import type { ServicePlan } from "@lando/sdk/schema";
 
 export type HostAliasMap = Readonly<Record<string, string | ReadonlyArray<string>>>;
 
@@ -29,36 +27,4 @@ export const extraHostEntries = (hosts: HostAliasMap | undefined): ReadonlyArray
     (typeof addresses === "string" ? [addresses] : addresses).map((ip) => `${hostname}:${ip}`),
   );
   return entries.length === 0 ? undefined : entries;
-};
-
-const decodeHostAliases = Schema.decodeUnknownResult(
-  Schema.Struct({ extra_hosts: ServiceConfig.fields.extra_hosts }),
-);
-
-export const serviceHostAliases = (
-  service: ServicePlan,
-  onInvalid: (message: string, details: Record<string, unknown>) => never,
-): HostAliasMap => {
-  const decoded = decodeHostAliases(service.extensions.compose ?? {});
-  if (Result.isFailure(decoded)) {
-    return onInvalid("Compose host aliases could not be realized.", {
-      service: service.name,
-      knob: "extra_hosts",
-      issue: decoded.failure.issue,
-    });
-  }
-  return realizeHostAliases(service.hostAliases, decoded.success.extra_hosts);
-};
-
-export const writeHostAliases = (lines: string[], hosts: HostAliasMap): void => {
-  for (const [hostname, addresses] of Object.entries(hosts).sort(([left], [right]) =>
-    left.localeCompare(right),
-  )) {
-    const key = `      ${yamlMappingKeyText(hostname)}:`;
-    if (typeof addresses === "string") lines.push(`${key} ${quoteYamlScalar(addresses)}`);
-    else {
-      lines.push(key);
-      for (const address of addresses) lines.push(`        - ${quoteYamlScalar(address)}`);
-    }
-  }
 };

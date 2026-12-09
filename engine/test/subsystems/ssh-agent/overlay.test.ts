@@ -21,7 +21,6 @@ const overlayFixture = (): AppPlan => {
     name: ServiceName.make(name),
     type: "lando",
     provider: ProviderId.make("lando"),
-    primary: true,
     environment: { KEEP: "yes" },
     mounts: [],
     endpoints: [],

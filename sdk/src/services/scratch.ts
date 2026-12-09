@@ -37,6 +37,15 @@ export interface ScratchAcquireInput {
   readonly answers?: Record<string, string>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  /**
+   * What the caller authorizes for a local `recipe.ts` source: `granted` evaluates it; `ask` lets
+   * Lando ask a person through the calling fiber's interaction service (refused as
+   * `non-interactive` when `yes`, `nonInteractive`, or a non-interactive service prevents asking).
+   * Omitted means the caller has no host-terminal authority, as for MCP tools and Landofile event
+   * steps, and a local recipe.ts is refused as `caller-not-authorized` without asking. The native
+   * CLI sets `granted` for `--trust` and `ask` otherwise; in-process hosts may set either.
+   */
+  readonly recipeTsConsent?: "granted" | "ask";
   /** Isolation mode. Defaults to full for forks and baked for recipes. */
   readonly isolate?: IsolateMode;
   /** Add one writable cwd bind at an absolute container path in the primary service. */
@@ -49,7 +58,6 @@ export interface ScratchAcquireInput {
   /** Additional path patterns for a full fork only. An empty list is equivalent to omitting it. */
   readonly excludes?: typeof ScratchForkExcludes.Encoded;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;

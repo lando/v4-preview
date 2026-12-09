@@ -4,6 +4,8 @@ export const EXEC_UMASK_WRAPPER_SHELL = "/bin/sh";
 export const EXEC_UMASK_WRAPPER_SCRIPT = 'umask 0022; exec "$@"';
 export const EXEC_UMASK_WRAPPER_ARGV0 = "lando-exec";
 export const EXEC_UMASK_COMPENSATION = "0022";
+/** Container-helper flag: replace an inherited umask 0000 with the given one, keep any other. */
+export const EXEC_UMASK_IF_ZERO_FLAG = "--umask-if-zero";
 export const WORLD_WRITABLE_UMASK = "0000";
 
 export const EXEC_UMASK_PROBE_COMMAND = ["cat", "/proc/self/status"] as const;

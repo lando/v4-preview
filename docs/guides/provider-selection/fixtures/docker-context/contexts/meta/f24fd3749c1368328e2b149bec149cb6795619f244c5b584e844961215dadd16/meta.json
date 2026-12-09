@@ -1,0 +1,10 @@
+{
+  "Name": "colima",
+  "Metadata": {},
+  "Endpoints": {
+    "docker": {
+      "Host": "unix:///home/me/.colima/default/docker.sock",
+      "SkipTLSVerify": false
+    }
+  }
+}

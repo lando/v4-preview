@@ -8,6 +8,7 @@ import { decomposeBuiltinRecipe } from "../_support/recipe-output.ts";
 const SHIPPED_RECIPE_IDS = [
   "astro",
   "backdrop",
+  "craft",
   "django",
   "drupal",
   "drupal-cms",
@@ -31,6 +32,7 @@ const SHIPPED_RECIPE_IDS = [
   "symfony",
   "toolbox",
   "wordpress",
+  "wordpress-plugin",
 ] as const;
 
 const NO_PRIMARY_ROUTE_RECIPE_IDS = new Set(["toolbox", "empty"]);

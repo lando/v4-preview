@@ -20,6 +20,5 @@ config:
 files:
   - src: extra.txt
     dest: extra.txt
-postInit:
-  - type: message
-    text: Run lando start inside the new app directory.
+messages:
+  - text: Run lando start inside the new app directory.

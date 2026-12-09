@@ -103,7 +103,7 @@ test("the in-memory provider runs the continuation with the dependency running a
         ...web,
         dependsOn: [{ service: db, condition: "service_healthy", required: true }],
       },
-      [db]: { ...web, primary: false, name: db, readiness },
+      [db]: { ...web, name: db, readiness },
     },
   } as const;
   const error = await Effect.runPromise(

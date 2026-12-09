@@ -12,8 +12,8 @@ import {
   bindSyncIgnores,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -48,7 +48,7 @@ const planAt = (
     root,
   );
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
+    planWithCapabilities(landofile, capabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(
           Layer.provide(

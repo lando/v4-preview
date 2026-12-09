@@ -2,6 +2,7 @@ import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   EnvironmentAssignment,
   type ValueWithOrigins,
+  eligibleBindingPath,
   isLandofileOverride,
   isLandofileReset,
   isPlainRecord,
@@ -14,7 +15,6 @@ import { keyValueEntryPath } from "./load-expression-shape.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { PreparedOverlay } from "./pipeline/prepare.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);

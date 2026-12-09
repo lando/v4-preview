@@ -29,6 +29,7 @@ test("recipe preview consumes wire resets before encoding its effective context"
         };
       },
       answers: { php: "8.3", webroot: "web" },
+      secretAnswers: { apiToken: "${secret:isolated/token}" },
       appName: "directive-preview",
       encoder: await loader(),
     }),

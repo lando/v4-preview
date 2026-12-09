@@ -9,7 +9,7 @@ tags: [docs, tooling, database]
 
 Use `lando db:import` and `lando db:export` for dump files. Use `lando db:snapshot` and `lando db:restore` for volume snapshots. Use `lando db:reset` when you want an empty database. Use `lando db:seed` to fill a database Lando freshly created from a dump, a snapshot, or another running app. If you edited `creds`, run `lando start` before exporting. Export reads the configured database; it doesn't create one. If start can't update the credentials, see [Keep database credentials in sync](./db-creds-apply.mdx).
 
-`lando help db` lists every database command with a one-line summary, and `lando db:export --help` shows one command's flags. Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target. Over [MCP](../../agent-native/mcp/), agents can list snapshots with `db:snapshots` by default and need an explicit `--allow` for every other `db:*` command except `db:creds:apply`, which stays CLI-only even with `--allow`. The examples below cover server databases. For file-backed SQLite databases declared with `sqlite.path`, see [Use SQLite with db commands](./sqlite-database.mdx).
+`lando help db` lists every database command with a one-line summary, and `lando db:export --help` shows one command's flags. Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target. Over [MCP](../agent-native/mcp.mdx), agents can list snapshots with `db:snapshots` by default and need an explicit `--allow` for every other `db:*` command except `db:creds:apply`, which stays CLI-only even with `--allow`. The examples below cover server databases. For file-backed SQLite databases declared with `sqlite.path`, see [Use SQLite with db commands](./sqlite-database.mdx).
 
 Export a backup before importing into a database that contains data. Import can change or delete existing data, and `--yes` skips confirmation. The examples show gzip and zstd alternatives; choose one rather than importing the same dump twice.
 
@@ -75,7 +75,7 @@ Lando refuses to write a dump to a terminal, so redirect or pipe stdout. To feed
 
 A dump that fails partway has already sent part of its bytes downstream, and Lando exits non-zero. In a pipeline, check the export's exit status before trusting the output, for example with `set -o pipefail` in bash. If the reader closes early, as `| head` does, Lando stops the dump and exits with status 141.
 
-Scripts and agents that need the structured result can still ask for it. With `-`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. `--format=ndjson` is the easiest to read there, because every line it writes is one JSON frame:
+Scripts and agents that need the structured result can still ask for it. With `db:export -`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. That holds for failures and wherever the flag sits: `lando --format=json --log-level=bogus db:export - > dump.sql` reports the bad log level on stderr and writes nothing to `dump.sql`. `--format=ndjson` writes one JSON frame per line:
 
 ```sh
 set -o pipefail
@@ -122,7 +122,7 @@ Scripts and agents get the same output as stream frames. With `--format=ndjson`,
 lando db:import backups/app.sql.gz --service database --yes --format=ndjson
 ```
 
-Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../../agent-native/mcp/), an allowed `db:*` call delivers the client's output as progress notifications before its result.
+Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../agent-native/mcp.mdx), an allowed `db:*` call delivers the client's output as progress notifications before its result.
 
 A SQLite file target runs `sqlite3` in a short-lived helper container instead, and its output reaches you only in the error when the helper fails.
 
@@ -321,6 +321,12 @@ lando db:reset --yes
       <Verify command="lando db:export - --format=json --log-level=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
       <Run command="lando db:export - --format=json --renderer=bogus" expectExit={2} />
       <Verify command="lando db:export - --format=json --renderer=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"RendererSelectionError\"" } }} />
+    </Step>
+    <Step name="leading-selection-failures">
+      <Verify command="lando --format=json --log-level=bogus db:export -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export -- -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export --service database -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:import -" expectExit={2} expect={{ stdout: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" }, stderr: "" }} />
     </Step>
   </Scenario>
 

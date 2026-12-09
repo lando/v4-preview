@@ -22,8 +22,7 @@ const database = ServiceName.make("database");
 const companion: ServicePlan = {
   ...web,
   name: scheduled,
-  primary: false,
-  command: ["/usr/local/bin/supercronic", "/usr/local/etc/supercronic/crontab"],
+  command: ["/run/lando/helper/engines/lando-scheduler", "schedule-serve"],
   endpoints: [],
   dependsOn: [{ service: web.name, condition: "service_started", required: true }],
   provenance: { clonedBy: { feature: "schedule.compile", from: String(web.name) } },
@@ -32,7 +31,6 @@ const companion: ServicePlan = {
 const databaseService: ServicePlan = {
   ...web,
   name: database,
-  primary: false,
   command: ["postgres"],
   endpoints: [],
 };

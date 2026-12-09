@@ -8,8 +8,8 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, GlobalConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, StateStore } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, StateStore } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as PlanCache from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
@@ -55,7 +55,7 @@ const runPlan = (
             pendingSites: [],
             compilationContext: { appRoot: AbsolutePath.make(root), env: { PROOF_PASSWORD: "wordpress" } },
           });
-      return yield* (yield* AppPlanner).plan(loaded, {
+      return yield* planWithCapabilities(loaded, {
         ...TestRuntimeProvider.capabilities,
         artifactBuild: true,
       });

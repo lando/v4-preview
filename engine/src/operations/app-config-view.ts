@@ -11,7 +11,7 @@ import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileShape, LandofileSourceValue, validationIssue } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { getAtPath } from "../config-write/dot-path.ts";
+import { selectConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
   type LandofileRedactionValues,
@@ -99,7 +99,10 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         const layers = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
           Effect.gen(function* () {
             const encoded = yield* sourceValue(source.value);
-            const selected = selector === undefined ? encoded : getAtPath(encoded, selector);
+            const selected =
+              selector === undefined
+                ? encoded
+                : yield* Effect.fromResult(selectConfigValue(encoded, selector, source.file));
             const document =
               selected === undefined
                 ? undefined
@@ -138,11 +141,10 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         return { source, ...projection, layers, redactionTokens };
       }
       const composed = yield* composeLandofileRootLayers(appRoot, inputs);
+      const canonicalFile =
+        composed.sources.find(({ layer }) => layer.layer === "canonical")?.source.file ?? appRoot;
       if (composed.runtime.recorder !== undefined)
-        yield* finishLoadStage(
-          composed.sources.find(({ layer }) => layer.layer === "canonical")?.source.file ?? appRoot,
-          composed.runtime.recorder,
-        );
+        yield* finishLoadStage(canonicalFile, composed.runtime.recorder);
       const sourceValues = yield* Effect.forEach(composed.documents, (document) =>
         authoredSourceDocument(document).pipe(
           Effect.map((authored) => collectAuthoredRedactionTokens(authored.value, authored.provenance)),
@@ -151,7 +153,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       const redactionTokens = yield* attachRedaction(...sourceValues);
       const landofile = yield* sourceValue(composed.merged.value);
       if (selector === undefined) return { source, landofile, redactionTokens };
-      const selected = getAtPath(landofile, selector);
+      const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
       return {
         source,
         ...projection,
@@ -170,7 +172,14 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         sources: provenance?.includeSources ?? [],
         redactionTokens,
       };
-      if (selector === undefined) return { source, ...metadata, landofile };
+      if (selector === undefined) {
+        return {
+          source,
+          ...metadata,
+          landofile,
+          pendingPaths: loadedLandofile.pendingSites.map(({ path }) => path),
+        };
+      }
       const encoded = yield* Schema.encodeEffect(LandofileShape)(landofile, {
         onExcessProperty: "error",
       }).pipe(
@@ -183,7 +192,9 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             }),
         ),
       );
-      const selected = getAtPath(encoded, selector);
+      const selected = yield* Effect.fromResult(
+        selectConfigValue(encoded, selector, provenance?.landofilePath ?? ""),
+      );
       return {
         source,
         ...metadata,

@@ -26,6 +26,7 @@ import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { tcpProbe } from "./_tcp-probe.ts";
 
 const DEFAULT_PORT = Schema.decodeUnknownSync(PortNumber)(80);
+const DEFAULT_UPLOAD_LIMIT = "512M";
 export const PHPMYADMIN_LISTENER = {
   port: DEFAULT_PORT,
   variables: ["APACHE_PORT"],
@@ -49,6 +50,7 @@ const applyPhpMyAdminFeature = (ctx: ServiceFeatureContext): void => {
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS.latest });
   ctx.addEnv("APACHE_PORT", String(port));
+  if (service.environment?.UPLOAD_LIMIT === undefined) ctx.addEnv("UPLOAD_LIMIT", DEFAULT_UPLOAD_LIMIT);
   ctx.setHealthcheck(tcpProbe(port, 20));
 
   applyAuthoredProcessFields(ctx);

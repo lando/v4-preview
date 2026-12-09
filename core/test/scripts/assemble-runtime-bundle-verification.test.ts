@@ -153,7 +153,7 @@ describe("Linux runtime bundle verification", () => {
     let configIsDirectory = false;
     try {
       const result = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources: sourcesFor("linux-x64"),
         outDir: dir,
@@ -208,7 +208,7 @@ describe("Linux runtime bundle verification", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources: sourcesFor("linux-x64"),
           outDir: dir,
@@ -237,7 +237,7 @@ describe("Linux runtime bundle verification", () => {
     let verifierCalls = 0;
     try {
       const result = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "darwin-arm64",
         sources: sourcesFor("darwin-arm64"),
         outDir: dir,

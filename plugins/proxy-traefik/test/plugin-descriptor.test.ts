@@ -52,9 +52,12 @@ describe("@lando/proxy-traefik plugin descriptor", () => {
     expect(plugin.globalServices).toBe(globalServices);
   });
 
-  test("registers socket-proxy host maintainer on linux", () => {
+  test("registers the host's proxy helper maintainer", () => {
     if (process.platform === "linux") {
       expect(plugin.hostMaintainers?.map((m) => m.id)).toEqual(["socket-proxy-helper"]);
+      expect(plugin.hostMaintainers?.[0]?.uninstall).toBeDefined();
+    } else if (process.platform === "darwin") {
+      expect(plugin.hostMaintainers?.map((m) => m.id)).toEqual(["loopback-forwarder"]);
       expect(plugin.hostMaintainers?.[0]?.uninstall).toBeDefined();
     } else {
       expect(plugin.hostMaintainers ?? []).toEqual([]);
@@ -75,6 +78,7 @@ describe("@lando/proxy-traefik plugin descriptor", () => {
       "legacy-route-files",
       "router-bind-address",
       "socket-proxy-helper",
+      "loopback-forwarder",
     ]);
     expect(doctorChecks.at(0)).toBe(proxyTlsDoctorCheck);
     expect(doctorChecks.at(1)).toBe(leftoverProxyPortsCheck);
