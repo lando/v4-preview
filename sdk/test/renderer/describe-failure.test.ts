@@ -64,6 +64,20 @@ test("keeps the headline alone when no structured issues exist", () => {
   expect(description.summary).toBe("Load failed.");
 });
 
+test.each([
+  [{ line: 4, column: 7 }, "/app/.lando.yml:4:7"],
+  [{ line: 4 }, "/app/.lando.yml:4"],
+  [{ column: 7 }, "/app/.lando.yml"],
+])("formats only coordinates anchored to a source line: %j", (coordinates, location) => {
+  const source = { file: "/app/.lando.yml", layer: "canonical", path: ["image"] };
+  const diagnostic = taggedErrorJson({
+    _tag: "LandofileValidationError",
+    message: "Invalid Landofile.",
+    issues: [{ ...coordinates, source, path: ["image"], message: "Expected string." }],
+  });
+  expect(describeFailure(diagnostic).issueLines).toEqual([`${location}: image: Expected string.`]);
+});
+
 test("redacts the secret value without hiding the message at a secret-named path", () => {
   const diagnostic = taggedErrorJson({
     _tag: "ConfigError",

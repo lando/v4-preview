@@ -121,6 +121,9 @@ const flattenRaw = Effect.fnUntraced(function* (
     value,
     origin,
     evaluation,
+    ...(origin.kind === "directory" && evaluation === "declarative" && ctx.content !== undefined
+      ? { authoredYaml: { form: "plain-yaml", content: ctx.content } }
+      : {}),
     evidence: {
       contentDigest: `sha256:${sha256Hex(canonicalJson(portableSource))}`,
       ...(ctx.content === undefined ? {} : { rawDigest: `sha256:${sha256Hex(ctx.content)}` }),

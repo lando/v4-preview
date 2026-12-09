@@ -15,6 +15,7 @@ import type {
 import { bunShellFrontMatterCoordinates, inspectBunShellScriptFrontMatter } from "./bun-sh-frontmatter.ts";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { normalizeBunShellScript } from "./bun-sh-metadata.ts";
+import { knownCoordinates } from "./source-coordinates.ts";
 
 /** Drop each invalid top-level key so the remaining fields can be normalized together. */
 const semanticProblems = (input: {
@@ -46,7 +47,7 @@ const semanticProblems = (input: {
     summary: frontMatter.description ?? frontMatter.desc ?? frontMatter.summary ?? "",
     frontMatter,
   };
-  const normalized = normalizeBunShellScript(script);
+  const normalized = normalizeBunShellScript(script, input.coordinates);
   if (Result.isSuccess(normalized)) return [];
   const error = normalized.failure;
   return (error.issues ?? []).map((issue) => ({
@@ -56,7 +57,7 @@ const semanticProblems = (input: {
     message: issue.message,
     suggestion: issue.suggestion ?? error.remediation,
     error,
-    ...input.coordinates(issue.path),
+    ...knownCoordinates(issue),
   }));
 };
 
@@ -125,13 +126,12 @@ export const inspectScriptContent = Effect.fnUntraced(function* (
     summary: frontMatter.description ?? frontMatter.desc ?? frontMatter.summary ?? "",
     frontMatter,
   };
-  const normalized = normalizeBunShellScript(script);
+  const normalized = normalizeBunShellScript(script, yaml.coordinates);
   if (Result.isFailure(normalized))
     return {
       problems: (normalized.failure.issues ?? []).map((issue) => ({
         ...problem(normalized.failure),
         ...issue,
-        ...yaml.coordinates(issue.path),
       })),
     };
   return { script, problems: [] };
