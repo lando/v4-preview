@@ -171,7 +171,7 @@ If you are looking for a public surface or policy:
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
 | Node runtime inference versus package-manager selection, offline launchers, BYO toolchains, and project-file validation headlines | 06 + 07 + 12 + 13 | §6.11.0 + §6.12.1 + §6.13.3 + §7.8 + §12.1 + §13.1 |
 | Dependency environments: sharing, preparation, scheduling and cancellation, logs, storage and offline reuse, recipes, and scratch exclusion | 05 + 06 + 08 + 11 + 12 + 13 + 14 + 17 + 19 | §5.3 + §6.5.1 + §6.12.1 + §6.15 + §8.2 + §8.5 + §8.8.10 + §10.6 + §12.4 + §12.6 + §13.1 + §15.C + §15.E + §19.9 + §21.7 |
-| Canonical Landofile parser and serializer | 07 | §7.8.1 |
+| Shared YAML reader policies, configurable size and depth limits, parse locations, and the Landofile serializer | 07 | §7.5 + §7.8.1 |
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
