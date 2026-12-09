@@ -17,8 +17,7 @@ import { Effect } from "effect";
 import {
   LANDO_SHELLENV_BEGIN,
   LANDO_SHELLENV_END,
-  defaultPosixShellProfilePath,
-  stripLandoShellenvBlock,
+  defaultShellProfilePath,
 } from "../../src/host/shell-profile.ts";
 import {
   type RemoveRuntimeDirDeps,
@@ -845,6 +844,35 @@ describe("platform-specific uninstall helpers", () => {
 });
 
 describe("uninstall shellenv profile strip", () => {
+  test("purge reports nested markers as manual without removing user text", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-shellenv-malformed-");
+    try {
+      const original = [
+        "# before",
+        LANDO_SHELLENV_BEGIN,
+        "# user text",
+        LANDO_SHELLENV_BEGIN,
+        `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
+        LANDO_SHELLENV_END,
+        "# after",
+        "",
+      ].join("\n");
+      writeFileSync(roots.shellProfilePath, original);
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, { yes: true, purge: true, listDiscoveredApps: async () => [] }),
+        ),
+      );
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(original);
+      expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
+        status: "manual",
+        outcome: "manual",
+      });
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
   test("purge strips the delimited block and keeps user lines", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-purge-");
     try {
@@ -878,6 +906,42 @@ describe("uninstall shellenv profile strip", () => {
       expect(rewritten).not.toContain(LANDO_SHELLENV_BEGIN);
       expect(rewritten).not.toContain(LANDO_SHELLENV_END);
       expect(rewritten).not.toContain("LANDO_USER_DATA_ROOT");
+      expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
+        status: "owned",
+        outcome: "completed",
+      });
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["fish", (root: string) => `set -gx LANDO_USER_DATA_ROOT '${root}'`],
+    ["csh", (root: string) => `setenv LANDO_USER_DATA_ROOT '${root}';`],
+  ])("purge strips this install's %s block and keeps another data root's", async (_shell, assignment) => {
+    const roots = makeUninstallRoots("lando-uninstall-shellenv-dialect-");
+    try {
+      const foreign = [LANDO_SHELLENV_BEGIN, assignment("/elsewhere/lando"), LANDO_SHELLENV_END];
+      writeFileSync(
+        roots.shellProfilePath,
+        [
+          "# user line",
+          LANDO_SHELLENV_BEGIN,
+          assignment(roots.userDataRoot),
+          LANDO_SHELLENV_END,
+          ...foreign,
+          "",
+        ].join("\n"),
+      );
+
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, { yes: true, purge: true, listDiscoveredApps: async () => [] }),
+        ),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(["# user line", ...foreign, ""].join("\n"));
       expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
         status: "owned",
         outcome: "completed",
@@ -1157,20 +1221,27 @@ describe("uninstall shellenv profile strip", () => {
     }
   });
 
-  test("defaultPosixShellProfilePath prefers LANDO_SHELL_PROFILE when set", () => {
+  test("defaultShellProfilePath prefers LANDO_SHELL_PROFILE when set", () => {
     expect(
-      defaultPosixShellProfilePath({
-        LANDO_SHELL_PROFILE: "/tmp/custom.rc",
-        HOME: "/home/me",
-        SHELL: "/bin/bash",
-      }),
+      defaultShellProfilePath(
+        {
+          LANDO_SHELL_PROFILE: "/tmp/custom.rc",
+          HOME: "/home/me",
+          SHELL: "/bin/bash",
+        },
+        () => false,
+      ),
     ).toBe("/tmp/custom.rc");
   });
 
-  test("defaultPosixShellProfilePath falls back to the shell-specific default profile", () => {
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me", SHELL: "/bin/zsh" })).toBe("/home/me/.zshrc");
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me", SHELL: "/bin/bash" })).toBe("/home/me/.bashrc");
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me" })).toBe("/home/me/.profile");
+  test("defaultShellProfilePath falls back to the shell-specific default profile", () => {
+    expect(defaultShellProfilePath({ HOME: "/home/me", SHELL: "/bin/zsh" }, () => false)).toBe(
+      "/home/me/.zshrc",
+    );
+    expect(defaultShellProfilePath({ HOME: "/home/me", SHELL: "/bin/bash" }, () => false)).toBe(
+      "/home/me/.bashrc",
+    );
+    expect(defaultShellProfilePath({ HOME: "/home/me" }, () => false)).toBe("/home/me/.profile");
   });
 
   test("purge strips LANDO_SHELL_PROFILE when that env is set", async () => {
@@ -1275,21 +1346,6 @@ describe("uninstall shellenv profile strip", () => {
       restoreEnv("SHELL", previousShell);
       rmSync(roots.root, { recursive: true, force: true });
     }
-  });
-
-  test("stripLandoShellenvBlock is a no-op when the delimiters are absent", () => {
-    expect(stripLandoShellenvBlock("export FOO=1\n")).toEqual({
-      content: "export FOO=1\n",
-      stripped: false,
-    });
-  });
-
-  test("stripLandoShellenvBlock is a no-op when BEGIN has no matching END", () => {
-    const content = `${LANDO_SHELLENV_BEGIN}\nexport FOO=1\n`;
-    expect(stripLandoShellenvBlock(content)).toEqual({
-      content,
-      stripped: false,
-    });
   });
 
   test("discovery failure detail avoids a doubled period when the error ends with a period", async () => {

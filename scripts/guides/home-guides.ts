@@ -89,6 +89,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],
   },
   {
+    feature: "cli-shellenv",
+    guide: "docs/guides/install/path-and-setup.mdx",
+    sources: ["core/src/cli/command-specs/meta/shellenv.ts", "core/src/cli/commands/shellenv.ts"],
+  },
+  {
     feature: "cli-sources-gc",
     guide: "docs/guides/cli/sources-gc.mdx",
     sources: ["core/src/cli/command-specs/meta/sources/gc.ts"],

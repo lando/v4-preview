@@ -245,21 +245,9 @@ json_string() {
   '
 }
 
-reject_destination() {
-  fail "Refusing to replace $destination: ownership is unproven. Back up or remove the existing executable, then rerun the installer; or set LANDO_INSTALL_DIR to another directory."
-}
-
-check_destination() {
-  [ ! -L "$destination" ] || reject_destination
-  [ ! -e "$destination" ] || {
-    [ -f "$destination" ] || reject_destination
-    [ ! -L "$record" ] || reject_destination
-    [ -f "$record" ] || reject_destination
-    [ -r "$record" ] || reject_destination
-    # Parse the whole JSON document, rejecting duplicates and trailing garbage.
-    # Compare encoded paths, never evaluate file content as shell code.
-    RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$(file_digest "$destination")\"" \
-      RECORD_SIZE=$(wc -c < "$destination" | tr -d '[:space:]') LC_ALL=C awk '
+# Parses a whole JSON document, rejecting duplicates, control characters and trailing garbage, into
+# types[path], members[path] and the raw token values[path]. File content is compared, never evaluated.
+json_document_awk='
       function ws() { while (substr(s, p, 1) ~ /^[ \t\r\n]$/) p++ }
       function bad() { invalid = 1; exit 1 }
       function string( start, c, e) {
@@ -291,7 +279,7 @@ check_destination() {
               key = string(); ws()
               if (substr(s, p++, 1) != ":") bad()
             } else key = ++n
-            value(path "/" key, depth+1); ws()
+            members[path]++; value(path "/" key, depth+1); ws()
             raw = substr(s, p++, 1)
             if (raw == endchar) return
             if (raw != ",") bad()
@@ -309,14 +297,54 @@ check_destination() {
       END {
         if (invalid) exit 1
         p = 1; value("", 0); ws()
+        if (p <= length(s)) exit 1
+      }
+'
+
+reject_destination() {
+  fail "Refusing to replace $destination: ownership is unproven. Back up or remove the existing executable, then rerun the installer; or set LANDO_INSTALL_DIR to another directory."
+}
+
+check_destination() {
+  [ ! -L "$destination" ] || reject_destination
+  [ ! -e "$destination" ] || {
+    [ -f "$destination" ] || reject_destination
+    [ ! -L "$record" ] || reject_destination
+    [ -f "$record" ] || reject_destination
+    [ -r "$record" ] || reject_destination
+    # Compare encoded paths, never evaluate file content as shell code.
+    RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$(file_digest "$destination")\"" \
+      RECORD_SIZE=$(wc -c < "$destination" | tr -d '[:space:]') LC_ALL=C awk "$json_document_awk"'
+      END {
         base = "/\"data\"/\"executable\""
-        if (p <= length(s) || types[""] != "{" || types["/\"data\""] != "{" || types[base] != "{" ||
+        if (types[""] != "{" || types["/\"data\""] != "{" || types[base] != "{" ||
             values["/\"version\""] != "1" || values[base "/\"path\""] != ENVIRON["RECORD_PATH"] ||
             values[base "/\"sha256\""] != ENVIRON["RECORD_SHA"] ||
             values[base "/\"size\""] != ENVIRON["RECORD_SIZE"]) exit 1
       }
     ' "$record" || reject_destination
   }
+}
+
+# The shell profiles the current record lists, as JSON array members, so a reinstall keeps them
+# for uninstall. Empty unless the record parses and every entry is a path and a block digest.
+recorded_shell_profiles() {
+  [ -f "$record" ] && [ ! -L "$record" ] && [ -r "$record" ] || return 0
+  LC_ALL=C awk "$json_document_awk"'
+      END {
+        list = "/\"data\"/\"shellProfiles\""
+        if (types[""] != "{" || values["/\"version\""] != "1" || types[list] != "[") exit 1
+        for (i = 1; i <= members[list]; i++) {
+          entry = list "/" i
+          path = values[entry "/\"path\""]
+          digest = values[entry "/\"blockSha256\""]
+          if (types[entry] != "{" || members[entry] != 2 || substr(path, 1, 1) != "\"" ||
+              length(digest) != 66 || digest !~ /^"[0-9a-f]+"$/) exit 1
+          out = out (i > 1 ? "," : "") "{\"path\":" path ",\"blockSha256\":" digest "}"
+        }
+        printf "%s", out
+      }
+  ' "$record" 2>/dev/null || :
 }
 
 write_embedded_gpg_trust_root() {
@@ -453,12 +481,13 @@ check_destination
 mv -f "$install_tmp" "$destination"
 install_tmp=
 mkdir -p "$user_data_root/install"
+shell_profiles=$(recorded_shell_profiles)
 record_candidate="$record.tmp.$$"
 (set -C; : > "$record_candidate")
 record_tmp=$record_candidate
-printf '{"version":1,"data":{"executable":{"path":%s,"sha256":"%s","size":%s,"channel":%s,"platform":%s},"shellProfiles":[]}}\n' \
+printf '{"version":1,"data":{"executable":{"path":%s,"sha256":"%s","size":%s,"channel":%s,"platform":%s},"shellProfiles":[%s]}}\n' \
   "$(json_string "$destination")" "$actual" "$(wc -c < "$binary" | tr -d '[:space:]')" \
-  "$(json_string "$channel")" "$(json_string "$platform")" > "$record_tmp"
+  "$(json_string "$channel")" "$(json_string "$platform")" "$shell_profiles" > "$record_tmp"
 mv -f "$record_tmp" "$record"
 record_tmp=
 
