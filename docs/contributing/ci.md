@@ -637,7 +637,7 @@ bun run bench:paired --base '["../base/core/dist/lando","shellenv"]' \
   --expect-stdout LANDO_USER_DATA_ROOT --budget-ms 5 --control
 ```
 
-Each side gets fresh Lando roots and a new process per run. Use JSON argv to time the executable directly; a command string includes shell startup. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
+Each side gets fresh Lando roots and a new process per run. Commands are JSON argv arrays, so the timing covers the executable and not a shell. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
 
 ## Workflow performance history
 

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { commandArgv } from "./bench-paired.ts";
 import { judge, summarizePairs } from "./bench-paired-stats.ts";
 
 test("uses within-pair differences even when the baseline varies between pairs", () => {
@@ -35,14 +38,14 @@ test.each([
   expect(judge(ab, 4, aa)).toBe(verdict);
 });
 
-test("bench:paired runs both command forms and the optional control in fresh processes", () => {
+test("bench:paired runs both commands and the optional control in fresh processes", () => {
   const child = Bun.spawnSync({
     cmd: [
       process.execPath,
       "run",
       "bench:paired",
       "--base",
-      "bun -e 0",
+      JSON.stringify(["bun", "-e", "0"]),
       "--candidate",
       JSON.stringify([process.execPath, "-e", "0"]),
       "--control",
@@ -63,3 +66,52 @@ test("bench:paired runs both command forms and the optional control in fresh pro
     control: { pairs: 3 },
   });
 });
+
+test("commands are JSON argv arrays, never shell strings", () => {
+  expect(commandArgv('["C:/Program Files/x.exe","shellenv"]', "--base")).toEqual([
+    "C:/Program Files/x.exe",
+    "shellenv",
+  ]);
+  for (const raw of ["bun -e 0", "[]", '[1,"x"]', undefined]) {
+    expect(() => commandArgv(raw, "--base")).toThrow("--base requires a JSON string array");
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "an interrupted run removes its Lando roots and exits by the signal",
+  async () => {
+    const temp = mkdtempSync(join(tmpdir(), "bench-paired-signal-"));
+    try {
+      const child = Bun.spawn({
+        cmd: [
+          process.execPath,
+          "scripts/bench-paired.ts",
+          "--base",
+          JSON.stringify(["sleep", "30"]),
+          "--candidate",
+          JSON.stringify(["sleep", "30"]),
+          "--budget-ms",
+          "1",
+          "--warmups",
+          "0",
+        ],
+        cwd: resolve(import.meta.dir, ".."),
+        env: { ...process.env, TMPDIR: temp },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      const deadline = Date.now() + 10_000;
+      while (!readdirSync(temp).some((name) => name.startsWith("lando-bench-paired-"))) {
+        if (Date.now() > deadline) throw new Error("bench:paired never created its roots");
+        await Bun.sleep(20);
+      }
+      child.kill("SIGINT");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGINT");
+      expect(readdirSync(temp)).toEqual([]);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);
