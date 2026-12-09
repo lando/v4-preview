@@ -204,12 +204,8 @@
   "docs/guides/recipes/jekyll-workflow.mdx": [
     "lando build-prod",
     "lando bundle add jekyll-sitemap --group jekyll_plugins",
-    "lando bundle install",
     "lando bundle update",
-    "lando jekyll --version",
-    "lando jekyll build",
-    "lando jekyll build --drafts",
-    "lando jekyll new . --force --skip-bundle"
+    "lando jekyll build --drafts"
   ],
   "docs/guides/recipes/joomla-workflow.mdx": [
     "lando composer --version",

@@ -119,6 +119,35 @@ Init writes `.lando.yml` only. `lando bundle` and `lando jekyll` add the Gemfile
     </Step>
   </Scenario>
 
+  <Scenario id="real-provider-workflow" layer="e2e" timeout={1800000} render={false} reason="Run the page's flow on a real provider: the recipe tools park builder before the first start, and lando start then serves the site">
+    <Step name="scaffold">
+      <Run command="lando init --recipe jekyll --name=jekyll-demo --yes" />
+    </Step>
+    <Hidden reason="Write the Gemfile the page's printf writes">
+      <Step name="gemfile">
+        <Run command={`lando bun -e 'await Bun.write("Gemfile", "source \\"https://rubygems.org\\"\\ngem \\"jekyll\\", \\"~> 4.4.1\\"\\n")'`} />
+      </Step>
+    </Hidden>
+    <Step name="install-before-start">
+      <Verify command="lando --format=json bundle install" expect={{ stdout: { regex: "\"started\":\\[\"builder\"\\][\\s\\S]*\"parked\":\\[\"builder\"\\]" } }} />
+      <Verify command="lando jekyll --version" expect={{ stdout: { regex: "jekyll 4\\.4\\." } }} />
+    </Step>
+    <Step name="scaffold-site">
+      <Run command="lando jekyll new . --force --skip-bundle" />
+      <Run command="lando bundle install" />
+      <Run command="lando jekyll build" />
+      <Verify command="lando exec builder -- test -f _site/index.html" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"builder\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="serve-built-site" render={false} reason="Test provider validates the web root and production tooling without claiming live nginx output">
     <Step name="configure">
       <UseFixture name="serve-built-site" />
