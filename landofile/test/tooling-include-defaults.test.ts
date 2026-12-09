@@ -30,6 +30,27 @@ const include = (form: string) =>
     ? "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n    vars:\n      KEEP: include\n      DROP: include\n"
     : "toolingIncludes:\n  ns:\n    file: ./tasks.yml\n    vars:\n      KEEP: include\n      DROP: include\n";
 
+test.each(["constructor", "toString", "valueOf", "build"])(
+  "a local description preserves the flattened included command for task %s (#3032)",
+  async (name) => {
+    await withApp(
+      {
+        ".lando.yml":
+          "name: tooling-demo\nincludes:\n  - source: ./tasks.yml\n    kind: tooling\n    flatten: true\ntooling:\n  inline:\n    cmd: echo base\n",
+        "tasks.yml": `tooling:\n  ${name}:\n    cmd: echo included\n`,
+        ".lando.local.yml": `tooling:\n  ${name}:\n    description: local metadata\n`,
+      },
+      async (root) => {
+        const compiled = await load(root);
+        expect(compiled.document.tooling?.[name]).toEqual({
+          cmd: "echo included",
+          description: "local metadata",
+        });
+      },
+    );
+  },
+);
+
 for (const form of ["includes", "toolingIncludes"]) {
   test(`${form} tasks are inherited values a higher tooling: !override replaces`, async () => {
     // Given
