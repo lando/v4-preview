@@ -48,6 +48,7 @@ test.each([
     });
   `;
   const child = Bun.spawn([process.execPath, "--eval", script], {
+    env: { ...process.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

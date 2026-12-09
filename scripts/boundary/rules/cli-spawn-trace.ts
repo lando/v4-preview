@@ -22,6 +22,22 @@ const CLI_PATH = /(?:^|[\\/])(?:bin[\\/]lando\.ts|lando(?:\.exe)?)$/u;
 const PATH_CALLS = new Set(["join", "resolve", "fileURLToPath", "realpath", "realpathSync", "which"]);
 /** Test helpers whose result is a compiled Lando binary. */
 const CLI_PRODUCERS = new Set(["ensureCompiledCli"]);
+/** Bun flags whose value is a script to evaluate. */
+const EVAL_FLAGS = new Set(["-e", "--eval", "-p", "--print"]);
+/** Source text that runs Lando in-process: the CLI entry or a Lando runtime. */
+const RUNS_LANDO = /\b(?:runCli|makeLandoRuntime|openLandoRuntime)\s*\(/u;
+
+/** The literal text of a script argument, without its interpolated values. */
+const scriptText = (input: ts.Expression): string | undefined => {
+  const node = unwrap(input);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isTemplateExpression(node)) {
+    return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join("");
+  }
+  if (!ts.isIdentifier(node)) return undefined;
+  const binding = bindingOf(node);
+  return binding?.kind === "values" ? binding.values.map(scriptText).join("\n") : undefined;
+};
 
 interface Located {
   readonly file: string;
@@ -182,16 +198,20 @@ export const makeCliTracer = (context: ProgramContext) => {
 
   /**
    * Whether a Bun argv runs Lando: `run`, flags, and the value after a flag are skipped, and the
-   * first other argument is the subcommand or script Bun runs.
+   * first other argument is the subcommand or script Bun runs. An evaluated script runs Lando when
+   * its source calls the CLI entry or builds a Lando runtime.
    */
   const bunLaunchesCli = async (file: string, rest: readonly ts.Expression[]): Promise<boolean> => {
     let flagValue = false;
+    let evaluated = false;
     for (const element of rest) {
       if (ts.isSpreadElement(element) || (ts.isStringLiteral(element) && element.text === "run")) continue;
       if (ts.isStringLiteral(element) && element.text.startsWith("-")) {
         flagValue = !element.text.includes("=");
+        evaluated = EVAL_FLAGS.has(element.text);
         continue;
       }
+      if (evaluated) return RUNS_LANDO.test(scriptText(element) ?? "");
       if (await namesCli(file, element)) return true;
       if (!flagValue) return false;
       flagValue = false;
@@ -199,7 +219,7 @@ export const makeCliTracer = (context: ProgramContext) => {
     return false;
   };
 
-  /** True when the argv `input` launches the Lando CLI, directly or as the script Bun runs. */
+  /** True when the argv `input` runs Lando: directly, as the script Bun runs, or in a script Bun evaluates. */
   const launchesCli = async (file: string, input: ts.Expression): Promise<boolean> => {
     const node = unwrap(input);
     if (seen.has(node)) return false;

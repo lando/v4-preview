@@ -28,6 +28,9 @@ Bun.spawn(cliArgv(["version"]), { stdout: "pipe" }); // refused
 Bun.spawn([process.execPath, "--preload", "./p.ts", cliEntry]); // refused
 Bun.spawn([binary, "version"], { ...(flag ? {} : { env: {} }) }); // refused
 Bun.spawn([...(flag ? [process.execPath, cliEntry] : [binary]), "start"]); // refused
+const program = \`import { runCli } from "../src/cli/index.ts"; await runCli({ argv: ["version"] });\`;
+Bun.spawn([process.execPath, "--eval", program]); // refused
+Bun.spawn([process.execPath, "-e", "console.log(process.version)"]);
 await runWrapped([binary, "version"]);
 await runAnything(["tar", "-czf", "out.tgz", "."]);
 Bun.spawn([process.execPath, cliEntry, "version"], { env: { ...process.env } });

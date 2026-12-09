@@ -79,7 +79,7 @@ export const cliSpawnEnvRule = {
   carveOuts: { files: [], prefixes: [] },
   passMessage: "CLI spawn env check passed.",
   failureHeadline:
-    "CLI spawn env check failed. Under `bun test`, Bun.spawn/Bun.spawnSync without `env` hand the child the environment from process start, which lacks the isolated Lando roots the test preload sets, so the CLI reads and writes the developer's real Lando config and state. Pass `env` (for example `{ ...process.env }`) or use runSource/runProcess from core/test/cli/subprocess-support.ts.",
+    "CLI spawn env check failed. Under `bun test`, Bun.spawn/Bun.spawnSync without `env` hand the child the environment from process start, which lacks the isolated Lando roots the test preload sets, so a child that runs Lando reads and writes the developer's real Lando config and state. Pass `env` (for example `{ ...process.env }`) or use runSource/runProcess from core/test/cli/subprocess-support.ts.",
   onProgram: async (context) => {
     const tracer = makeCliTracer(context);
     for (const file of context.files) {
@@ -88,7 +88,7 @@ export const cliSpawnEnvRule = {
       for (const site of spawnSites(await context.sourceFile(file))) {
         if (site.command === undefined || passesEnv(site.options)) continue;
         if (await tracer.launchesCli(file.relativePath, site.command)) {
-          context.report(file.relativePath, site.line, `${site.method} launches the Lando CLI without env`);
+          context.report(file.relativePath, site.line, `${site.method} runs Lando without env`);
         }
       }
     }
