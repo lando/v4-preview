@@ -77,9 +77,12 @@ test("commands are JSON argv arrays, never shell strings", () => {
   }
 });
 
-test.skipIf(process.platform === "win32")(
-  "an interrupted run removes its Lando roots and exits by the signal",
-  async () => {
+test.skipIf(process.platform === "win32").each([
+  { name: "a long command", command: ["sleep", "30"] },
+  { name: "back-to-back short commands", command: ["true"] },
+])(
+  "interrupting $name removes the Lando roots, reports nothing, and exits by the signal",
+  async ({ command }) => {
     const temp = mkdtempSync(join(tmpdir(), "bench-paired-signal-"));
     try {
       const child = Bun.spawn({
@@ -87,27 +90,32 @@ test.skipIf(process.platform === "win32")(
           process.execPath,
           "scripts/bench-paired.ts",
           "--base",
-          JSON.stringify(["sleep", "30"]),
+          JSON.stringify(command),
           "--candidate",
-          JSON.stringify(["sleep", "30"]),
+          JSON.stringify(command),
           "--budget-ms",
           "1",
+          "--pairs",
+          "1000000",
           "--warmups",
           "0",
         ],
         cwd: resolve(import.meta.dir, ".."),
         env: { ...process.env, TMPDIR: temp },
         stdout: "ignore",
-        stderr: "ignore",
+        stderr: "pipe",
       });
       const deadline = Date.now() + 10_000;
       while (!readdirSync(temp).some((name) => name.startsWith("lando-bench-paired-"))) {
         if (Date.now() > deadline) throw new Error("bench:paired never created its roots");
         await Bun.sleep(20);
       }
+      await Bun.sleep(200);
       child.kill("SIGINT");
+      const stderr = await new Response(child.stderr).text();
       await child.exited;
       expect(child.signalCode).toBe("SIGINT");
+      expect(stderr).toBe("");
       expect(readdirSync(temp)).toEqual([]);
     } finally {
       rmSync(temp, { recursive: true, force: true });

@@ -87,11 +87,14 @@ const sideEnv = (dir: string, overrides: Record<string, string>) => {
 };
 
 let running: ReturnType<typeof Bun.spawn> | undefined;
+const interruption = new AbortController();
+class Interrupted extends Error {}
 
 const measure = async (options: Options, dir: string, right: string[]) => {
   const side = (name: string, cmd: string[]) => {
     const env = sideEnv(join(dir, name), options.overrides);
     return async () => {
+      if (interruption.signal.aborted) throw new Interrupted();
       const start = performance.now();
       const child = Bun.spawn({
         cmd,
@@ -109,6 +112,7 @@ const measure = async (options: Options, dir: string, right: string[]) => {
       ]);
       const elapsed = performance.now() - start;
       running = undefined;
+      if (interruption.signal.aborted) throw new Interrupted();
       if (child.exitCode !== 0) {
         throw new Error(
           `${name} (${cmd.join(" ")}) exited ${child.signalCode ?? child.exitCode}: ${stderr.trim()}`,
@@ -164,6 +168,7 @@ const run = async (options: Options) => {
   const dir = mkdtempSync(join(tmpdir(), "lando-bench-paired-"));
   // Interrupting a long run must still remove the roots the timed commands wrote to.
   const interrupted = async (signal: NodeJS.Signals) => {
+    interruption.abort();
     const child = running;
     child?.kill(signal);
     if (child) await Promise.race([child.exited, Bun.sleep(5_000)]);
@@ -201,8 +206,11 @@ if (import.meta.main) {
     try {
       process.exitCode = await run(options);
     } catch (error) {
-      console.error(error instanceof Error ? error.message : error);
-      process.exitCode = 3;
+      // The signal handler removes the roots and re-raises the signal.
+      if (!(error instanceof Interrupted)) {
+        console.error(error instanceof Error ? error.message : error);
+        process.exitCode = 3;
+      }
     }
   }
 }
