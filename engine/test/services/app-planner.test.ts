@@ -844,11 +844,12 @@ describe("AppPlannerLayer.layer", () => {
       expect(buildSteps?.map(({ id }) => id)).toEqual([
         "lando.boot:scaffold",
         "service-lando.apache:ssl-module",
+        "lando.security:local-ca-trust",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",
         "lando-log-redirect:error",
       ]);
-      expect(buildSteps?.slice(2)).toEqual([
+      expect(buildSteps?.slice(3)).toEqual([
         {
           id: "lando-log-redirect-mkdir:access",
           phase: "build",
@@ -1129,6 +1130,8 @@ describe("AppPlannerLayer.layer", () => {
         buildSteps: [
           { id: "lando.boot:scaffold", phase: "build" },
           { id: "service-lando.node-package-cache:preload", phase: "build", user: "root" },
+          // The service trusts the local root before the authored app steps run.
+          { id: "lando.security:local-ca-trust", phase: "app", user: "root" },
           { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "npm ci"] } },
           { id: "authored-app:2", phase: "app", command: { command: ["sh", "-c", "npm run build"] } },
         ],
@@ -1352,13 +1355,14 @@ describe("AppPlannerLayer.layer", () => {
           | undefined
       )?.buildSteps;
       expect(buildSteps?.[0]?.id).toBe("lando.boot:scaffold");
-      expect(buildSteps?.slice(0, 3).map((step) => step.id)).toEqual([
+      expect(buildSteps?.slice(0, 4).map((step) => step.id)).toEqual([
         "lando.boot:scaffold",
         "service-lando.http-errors:pages",
         "service-lando.nginx:default-site",
+        "lando.security:local-ca-trust",
       ]);
-      expect(buildSteps?.slice(3).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
-      expect((buildSteps?.length ?? 0) > 3).toBe(true);
+      expect(buildSteps?.slice(4).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
+      expect((buildSteps?.length ?? 0) > 4).toBe(true);
     });
   });
 

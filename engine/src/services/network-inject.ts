@@ -18,6 +18,7 @@ export const SECURITY_FEATURE_ID = "lando.security" as const;
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
   readonly injectProxy: boolean;
+  readonly localCaTrust: boolean;
   readonly cas: ReadonlyArray<{ readonly path: string; readonly digest: string }>;
   readonly proxy?: NetworkTrustPlan["proxy"];
 }
@@ -199,6 +200,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
       config: {
         injectCa: false,
         injectProxy: resolved.injectProxy,
+        localCaTrust: input.routeTrust.localCa,
         cas: [],
         ...proxy,
       },
@@ -235,6 +237,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
     config: {
       injectCa: cas.length > 0,
       injectProxy: resolved.injectProxy,
+      localCaTrust: input.routeTrust.localCa,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
       ...proxy,
     },

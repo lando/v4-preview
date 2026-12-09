@@ -88,7 +88,7 @@ Issued leaf certs list the service name and `<service>.<app>.internal` as SANs.
 
 ## Call a service over HTTPS
 
-When an app has an HTTPS route or a service with `certs: true`, every service in it gets the local Lando CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `certs: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. Node.js in a `type: lando` service trusts it through `NODE_EXTRA_CA_CERTS`. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+When an app has an HTTPS route or a service with `certs: true`, and `lando setup` has created the local Lando CA, every service in it gets the CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `certs: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. In a `type: lando` service, Node.js trusts it through `NODE_EXTRA_CA_CERTS` and clients that read the system trust store trust it with no flag. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
 
 ## Join another network
 

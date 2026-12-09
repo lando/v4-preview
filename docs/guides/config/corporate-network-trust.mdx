@@ -142,6 +142,18 @@ The bundled language service types consume that trust material as follows:
 
 These runtime variables are absent when the service receives no injected CA material.
 
+When the app also trusts the [local Lando CA](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services),
+because it has HTTPS routes or a service with `certs: true`, Lando adds that CA to
+`/etc/lando/certs/ca-bundle.pem` inside the running container, right after the container starts.
+The bundle then holds the image's public roots, your injected CAs, and the local CA, so
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` cover all three once that step has run. The local CA never
+becomes part of the image.
+
+Node.js reads `NODE_EXTRA_CA_CERTS` only when it starts, which can be before that step. In such an
+app, `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/lando-node-extra-ca.pem` instead, a file
+Lando writes on the host before the container starts with your injected CAs and the local CA.
+Node.js adds them to its own public roots.
+
 Run `lando start` after CA material changes so the service artifact registers the updated trust
 store. The bundle and directory paths do not change across that start.
 
@@ -251,6 +263,27 @@ Confirm the opt-out is valid config before you start the app.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkCa\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkProxy\":\\s*false" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-ca-node-bundle-planned" render={false} reason="Node in a service with injected CAs and an HTTPS route reads a file Lando writes before the container starts, with both CA sets">
+    <Step name="describe">
+      <UseFixture name="local-ca-joins-bundle" />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .createConfig.mounts[] | select(.target == "/etc/lando/certs/lando-node-extra-ca.pem") | "\\(.provenance) \\(.readOnly)"] | join(",")'`} expect={{ stdout: { regex: "^\\s*derived true\\s*$" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-ca-joins-injected-bundle" layer="e2e" timeout={600000} render={false} reason="An app with an HTTPS route trusts the local CA beside the injected CA and the public roots, through the same bundle">
+    <Step name="start-with-route-and-project-ca">
+      <UseFixture name="local-ca-joins-bundle" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="check-bundle">
+      <Verify command={`lando exec appserver --format=json -- python -c 'import os, ssl; names = [dict(rdn[0] for rdn in ca["subject"]).get("commonName") or "" for ca in ssl.create_default_context().get_ca_certs()]; local = open(os.environ["LANDO_LOCAL_CA_CERT"]).read() in open(os.environ["SSL_CERT_FILE"]).read(); print("corporate=%d local=%s public=%s" % (names.count("Lando Docs Example Root CA"), local, len(names) > 2))'`} expect={{ stdout: { regex: "corporate=1 local=True public=True" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

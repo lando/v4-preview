@@ -546,6 +546,18 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Script file path." },
     owner: "@lando/core",
   },
+  LANDO_SERVICE_CA_TRUST_NOT_INSTALLED: {
+    summary:
+      "A service's trust-store tool failed to add the local Lando CA; its HTTPS clients that read that store reject the app's own HTTPS URLs.",
+    remediation:
+      "Read the trust-store error with `lando logs --build` and give the image a writable root filesystem, or point the client at the CA file named by LANDO_LOCAL_CA_CERT. Lando tries again on the next start.",
+    context: {
+      service: "Service whose trust store was not updated.",
+      step: "Build step that tried to update it.",
+      transcriptPath: "Build transcript with the step's output.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
     summary: "Lando could not remove a service's generated certificate directory.",
     remediation: "Remove that directory manually.",

@@ -33,7 +33,11 @@ import {
 import { localCaBundlePath, localCaCertificatePath } from "../lifecycle/service-certificate-paths.ts";
 import { sortRecord } from "../services/draft.ts";
 import type { KnownEventSetResolution } from "./event-set.ts";
-import { serviceFeatureBuildSteps } from "./extensions.ts";
+import {
+  SERVICE_FEATURES_EXTENSION_KEY,
+  serviceFeatureBuildSteps,
+  serviceFeatureExtension,
+} from "./extensions.ts";
 
 export const LOCAL_CA_CONTAINER_PATH = PortablePath.make("/etc/lando/certs/lando-local-ca.pem");
 export const LOCAL_CA_CERT_ENV = "LANDO_LOCAL_CA_CERT";
@@ -210,8 +214,9 @@ const isLocalRootBind = (mount: MountPlan): boolean =>
   (mount.target === LOCAL_CA_CONTAINER_PATH || mount.target === LOCAL_CA_NODE_BUNDLE_CONTAINER_PATH);
 
 /**
- * The service without the trust `withLocalCaTrust` planned, for an apply that has no local root
- * to give it: no root binds and no variables naming them.
+ * The service without the trust `withLocalCaTrust` and `lando.security` planned, for an apply
+ * that has no local root to give it: no root binds, no variables naming them, and no step that
+ * installs the root.
  */
 export const withoutLocalCaTrust = (service: ServicePlan): ServicePlan => {
   if (!service.mounts.some(isLocalRootBind)) return service;
@@ -225,9 +230,20 @@ export const withoutLocalCaTrust = (service: ServicePlan): ServicePlan => {
         : [[name, value]];
     }),
   );
+  const features = serviceFeatureExtension(service.extensions);
+  const steps = serviceFeatureBuildSteps(service.extensions);
+  const kept = steps.filter((step) => step.advisory?.code !== "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED");
   return {
     ...service,
     mounts: service.mounts.filter((mount) => !isLocalRootBind(mount)),
     environment,
+    ...(features === undefined || kept.length === steps.length
+      ? {}
+      : {
+          extensions: {
+            ...service.extensions,
+            [SERVICE_FEATURES_EXTENSION_KEY]: { ...features, buildSteps: kept },
+          },
+        }),
   };
 };

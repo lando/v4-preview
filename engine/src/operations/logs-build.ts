@@ -3,7 +3,7 @@ import { PathsService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { planDesiredApp } from "../landofile/app-resolution.ts";
-import { appSteps } from "../services/build-app-plan.ts";
+import { advisoryAppSteps, appSteps } from "../services/build-app-plan.ts";
 import { openArtifactBuildResults } from "../services/build-artifact-results.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { type BuildResultEntry, openAppBuildResults } from "../services/build-results.ts";
@@ -75,7 +75,8 @@ export const buildLogsApp = Effect.fn("AppOperation.buildLogs")(function* (
     owner,
   });
   const lines: LogsAppLine[] = [];
-  const steps = appSteps(plan);
+  // Advisory steps keep their output out of the start, so their transcripts are read here.
+  const steps = [...advisoryAppSteps(plan), ...appSteps(plan)];
 
   const append = Effect.fnUntraced(function* (entry: BuildResultEntry, source: string) {
     const transcript = yield* readBuildTranscriptLines({

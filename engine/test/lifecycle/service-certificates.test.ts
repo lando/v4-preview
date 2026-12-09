@@ -568,11 +568,22 @@ describe("the local root copy the app's services trust", () => {
     await withHarness(async (harness) => {
       // Given a route-only app whose services were planned to trust the root, and no root.
       harness.authority.rootFailure = noRoot();
-      const plan = trusting(harness.certsDir, basePlan([service("web")]));
+      const install = { id: "install", phase: "app", command: ["npm", "ci"] };
+      const withSteps = (steps: ReadonlyArray<unknown>) => ({
+        ...service("web"),
+        extensions: { "@lando/core/service-features": { buildSteps: steps } },
+      });
+      const trustInstall = {
+        id: "lando.security:local-ca-trust",
+        phase: "app",
+        command: ["sh", "-c", "install"],
+        advisory: { code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED", message: "m", remediation: "r" },
+      };
+      const plan = trusting(harness.certsDir, basePlan([withSteps([trustInstall, install])]));
       // When
       const prepared = await harness.prepare(plan);
-      // Then the applied plan has no root bind or variable, and nothing is written.
-      expect(prepared).toEqual(basePlan([service("web")]));
+      // Then the applied plan has no root bind, variable, or install step, and nothing is written.
+      expect(prepared).toEqual(basePlan([withSteps([install])]));
       const path = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey);
       await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
     });

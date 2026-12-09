@@ -435,6 +435,11 @@ const withTrustApp = async (
 const localCaMounts = (service: ServicePlan | undefined) =>
   (service?.mounts ?? []).filter((mount) => String(mount.target) === LOCAL_CA);
 
+const localCaStepIds = (result: Awaited<ReturnType<typeof plan>>, name: string) =>
+  serviceFeatureBuildSteps(result.services[ServiceName.make(name)]?.extensions ?? {})
+    .map((step) => (typeof step === "object" && step !== null && "id" in step ? step.id : undefined))
+    .filter((id) => id === "lando.security:local-ca-trust");
+
 test("every service of an app with an HTTPS route trusts the local root", async () => {
   await withTrustApp(
     {
@@ -464,6 +469,9 @@ test("every service of an app with an HTTPS route trusts the local root", async 
       // A compose image may set its own NODE_EXTRA_CA_CERTS, which a planned value would replace.
       expect(result.services[ServiceName.make("web")]?.environment.NODE_EXTRA_CA_CERTS).toBe(LOCAL_CA);
       expect(result.services[ServiceName.make("edge")]?.environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
+      // Only a lando-base service runs commands Lando adds; a compose service gets the file and its variable.
+      expect(localCaStepIds(result, "web")).toEqual(["lando.security:local-ca-trust"]);
+      expect(localCaStepIds(result, "edge")).toEqual([]);
     },
   );
 });
@@ -522,6 +530,7 @@ test.each([
     expect(localCaMounts(service)).toEqual([]);
     expect(service?.environment.LANDO_LOCAL_CA_CERT).toBeUndefined();
     expect(service?.environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
+    expect(localCaStepIds(result, "web")).toEqual([]);
   });
 });
 

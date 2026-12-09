@@ -552,6 +552,10 @@
       "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
     },
     {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle",
+      "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
+    },
+    {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
       "digest": "07df80f3494bc7cfca784ee84f4359bb1cd1fa254915aa8bb99c37f6a16c2651"
     },

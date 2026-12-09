@@ -205,7 +205,7 @@ describe("appSteps", () => {
   test("ignores malformed app steps without dropping valid app siblings", () => {
     // Given
     const plan = planWithSteps([
-      { id: "broken", phase: "app", command: ["not-a-provider-command"] },
+      { id: "broken", phase: "app", command: { argv: ["not-a-provider-command"] } },
       { id: "install", phase: "app", command: { command: ["npm", "install"] } },
     ]);
 
@@ -214,6 +214,26 @@ describe("appSteps", () => {
 
     // Then
     expect(steps.map(({ step }) => step.id)).toEqual(["web:app:install"]);
+  });
+
+  test("runs a feature's string app step through sh -c, as a build step's string command runs", () => {
+    const plan = planWithSteps([{ id: "trust", phase: "app", command: "update-ca-certificates && echo ok" }]);
+
+    const [appStep] = appSteps(plan);
+
+    expect(appStep?.command).toEqual({ command: ["sh", "-c", "update-ca-certificates && echo ok"] });
+  });
+
+  test("runs a feature's argv app step as that command", () => {
+    // Given: the argv form a service feature declares through the SDK
+    const plan = planWithSteps([{ id: "trust", phase: "app", command: ["sh", "-c", "true"], user: "root" }]);
+
+    // When
+    const [appStep] = appSteps(plan);
+
+    // Then
+    expect(appStep?.command).toEqual({ command: ["sh", "-c", "true"] });
+    expect(appStep?.step.command).toEqual(["sh", "-c", "true"]);
   });
 
   test("copies resolved container user onto the app BuildStep", () => {
