@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -73,7 +73,7 @@ const makeProviderLayer = () =>
     platform: "linux",
     env: {},
     resolveContainerHelper: resolveBuiltContainerHelperForTest,
-    dockerApi: makeDockerApiClient(dockerHost ?? ""),
+    dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-command-supervision-${crypto.randomUUID()}`)),
