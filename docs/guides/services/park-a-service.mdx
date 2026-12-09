@@ -58,50 +58,73 @@ Name every service to park with `-s` (or `--service`). `--park` parks only those
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[^}]*\"status\":\\s*\"running\",\\s*\"parked\":\\s*true" } }} />
       <Verify command="lando info --jq '.result.services[] | select(.parked) | .service'" expect={{ stdout: { regex: "^\\s*\"?web\"?\\s*$" } }} />
     </Step>
-    <Hidden reason="The start result marks web parked and starts its prerequisite normally">
-      <Step name="park-result">
-        <Verify command="lando start -s web --park --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[^}]*\"parked\":\\s*true", not: { regex: "\"name\":\\s*\"db\"[^}]*\"parked\":\\s*true" } } }} />
-        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="lando info --create-config describes the next ordinary start of a parked service, not its holder">
-      <Step name="create-config-while-parked">
-        <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "web") | .createConfig | [.entrypointSource, .commandSource, (.command | join(" "))] | join(" ")'`} expect={{ stdout: { regex: "^\\s*(image|plan|supervised) plan .*bundle exec ruby app[.]rb\\s*$" } }} />
-      </Step>
-    </Hidden>
     <Step name="work-inside">
       <Run command="lando exec web -- bundle install" />
       <Verify command="lando exec web -- bundle install" expect={{ stdout: "bundle install\n" }} />
     </Step>
-    <Hidden reason="lando ssh reaches a parked service too">
-      <Step name="ssh-into-parked">
-        <Verify command="lando ssh --service web -- bundle --version" expect={{ stdout: "bundle --version\n" }} />
-      </Step>
-    </Hidden>
     <Step name="start">
       <Run command="lando start" />
       <Verify event="post-start" />
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
     </Step>
-    <Hidden reason="Parking is not sticky: selected start, restart, selected restart, and selected rebuild all run the service's own process again">
-      <Step name="selected-start-converges">
-        <Run command="lando start -s web --park" />
-        <Verify command="lando start -s web --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
-        <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
-        <Run command="lando start -s web --park" />
-        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
-        <Run command="lando restart --format=json" />
-        <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
-        <Run command="lando start -s web --park" />
-        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
-        <Run command="lando restart -s web --format=json" />
-        <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
-        <Run command="lando start -s web --park" />
-        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
-        <Run command="lando rebuild -s web -y --format=json" />
-        <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
-      </Step>
-    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="parked-service-surfaces" render={false} reason="The start result, the create-config view, and ssh agree on a parked service">
+    <Step name="park-result">
+      <UseFixture name="park-demo" />
+      <Run command="lando start -s web --park" />
+      <Verify command="lando start -s web --park --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[^}]*\"parked\":\\s*true", not: { regex: "\"name\":\\s*\"db\"[^}]*\"parked\":\\s*true" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+    </Step>
+    <Step name="create-config-while-parked">
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "web") | .createConfig | [.entrypointSource, .commandSource, (.command | join(" "))] | join(" ")'`} expect={{ stdout: { regex: "^\\s*(image|plan|supervised) plan .*bundle exec ruby app[.]rb\\s*$" } }} />
+    </Step>
+    <Step name="ssh-into-parked">
+      <Verify command="lando ssh --service web -- bundle --version" expect={{ stdout: "bundle --version\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="start-and-restart-unpark" render={false} reason="Parking is not sticky: a selected start and a whole-app restart run the service's own process again">
+    <Step name="selected-start-converges">
+      <UseFixture name="park-demo" />
+      <Run command="lando start -s web --park" />
+      <Verify command="lando start -s web --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="restart-converges">
+      <Run command="lando start -s web --park" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
+      <Run command="lando restart --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="selected-restart-and-rebuild-unpark" render={false} reason="Parking is not sticky: a selected restart and a selected rebuild run the service's own process again">
+    <Step name="selected-restart-converges">
+      <UseFixture name="park-demo" />
+      <Run command="lando start -s web --park" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
+      <Run command="lando restart -s web --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="selected-rebuild-converges">
+      <Run command="lando start -s web --park" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
+      <Run command="lando rebuild -s web -y --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
