@@ -472,6 +472,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
       ? {}
       : { landofileRouter: target.landofile.document.router }),
     ...(input.forceAppBuild === undefined ? {} : { forceAppBuild: input.forceAppBuild }),
+    previousPlan: admitted.placement.plan,
     provider,
     plan: runtimePlan,
     services: services.map((service) => service.name),

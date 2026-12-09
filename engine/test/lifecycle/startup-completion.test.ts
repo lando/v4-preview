@@ -144,6 +144,11 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
           calls.push("routes");
           return { app: plan.id, appliedRoutes: [], authorities: [] };
         }),
+      // The router answers the app's public names on its network once routes are published.
+      attachAppNetwork: (attached: AppPlan) =>
+        Effect.sync(() => {
+          calls.push(`router-network:${attached.routes.map((route) => route.hostname).join(",")}`);
+        }),
     };
     const events = { publish: () => Effect.void };
     const readiness = { provider, plan: fullPlan, services: [web.name] };
@@ -214,13 +219,14 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
       ),
     );
     // Then each policy has exactly its required ordering and one selected readiness probe.
+    const attached = "router-network:web.test";
     const expected = {
-      "user-start": ["build", "route-setup", "routes", "readiness"],
-      "forced-user-start": ["forced-build", "route-setup", "routes", "readiness"],
-      selected: ["file-sync", "build", "route-setup", "routes", "readiness"],
-      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", "readiness"],
+      "user-start": ["build", "route-setup", "routes", attached, "readiness"],
+      "forced-user-start": ["forced-build", "route-setup", "routes", attached, "readiness"],
+      selected: ["file-sync", "build", "route-setup", "routes", attached, "readiness"],
+      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", attached, "readiness"],
       "ensure-global": ["readiness"],
-      scratch: ["route-setup", "routes", "readiness"],
+      scratch: ["route-setup", "routes", attached, "readiness"],
     };
     expect(calls).toEqual(expected[policy]);
     expect(rows.map((row) => [row.name, row.state])).toEqual([["web", "ready"]]);
@@ -326,4 +332,31 @@ test("a route-free scratch never sets up or touches the router", async () => {
   // Then completion succeeds without any router call.
   expect(result._tag).toBe("Success");
   expect(calls).toEqual([]);
+});
+
+test("a selected start whose route table lost every route takes the router off the app network", async () => {
+  // Given an app applied with an exact route hostname whose composed route table is now empty.
+  const calls: string[] = [];
+  const router = {
+    ...TestRouterService,
+    removeRoutes: () => Effect.void,
+    detachAppNetwork: (app: AppPlan) => Effect.sync(() => void calls.push(`detach:${app.routes.length}`)),
+  };
+  // When a selected start completes.
+  await Effect.runPromise(
+    completeStartup({
+      policy: "selected-start",
+      provider: TestRuntimeProvider,
+      plan: { ...plan, routes: [] },
+      services: [],
+      selectedPlan: { ...plan, routes: [] },
+      routePlan: { ...plan, routes: [] },
+      previousPlan: routedPlan,
+      builds: BuildOrchestrator.of({ build: (built) => Effect.succeed(built), buildApp: () => Effect.void }),
+      router,
+      events: { publish: () => Effect.void },
+    }),
+  );
+  // Then the router leaves the network the previous plan's routes put it on.
+  expect(calls).toEqual(["detach:1"]);
 });

@@ -83,6 +83,22 @@ describe("provider-lando capabilities", () => {
     }
   });
   test.each(["linux", "darwin", "win32"] as const)(
+    "%s lets the router join app networks except on the Windows machine",
+    async (platform) => {
+      // The Windows published-port recovery proves router ownership from exactly one network.
+      const supported = platform !== "win32";
+      expect(mvpProviderCapabilities(platform, "x64").appNetworkAttach).toBe(supported ? true : undefined);
+      const provider = await resolveRuntimeProvider({
+        platform,
+        providerSocketPath: "managed",
+        podmanApi: podmanApiForArch("x64"),
+      });
+      expect(provider.capabilities.appNetworkAttach === true).toBe(supported);
+      expect(provider.attachAppNetwork !== undefined).toBe(supported);
+      expect(provider.detachAppNetwork !== undefined).toBe(supported);
+    },
+  );
+  test.each(["linux", "darwin", "win32"] as const)(
     "%s declares its dialect realizations except resource controls its runtime cannot enforce",
     (platform) => {
       expect(mvpProviderCapabilities(platform).composeKnobs?.supported).toEqual(
@@ -111,7 +127,9 @@ describe("provider-lando capabilities", () => {
 
     expect(Object.keys(linux).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY);
     expect(Object.keys(macos).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY);
-    expect(Object.keys(windows).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS);
+    expect(Object.keys(windows).sort()).toEqual(
+      EXPECTED_CAPABILITY_FIELDS.filter((field) => field !== "appNetworkAttach"),
+    );
     expect(linux.bindMountPerformance).toBe("native");
     expect(macos.bindMountPerformance).toBe("slow");
     expect(windows.bindMountPerformance).toBe("slow");

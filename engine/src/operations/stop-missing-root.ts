@@ -79,11 +79,9 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
     }
   }
   yield* cleanupAppWorkers(app, "stop");
-  yield* withdrawOwnerRoutes(
-    resolution.kind === "applied"
-      ? routeOwnerFromPlan(resolution.target.plan)
-      : routeOwnerFromRoot(String(app.id), app.root),
-  );
+  if (resolution.kind === "applied")
+    yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolution.target.plan), resolution.target.plan);
+  else yield* withdrawOwnerRoutes(routeOwnerFromRoot(String(app.id), app.root));
   return withShutdownObservations(
     withContainerReceipts(
       {

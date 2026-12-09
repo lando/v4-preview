@@ -145,6 +145,7 @@ import {
 } from "./bring-up-recreate.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
+import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
 import {
   bringDownStaleServiceContainers,
   listLabeledServiceContainers,
@@ -988,9 +989,6 @@ const createContainer = Effect.fnUntraced(function* (
   );
 });
 
-const isAlreadyConnectedResponse = (response: EngineHttpResponse): boolean =>
-  response.status === 403 && /already\s+(exists|connected)|endpoint.*exists|same name/iu.test(response.body);
-
 /** Existing Docker containers need an idempotent connect even when create would attach the shared network. */
 const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, created: boolean) => {
   const dialect = deps.options.dialect ?? libpodLifecycleDialect;
@@ -1008,20 +1006,12 @@ const connectNetwork = (
   name: string,
   attachment: ServiceNetworkAttachment,
 ): Effect.Effect<void, BringUpError> =>
-  request(deps, {
-    method: "POST",
-    path: `/networks/${encodeURIComponent(deps.networkIds.get(attachment.name) ?? attachment.name)}/connect`,
-    body: {
-      Container: name,
-      EndpointConfig: { Aliases: attachment.aliases },
-    },
-  }).pipe(
+  request(
+    deps,
+    networkConnectRequest(deps.networkIds.get(attachment.name) ?? attachment.name, name, attachment.aliases),
+  ).pipe(
     Effect.flatMap((response) =>
-      response.status === 200 ||
-      response.status === 201 ||
-      response.status === 204 ||
-      response.status === 409 ||
-      isAlreadyConnectedResponse(response)
+      isNetworkConnected(response)
         ? Effect.void
         : Effect.fail(
             podmanFailure(deps, {

@@ -123,7 +123,7 @@ export const cleanupDestroyHostState = Effect.fn("AppOperation.cleanupDestroyHos
       : routeOwnerFromPlan(target.plan);
   const declared = Option.isSome(yield* Effect.serviceOption(RouterService));
   if (declared) yield* tree.startTask("routes");
-  const withdrawal = yield* withdrawOwnerRoutes(owner).pipe(
+  const withdrawal = yield* withdrawOwnerRoutes(owner, target?.plan).pipe(
     Effect.tapError(() => (declared ? tree.failTask("routes") : Effect.void)),
   );
   if (declared) yield* settleRoutesTask(tree, withdrawal);

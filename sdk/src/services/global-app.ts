@@ -9,6 +9,7 @@ import type {
 } from "../errors/index.ts";
 import type {
   AbsolutePath,
+  AppPlan,
   PortNumber,
   ProviderId,
   ServiceConfig,
@@ -63,6 +64,24 @@ export class GlobalAppService extends Context.Service<
     >;
     /** Restart an existing running global service so it reloads externally stored configuration. */
     readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, GlobalAppError>;
+    /**
+     * Join a running global service to `app`'s private network with `aliases` through the provider's
+     * `attachAppNetwork`. Returns false without acting when the service is not running, `app` runs on
+     * another provider, or that provider lacks `appNetworkAttach`.
+     */
+    readonly attachAppNetwork?: (
+      service: ServiceName,
+      app: AppPlan,
+      aliases: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean, GlobalAppError>;
+    /**
+     * Leave `app`'s private network. Returns false without acting when the service has no container,
+     * `app` runs on another provider, or that provider lacks `appNetworkAttach`.
+     */
+    readonly detachAppNetwork?: (
+      service: ServiceName,
+      app: AppPlan,
+    ) => Effect.Effect<boolean, GlobalAppError>;
     readonly ensureRunning: (
       services: ReadonlyArray<string>,
     ) => Effect.Effect<

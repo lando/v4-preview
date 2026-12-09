@@ -445,6 +445,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/container-runtime",
   },
+  LANDO_ROUTER_APP_NETWORK_FAILED: {
+    summary:
+      "The router could not join or leave an app's network, so the app's public hostnames may not resolve, or may still resolve, from its containers.",
+    remediation: "Run `lando doctor` to check the runtime provider, then restart the app to retry.",
+    context: { owner: "Route owner ID." },
+    owner: "@lando/engine",
+  },
   LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
     summary: "An approved port helper removal did not complete.",
     remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",

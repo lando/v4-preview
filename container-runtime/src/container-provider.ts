@@ -42,6 +42,7 @@ import { pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
+import { attachAppNetwork, detachAppNetwork } from "./podman/app-network-attachment.ts";
 import { type BringUpOptions, bringUp, scratchLabelsForPlan } from "./podman/bring-up.ts";
 import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
 import { exec, execStream } from "./podman/exec.ts";
@@ -378,6 +379,40 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
       yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
     }),
+    ...(capabilities.appNetworkAttach !== true || api === undefined
+      ? {}
+      : {
+          attachAppNetwork: Effect.fnUntraced(function* (
+            target: ServiceSelector,
+            app: AppPlan,
+            aliases: ReadonlyArray<string>,
+          ): Effect.fn.Return<void, ProviderError> {
+            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
+            if (plan === undefined)
+              return yield* Effect.fail(appliedState.noPlanError(target.app, "attachAppNetwork"));
+            yield* attachAppNetwork(
+              { api, ctx },
+              yield* transformPlan(plan),
+              target.service,
+              yield* transformPlan(app),
+              aliases,
+            );
+          }),
+          detachAppNetwork: Effect.fnUntraced(function* (
+            target: ServiceSelector,
+            app: AppPlan,
+          ): Effect.fn.Return<void, ProviderError> {
+            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
+            if (plan === undefined)
+              return yield* Effect.fail(appliedState.noPlanError(target.app, "detachAppNetwork"));
+            yield* detachAppNetwork(
+              { api, ctx },
+              yield* transformPlan(plan),
+              target.service,
+              yield* transformPlan(app),
+            );
+          }),
+        }),
     healthyDependencyContinuation: true as const,
     describeCreateConfig: (plan: AppPlan, service: ServicePlan) =>
       describeServiceCreate(

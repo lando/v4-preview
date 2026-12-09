@@ -144,6 +144,12 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "compose preserved path support uses published keys",
     provider.capabilities,
   );
+  yield* requireContract(
+    provider.capabilities.appNetworkAttach !== true ||
+      (typeof provider.attachAppNetwork === "function" && typeof provider.detachAppNetwork === "function"),
+    "appNetworkAttach requires attachAppNetwork and detachAppNetwork",
+    provider.capabilities,
+  );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
     yield* requireContract(
       (provider.capabilities as Readonly<Record<string, unknown>>)[key] !== undefined,

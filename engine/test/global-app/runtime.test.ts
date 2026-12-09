@@ -256,3 +256,89 @@ test.each([
   // Then
   expect([...observed.owned]).toEqual(owned);
 });
+
+test.each([
+  { mode: "supported", attached: true, detached: true },
+  { mode: "no-capability", attached: false, detached: false },
+  { mode: "other-provider", attached: false, detached: false },
+  { mode: "router-stopped", attached: false, detached: true },
+] as const)(
+  "the global router joins an app network only when it can ($mode)",
+  async ({ mode, attached, detached }) => {
+    // Given a global router container and a routed app.
+    const calls: string[] = [];
+    const harness = makeHarness({ globalServiceIds: ["traefik"] });
+    const base = harness.globalAdmission.globalPlan;
+    const dataRoot = AbsolutePath.make(harness.userDataRoot);
+    const plan = { ...base, identity: { ...planAppIdentity(base), dataRoot } };
+    const app = {
+      ...base,
+      id: AppId.make("shop"),
+      name: "shop",
+      provider: mode === "other-provider" ? ProviderId.make("docker") : plan.provider,
+    };
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      id: plan.provider,
+      capabilities: { ...TestRuntimeProvider.capabilities, appNetworkAttach: mode !== "no-capability" },
+      getStatus: Effect.succeed({ state: "running" }),
+      list: () =>
+        Effect.succeed([
+          {
+            app: AppId.make("global"),
+            appRoot: plan.root,
+            containerId: "router",
+            labels: {
+              "dev.lando.app": "global",
+              "dev.lando.app-root": plan.root,
+              "dev.lando.service": "traefik",
+              [LANDO_DATA_ROOT_LABEL]: dataRoot,
+            },
+            providerId: plan.provider,
+            service: ServiceName.make("traefik"),
+            status: mode === "router-stopped" ? "exited" : "running",
+            publications: { status: "unknown" as const },
+          },
+        ]),
+      attachAppNetwork: (target, joined, aliases) =>
+        Effect.sync(() => void calls.push(`attach ${target.service} ${joined.id} ${aliases.join(",")}`)),
+      detachAppNetwork: (target, left) =>
+        Effect.sync(() => void calls.push(`detach ${target.service} ${left.id}`)),
+    };
+    const runtime = GlobalAppRuntime.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            ...harness.runtimeProviderRegistry,
+            resolveAppliedPlan: () => Effect.succeed(plan),
+            select: () => Effect.succeed(provider),
+          }),
+        ),
+      ),
+      Layer.provide(harness.layer),
+      Layer.provide(BunFileSystem.layer),
+    );
+
+    // When
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const global = yield* GlobalAppService;
+        if (global.attachAppNetwork === undefined || global.detachAppNetwork === undefined)
+          return yield* Effect.die("app network operations missing");
+        const traefik = ServiceName.make("traefik");
+        return {
+          attached: yield* global.attachAppNetwork(traefik, app, ["shop.lndo.site"]),
+          detached: yield* global.detachAppNetwork(traefik, app),
+        };
+      }).pipe(Effect.provide(runtime)),
+    );
+
+    // Then
+    expect(result).toEqual({ attached, detached });
+    expect(calls).toEqual([
+      ...(attached ? ["attach traefik shop shop.lndo.site"] : []),
+      ...(detached ? ["detach traefik shop"] : []),
+    ]);
+  },
+);

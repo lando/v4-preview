@@ -96,6 +96,18 @@ export class RouterService extends Context.Service<
       owner: AppRouteOwner,
     ) => Effect.Effect<ProxyApplyResult, ProxyApplyError>;
     readonly removeRoutes: (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
+    /**
+     * Answer the plan's exact route hostnames (`landoRouterNetworkAliases`) on the app's private
+     * network, so the app's own containers reach the router by its public names. A plan with no
+     * exact hostname leaves that network instead. Never changes the router's own networks; an app on
+     * another provider, or a provider without `appNetworkAttach`, is left alone. Absent means the
+     * router never joins app networks. Unlike other mutating router paths it does not hold the router
+     * mutation lock: a router start under that lock re-attaches apps, and it changes only the router's
+     * network membership, never route files; a race with a router recreate ends in a warning.
+     */
+    readonly attachAppNetwork?: (plan: AppPlan) => Effect.Effect<void, ProxyError>;
+    /** Leave the app's private network; the inverse of `attachAppNetwork`. */
+    readonly detachAppNetwork?: (plan: AppPlan) => Effect.Effect<void, ProxyError>;
     readonly observeRoutes: (
       owner: AppRouteOwner,
       requestedRoutes: ReadonlyArray<RoutePlan>,

@@ -691,6 +691,19 @@ export class RuntimeProvider extends Context.Service<
      */
     readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
+    /**
+     * Join the selected service's container to `app`'s private network with exactly `aliases`,
+     * reconnecting only that one attachment when its aliases differ. Never recreates a container,
+     * never creates the network, and never touches a network the service's own plan attaches it to.
+     * A missing container or network is a no-op. Present only with `capabilities.appNetworkAttach`.
+     */
+    readonly attachAppNetwork?: (
+      target: ServiceSelector,
+      app: AppPlan,
+      aliases: ReadonlyArray<string>,
+    ) => Effect.Effect<void, ProviderError>;
+    /** Leave `app`'s private network; the inverse of `attachAppNetwork`, with the same guarantees. */
+    readonly detachAppNetwork?: (target: ServiceSelector, app: AppPlan) => Effect.Effect<void, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,
       identity: ServiceRuntimeIdentity,

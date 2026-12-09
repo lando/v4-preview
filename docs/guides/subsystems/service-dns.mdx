@@ -36,8 +36,9 @@ The default provider is `lando` (managed Podman).
 | Another app, Traefik's backend, or anywhere a bare key could be ambiguous | `<service>.<app>.internal` | `database.service-dns-demo.internal` |
 | A network you joined with `networks:` | `<service>.<app>.internal` or an authored alias | `api.service-dns-demo.internal` |
 | Host browser | `*.lndo.site` | `https://app.service-dns-demo.lndo.site` |
+| A service in this app that must go through the router | This app's route hostname, without a host port | `https://app.service-dns-demo.lndo.site` |
 
-Use the service key inside the app. Use `<service>.<app>.internal` across apps and for Traefik backends. Use `LANDO_MAIL_HOST` for Mailpit. Use `*.lndo.site` only in the host browser.
+Use the service key inside the app. Use `<service>.<app>.internal` across apps and for Traefik backends. Use `LANDO_MAIL_HOST` for Mailpit. Use `*.lndo.site` in the host browser, and from the app's own services only when a request has to pass through the router, as the next section explains.
 
 Service keys use dot-separated DNS labels of at most 63 letters, digits, hyphens, or underscores. A label cannot start or end with a hyphen, and a key cannot exceed 253 characters. The [editor schema](../landofile/editor-validation.mdx) checks the key. Lando also checks that the full `<service>.<app>.internal` name fits within 253 characters once it knows the app slug.
 
@@ -90,6 +91,21 @@ Issued leaf certs list the service name and `<service>.<app>.internal` as SANs.
 To reach the containers of another Compose project on the same engine, or to give a few services a private network, declare it under top-level `networks:` and list it on the service. The service stays on its app network. On the extra network it answers to `<service>.<app>.internal` and any `aliases` you set, not to its bare service key, because other projects share that network. `<service>.<app>.internal` also resolves inside the app, so it's the safe name when a joined network has a service with the same bare name as one of yours. If the other stack is only used by this app, fold it in with `include:` instead and reach its services by key. See [Reach another project's services](../config/networks.mdx).
 
 Routes need shared cross-app networking and the same provider as the host router. The default `lando` provider advertises shared networking on Linux, macOS, and Windows. A routed app pinned to a different provider fails planning with `RouteProviderMismatchError`. See [Routing needs one provider](../setup/provider-selection.mdx#routing-needs-one-provider).
+
+## Call the app's own public URL from its services
+
+Some apps call themselves through their public URL: a CMS loopback check, an OAuth redirect, a webhook your app sends to itself. From any service in the app, the app's own route hostnames resolve to the router, so `https://app.service-dns-demo.lndo.site` gets the same routing, path rules, and TLS your browser gets. Lando sets this up after it publishes the app's routes; you don't configure anything.
+
+Inside the app the router listens on ports 80 and 443. If `lando info` shows your URL with a fallback port such as `:8443`, drop the port when you call it from a service. The router's certificate is signed by Lando's local certificate authority, so an HTTPS client in the container verifies it only if it trusts that authority.
+
+A few names don't resolve this way:
+
+- A wildcard route, such as `*.service-dns-demo.lndo.site`, names no single host. Add the exact hostname as its own route if a service needs to call it.
+- Another app's route hostnames don't resolve from this app. Use `<service>.<app>.internal` to reach another app's service.
+- An app on a different provider than the router has no routes, so none of its names go through the router. See [Routing needs one provider](../setup/provider-selection.mdx#routing-needs-one-provider).
+- On Windows with the default `lando` provider, the app's public URL doesn't resolve from its services yet. Call the service by its key, or by `<service>.<app>.internal`, from inside the app instead.
+
+`lando stop` takes the router off the app's network, and `lando destroy` removes it before deleting that network. Starting another app doesn't bring the router back to a stopped one; after `lando start`, its names resolve again. If you remove every route from the Landofile, the next `lando start` takes the router off the network too.
 
 ## Open `*.lndo.site` on this machine
 

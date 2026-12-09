@@ -2,6 +2,8 @@ import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
+import { reattachRouterAppNetworks } from "../lifecycle/router-networks.ts";
+
 export type GlobalRouterStartupPlan = Pick<AppPlan, "services" | "router" | "requires">;
 
 export const appliedGlobalRouterStartupPlan = (
@@ -46,6 +48,9 @@ export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalApp.revalid
 ) {
   const router = yield* RouterService;
   const backing = plan === undefined ? [] : routerBackingServices(plan, router.id);
-  if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name)))
+  if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name))) {
     yield* router.revalidateStartup;
+    // A started or rebuilt router container may be a new one that joined no app network yet.
+    yield* reattachRouterAppNetworks(router);
+  }
 });

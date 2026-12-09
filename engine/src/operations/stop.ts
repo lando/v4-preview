@@ -272,7 +272,7 @@ const stopAppWithResolvedPlan = (
     stopResolvedRuntime(options, target, execution).pipe(
       Effect.tap(({ plan }) =>
         requestedStopServices(options) === undefined
-          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan))
+          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan), plan)
           : Effect.void,
       ),
     ),

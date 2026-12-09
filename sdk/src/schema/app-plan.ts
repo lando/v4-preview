@@ -10,6 +10,7 @@ import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
+import { isWildcardHostname } from "./hostname.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSource } from "./log-source.ts";
 import { DataStorePlan, MountPlan } from "./mounts.ts";
@@ -429,6 +430,21 @@ export const landoServiceNetworkAttachments = (
   }
   return attachments;
 };
+
+/**
+ * DNS aliases the router carries on an app's private bridge so the app's own
+ * containers reach it by the app's public names: the exact hostname of every
+ * planned route, lower-cased and deduplicated in route order. A wildcard route
+ * names no single host and contributes nothing.
+ */
+export const landoRouterNetworkAliases = (plan: Pick<AppPlan, "routes">): ReadonlyArray<string> =>
+  Array.from(
+    new Set(
+      plan.routes.flatMap((route) =>
+        isWildcardHostname(route.hostname) ? [] : [route.hostname.toLowerCase()],
+      ),
+    ),
+  );
 
 /**
  * One file-sync session entry on an `AppPlan`.

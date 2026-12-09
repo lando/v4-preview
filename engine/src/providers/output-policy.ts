@@ -57,6 +57,8 @@ export const providerMemberPolicy = {
   disposeFileSyncTargets: ["lifecycle", "effect"],
   apply: ["lifecycle", "effect"],
   restart: ["lifecycle", "effect"],
+  attachAppNetwork: ["lifecycle", "effect"],
+  detachAppNetwork: ["lifecycle", "effect"],
   resume: ["lifecycle", "effect"],
   suspend: ["lifecycle", "effect"],
   waitForExit: ["lifecycle", "effect"],

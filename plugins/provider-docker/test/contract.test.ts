@@ -1387,6 +1387,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "GET /containers/lando-myapp--web-id/json",
       "DELETE /containers/lando-myapp--web-id?force=true&v=true",
       "GET /networks/lando-myapp",
+      "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dglobal%22%5D%2C%22network%22%3A%5B%22lando-myapp%22%5D%7D",
       "DELETE /networks/lando-myapp",
     ]);
   });
@@ -1784,6 +1785,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "GET /containers/lando-myapp--web-id/json",
       "DELETE /containers/lando-myapp--web-id?force=true&v=true",
       "GET /networks/lando-myapp",
+      "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dglobal%22%5D%2C%22network%22%3A%5B%22lando-myapp%22%5D%7D",
       "DELETE /networks/lando-myapp",
     ]);
   });

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   LANDO_SHARED_CROSS_APP_NETWORK,
   NetworkingPlan,
+  RoutePlan,
   ServiceName,
   ServiceNetworkAttachment,
   landoAppNetworkName,
@@ -9,6 +10,7 @@ import {
   landoNetworkNames,
   landoNetworkingPlan,
   landoOwnedNetworkNames,
+  landoRouterNetworkAliases,
   landoServiceNetworkAliases,
   landoServiceNetworkAttachments,
   landoSharedNetworkName,
@@ -275,5 +277,35 @@ describe("network resolver helpers fall back to slug derivation (legacy plans)",
     expect(landoServiceNetworkAliases(legacyPlan, { name: ServiceName.make("web") })).toEqual([
       "web.shop.internal",
     ]);
+  });
+});
+
+describe("landoRouterNetworkAliases", () => {
+  const route = (hostname: string) =>
+    Schema.decodeUnknownSync(RoutePlan)({
+      hostname,
+      scheme: "https",
+      service: "web",
+      backend: { service: "web", protocol: "http", port: 80 },
+    });
+
+  test("answers each exact route hostname once, lower-cased, in route order", () => {
+    const routes = [
+      route("Shop.LNDO.site"),
+      route("api.shop.lndo.site"),
+      route("shop.lndo.site"),
+      route("API.shop.lndo.site"),
+    ];
+    expect(landoRouterNetworkAliases({ routes })).toEqual(["shop.lndo.site", "api.shop.lndo.site"]);
+  });
+
+  test("a wildcard route names no host, so it contributes no alias", () => {
+    const routes = [route("*.shop.lndo.site"), route("preview-*.shop.lndo.site"), route("shop.lndo.site")];
+    expect(landoRouterNetworkAliases({ routes })).toEqual(["shop.lndo.site"]);
+    expect(landoRouterNetworkAliases({ routes: [route("*.shop.lndo.site")] })).toEqual([]);
+  });
+
+  test("a route-free plan has no router aliases", () => {
+    expect(landoRouterNetworkAliases({ routes: [] })).toEqual([]);
   });
 });
