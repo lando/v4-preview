@@ -31,6 +31,7 @@ import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -284,8 +285,8 @@ describe("embedded wire closed x-* artifact repair", () => {
       $defs: { Services: { type: "number" } },
       $ref: "#/$defs/Services",
     });
-    expect(jsonEquals(repaired, current)).toBe(true);
-    expect(jsonEquals(repaired, aliased)).toBe(true);
+    assertProofEquals(repaired, current);
+    assertProofEquals(repaired, aliased);
     expect(Object.hasOwn(aliased, "$ref")).toBe(false);
     expect(jsonEquals(repaired, drifted)).toBe(false);
   });
@@ -317,7 +318,7 @@ describe("embedded wire closed x-* artifact repair", () => {
         // When the separately reviewed evolutions, including include conditions, follow closed-x repair.
         const repaired = evolvedTyped(source);
         // Then the entire normalized subtree matches, not just the reported keyword.
-        expect(jsonEquals(repaired, current)).toBe(true);
+        assertProofEquals(repaired, current);
         expect(classifySchemaChange(repaired, current, "strict")).toEqual([]);
       },
       WIRE_TEST_TIMEOUT_MS,
@@ -369,7 +370,7 @@ describe("embedded wire closed x-* artifact repair", () => {
         const current = schemaAt(await currentArtifact(surface), path);
         const mutated = normalizeJsonSchema(wireObject(tightenWireString(current)));
         const repaired = evolvedTyped(source);
-        expect(jsonEquals(repaired, current)).toBe(true);
+        assertProofEquals(repaired, current);
         // When the conservative classifier still reports the same coarse union delta.
         const findings = classifySchemaChange(
           atWirePath(captured[source], path),

@@ -38,6 +38,7 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 import { evolveHistoricalProbePort, evolveHistoricalServicePort } from "./x-extension-port-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -246,7 +247,7 @@ test.each([
     ),
   );
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
-  expect(jsonEquals(expected, current)).toBe(true);
+  assertProofEquals(expected, current);
   const properties = current.properties;
   if (!isJsonObject(properties)) throw new TypeError("Missing properties");
   const services = properties.services;
