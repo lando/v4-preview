@@ -913,16 +913,18 @@ const cases = [
   { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
   { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },
   { lines: ["x-list:", "  -", "    a: 1"], line: 3, column: 3, remediation: /after the -/ },
+  { lines: ["x-value: &a &b one"], line: 2, column: 13, remediation: /extra anchor/, message: /only one anchor/ },
   { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
   { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
 ];
-for (const { lines, line, column, remediation } of cases) {
+for (const { lines, line, column, remediation, message } of cases) {
   yield* write(lines);
   const config = yield* context.runCli(read);
   expect(config.exitCode, lines.join(" / ") + config.stdout).toBe(1);
   const error = JSON.parse(config.stdout).error;
   expect(error, lines.join(" / ")).toMatchObject({ _tag: "LandofileParseError", line, column });
   expect(error.remediation, lines.join(" / ")).toMatch(remediation);
+  if (message !== undefined) expect(error.message, lines.join(" / ")).toMatch(message);
   const lint = yield* context.runCli("lando app:config:lint --format=json");
   expect(lint.exitCode, lint.stdout).toBe(1);
   expect(JSON.parse(lint.stdout).result.violations[0]).toMatchObject({
