@@ -1,6 +1,13 @@
-import { splitMappingEntry } from "@lando/sdk/landofile";
 import type { ConfigLintRuleId, ConfigLintViolation, ValidationIssue } from "@lando/sdk/schema";
-import { YamlScalarSyntaxError } from "@lando/sdk/yaml";
+import {
+  LANDOFILE_YAML_POLICY,
+  type YamlDocument,
+  type YamlNode,
+  YamlReadError,
+  readYamlDocument,
+  yamlChild,
+  yamlLine,
+} from "@lando/sdk/yaml";
 import { type LandofileProvenance, type SourceDocument, provenanceOf } from "./provenance.ts";
 import { getLandofileValueSource } from "./validation.ts";
 
@@ -19,43 +26,43 @@ export const attributeEffectiveLintIssue = (
   );
 };
 
-export const sourceCoordinates = (
-  source: Pick<SourceDocument, "form" | "content">,
-  path: readonly (string | number)[],
-) => {
-  if (source.form !== "yaml" || /^template:/m.test(source.content)) return {};
-  const parents: { indent: number; path: readonly (string | number)[] }[] = [];
-  const indexes = new Map<string, number>();
-  const lines = source.content.split(/\r?\n/u);
-  const matches = (current: readonly (string | number)[]) =>
-    current.length === path.length && current.every((part, position) => part === path[position]);
-  for (const [index, line] of lines.entries()) {
-    if (/^\s*(#|$)/.test(line)) continue;
-    const indent = line.length - line.trimStart().length;
-    while (parents.length > 0 && (parents[parents.length - 1]?.indent ?? -1) >= indent) parents.pop();
-    const parent = parents[parents.length - 1]?.path ?? [];
-    const sequence = /^\s*-\s+/.test(line);
-    let key: string | undefined;
+type SourceText = Pick<SourceDocument, "form" | "content">;
+// Findings from this snapshot share the read, including a failed read. A new snapshot owns new text.
+const locations = new WeakMap<SourceText, YamlDocument | null>();
+const locatedSource = (source: SourceText) => {
+  const known = locations.get(source);
+  if (known !== undefined) return known;
+  let doc: YamlDocument | null = null;
+  if (source.form === "yaml" && !/^template:/m.test(source.content)) {
     try {
-      key = splitMappingEntry(line.trimStart().replace(/^-\s+/, ""))?.key;
+      doc = readYamlDocument(source.content, LANDOFILE_YAML_POLICY);
     } catch (error) {
-      // Retained text can contain malformed YAML or mapping-like block scalar content.
-      if (!(error instanceof YamlScalarSyntaxError)) throw error;
+      if (!(error instanceof YamlReadError)) throw error;
     }
-    let current = parent;
-    if (sequence) {
-      const identity = JSON.stringify(parent);
-      const next = (indexes.get(identity) ?? -1) + 1;
-      indexes.set(identity, next);
-      current = [...parent, next];
-      if (matches(current)) return { line: index + 1, column: indent + 1 };
-      if (key !== undefined) parents.push({ indent, path: current });
-    }
-    if (key !== undefined) current = [...current, key];
-    if (matches(current)) return { line: index + 1, column: indent + 1 };
-    parents.push({ indent: sequence && key !== undefined ? indent + 2 : indent, path: current });
   }
-  return {};
+  locations.set(source, doc);
+  return doc;
+};
+
+export const sourceCoordinates = (source: SourceText, path: readonly (string | number)[]) => {
+  const doc = locatedSource(source);
+  if (!doc) return {};
+  let node: YamlNode = doc.root;
+  let offset: number | undefined;
+  for (const segment of path) {
+    const child = yamlChild(node, segment);
+    if (!child) return {};
+    offset =
+      "keySpan" in child
+        ? child.keySpan.start
+        : node.kind === "sequence" && node.style === "block" && typeof segment === "number"
+          ? node.items[segment]?.marker.start
+          : undefined;
+    node = child.value;
+  }
+  if (offset === undefined) return {};
+  const line = yamlLine(doc, offset);
+  return { line: line.number, column: offset - line.start + 1 };
 };
 
 // A finding is classified by rule and severity. The decoder kind is not part of that contract, and

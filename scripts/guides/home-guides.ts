@@ -309,7 +309,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+    sources: ["sdk/src/yaml/reader.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
     feature: "landofile-scalar-rules",

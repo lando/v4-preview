@@ -63,14 +63,18 @@ const findRegion = (lines: readonly string[]): FrontMatterRegion | "missing" | "
   return "malformed";
 };
 
-export const bunShellFrontMatterCoordinates = (content: string, path: readonly (string | number)[]) => {
+const frontMatterCoordinates = (content: string) => {
+  const source = { form: "yaml" as const, content };
+  return (path: readonly (string | number)[]) => {
+    const location = sourceCoordinates(source, path);
+    return location.column === undefined ? {} : { line: location.line, column: location.column + 2 };
+  };
+};
+export const bunShellFrontMatterCoordinates = (content: string) => {
   const region = findRegion(content.split(/\r?\n/));
-  if (typeof region === "string") return {};
-  const location = sourceCoordinates(
-    { form: "yaml", content: "\n".repeat(region.start + 1) + region.body.join("\n") },
-    path,
-  );
-  return { ...location, ...(location.column === undefined ? {} : { column: location.column + 2 }) };
+  return typeof region === "string"
+    ? () => ({})
+    : frontMatterCoordinates("\n".repeat(region.start + 1) + region.body.join("\n"));
 };
 
 export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
@@ -79,7 +83,10 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{
   readonly frontMatter?: BunShellScriptFrontMatter;
   /** The parsed block, when YAML parsing succeeded, for aggregating independent findings. */
-  readonly document?: unknown;
+  readonly yaml?: {
+    readonly document: unknown;
+    readonly coordinates: ReturnType<typeof frontMatterCoordinates>;
+  };
   readonly problems: readonly BunShellFrontMatterProblem[];
 }> {
   const region = findRegion(content.split(/\r?\n/));
@@ -151,6 +158,7 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     };
   }
   const parsed = parsedResult.success;
+  const coordinates = frontMatterCoordinates(contentYaml);
   const problems: BunShellFrontMatterProblem[] = [];
   if (typeof parsed === "object" && parsed !== null) {
     for (const unsupported of Object.keys(parsed).filter((key) => UNSUPPORTED_KEYS.has(key))) {
@@ -161,7 +169,7 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
       });
       problems.push({
         ...problem(error, [unsupported], "unsupported-key"),
-        ...bunShellFrontMatterCoordinates(content, [unsupported]),
+        ...coordinates([unsupported]),
       });
     }
   }
@@ -198,12 +206,12 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
         ...problem(decoded.failure, issue.path, issue.reason ?? "invalid-front-matter"),
         message: issue.message,
         suggestion: issue.suggestion ?? decoded.failure.remediation,
-        ...bunShellFrontMatterCoordinates(content, issue.path),
+        ...coordinates(issue.path),
       });
     }
   }
   return {
-    document: parsed,
+    yaml: { document: parsed, coordinates },
     ...(decoded._tag === "Success" ? { frontMatter: decoded.success } : {}),
     problems,
   };

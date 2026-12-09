@@ -22,7 +22,7 @@ const semanticProblems = (input: {
   readonly document: unknown;
   readonly scriptPath: string;
   readonly relativePath: string;
-  readonly content: string;
+  readonly coordinates: ReturnType<typeof bunShellFrontMatterCoordinates>;
   readonly covered: readonly BunShellScriptProblem[];
 }): readonly BunShellScriptProblem[] => {
   if (!isPlainRecord(input.document)) return [];
@@ -58,7 +58,7 @@ const semanticProblems = (input: {
     message: issue.message,
     suggestion: issue.suggestion ?? error.remediation,
     error,
-    ...bunShellFrontMatterCoordinates(input.content, issue.path),
+    ...input.coordinates(issue.path),
   }));
 };
 
@@ -90,16 +90,16 @@ export const inspectScriptContent = Effect.fnUntraced(function* (
       ],
     };
   const inspected = yield* inspectBunShellScriptFrontMatter(scriptPath, content);
-  const { frontMatter } = inspected;
+  const { frontMatter, yaml } = inspected;
+  if (!yaml) return { problems: inspected.problems };
   if (frontMatter === undefined || inspected.problems.length > 0)
     return {
       problems: [
         ...inspected.problems,
         ...semanticProblems({
-          document: inspected.document,
+          ...yaml,
           scriptPath,
           relativePath,
-          content,
           covered: inspected.problems,
         }),
       ],
@@ -133,7 +133,7 @@ export const inspectScriptContent = Effect.fnUntraced(function* (
       problems: (normalized.failure.issues ?? []).map((issue) => ({
         ...problem(normalized.failure),
         ...issue,
-        ...bunShellFrontMatterCoordinates(content, issue.path),
+        ...yaml.coordinates(issue.path),
       })),
     };
   return { script, problems: [] };
@@ -157,7 +157,7 @@ export const scriptServiceProblem = (
     suggestion: error.remediation,
     error,
     id: script.id,
-    ...bunShellFrontMatterCoordinates(content, ["service"]),
+    ...bunShellFrontMatterCoordinates(content)(["service"]),
   };
 };
 

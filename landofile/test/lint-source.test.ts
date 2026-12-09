@@ -52,3 +52,15 @@ test("locates scalar-valued keys in a CRLF Landofile", () => {
     column: 5,
   });
 });
+
+test("locates the marker of a compact item and the key of its first field separately", () => {
+  const doc = { form: "yaml" as const, content: "jobs:\n  -   name: report\n" };
+  expect(sourceCoordinates(doc, ["jobs", 0])).toEqual({ line: 2, column: 3 });
+  expect(sourceCoordinates(doc, ["jobs", 0, "name"])).toEqual({ line: 2, column: 7 });
+});
+
+test("does not locate mapping-like text inside a block scalar", () => {
+  expect(
+    sourceCoordinates({ form: "yaml", content: "notes: |\n  pretend: key\n" }, ["notes", "pretend"]),
+  ).toEqual({});
+});

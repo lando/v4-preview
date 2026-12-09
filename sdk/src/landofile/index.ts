@@ -64,7 +64,6 @@ export {
   isLegacyTagged,
   parseLegacyLandofile,
 } from "./legacy/index.ts";
-export { splitMappingEntry } from "./mapping-entry.ts";
 export {
   isLandofileOverride,
   isLandofileReset,
