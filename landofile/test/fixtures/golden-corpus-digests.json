@@ -512,6 +512,13 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-service-option",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/pantheon-app",
       "invalid": {
         "status": "invalid",

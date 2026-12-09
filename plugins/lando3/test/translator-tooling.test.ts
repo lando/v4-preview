@@ -180,12 +180,80 @@ describe("tooling", () => {
       "what-host": { cmd: "env", service: ":host-service", flags: { "host-service": { default: "node" } } },
     });
     expect(summary(result)).toEqual([
-      "needs-review tooling.whoami.service",
       "needs-review tooling.whoami.options",
       "needs-review tooling.what-host.service",
       "needs-review tooling.what-host.options",
       "unsupported tooling.broken.service",
     ]);
+  });
+
+  test("lowers selectors on command steps without targeting the host", async () => {
+    const result = await translate(
+      [
+        "tooling:",
+        "  mixed:",
+        "    service: ':pick'",
+        "    cmd: [{':host': echo hello}, {':pick': echo again}]",
+        "    options: {host: {default: worker}, pick: {default: web}}",
+        "  broken: {cmd: [{':missing': echo hello}]}",
+      ].join("\n"),
+    );
+    expect(section(result, "tooling")).toEqual({
+      mixed: {
+        service: ":pick",
+        cmds: [
+          { service: ":host-service", cmd: "echo hello" },
+          { service: ":pick", cmd: "echo again" },
+        ],
+        flags: { "host-service": { default: "worker" }, pick: { default: "web" } },
+      },
+    });
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({ kind: "unsupported" }));
+  });
+
+  test.each([
+    "host: {default: worker}, host-service: {default: web}",
+    "host-service: {default: web}, host: {default: worker}",
+  ])("refuses conflicting service option names: %s", async (options) => {
+    const result = await translate(
+      `tooling:\n  broken: {cmd: [{':host': echo hello}], options: {${options}}}\n`,
+    );
+    expect(section(result, "tooling")).toBeUndefined();
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "unsupported",
+        message: expect.stringMatching(/host.*host-service/u),
+      }),
+    );
+  });
+
+  test("reports a service option that Lando 3 also passed to the command", async () => {
+    // Given / When
+    const result = await translate(
+      [
+        "tooling:",
+        "  whoami: {cmd: whoami, service: ':service', options: {service: {passthrough: true}, as: {passthrough: true}}}",
+        "  what-host: {cmd: env, service: ':host', options: {host: {passthrough: true}}}",
+      ].join("\n"),
+    );
+    // Then
+    expect(section(result, "tooling")).toEqual({
+      whoami: { cmd: "whoami", service: ":service", flags: { service: {}, as: {} } },
+      "what-host": { cmd: "env", service: ":host-service", flags: { "host-service": {} } },
+    });
+    expect(summary(result)).toEqual([
+      "needs-review tooling.whoami.options",
+      "needs-review tooling.whoami.options.service.passthrough",
+      "needs-review tooling.what-host.service",
+      "needs-review tooling.what-host.options",
+      "needs-review tooling.what-host.options.host.passthrough",
+    ]);
+    expect(result.diagnostics.map(({ remediation }) => remediation)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("--service={{ flags.service }}"),
+        expect.stringContaining('--host={{ flags["host-service"] }}'),
+      ]),
+    );
   });
 
   test("diagnoses level, usage, examples, interactive, and background exactly once across layers", async () => {

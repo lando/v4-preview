@@ -150,6 +150,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
 | A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
 | Supported `portforward`, override fields, `build_as_root`, `build`, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
+| A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, tooling `level`, `usage`, `examples`, and `interactive` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
@@ -227,6 +228,43 @@ Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the w
 ### `l337` services
 
 An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note.
+
+## Tooling service options
+
+A Lando 3 task could take its service from an option by writing `service: :<option>`. It converts to the same task with the option as a flag:
+
+```yaml nolint
+# Lando 3 .lando.yml
+tooling:
+  node-version:
+    service: :service
+    cmd: node --version
+    options:
+      service:
+        default: web
+        alias:
+          - s
+        describe: Run node in another service
+```
+
+```yaml
+# Converted .lando.yml
+tooling:
+  node-version:
+    cmd: "node --version"
+    flags:
+      service:
+        alias: s
+        default: web
+        description: "Run node in another service"
+    service: :service
+```
+
+`lando node-version --service worker` still runs `node --version` in `worker`, and plain `lando node-version` still runs it in `web`. Unless the legacy option had `passthrough: true`, the flag only chooses the service: the command doesn't receive `--service` or its value. Nothing about the service changes, so conversion adds no note for it. [Pick the service from a flag](../tooling/flags-and-args.mdx#pick-the-service-from-a-flag) covers how Lando 4 checks the value.
+
+The same rules apply to service selectors in individual command-list entries. If your legacy selecting option had `passthrough: true`, the converter reports that Lando 4 no longer forwards it. Add an explicit expression such as `--service={{ flags.service }}` to each command that needs the value. Unconsumed declared flags are still forwarded.
+
+One option name does change. `service: ":host"` runs a task on your host in Lando 4, so an option named `host` becomes the `host-service` flag, with a `needs-review` note. Pass `--host-service` where you passed `--host`. This applies to task and step selectors. If the task already has a `host-service` option, rename that option before converting; the converter refuses the collision rather than dropping an option.
 
 ## Convert one layer
 
@@ -366,6 +404,27 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="ports-and-mounts-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tooling-service-option" render>
+    <Step name="preview-service-option">
+      <UseFixture name="lando3-service-option" />
+      <Run command="lando app:config:translate --from lando3 --format=json" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "node-version:[\\s\\S]*service: :service" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"keyPath\":\\s*\\[\\s*\"tooling\",\\s*\"node-version\",\\s*\"service\"\\s*\\]" } } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "service: :host-service[\\s\\S]*\"kind\":\\s*\"needs-review\"[\\s\\S]*The host option became the host-service flag" } }} />
+    </Step>
+    <Step name="write-and-run-in-the-chosen-service">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando start" />
+      <Verify command="lando node-version --service worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*node --version(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      <Verify command="lando node-version --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"node-version\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando node-env --host-service worker --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"node-env\"[\\s\\S]*\"service\":\\s*\"worker\"" } }} />
+    </Step>
+    <Step name="service-option-cleanup">
       <Cleanup />
     </Step>
   </Scenario>
