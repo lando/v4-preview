@@ -14,18 +14,7 @@ lando init --recipe jekyll --name=jekyll-demo --yes
 cd jekyll-demo
 ```
 
-`--yes` skips prompts. Before the first start, keep `builder` running with `sleep infinity`: its default Jekyll server command exits until you install a Gemfile and gems. The recipe's artifact build installs the compiler and headers; `lando bundle` and `lando jekyll` then use the running builder.
-
-## Park builder
-
-After init, temporarily replace the `builder` command with `sleep infinity` so you can install Jekyll inside the running service. Change only the command; leave the generated `build.artifact` step alone.
-
-```sh
-lando app:config:set services.builder.command 'sleep infinity'
-lando start
-```
-
-The first start runs that build step to prepare the `builder` image.
+`--yes` skips prompts. Init writes `.lando.yml` only: no Gemfile, no site. The `builder` service runs the Jekyll development server, which can't start until the gems are installed, so install them first. You don't need `lando start` for that.
 
 ## Install Jekyll into the app
 
@@ -39,9 +28,11 @@ lando jekyll --version
 
 `lando jekyll --version` prints the installed Jekyll version.
 
+Because `builder` isn't running yet, the first `lando bundle` builds its image and starts it [parked](../services/park-a-service.mdx): the container is up with the app mounted, but the Jekyll server isn't running. The image build installs `build-essential`, `libssl-dev`, and `zlib1g-dev`, so native gems compile without extra apt setup. Lando prints a notice on stderr that `builder` started parked. `lando bundle` and `lando jekyll` keep running in that container until you start the app.
+
 ## Scaffold the site
 
-`.lando.yml` already lives in the app root, so tell Jekyll to write into this directory while `builder` is still parked:
+`.lando.yml` already lives in the app root, so tell Jekyll to write into this directory:
 
 ```sh
 lando jekyll new . --force --skip-bundle
@@ -60,34 +51,33 @@ lando jekyll build
 
 That writes `_site/`.
 
-## Restore the server command
-
-After the gems and site are in place, restore the generated server command. Its [port expression](../landofile/expressions.mdx#your-services-own-port) passes `builder.port` to Jekyll:
+## Start the development server
 
 ```sh
-lando app:config:set services.builder.command 'bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}'
-lando restart
+lando start
 lando info
 ```
 
-Day to day, leave that command in place and open the **builder** URL `lando info` prints (for example `https://builder.jekyll-demo.lndo.site` or the same host with a fallback port such as `:8443`). The server rebuilds on save. Refresh the browser to see changes.
+`lando start` replaces the parked `builder` container with one that runs the generated server command, `bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}`. Its [port expression](../landofile/expressions.mdx#your-services-own-port) passes `builder.port` to Jekyll. `lando info` no longer lists `builder` as parked.
+
+Open the **builder** URL `lando info` prints (for example `https://builder.jekyll-demo.lndo.site` or the same host with a fallback port such as `:8443`). The server rebuilds on save. Refresh the browser to see changes.
 
 Need a one-off rebuild while the development server keeps running? Use `lando jekyll build`.
 
 ## See what the recipe writes
 
-Init writes `.lando.yml` only. Add the Gemfile and site while `builder` is parked.
+Init writes `.lando.yml` only. `lando bundle` and `lando jekyll` add the Gemfile and site.
 
 | Piece | What you get |
 | --- | --- |
 | `builder` | `ruby:3.3`, port `4000`, command `bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}`, build step installing `build-essential`, `libssl-dev`, and `zlib1g-dev` |
 | `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one route on both schemes |
-| Tooling | `lando jekyll` (`bundle exec jekyll`) and `lando bundle` on `builder` |
+| Tooling | `lando jekyll` (`bundle exec jekyll`) and `lando bundle` on `builder`, both set to `whenStopped: park` |
 
 `builder` is the day-to-day browse target while Jekyll serves. `web` is nginx on the app hostname and serves `_site/` out of the box. Its route answers on HTTP and HTTPS.
 
 <Guide>
-  <Scenario id="parked-first-start" render={false} reason="Test provider validates the parked first start without claiming live Jekyll output">
+  <Scenario id="tools-before-first-start" render={false} reason="Test provider proves the recipe tools park builder before the first start and lando start unparks it">
     <Step name="scaffold">
       <Variable name="appName" value="jekyll-demo" display="jekyll-demo" />
       <Run command="lando init --recipe jekyll --name={{appName}} --yes" />
@@ -99,30 +89,62 @@ Init writes `.lando.yml` only. Add the Gemfile and site while `builder` is parke
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"bundle exec jekyll serve --host 0\\.0\\.0\\.0 --port \\{\\{ service\\.port \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"static:nginx\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"_site\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"jekyll\":\\s*\\{[^}]*\"service\":\\s*\"builder\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"bundle\":\\s*\\{[^}]*\"service\":\\s*\"builder\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"jekyll\":\\s*\\{[^}]*\"service\":\\s*\"builder\"[^}]*\"whenStopped\":\\s*\"park\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"bundle\":\\s*\\{[^}]*\"service\":\\s*\"builder\"[^}]*\"whenStopped\":\\s*\"park\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev" } }} />
     </Step>
-    <Step name="park-builder">
-      <UseFixture name="park-builder" />
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "sleep infinity" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "build-essential libssl-dev zlib1g-dev" } }} />
+    <Step name="install-before-start">
+      <Verify command="lando --format=json bundle install" expect={{ stdout: { regex: "\"started\":\\[\"builder\"\\][\\s\\S]*\"parked\":\\[\"builder\"\\]" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"builder\"[^}]*\"status\":\\s*\"running\",\\s*\"parked\":\\s*true" } }} />
+      <Verify command="lando --format=json jekyll --version" expect={{ stdout: { not: { regex: "\"parked\":" } } }} />
+      <Run command="lando jekyll new . --force --skip-bundle" />
+      <Run command="lando bundle install" />
+      <Run command="lando jekyll build" />
     </Step>
     <Step name="start">
       <Run command="lando start" />
       <Verify event="post-start" />
-    </Step>
-    <Step name="info">
       <Run command="lando info" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"builder\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+      <Verify command="lando --format=json jekyll build" expect={{ stdout: { not: { regex: "\"parked\":" } } }} />
     </Step>
-    <Step name="restore-server-command">
-      <Run command={`lando app:config:set services.builder.command 'bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}' --format=json`} />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    <Step name="park-again-after-stop">
+      <Run command="lando stop" />
+      <Verify command="lando jekyll --version" expect={{ stderr: { regex: "Started builder parked: its own process is not running\\. Run `lando start` to run it, which discards files written outside the app and its storage\\." } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="real-provider-workflow" layer="e2e" timeout={1800000} render={false} reason="Run the page's flow on a real provider: the recipe tools park builder before the first start, and lando start then serves the site">
+    <Step name="scaffold">
+      <Run command="lando init --recipe jekyll --name=jekyll-demo --yes" />
+    </Step>
+    <Hidden reason="Write the Gemfile the page's printf writes">
+      <Step name="gemfile">
+        <Run command={`lando bun -e 'await Bun.write("Gemfile", "source \\"https://rubygems.org\\"\\ngem \\"jekyll\\", \\"~> 4.4.1\\"\\n")'`} />
+      </Step>
+    </Hidden>
+    <Step name="install-before-start">
+      <Verify command="lando --format=json bundle install" expect={{ stdout: { regex: "\"started\":\\[\"builder\"\\][\\s\\S]*\"parked\":\\[\"builder\"\\]" } }} />
+      <Verify command="lando jekyll --version" expect={{ stdout: { regex: "jekyll 4\\.4\\." } }} />
+    </Step>
+    <Step name="scaffold-site">
+      <Run command="lando jekyll new . --force --skip-bundle" />
+      <Run command="lando bundle install" />
+      <Run command="lando jekyll build" />
+      <Verify command="lando exec builder -- test -f _site/index.html" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"builder\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

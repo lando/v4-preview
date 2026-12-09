@@ -134,8 +134,10 @@ export const appStepBatches = (steps: ReadonlyArray<AppStep>): AppStepBatchPlan 
   return { _tag: "Batches", batches };
 };
 
+/** A parked service's steps wait for its next ordinary start, which gives it a new container. */
 export const appSteps = (plan: AppPlan): ReadonlyArray<AppStep> =>
   Object.values(plan.services).flatMap((service) => {
+    if (service.parked === true) return [];
     const intents = appBuildIntents(service);
     return intents.map((intent, index) => stepFor(service, intent, intents, index));
   });

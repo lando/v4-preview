@@ -75,6 +75,7 @@ import {
 } from "./x-extension-tooling-shorthand-proof.ts";
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 
 const captured = parseCapturedExtension(await Bun.file(FIXTURE_PATH).json());
 const capturedLandofile = withIntentionalChangesSinceCapture(captured.landofile);
@@ -147,14 +148,16 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalIni(
-    evolveHistoricalEnvironmentName(
-      evolveHistoricalScheduleOverlap(
-        evolveHistoricalPrimary(
-          evolveHistoricalMountCreateHostPath(
-            evolveHistoricalPackageCache(
-              evolveHistoricalDotenv(
-                evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+  evolveHistoricalWhenStopped(
+    evolveHistoricalIni(
+      evolveHistoricalEnvironmentName(
+        evolveHistoricalScheduleOverlap(
+          evolveHistoricalPrimary(
+            evolveHistoricalMountCreateHostPath(
+              evolveHistoricalPackageCache(
+                evolveHistoricalDotenv(
+                  evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+                ),
               ),
             ),
           ),

@@ -578,5 +578,11 @@ export const ToolingResult = Schema.Struct({
         "Services this command started because a step's container was idle, including prerequisites, in start order. Omitted when the command started nothing.",
     }),
   ),
+  parked: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.String).annotate({
+      description:
+        "Services in `started` that this command started parked, because their step resolves `whenStopped: park` or because the person running the command agreed to start the service parked after its own command stopped it: their containers run Lando's holding process in place of the service's own until `lando start` runs it. Omitted when the command parked nothing.",
+    }),
+  ),
 }).annotate({ description: "Captured output and exit status returned after invoking an app tooling task." });
 export type ToolingResult = typeof ToolingResult.Type;

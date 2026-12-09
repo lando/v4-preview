@@ -2,9 +2,10 @@ import { canonicalJson } from "@lando/sdk/digest";
 import type { ServicePlan } from "@lando/sdk/schema";
 import { Result } from "effect";
 
-import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "./container-helper.ts";
+import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, hasContainerHelperBind } from "./container-helper.ts";
 import { normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
-import { readComposeStopKnobs } from "./podman/compose-knobs.ts";
+import { PARKED_ENTRYPOINT, PARKED_PROCESS_KNOBS, parkedProcessIntent } from "./parking.ts";
+import { type PodmanComposeKnobValues, readComposeStopKnobs } from "./podman/compose-knobs.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { type CanonicalStopSignal, parseStopSignal } from "./stop-signal.ts";
 
@@ -26,11 +27,7 @@ export const commandSupervisionMode = (
     : undefined;
 
 export const usesCommandSupervision = (service: Pick<ServicePlan, "extensions" | "mounts">): boolean =>
-  commandSupervisionMode(service) !== undefined &&
-  service.mounts.some(
-    (mount) =>
-      mount.type === "bind" && mount.origin === "integration" && mount.target === CONTAINER_HELPER_TARGET,
-  );
+  commandSupervisionMode(service) !== undefined && hasContainerHelperBind(service.mounts);
 
 export interface CommandSupervisionStop {
   /** Decimal for `service-run --stop-signal`. */
@@ -113,20 +110,24 @@ export type ProcessEntrypoint =
       readonly wraps:
         | { readonly source: "image" }
         | { readonly source: "plan"; readonly argv: ReadonlyArray<string> };
-    };
+    }
+  /** Lando's holder runs in place of every planned and image process setting. */
+  | { readonly source: "parked" };
 
 export interface ServiceProcessIntent {
   readonly entrypoint: ProcessEntrypoint;
+  /** Empty for a parked holder, which runs with no arguments. */
   readonly command: ReadonlyArray<string> | undefined;
 }
 
-/** Before apply adds the helper bind, the marker alone decides supervision. */
+/** Before apply adds the helper bind, the marker or the parked flag alone decides the process. */
 export type ProcessStage = "planned" | "prepared";
 
 export const serviceProcessIntent = (
-  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint">,
+  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint" | "parked">,
   stage: ProcessStage,
 ): Result.Result<ServiceProcessIntent, ServiceLoweringError> => {
+  if (service.parked === true) return parkedProcessIntent(service, stage);
   const command = normalizeCommand(service.command);
   const authored = normalizeEntrypoint(service.entrypoint);
   const supervised =
@@ -192,29 +193,66 @@ export const materializeServiceProcess = (
         cmd,
         stop: entrypoint.stop,
       };
+    case "parked":
+      return { entrypoint: [...PARKED_ENTRYPOINT], cmd };
     default:
       return entrypoint satisfies never;
   }
 };
 
-/** The stop contract of a service its physical plan supervises, or undefined when it is not supervised. */
-export const physicalSupervisionStop = (
-  service: Pick<ServicePlan, "name" | "mounts" | "extensions">,
-): Result.Result<CommandSupervisionStop | undefined, ServiceLoweringError> =>
-  usesCommandSupervision(service) ? commandSupervisionStop(service) : Result.succeed(undefined);
+/** Compose knobs the process contract owns, so their authored spelling is not create identity. */
+export const processOwnedKnobs = (
+  intent: ServiceProcessIntent,
+): ReadonlyArray<keyof PodmanComposeKnobValues> => {
+  switch (intent.entrypoint.source) {
+    case "image":
+    case "plan":
+      return [];
+    case "supervised":
+      return ["stop_signal", "stop_grace_period"];
+    case "parked":
+      return PARKED_PROCESS_KNOBS;
+    default:
+      return intent.entrypoint satisfies never;
+  }
+};
 
-// Image identity already covers the inherited entrypoint; helper updates do not recreate containers.
+const supervisionIdentity = (stop: CommandSupervisionStop) => ({
+  mode: COMMAND_SUPERVISION_MODE,
+  stopSignal: stop.signal.name,
+  stopTimeout: stop.timeoutSeconds,
+});
+
+/**
+ * The process as create identity. Image identity already covers an inherited entrypoint and
+ * helper updates do not recreate containers; only a parked holder carries the `parked` term, so
+ * no other container's identity moves.
+ */
+export const serviceProcessIdentity = ({ command, entrypoint }: ServiceProcessIntent) => {
+  switch (entrypoint.source) {
+    case "image":
+      return { command, entrypoint: undefined, supervision: undefined };
+    case "plan":
+      return { command, entrypoint: entrypoint.argv, supervision: undefined };
+    case "supervised":
+      return {
+        command,
+        entrypoint: entrypoint.wraps.source === "plan" ? entrypoint.wraps.argv : undefined,
+        supervision: supervisionIdentity(entrypoint.stop),
+      };
+    case "parked":
+      return { parked: true as const };
+    default:
+      return entrypoint satisfies never;
+  }
+};
+
+/** The supervision term of a prepared service's process identity. */
 export const serviceSupervisionIdentity = (
-  service: Pick<ServicePlan, "name" | "mounts" | "extensions">,
-): Result.Result<
-  | { readonly mode: ServiceSupervisionMode; readonly stopSignal: string; readonly stopTimeout: number }
-  | undefined,
-  ServiceLoweringError
-> =>
-  Result.map(physicalSupervisionStop(service), (stop) =>
-    stop === undefined
-      ? undefined
-      : { mode: COMMAND_SUPERVISION_MODE, stopSignal: stop.signal.name, stopTimeout: stop.timeoutSeconds },
+  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint" | "parked">,
+) =>
+  Result.map(serviceProcessIntent(service, "prepared"), ({ entrypoint }) =>
+    entrypoint.source === "supervised" ? supervisionIdentity(entrypoint.stop) : undefined,
   );
 
 export const sameServiceCommand = (

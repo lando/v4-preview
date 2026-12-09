@@ -173,3 +173,29 @@ test("Docker list inspects the listed container id, not its possibly reused name
   expect(row?.containerId).toBe("cid-1");
   expect(paths.at(-1)).toBe("/containers/cid-1/json");
 });
+
+test.each([
+  ["running", true],
+  ["exited", false],
+] as const)("Docker reports a %s container created parked as parked: %p", async (listState, parked) => {
+  const labels = { "dev.lando.app": plan.id, "dev.lando.service": name, "dev.lando.parked": "true" };
+  const api: DockerApiClient = {
+    info: Effect.succeed({}),
+    request: (input) =>
+      Effect.succeed({
+        status: 200,
+        body: input.path.startsWith("/containers/json")
+          ? JSON.stringify([{ Id: "c", Names: ["/c"], State: listState, Labels: labels }])
+          : JSON.stringify({ Id: "c", State: { Status: listState }, Config: { Labels: labels } }),
+      }),
+  };
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+  );
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  const inspected = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  for (const observed of [row, inspected]) {
+    expect(observed?.status).toBe(listState);
+    expect(observed !== undefined && "parked" in observed && observed.parked === true).toBe(parked);
+  }
+});

@@ -54,6 +54,8 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runScheduleServe(args[1:], streams)
 		case "schedule-run":
 			return runScheduleRun(args[1:], streams)
+		case "park":
+			return runPark(args[1:], streams)
 		case "exec-signal":
 			return runExecSignal(argv0, args[1:])
 		case "log-file":
@@ -70,6 +72,6 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runWordpressPluginSync(args[1:], streams, nil)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run [--umask-if-zero <mask>] -- <argv> | lando-container-helper exec-direct [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint>")
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run [--umask-if-zero <mask>] -- <argv> | lando-container-helper exec-direct [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint>")
 	return 64
 }

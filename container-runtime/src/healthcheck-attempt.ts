@@ -50,6 +50,7 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
         );
     }
     for (const role of ["healthcheck", "readiness"] as const) {
+      if (role === "healthcheck" && service.parked === true) continue;
       const probe = service[role];
       if (probe === undefined) continue;
       const invalid = probeTargetError(probe, service.name, role);

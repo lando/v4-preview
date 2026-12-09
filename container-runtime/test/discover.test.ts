@@ -66,6 +66,26 @@ test("discovers labeled services with native container identity and runtime stat
   expect(JSON.parse(query.get("filters") ?? "{}")).toEqual({ label: ["dev.lando.app"] });
 });
 
+test("reports a running container created parked, and never a stopped one", async () => {
+  const labels = { "dev.lando.app": "app", "dev.lando.service": "web", "dev.lando.parked": "true" };
+  const api: EngineHttpApi = {
+    request: () =>
+      Effect.succeed({
+        status: 200,
+        body: JSON.stringify([
+          { Id: "parked-id", State: "running", Labels: labels },
+          { Id: "stopped-id", State: "exited", Labels: { ...labels, "dev.lando.service": "worker" } },
+        ]),
+      }),
+  };
+  const services = await Effect.runPromise(discoverLabeledContainers(api, ctx));
+  expect(services.map((service) => [service.containerId, service.status, "parked" in service])).toEqual([
+    ["parked-id", "running", true],
+    ["stopped-id", "exited", false],
+  ]);
+  expect(services[0]).toMatchObject({ parked: true });
+});
+
 test.each([
   { status: 500, body: '{"message":"runtime unavailable"}', tag: "ProviderUnavailableError" },
   { status: 200, body: "invalid-json", tag: "ProviderInternalError" },

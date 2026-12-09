@@ -8,7 +8,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
-import { APP_LABEL, APP_ROOT_LABEL } from "../src/labels.ts";
+import { APP_LABEL, APP_ROOT_LABEL, PARKED_LABEL } from "../src/labels.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { inspect } from "../src/podman/inspect.ts";
 
@@ -185,3 +185,32 @@ test.each([true, false])(
     expect(result.labels?.[APP_ROOT_LABEL]).toBe(foreignRoot);
   },
 );
+
+test.each([
+  ["running", { Running: true, Status: "running" }, true],
+  ["exited", { Running: false, Status: "exited", ExitCode: 0 }, false],
+] as const)("reports parked from the creation label only while %s", async (_label, state, parked) => {
+  const result = await Effect.runPromise(
+    inspect(
+      plan,
+      { app: plan.id, service: service.name },
+      {
+        api: {
+          request: () =>
+            Effect.succeed({
+              status: 200,
+              body: JSON.stringify({
+                State: state,
+                Config: {
+                  Labels: { ...containerOwnershipLabels(plan, service.name), [PARKED_LABEL]: "true" },
+                },
+              }),
+            }),
+        },
+        ctx: { providerId: "podman", remediation: "Retry inspect.", env: {} },
+      },
+    ),
+  );
+  expect(result.status).toBe(parked ? "running" : "exited");
+  expect("parked" in result && result.parked === true).toBe(parked);
+});

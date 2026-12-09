@@ -225,6 +225,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
+      ...(observed.runtime.parked === true ? { parked: true as const } : {}),
       ...(options.removedFromLandofile?.has(row.name) ? { removedFromLandofile: true as const } : {}),
       ...(desiredOnly && observed.state === "stopped" && observed.runtime.status !== "absent"
         ? { status: "unknown" as const }

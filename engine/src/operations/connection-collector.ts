@@ -25,7 +25,7 @@ import { projectServiceRoutes } from "./service-routes.ts";
 export interface ServiceAddressObservation {
   readonly name: string;
   readonly state: ServiceState;
-  readonly runtime?: Pick<ServiceRuntimeInfo, "publications">;
+  readonly runtime?: Pick<ServiceRuntimeInfo, "publications" | "parked">;
 }
 
 export interface ObservedService extends ServiceAddressObservation {
@@ -33,6 +33,10 @@ export interface ObservedService extends ServiceAddressObservation {
 }
 
 export type CollectedService = StartedService;
+
+/** A start tree row's summary; a parked service is never narrated as an ordinary running one. */
+export const serviceStateSummary = (row: ServiceAddressObservation): string =>
+  `${row.name} (${row.state}${row.runtime?.parked === true ? ", parked" : ""})`;
 
 export const observePlanRoutes = Effect.fnUntraced(function* (plan: AppPlan) {
   const router = yield* Effect.serviceOption(RouterService);
@@ -56,6 +60,7 @@ export const projectObservedServices = (
     return {
       name: row.name,
       state: row.state,
+      ...(row.runtime?.parked === true ? { parked: true } : {}),
       connections:
         service === undefined
           ? publications.status === "present"
@@ -139,7 +144,14 @@ export const startedServices = (
   rows: readonly CollectedService[],
   containers?: Readonly<Record<string, ServiceContainerChange>>,
 ): readonly StartedService[] =>
-  rows.map(({ name, state, connections, routes }) => {
+  rows.map(({ name, state, parked, connections, routes }) => {
     const container = containers?.[name];
-    return { name, state, connections, routes, ...(container === undefined ? {} : { container }) };
+    return {
+      name,
+      state,
+      ...(parked === undefined ? {} : { parked }),
+      connections,
+      routes,
+      ...(container === undefined ? {} : { container }),
+    };
   });

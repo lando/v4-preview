@@ -16,7 +16,7 @@ lando ssh
 
 Lando starts `bash -l` if bash is on the container's `PATH`; otherwise, it starts `sh -l`. It runs the shell through `app:exec` and allocates a TTY when your stdin is a terminal.
 
-Commands you type in that shell run inside the service, not on your host.
+Commands you type in that shell run inside the service, not on your host. To get a shell in a service whose own command won't let it start, run `lando start -s <service> --park` first; see [Park a service](../services/park-a-service.mdx).
 
 ## Keep the service `PATH`
 

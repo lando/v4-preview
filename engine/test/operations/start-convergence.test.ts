@@ -441,7 +441,7 @@ test("whole-app rebuild replaces the record through the complete start apply", a
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) => {
@@ -478,7 +478,7 @@ test("a whole-app restart removes, reports, and announces a service the Landofil
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) =>

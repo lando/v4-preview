@@ -58,9 +58,18 @@ export const ServiceContainerChange = Schema.Struct({
     description: "What apply did to the service container: kept, started in place, replaced, or created.",
   }),
   reason: Schema.optionalKey(
-    Schema.Literals(["reconcile", "config", "publish-port", "bind-source", "network", "host-port"]).annotate({
+    Schema.Literals([
+      "reconcile",
+      "config",
+      "park",
+      "unpark",
+      "publish-port",
+      "bind-source",
+      "network",
+      "host-port",
+    ]).annotate({
       description:
-        "Why an existing container was replaced: reconcile, create-config drift, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
+        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
     }),
   ),
   anonymousVolumes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -77,6 +86,10 @@ export const StartedService = Schema.Struct({
   }),
   container: Schema.optionalKey(ServiceContainerChange).annotate({
     description: "What apply did to this service's container; absent when the provider does not report it.",
+  }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
   }),
   ...addressFields,
 });
@@ -161,6 +174,10 @@ export const ServiceInfo = Schema.Struct({
   provider: Schema.String,
   primary: Schema.Boolean,
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The provider reports the container running Lando's holding process in place of the service's own; `lando start` runs the service's own process again.",
+  }),
   removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",

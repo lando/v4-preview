@@ -439,6 +439,10 @@ export const ProviderCapabilities = Schema.Struct({
   serviceInit: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether native service init is supported; omission means unsupported.",
   }),
+  parkedServices: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether the provider can run a service parked, holding its container with Lando's process instead of the service's own; omission means unsupported.",
+  }),
   serviceLogs: Schema.Boolean,
   serviceLogSources: Schema.Boolean,
   serviceHealth: Schema.Literals(["native", "lando", "none"]).annotate({

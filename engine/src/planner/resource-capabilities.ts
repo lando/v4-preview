@@ -116,6 +116,25 @@ export const assertServiceInitSupported = (
       );
 };
 
+export const assertParkedServicesSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  services: ReadonlyArray<string>,
+): Effect.Effect<void, CapabilityError> => {
+  const [service] = services;
+  return service === undefined || capabilities.parkedServices === true
+    ? Effect.void
+    : Effect.fail(
+        missingCapability(
+          provider,
+          service,
+          "parked start",
+          "parkedServices",
+          `Start service ${service} without parking it, or choose a provider that supports parked services.`,
+        ),
+      );
+};
+
 export const assertRouteNetworkingSupported = (
   provider: ProviderId,
   capabilities: ProviderCapabilities,

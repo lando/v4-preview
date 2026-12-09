@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ListFilter, ServiceRuntimeFields, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { RouterService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService } from "@lando/sdk/test";
+import { TestFileSyncEngine, TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import {
@@ -27,7 +27,7 @@ import { startApp } from "../../src/operations/start.ts";
 import { stopApp } from "../../src/operations/stop.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
-import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const db: ServicePlan = {
   ...web,
@@ -124,6 +124,7 @@ const runStart = (
   plannedApp: AppPlan,
   options: Parameters<typeof makeHarness>[0] & {
     readonly services?: ReadonlyArray<ServiceName>;
+    readonly park?: boolean;
     readonly afterApply?: (applied: AppPlan, applyOptions: ApplyOptions | undefined) => void;
     readonly router?: typeof TestRouterService;
   } = {},
@@ -134,7 +135,7 @@ const runStart = (
   const prepared: AppPlan[] = [];
   const runtimes = new Map<string, ServiceRuntimeInfo>();
   const containers: ServiceRuntimeInfo[] = [];
-  const { services, afterApply, router, ...harnessOptions } = options;
+  const { services, park, afterApply, router, ...harnessOptions } = options;
   const harness = makeHarness({
     plannedApp,
     ...harnessOptions,
@@ -145,7 +146,10 @@ const runStart = (
     onApply: (applied, applyOptions) => {
       applyCalls.push({ plan: applied, options: applyOptions ?? { reconcile: false } });
       for (const service of Object.values(applied.services)) {
-        const runtime = runtimeFor(plannedApp, service.name);
+        const runtime = {
+          ...runtimeFor(plannedApp, service.name),
+          ...(service.parked === true ? { parked: true as const } : {}),
+        };
         runtimes.set(String(service.name), runtime);
         if (!containers.some((entry) => String(entry.service) === String(service.name)))
           containers.push(runtime);
@@ -179,6 +183,7 @@ const runStart = (
   const operation = startApp(
     {
       ...(services === undefined ? {} : { services }),
+      ...(park === undefined ? {} : { park }),
     },
     targetOf(plannedApp),
   ).pipe(Effect.provideService(RouterService, router ?? TestRouterService), Effect.provide(harness.layer));
@@ -269,6 +274,50 @@ describe("selected service start route URLs", () => {
         remediation: expect.stringContaining("lando start --service web --service redis"),
       });
     expect(selected.applyCalls).toEqual([]);
+  });
+});
+
+describe("parked selected start", () => {
+  test("parks the named service, starts its prerequisites normally, and reports what it parked", async () => {
+    const selected = runStart(threeServicePlan(), {
+      services: [web.name],
+      park: true,
+      resolveAppliedPlan: () => Effect.succeed(undefined),
+    });
+    const result = await Effect.runPromise(selected.operation);
+    const applied = selected.applyCalls[0]?.plan.services;
+    expect(Object.keys(applied ?? {})).toEqual(["db", "web"]);
+    expect(applied?.[web.name]?.parked).toBe(true);
+    expect(applied?.[db.name]?.parked).toBeUndefined();
+    expect(result.servicesStarted.map(({ name, parked }) => [name, parked])).toEqual([
+      ["db", undefined],
+      ["web", true],
+    ]);
+    const narrated = byTag(selected.harness.events, "task.complete").map(({ summary }) => summary);
+    expect(narrated).toContain("web (running, parked)");
+    expect(narrated).not.toContain("web (running)");
+  });
+
+  test.each([
+    { name: "without services", services: [], capable: true, tag: "ServiceParkError" },
+    { name: "on a provider that cannot park", services: [web.name], capable: false, tag: "CapabilityError" },
+  ])("refuses $name before applying anything", async ({ services, capable, tag }) => {
+    const selected = runStart(threeServicePlan(), {
+      services,
+      park: true,
+      resolveAppliedPlan: () => Effect.succeed(undefined),
+      ...(capable
+        ? {}
+        : {
+            providerOverrides: {
+              capabilities: { ...TestRuntimeProvider.capabilities, parkedServices: false },
+            },
+          }),
+    });
+    const result = await Effect.runPromise(selected.operation.pipe(Effect.result));
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+    expect(selected.applyCalls).toEqual([]);
+    expect(selected.harness.events.some((event) => event._tag === "pre-app-start")).toBe(false);
   });
 });
 

@@ -188,7 +188,7 @@ test.each([
       runTooling: (options) => Effect.suspend(() => {
         const rawBefore = raw;
         const reader = scenario.hostOnly ? undefined : options.stdinStream?.[Symbol.asyncIterator]();
-        observed = { rawBefore, rawDuring: raw, tty: options.tty, keyboard: options.stdinStream !== undefined, resize: options.terminalResize !== undefined, signal: options.signal instanceof AbortSignal };
+        observed = { rawBefore, rawDuring: raw, tty: options.tty, keyboard: options.stdinStream !== undefined, resize: options.terminalResize !== undefined, signal: options.signal instanceof AbortSignal, parkConsent: typeof options.confirmParkedStart === "function" };
         return scenario.fail ? Effect.fail("failed") : Effect.promise(async () => { await reader?.return?.(); });
       }),
       runToolingRedactionTokens: () => [],
@@ -240,6 +240,8 @@ test.each([
     signal: true,
     streaming: scenario.format !== "json" && scenario.format !== "yaml",
     handoff: scenario.interactive,
+    // Only human output may ask to start a stopped service parked.
+    parkConsent: scenario.renderer !== "json" && scenario.format === "text",
   });
 });
 

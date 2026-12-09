@@ -57,7 +57,7 @@ export const PodmanComposeKnobs = Schema.Struct(
     "deploy",
   ]),
 );
-type PodmanComposeKnobValues = typeof PodmanComposeKnobs.Type;
+export type PodmanComposeKnobValues = typeof PodmanComposeKnobs.Type;
 
 interface KnobFragment {
   readonly hostConfig?: Record<string, unknown>;
@@ -295,16 +295,19 @@ export const readComposeStopKnobs = (service: Pick<ServicePlan, "extensions">): 
   };
 };
 
+/** `omit` names knobs another create field replaces; they are not realized. */
 export const realizePodmanComposeKnobs = (
   service: ServicePlan,
   dialect: EngineDialect,
+  omit: ReadonlyArray<keyof PodmanComposeKnobValues> = [],
 ): Result.Result<PodmanComposeKnobRealization, ServiceLoweringError> =>
   Result.gen(function* () {
     const knobs = yield* serviceKnobValues(service);
+    const omitted: ReadonlySet<string> = new Set(omit);
     const fragments = yield* Result.all(
-      PODMAN_KNOB_KEYS.filter((key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].dialects.includes(dialect)).map(
-        (key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].realize(knobs, service),
-      ),
+      PODMAN_KNOB_KEYS.filter(
+        (key) => !omitted.has(key) && PODMAN_COMPOSE_KNOB_REGISTRY[key].dialects.includes(dialect),
+      ).map((key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].realize(knobs, service)),
     );
     const hostConfig: Record<string, unknown> = {};
     const topLevel: Record<string, unknown> = {};

@@ -94,6 +94,8 @@ Set `stop_signal` yourself even when your image declares one. Lando doesn't use 
 
 Everything on this page applies to a `command:` you set on a Lando service with `init` enabled. A custom image is fine, and so is a package manager such as npm between Lando and your app. It doesn't apply to `type: compose` services, a service type's default command, `extraArgs:` launchers, companion services, or commands a plugin replaces.
 
+It also doesn't apply while a service is [parked](./park-a-service.mdx). Your command isn't running then, so `lando stop` ends Lando's holding process with `SIGTERM` straight away, whatever `stop_signal` and `stop_grace_period` say. Both apply again once the service runs its own command.
+
 To check whether Lando supervises a service, run `lando info --create-config --format=json` from the app directory. A supervised service reports `entrypointSource: "supervised"`, its `entrypoint` starts with Lando's `lando-service-run` supervisor, and `stop` shows the signal and grace period with `enforcedBy: "lando-service-run"`. See [See the container Lando will create](../tutorial/app-lifecycle.mdx#see-the-container-lando-will-create).
 
 Lando services run under init by default. Set `init: false` when your image supplies its own init or your command must run as PID 1. Your process then receives the stop signal straight from the container runtime and has to pass it on to anything it starts and clean up after those processes itself:

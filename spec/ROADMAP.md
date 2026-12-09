@@ -89,6 +89,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 
 | Capability | Spec | Status | Notes |
 | --- | --- | --- | --- |
+| Parked services | §6.2.6, §5.3, §8.6 | Done | `lando start -s <service> --park`, `StartAppOptions.park`, and tooling `whenStopped: park` run Lando's holder in place of a service's own process on every bundled container provider. The Node manager wrappers and the `jekyll` recipe's tooling declare `park`; no other bundled tooling does. |
 | HTTP scanner verdicts | §10.5.2 | Done | The HTTP scanner classifies redirects by origin, distinguishes router and server failures, and reports idle application listeners as neutral `expected`. |
 | Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`, and `app:check` reruns those HTTP checks through the URL scanner (opt-out `scanner: false`); the Landofile `checks` replacement, rules, and `command` and `tcp` kinds are not implemented. |
 | Programmable execution | §22 | Not started | The §22 contracts are on `main`, so nothing blocks implementation. Build in dependency order: contracts and retained runtime; configuration-backed scratch and admission; environment, process, and artifact integration; public access, guides, and performance proof. Each slice includes its tests. |

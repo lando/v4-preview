@@ -18,6 +18,7 @@ import { type ContainerMountIntent, containerMountIntent } from "./container-mou
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
 import type { LifecycleDialect } from "./dialect.ts";
+import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
@@ -32,6 +33,10 @@ export type CreateUser =
 
 export type CreatePublication = ReturnType<typeof physicalPublications>[number];
 
+/**
+ * How the container stops. The engine delivers the authored stop knobs, or a parked holder's fixed
+ * stop; Lando's supervisor relays a supervised service's own.
+ */
 export type CreateStop =
   | {
       readonly enforcedBy: "engine";
@@ -135,14 +140,24 @@ export const createNetworks = (
 };
 
 const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobRealization): CreateStop => {
-  if (process.entrypoint.source === "supervised")
-    return { enforcedBy: "lando-service-run", stop: process.entrypoint.stop };
-  const { StopSignal, StopTimeout } = knobs.topLevel;
-  return {
-    enforcedBy: "engine",
-    signal: typeof StopSignal === "string" ? StopSignal : undefined,
-    gracePeriodSeconds: typeof StopTimeout === "number" ? StopTimeout : undefined,
-  };
+  const { entrypoint } = process;
+  switch (entrypoint.source) {
+    case "supervised":
+      return { enforcedBy: "lando-service-run", stop: entrypoint.stop };
+    case "parked":
+      return { enforcedBy: "engine", ...PARKED_STOP };
+    case "image":
+    case "plan": {
+      const { StopSignal, StopTimeout } = knobs.topLevel;
+      return {
+        enforcedBy: "engine",
+        signal: typeof StopSignal === "string" ? StopSignal : undefined,
+        gracePeriodSeconds: typeof StopTimeout === "number" ? StopTimeout : undefined,
+      };
+    }
+    default:
+      return entrypoint satisfies never;
+  }
 };
 
 export const lowerServiceCreate = (
@@ -152,11 +167,21 @@ export const lowerServiceCreate = (
   inputs: CreateLoweringInputs = { stage: "planned" },
 ): Result.Result<ServiceCreateLowering, ServiceLoweringError> =>
   Result.gen(function* () {
-    const knobs = yield* realizePodmanComposeKnobs(service, dialect.engine);
+    // A process failure is reported after the knobs, mounts, and healthcheck, as it always was.
+    const decided = serviceProcessIntent(service, inputs.stage);
+    // A parked holder neither realizes nor checks what it replaces.
+    const parked = Result.isSuccess(decided) && decided.success.entrypoint.source === "parked";
+    const knobs = yield* realizePodmanComposeKnobs(
+      service,
+      dialect.engine,
+      parked ? PARKED_PROCESS_KNOBS : [],
+    );
     const mounts = yield* containerMountIntent(plan, service, inputs.stage);
-    const healthcheck = yield* containerHealthcheck(service.healthcheck, plan, service);
-    const startIntervalNs = yield* nativeStartIntervalNs(service);
-    const process = yield* serviceProcessIntent(service, inputs.stage);
+    const healthcheck = parked
+      ? PARKED_HEALTHCHECK
+      : yield* containerHealthcheck(service.healthcheck, plan, service);
+    const startIntervalNs = parked ? undefined : yield* nativeStartIntervalNs(service);
+    const process = yield* decided;
     const { projectUser } = service;
     return {
       hostname: serviceContainerName(plan, service.name),

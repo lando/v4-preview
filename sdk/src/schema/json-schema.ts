@@ -220,6 +220,7 @@ import {
   ServiceScopedLandofile,
   SourceCompiledLandofile,
 } from "./compiled-landofile.ts";
+import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import {
   AgentEnvConfig,
   AppEnvironmentDefaults,
@@ -900,6 +901,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   ToolingArgShape,
   ToolingDefaultsShape,
   ToolingStepShape,
+  ToolingWhenStopped,
   ToolingTaskInput,
   ToolingTaskShape,
   ToolingIncludeShape,

@@ -555,6 +555,17 @@ was built. The warning's `context.service` names the service,
 manager the service was built with. See
 [Change the version](./services/node.mdx#change-the-version).
 
+A tooling command that had to start its service first lists what it started
+in `result.started`, and the services it started
+[parked](./services/park-a-service.mdx) in `result.parked`; both are left out
+when empty. A task whose step keeps the default `whenStopped: start` still
+runs when it finds its service already parked, and adds `LANDO_SERVICE_PARKED`
+with the service in `context.service`; a `whenStopped: park` step runs there
+without the warning. `lando start`
+marks each service it parked with `"parked": true` in
+`result.servicesStarted`, and `lando info` does the same in
+`result.services`.
+
 `--jq` output is jq's output, whatever the format. `--format=yaml --jq .ok`
 prints `true`, byte for byte what `--format=json --jq .ok` prints. Do not
 expect a YAML document from a jq selection.
