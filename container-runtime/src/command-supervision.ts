@@ -247,14 +247,6 @@ export const serviceProcessIdentity = ({ command, entrypoint }: ServiceProcessIn
   }
 };
 
-/** The supervision term of a prepared service's process identity. */
-export const serviceSupervisionIdentity = (
-  service: Pick<ServicePlan, "name" | "mounts" | "extensions" | "command" | "entrypoint" | "parked">,
-) =>
-  Result.map(serviceProcessIntent(service, "prepared"), ({ entrypoint }) =>
-    entrypoint.source === "supervised" ? supervisionIdentity(entrypoint.stop) : undefined,
-  );
-
 export const sameServiceCommand = (
   left: ServicePlan["command"] | undefined,
   right: ServicePlan["command"] | undefined,

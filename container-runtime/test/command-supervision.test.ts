@@ -13,8 +13,8 @@ import {
   commandSupervisionStopIssue,
   materializeServiceProcess,
   sameServiceCommand,
+  serviceProcessIdentity,
   serviceProcessIntent,
-  serviceSupervisionIdentity,
 } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
 import { loweringFailure } from "./support/lowering.ts";
@@ -26,6 +26,9 @@ const serviceProcessLowering = (
   Result.map(serviceProcessIntent(service, "prepared"), (intent) =>
     materializeServiceProcess(intent, imageEntrypoint),
   );
+
+const processIdentity = (service: ServicePlan) =>
+  Result.map(serviceProcessIntent(service, "prepared"), serviceProcessIdentity);
 
 const helperBind = {
   type: "bind" as const,
@@ -85,7 +88,11 @@ describe("command supervision reader", () => {
       entrypoint: undefined,
       cmd: ["sh", "-c", "node server.mjs"],
     });
-    expect(Result.getOrThrow(serviceSupervisionIdentity(unmarked))).toBeUndefined();
+    expect(Result.getOrThrow(processIdentity(unmarked))).toEqual({
+      command: ["sh", "-c", "node server.mjs"],
+      entrypoint: undefined,
+      supervision: undefined,
+    });
   });
 });
 
@@ -165,7 +172,7 @@ describe("service process lowering", () => {
       fragment: "supervision",
       field: "stop_signal",
     });
-    expect(loweringFailure(serviceSupervisionIdentity(invalid)).message).toMatch(/stop signal/u);
+    expect(loweringFailure(processIdentity(invalid)).message).toMatch(/stop signal/u);
     // An unsupervised service keeps the passthrough it has today.
     expect(
       Result.getOrThrow(
@@ -204,17 +211,15 @@ describe("supervised stop settings in a supplied plan", () => {
 
 describe("supervision identity", () => {
   test("pins the mode and the stop contract", () => {
-    expect(Result.getOrThrow(serviceSupervisionIdentity(service({ command: "true" })))).toEqual({
-      mode: "service-run",
-      stopSignal: "SIGTERM",
-      stopTimeout: 10,
+    expect(Result.getOrThrow(processIdentity(service({ command: "true" })))).toMatchObject({
+      supervision: { mode: "service-run", stopSignal: "SIGTERM", stopTimeout: 10 },
     });
   });
 
   test("canonicalizes equivalent signal spellings to one identity", () => {
     const withSignal = (stop_signal: string) =>
       Result.getOrThrow(
-        serviceSupervisionIdentity(
+        processIdentity(
           service({
             command: "true",
             extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal } },
