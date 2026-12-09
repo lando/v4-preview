@@ -99,7 +99,6 @@ const fixture = () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -237,7 +236,6 @@ const realStoreFixture = async () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

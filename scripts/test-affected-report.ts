@@ -1,5 +1,24 @@
 import type { AffectedGuideRunPlan, PlannedGuideVariant } from "./guides/affected-guide-run.ts";
+import type { AffectedGuidesSelection } from "./guides/affected-guides.ts";
 import type { Selection } from "./test-affected-selection.ts";
+
+export const formatSourceOwnershipReport = (selection: AffectedGuidesSelection): string => {
+  const prefix = "[test-affected] source ownership (advisory)";
+  if (selection.diagnostics.length > 0) return `${prefix}: unavailable (see home-guide diagnostics)`;
+  const paths = selection.sourceOwnership;
+  const mapped = paths.filter(({ owners }) => owners.length > 0).length;
+  return [
+    `${prefix}: mapped=${mapped} unmapped=${paths.length - mapped}`,
+    ...paths.map(
+      ({ path, owners }) =>
+        `  ${path} -> ${
+          owners.length === 0
+            ? "no explicit home-guide source owner"
+            : owners.map(({ feature, guide }) => `${feature}: ${guide}`).join("; ")
+        }`,
+    ),
+  ].join("\n");
+};
 
 const variantSuffix = (variant: PlannedGuideVariant): string => {
   switch (variant.state) {
@@ -31,16 +50,15 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
   }
 };
 
-const SCHEMA_CONTRACT_DIRECTORIES = ["sdk/src/schema/", "scripts/schema-compatibility/"] as const;
-const SCHEMA_CONTRACT_FILES = ["sdk/compatibility-exceptions.json"] as const;
+const SCHEMA_CONTRACT_DIRECTORIES = [
+  "sdk/src/schema/",
+  "sdk/compatibility-exceptions/",
+  "scripts/schema-compatibility/",
+] as const;
 
 /** A schema change selects most of the suite; name the preset that batches the schema proofs. */
 export const schemaContractsHint = (changed: readonly string[]): string | undefined =>
-  changed.some(
-    (path) =>
-      SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)) ||
-      SCHEMA_CONTRACT_FILES.some((file) => path === file),
-  )
+  changed.some((path) => SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)))
     ? "schema changed; run bun run codegen, then bun run test:selection schema-contracts, and bun run check:schema-compatibility."
     : undefined;
 

@@ -169,6 +169,7 @@ describe("CI selection", () => {
     ["engine/src/planner/event-set.ts", true],
     ["engine/src/planner/service-seed.ts", true],
     ["engine/src/planner/service-seeds.ts", true],
+    ["engine/src/planner/capability-source.ts", true],
     ["engine/src/planner/compose-capabilities.ts", true],
     ["engine/src/planner/resource-capabilities.ts", true],
     ["engine/src/services/planner.ts", true],

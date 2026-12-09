@@ -130,7 +130,7 @@ Project scripts from `.lando/scripts/*.bun.sh` emit the same envelope. With
 `stderr`, and `exitCode`, and Lando exits with the script's own code. A nonzero
 script exit sets `ok: false`, retains `result`, and includes a tagged
 `LandoCommandError`. Writing those scripts is covered in
-[Add project commands with Bun Shell scripts](../tooling/bun-shell-scripts/).
+[Add project commands with Bun Shell scripts](./tooling/bun-shell-scripts.mdx).
 
 Diagnostic reports are different from failed processes. A completed lint report
 can have `ok: true`, `result.valid: false`, and shell exit status 1. Check the

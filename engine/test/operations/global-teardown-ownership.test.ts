@@ -164,7 +164,6 @@ const harnessAt = (
         readAppliedPlanStrict: () => Effect.succeed(input.applied ? plan : undefined),
         resolveAppliedPlan: () => Effect.succeed(input.applied ? plan : undefined),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (target) => {
           const id = typeof target === "string" ? target : target?.provider;
           return id === "lando" ? Effect.succeed(provider) : Effect.die("must not select docker");

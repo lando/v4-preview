@@ -8,9 +8,9 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-
 export const hostProbeService = ServiceName.make("probe");
 export const authoredExtraHosts = {
   "HOST.LANDO.INTERNAL": ["192.0.2.99", "2001:db8::99"],
@@ -56,28 +56,26 @@ const registry = Layer.succeed(
 );
 
 export const planHostProbe = (name: string, capabilities: ProviderCapabilities) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(
-      LoadScopedLandofile.make({
-        stage: "load-scoped",
-        pendingSites: [],
-        context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
-        document: {
-          name,
-          runtime: 4,
-          provider: ProviderId.make("docker"),
-          services: {
-            [hostProbeService]: {
-              type: serviceType.id,
-              home: false,
-              appMount: false,
-              extra_hosts: authoredExtraHosts,
-            },
+  planWithCapabilities(
+    LoadScopedLandofile.make({
+      stage: "load-scoped",
+      pendingSites: [],
+      context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
+      document: {
+        name,
+        runtime: 4,
+        provider: ProviderId.make("docker"),
+        services: {
+          [hostProbeService]: {
+            type: serviceType.id,
+            home: false,
+            appMount: false,
+            extra_hosts: authoredExtraHosts,
           },
         },
-      }),
-      capabilities,
-    ),
+      },
+    }),
+    capabilities,
   ).pipe(
     Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
     Effect.provide(registry),

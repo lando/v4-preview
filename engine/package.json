@@ -177,6 +177,7 @@
     "./operations/update": "./src/operations/update.ts",
     "./package.json": "./package.json",
     "./planner/app-defaults": "./src/planner/app-defaults.ts",
+    "./planner/capability-source": "./src/planner/capability-source.ts",
     "./planner/effective-events": "./src/planner/effective-events.ts",
     "./planner/effective-tooling": "./src/planner/effective-tooling.ts",
     "./planner/home": "./src/planner/home.ts",

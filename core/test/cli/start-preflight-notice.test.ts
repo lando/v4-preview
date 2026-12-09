@@ -5,9 +5,7 @@ import { join } from "node:path";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
 import { LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
-import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { AppPlanner, LandofileService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
 import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild";
@@ -79,12 +77,9 @@ describe("start-like command preflight notices", () => {
     [rebuildSpec, { yes: true }],
     [storageResetSpec, { yes: true, service: ["web"] }],
   ] as const) {
-    test(`${spec.id} plans with the provider's live capabilities, not its offline declaration`, async () => {
-      // Given: the app's provider declares offline a refusal that the live provider lifts.
+    test(`${spec.id} plans with live provider capabilities`, async () => {
+      // Given: an app whose planning is stopped once the planner records the capability source asked for.
       const root = await realpath(await mkdtemp(join(tmpdir(), "lando-start-capabilities-")));
-      const appProvider = ProviderId.make("app-engine");
-      const declared = { ...TestRuntimeProvider.capabilities, serviceHealth: "none" as const };
-      const live = { ...TestRuntimeProvider.capabilities, serviceHealth: "native" as const };
       const planned: unknown[] = [];
       const stop = new LandofileValidationError({
         message: "Stop after planning.",
@@ -97,37 +92,14 @@ describe("start-like command preflight notices", () => {
         Layer.succeed(
           LandofileService,
           LandofileService.of({
-            discover: Effect.succeed(
-              literalLandofile({ name: "start-capabilities", provider: appProvider, services: {} }, root),
-            ),
-          }),
-        ),
-        Layer.succeed(
-          PluginRegistry,
-          PluginRegistry.of({
-            list: Effect.succeed([]),
-            declaredProviderCapabilities: () => declared,
-            load: () => Effect.die("plugin load must not run"),
-            loadServiceType: () => Effect.die("service type load must not run"),
-            loadServiceFeature: () => Effect.die("service feature load must not run"),
-            loadAppFeature: () => Effect.die("app feature load must not run"),
-          }),
-        ),
-        Layer.succeed(
-          RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({
-            capabilities: Effect.die("the host provider's live capabilities must not be read"),
-            select: (target) =>
-              target === appProvider
-                ? Effect.succeed({ ...TestRuntimeProvider, id: appProvider, capabilities: live })
-                : Effect.die(`unexpected provider ${String(target)}`),
+            discover: Effect.succeed(literalLandofile({ name: "start-capabilities", services: {} }, root)),
           }),
         ),
         Layer.succeed(
           AppPlanner,
           AppPlanner.of({
-            plan: (_landofile, offered) => {
-              planned.push(offered);
+            plan: (_landofile, options) => {
+              planned.push(options?.capabilities);
               return Effect.fail(stop);
             },
           }),
@@ -139,9 +111,9 @@ describe("start-like command preflight notices", () => {
         // When: the command runs its refresh preflight.
         const error = await Effect.runPromise(command.pipe(Effect.provide(runtime), Effect.flip));
 
-        // Then: planning saw only the live capabilities of the provider the Landofile names.
+        // Then: planning asked for the live capabilities of the app's provider.
         expect(error).toBe(stop);
-        expect(planned).toEqual([live]);
+        expect(planned).toEqual(["live"]);
       } finally {
         await rm(root, { recursive: true, force: true });
       }

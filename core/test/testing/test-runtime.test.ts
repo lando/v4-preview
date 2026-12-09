@@ -34,7 +34,7 @@ import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
 import { CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
+import { planWithCapabilities, runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Fiber, Layer, Queue, Schema } from "effect";
 
@@ -433,9 +433,8 @@ describe("@lando/core/testing", () => {
       const runtime = makeTestRuntime({ bootstrap: "app" });
       const plan = await Effect.runPromise(
         Effect.gen(function* () {
-          const planner = yield* AppPlanner;
           const landofile = yield* LandofileService;
-          return yield* planner.plan(yield* landofile.discover, TestRuntimeProvider.capabilities);
+          return yield* planWithCapabilities(yield* landofile.discover, TestRuntimeProvider.capabilities);
         }).pipe(Effect.provide(runtime.layer)),
       );
 

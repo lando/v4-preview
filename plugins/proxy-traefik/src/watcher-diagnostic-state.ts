@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { watcherDiagnosticFile } from "./proxy-paths.ts";
 import type { ProxyFileSystem, ProxyPaths } from "./proxy-types.ts";
 
-// Remediation text is deliberately not persisted; it is derived at read time from failureClass and watcherHost.
+// Remediation text is derived when reporting the observation, never persisted.
 export const WatcherDiagnosticRecord = Schema.Struct({
   version: Schema.Literal(1),
   observedAt: Schema.String,

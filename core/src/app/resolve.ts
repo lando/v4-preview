@@ -22,13 +22,12 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { AppResolveError } from "@lando/sdk/errors";
 import { type AppPlan, LandofileShape, type LoadScopedLandofile } from "@lando/sdk/schema";
 import {
-  type AppPlanner,
+  AppPlanner,
   LandofileService,
   type ProviderSelectionError,
   RuntimeCwd,
   type RuntimeProviderRegistry,
   type StateStore,
-  planUserApp,
 } from "@lando/sdk/services";
 import { Effect, Predicate, Schema, Scope } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -61,7 +60,7 @@ const toAppResolveError = (cause: unknown): AppResolveError => {
   });
 };
 
-type UserAppPlanError = Effect.Error<ReturnType<typeof planUserApp>>;
+type UserAppPlanError = Effect.Error<ReturnType<AppPlanner["Service"]["plan"]>>;
 
 const isProviderSelectionError = (cause: UserAppPlanError): cause is ProviderSelectionError =>
   Predicate.isTagged(cause, "ProviderUnavailableError") ||
@@ -83,7 +82,8 @@ const planResolvedLandofile = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ResolvedLandofilePlan, unknown, ResolvePlanServices> {
   const plan = yield* withResolvedCwd(
     root,
-    Effect.suspend(() => planUserApp(landofile).pipe(mapFailures(planFailure))),
+    // A handle plans with what its provider can answer now; activation replans against it live.
+    AppPlanner.use((planner) => planner.plan(landofile)).pipe(mapFailures(planFailure)),
   );
   return { plan, landofile };
 }, mapFailures(toAppResolveError));

@@ -85,6 +85,7 @@ import {
   boundWatcherDetail,
   classifyWatcherFailure,
   watcherHostLabel,
+  watcherRemediationText,
   watcherRemediations,
 } from "./watcher-diagnostics.ts";
 
@@ -121,11 +122,9 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     failureClass: hit.failureClass,
     watcherHost,
     detail,
-    // Descriptions already end in a period, so a space keeps the ordered
-    // remediation readable as prose with the non-privileged action first.
-    remediation: watcherRemediations(hit.failureClass, watcherHost)
-      .map(({ description }) => description)
-      .join(" "),
+    remediation: watcherRemediationText(
+      watcherRemediations(hit.failureClass, watcherHost, dependencies.paths.platform),
+    ),
   });
   yield* writeWatcherDiagnostic(dependencies.fileSystem, dependencies.paths, {
     version: 1,

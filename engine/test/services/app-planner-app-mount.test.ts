@@ -8,8 +8,7 @@ import {
   ServiceName,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
@@ -24,9 +23,7 @@ const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRunt
     services: { web: { home: false, ...service } },
   });
   return Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, APP_ROOT), capabilities),
-    ).pipe(
+    planWithCapabilities(literalTestLandofile(landofile, APP_ROOT), capabilities).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provide(PluginRegistryLayer.layer),
     ),

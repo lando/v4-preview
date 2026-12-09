@@ -150,7 +150,6 @@ const makeRuntime = (
       }),
   };
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("unused"),
     appliedPlansFor: () => Effect.die("unused"),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (_root, _app, lookup) =>

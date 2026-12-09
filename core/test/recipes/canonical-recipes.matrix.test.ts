@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppPlanner, LandofileService, PathsService } from "@lando/core/services";
+import { LandofileService, PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { type LoadScopedLandofile, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -172,7 +173,7 @@ const discoverFrom = async (cwd: string): Promise<LoadScopedLandofile> => {
 
 const planLandofile = (landofile: LoadScopedLandofile) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, providerCapabilities)).pipe(
+    planWithCapabilities(landofile, providerCapabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),

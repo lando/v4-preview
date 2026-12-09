@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
 import { mongoAdminProof } from "./mongodb-admin-proof.ts";
+import { proveThenObserve } from "./observation.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -8,6 +9,7 @@ import type {
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const NAME_MAX = 63;
@@ -59,8 +61,9 @@ const mongoshRequest = (options: {
 const ADMIN_PROOF_EVAL =
   'db=connect(process.env.MONGO_URI); const st=db.adminCommand({connectionStatus:1}); const roles=(st.authInfo&&st.authInfo.authenticatedUserRoles)||[]; print(roles.some((r)=>r.role==="root"&&r.db==="admin")?"1":"0")';
 
+/** Labels each verdict so a missing line never reads as another; the reserved count only when adopting. */
 const USER_INFO_EVAL =
-  'db=connect(process.env.MONGO_URI); const user=process.env.MONGO_TARGET_USER; const info=db.getSiblingDB("admin").runCommand({usersInfo:{user,db:"admin"}}); if (info.ok===1 && Array.isArray(info.users)) { if (info.users.length===0) print("0"); else if (info.users.length===1 && info.users[0]?.user===user && info.users[0]?.db==="admin") print("1"); }';
+  'db=connect(process.env.MONGO_URI); const admin=db.getSiblingDB("admin"); const user=process.env.MONGO_TARGET_USER; const info=admin.runCommand({usersInfo:{user,db:"admin"}}); if (info.ok===1 && Array.isArray(info.users)) { if (info.users.length===0) print("user:0"); else if (info.users.length===1 && info.users[0]?.user===user && info.users[0]?.db==="admin") print("user:1"); } if (process.env.MONGO_RESERVED_USER) { const reserved=admin.runCommand({usersInfo:{user:process.env.MONGO_RESERVED_USER,db:"admin"}}); if (reserved.ok===1 && Array.isArray(reserved.users)) print("reserved:"+reserved.users.length); }';
 
 const CREATE_USER_EVAL =
   'db=connect(process.env.MONGO_URI); db.getSiblingDB("admin").createUser({user:process.env.MONGO_TARGET_USER,pwd:process.env.MONGO_TARGET_PASSWORD,roles:[{role:"root",db:"admin"}]})';
@@ -79,7 +82,7 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
   if (context.family !== "mongodb") {
     return {
       admin: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
-      delta: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
+      observe: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
       verify: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
     };
   }
@@ -117,9 +120,14 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     );
   });
 
+  /** The delta and, when adoption is considered, whether the reserved administrator is absent. */
   const delta = Effect.fnUntraced(function* (
     adminCredential: AdminCredential,
-  ): Effect.fn.Return<readonly CredentialStep[], ReturnType<AdapterContext["failure"]>> {
+    adopting: boolean,
+  ): Effect.fn.Return<
+    { readonly steps: readonly CredentialStep[]; readonly reservedAbsent: boolean },
+    ReturnType<AdapterContext["failure"]>
+  > {
     const { desired } = context;
     if (!isSafeName(desired.user) || !isSafeName(desired.database)) {
       return yield* Effect.fail(
@@ -136,7 +144,7 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
       mongoshRequest({
         uri: adminUri(adminCredential),
         eval: USER_INFO_EVAL,
-        env: { MONGO_TARGET_USER: desired.user },
+        env: { MONGO_TARGET_USER: desired.user, ...(adopting ? { MONGO_RESERVED_USER: "lando_admin" } : {}) },
       }),
     );
     if (inventory.state === "rejected") {
@@ -158,13 +166,14 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
         context.failure("Could not inspect the MongoDB user catalog.", inventory.exitCode),
       );
     }
-    const presence = inventory.stdout.trim();
-    if (presence !== "0" && presence !== "1") {
+    const verdicts = inventory.stdout.trim().split(/\r?\n/u);
+    const [presence, reserved] = adopting ? verdicts : [verdicts[0]];
+    if ((presence !== "user:0" && presence !== "user:1") || verdicts.length > (adopting ? 2 : 1)) {
       return yield* Effect.fail(
         context.failure("Could not read a present/absent usersInfo result for the desired MongoDB user."),
       );
     }
-    const userExists = presence === "1";
+    const userExists = presence === "user:1";
     const steps: CredentialStep[] = [];
 
     if (!userExists) {
@@ -219,7 +228,7 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     }
 
     // Database-name-only drift is a logical no-op: Mongo materializes namespaces on first write.
-    return steps;
+    return { steps, reservedAbsent: adopting && reserved === "reserved:0" };
   });
 
   const managedRequest = (candidate: AdminCredential, evaluate: string, password?: string) =>
@@ -237,23 +246,24 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     );
     return result.exitCode === 0 && firstTrimmedLine(result.stdout) === "1";
   });
-  const adoption = Effect.fnUntraced(function* (candidate: AdminCredential, managed: AdminCredential) {
-    const result = yield* context.run(
-      managedRequest(
-        candidate,
-        'const db=connect(process.env.MONGO_URI); const info=db.runCommand({usersInfo:{user:"lando_admin",db:"admin"}}); if(info.ok===1 && Array.isArray(info.users)) print(info.users.length)',
-      ),
-    );
-    if (result.exitCode !== 0 || firstTrimmedLine(result.stdout) !== "0") {
+  const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
+    const { steps, reservedAbsent } = yield* delta(adminCredential, request.adopt !== undefined);
+    // Database-name-only drift never creates anything, so MongoDB reports no other databases.
+    if (request.adopt === undefined) return { delta: steps };
+    if (!reservedAbsent) {
       return yield* context.failure(
         "Cannot prove the reserved MongoDB administrator is absent. Inspect lando_admin or restore the Lando seed.",
       );
     }
-    return managedRequest(
-      candidate,
-      'const db=connect(process.env.MONGO_URI); db.createUser({user:"lando_admin",pwd:process.env.LANDO_MANAGED_PASSWORD,roles:[{role:"root",db:"admin"}],authenticationRestrictions:[{clientSource:["127.0.0.1"],serverAddress:["127.0.0.1"]}],customData:{lando:"db-admin:v1"}})',
-      managed.password,
-    );
+    return {
+      delta: steps,
+      adoption: managedRequest(
+        adminCredential,
+        'const db=connect(process.env.MONGO_URI); db.createUser({user:"lando_admin",pwd:process.env.LANDO_MANAGED_PASSWORD,roles:[{role:"root",db:"admin"}],authenticationRestrictions:[{clientSource:["127.0.0.1"],serverAddress:["127.0.0.1"]}],customData:{lando:"db-admin:v1"}})',
+        request.adopt.password,
+      ),
+    };
   });
-  return { admin, delta, verify: delta, managed: { prove, adoption } };
+  const access = { admin, managed: { prove } };
+  return { ...access, ...proveThenObserve(access, facts) };
 };

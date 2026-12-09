@@ -38,14 +38,31 @@ export interface CompatibilityLocation {
   readonly path: string;
 }
 
-/** One reviewed change, accepted only at the listed surface paths. */
-export interface CompatibilityException {
+/** One change an exception file names, at the listed surface paths. */
+export interface CompatibilityChange {
   readonly fingerprint: string;
   readonly changeKind: string;
   readonly locations: ReadonlyArray<CompatibilityLocation>;
-  readonly justification: string;
   readonly persistedState?: PersistedStateRef | ReadonlyArray<PersistedStateRef>;
 }
+
+/** One reviewed change, accepted only at the listed surface paths. */
+export interface CompatibilityException extends CompatibilityChange {
+  readonly justification: string;
+  /**
+   * Every location the reviewed change names, when `locations` holds only the
+   * ones still able to accept. Persisted-store coverage reads this list.
+   */
+  readonly coverage?: ReadonlyArray<CompatibilityLocation>;
+}
+
+export interface SurfaceCompatibilityFinding extends CompatibilityFinding {
+  readonly surface: string;
+}
+
+/** Whether a failing finding awaits an exception; a version-only widening awaits a store bump instead. */
+export const needsException = (finding: CompatibilityFinding): boolean =>
+  !finding.accepted && finding.verdict !== "compatible" && finding.persistedWidening !== "version-only";
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);

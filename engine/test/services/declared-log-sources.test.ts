@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { AbsolutePath, LogSourceId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -30,8 +29,7 @@ for (const type of ["node:22", "compose"]) {
               const landofile = yield* adapter === "file"
                 ? loadLandofileFile(file)
                 : loadLandofileLayers(root, file);
-              const planner = yield* AppPlanner;
-              return yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
+              return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
             }).pipe(
               Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
               Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer)),

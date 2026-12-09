@@ -1,15 +1,24 @@
 import { quoteMssqlIdentifier, quoteMssqlString } from "@lando/sdk/database-creds";
-import { runProbeDetailed } from "@lando/sdk/probe";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
-import { credentialProbePolicy } from "./probe-policy.ts";
+import {
+  type MssqlCatalog,
+  mssqlAdministratorProofSql,
+  mssqlCatalogScript,
+  mssqlManagedProofSql,
+  parseMssqlCatalog,
+} from "./mssql-catalog.ts";
+import { createsDatabase } from "./observation.ts";
+import { retryTransientRead } from "./probe-policy.ts";
 import type {
   AdapterContext,
   AdminCredential,
+  CatalogObservation,
   ClientRequest,
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const SQLCMD = "/opt/mssql-tools18/bin/sqlcmd";
@@ -67,7 +76,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
   if (context.family !== "mssql") {
     return {
       admin: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
-      delta: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
+      observe: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
       verify: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
     };
   }
@@ -80,15 +89,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
   > {
     if (candidate.user !== "sa") return "rejected";
     const result = yield* context.run(
-      sqlRequest(
-        context,
-        candidate.password,
-        [
-          "SET NOCOUNT ON;",
-          "SELECT CASE WHEN ORIGINAL_LOGIN() = N'sa' AND IS_SRVROLEMEMBER(N'sysadmin') = 1 THEN N'1' ELSE N'0' END;",
-          "SELECT CAST(is_disabled AS int) FROM sys.server_principals WHERE name = N'sa';",
-        ].join("\n"),
-      ),
+      sqlRequest(context, candidate.password, ["SET NOCOUNT ON;", ...mssqlAdministratorProofSql].join("\n")),
     );
     if (result.exitCode !== 0 || result.state !== "accepted") {
       return yield* classifyAdminFailure(context, result, privilegeDenied);
@@ -107,13 +108,49 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
   });
 
   type Pending = { readonly pending: ReturnType<AdapterContext["failure"]> };
-  const readDelta = Effect.fnUntraced(function* (
+  const unproven = { kind: "unproven" } as const;
+
+  const readCatalog = Effect.fnUntraced(function* (
     adminCredential: AdminCredential,
-  ): Effect.fn.Return<readonly CredentialStep[] | Pending, ReturnType<AdapterContext["failure"]>> {
+    request: ObservationRequest,
+  ): Effect.fn.Return<MssqlCatalog | typeof unproven, ReturnType<AdapterContext["failure"]>> {
+    const query = {
+      ...(request.proof === undefined ? {} : { proof: request.proof }),
+      database: context.desired.database,
+      reserved: request.adopt !== undefined,
+      siblings: request.siblings === true,
+    };
+    const read = yield* context.run(
+      sqlRequest(context, adminCredential.password, mssqlCatalogScript(query), {
+        user: adminCredential.user,
+      }),
+    );
+    if (read.state === "rejected") {
+      if (request.proof !== undefined) return unproven;
+      return yield* context.failure(
+        "Administrator authentication failed while reading the catalog.",
+        read.exitCode,
+        "transient",
+      );
+    }
+    if (read.exitCode !== 0) {
+      if (privilegeDenied(read)) {
+        if (request.proof !== undefined) return unproven;
+        return yield* context.failure("Administrator lacks privilege to inspect databases.", read.exitCode);
+      }
+      return yield* context.failure("Could not inspect the SQL Server catalog.", read.exitCode);
+    }
+    return (
+      parseMssqlCatalog(query, read.stdout) ??
+      (yield* context.failure("The SQL Server catalog observation was incomplete or malformed."))
+    );
+  });
+
+  const readOnce = Effect.fnUntraced(function* (
+    adminCredential: AdminCredential,
+    request: ObservationRequest,
+  ): Effect.fn.Return<CatalogObservation | Pending, ReturnType<AdapterContext["failure"]>> {
     const { desired } = context;
-    const adminLogin = { user: adminCredential.user };
-    const runAdmin = (sql: string) =>
-      context.run(sqlRequest(context, adminCredential.password, sql, adminLogin));
     if (!isSafeSqlcmdValue(desired.database)) {
       return yield* Effect.fail(
         context.failure(
@@ -133,39 +170,19 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
         ),
       );
     }
+    if (request.proof === "administrator" && adminCredential.user !== "sa") return unproven;
+
+    const catalog = yield* readCatalog(adminCredential, request);
+    if ("kind" in catalog) return catalog;
+    if (catalog.proof?.holds === false) return unproven;
+    if (catalog.proof?.disabled === true) {
+      return yield* Effect.fail(context.failure("The sa login is disabled; refusing credential apply."));
+    }
 
     // Positive catalog evidence only (sys.databases). Never use classifier database-missing as absence.
-    const inventory = yield* runAdmin(
-      [
-        "SET NOCOUNT ON;",
-        // Tab-separated name and state for stable parsing under -h -1 -W.
-        `SELECT CONCAT(name COLLATE DATABASE_DEFAULT, CHAR(9), state_desc COLLATE DATABASE_DEFAULT) FROM sys.databases WHERE name = ${quoteMssqlString(desired.database)};`,
-      ].join("\n"),
-    );
-    if (inventory.state === "rejected") {
-      return yield* Effect.fail(
-        context.failure(
-          "Administrator authentication failed while reading the catalog.",
-          inventory.exitCode,
-          "transient",
-        ),
-      );
-    }
-    if (inventory.exitCode !== 0) {
-      if (privilegeDenied(inventory)) {
-        return yield* Effect.fail(
-          context.failure("Administrator lacks privilege to inspect databases.", inventory.exitCode),
-        );
-      }
-      return yield* Effect.fail(
-        context.failure("Could not inspect the SQL Server catalog.", inventory.exitCode),
-      );
-    }
-
-    const dbLine = firstTrimmedLine(inventory.stdout);
+    const state = catalog.databaseState;
     const steps: CredentialStep[] = [];
-
-    if (dbLine.length === 0) {
+    if (state === undefined) {
       steps.push(
         step(
           ["database"],
@@ -173,38 +190,28 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
             context,
             adminCredential.password,
             `CREATE DATABASE ${quoteMssqlIdentifier(desired.database)};`,
-            adminLogin,
+            { user: adminCredential.user },
           ),
         ),
       );
-    } else {
-      const tab = dbLine.indexOf("\t");
-      const state =
-        tab === -1
-          ? ""
-          : dbLine
-              .slice(tab + 1)
-              .trim()
-              .toUpperCase();
-      if (state.length > 0 && state !== "ONLINE") {
-        const failure = context.failure(
-          `Database ${desired.database} exists but is not ONLINE; refusing to change policy or recreate it.`,
-          undefined,
-          state === "RECOVERING" ? "transient" : undefined,
-        );
-        if (state === "RECOVERING") return { pending: failure };
-        return yield* failure;
-      }
+    } else if (state !== "ONLINE") {
+      const failure = context.failure(
+        `Database ${desired.database} exists but is not ONLINE; refusing to change policy or recreate it.`,
+        undefined,
+        state === "RECOVERING" ? "transient" : undefined,
+      );
+      if (state === "RECOVERING") return { pending: failure };
+      return yield* failure;
     }
 
     const login = yield* context.run(
       sqlRequest(context, password, "SET NOCOUNT ON;\nSELECT ORIGINAL_LOGIN();", {
         user: "sa",
-        ...(dbLine.length === 0 ? {} : { database: desired.database }),
+        ...(state === undefined ? {} : { database: desired.database }),
       }),
     );
     // The catalog can report ONLINE before a restarting SQL Server can open the database.
-    if (dbLine.length > 0 && login.state === "database-missing")
+    if (state !== undefined && login.state === "database-missing")
       return {
         pending: context.failure(
           `SQL Server could not open the existing database ${desired.database} for the requested login.`,
@@ -221,7 +228,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
             context,
             adminCredential.password,
             `ALTER LOGIN ${quoteMssqlIdentifier("sa")} WITH PASSWORD = ${quoteMssqlString(password)};`,
-            adminLogin,
+            { user: adminCredential.user },
           ),
         ),
       );
@@ -235,76 +242,50 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
-    return steps;
-  });
-
-  const delta: CredentialAdapter["delta"] = Effect.fnUntraced(function* (adminCredential) {
-    const result = yield* readDelta(adminCredential);
-    return "pending" in result ? yield* result.pending : result;
-  });
-
-  const verify: CredentialAdapter["verify"] = Effect.fnUntraced(function* (adminCredential) {
-    // Only the read-only catalog and login proof are repeated, never the mutation, so a server
-    // still recovering after the write is retried even though a write was dispatched.
-    const { last } = yield* runProbeDetailed(
-      {
-        id: `mssql-database-verification:${context.service}`,
-        policy: credentialProbePolicy(context.family),
-        classify: (result) => ("pending" in result ? "red" : "green"),
-      },
-      readDelta(adminCredential).pipe(
-        Effect.catchIf(
-          (error) => error.kind === "transient",
-          (pending): Effect.Effect<Pending> => Effect.succeed({ pending }),
-        ),
-      ),
-    );
-    if (last === undefined) return yield* context.failure("Could not verify the SQL Server database.");
-    return "pending" in last.value ? yield* last.value.pending : last.value;
-  });
-
-  const prove = Effect.fnUntraced(function* (candidate: AdminCredential) {
-    const result = yield* context.run(
-      sqlRequest(
-        context,
-        candidate.password,
-        "SET NOCOUNT ON; SELECT CASE WHEN ORIGINAL_LOGIN() = N'lando_admin' AND IS_SRVROLEMEMBER(N'sysadmin') = 1 THEN 1 ELSE 0 END;",
-        { user: candidate.user },
-      ),
-    );
-    return result.exitCode === 0 && firstTrimmedLine(result.stdout) === "1";
-  });
-  const adoption = Effect.fnUntraced(function* (candidate: AdminCredential, managed: AdminCredential) {
-    const result = yield* context.run(
-      sqlRequest(
-        context,
-        candidate.password,
-        "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.server_principals WHERE name = N'lando_admin';",
-      ),
-    );
-    if (result.exitCode !== 0 || firstTrimmedLine(result.stdout) !== "0") {
+    if (request.adopt !== undefined && catalog.reservedLogins !== 0) {
       return yield* context.failure(
         "Cannot prove the reserved SQL Server administrator is absent. Inspect lando_admin or restore the Lando seed.",
       );
     }
-    return sqlRequest(
-      context,
-      candidate.password,
-      `SET XACT_ABORT ON; BEGIN TRANSACTION; CREATE LOGIN [lando_admin] WITH PASSWORD = ${quoteMssqlString(managed.password)}; ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]; COMMIT TRANSACTION;`,
-    );
+    const siblings = createsDatabase(steps) ? catalog.siblings : undefined;
+    return {
+      kind: "observed",
+      delta: steps,
+      ...(request.adopt === undefined
+        ? {}
+        : {
+            adoption: sqlRequest(
+              context,
+              adminCredential.password,
+              `SET XACT_ABORT ON; BEGIN TRANSACTION; CREATE LOGIN [lando_admin] WITH PASSWORD = ${quoteMssqlString(request.adopt.password)}; ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]; COMMIT TRANSACTION;`,
+            ),
+          }),
+      ...(siblings === undefined ? {} : { siblings }),
+    };
   });
-  const listSiblings = Effect.fnUntraced(function* (candidate: AdminCredential) {
+
+  const observe: CredentialAdapter["observe"] = Effect.fnUntraced(function* (adminCredential, request) {
+    const result = yield* readOnce(adminCredential, request);
+    return "pending" in result ? yield* result.pending : result;
+  });
+
+  // Only the read-only observation and login proof are repeated, never the mutation, so a server
+  // still recovering after the write is retried even though a write was dispatched.
+  const verify: CredentialAdapter["verify"] = (adminCredential, proof) =>
+    retryTransientRead({
+      id: `mssql-database-verification:${context.service}`,
+      family: context.family,
+      read: observe(adminCredential, { proof }),
+      unfinished: context.failure("Could not verify the SQL Server database."),
+    });
+
+  const prove = Effect.fnUntraced(function* (candidate: AdminCredential) {
     const result = yield* context.run(
-      sqlRequest(
-        context,
-        candidate.password,
-        "SET NOCOUNT ON; SELECT TOP (17) name FROM sys.databases WHERE database_id > 4 ORDER BY name;",
-        { user: candidate.user },
-      ),
+      sqlRequest(context, candidate.password, `SET NOCOUNT ON; ${mssqlManagedProofSql}`, {
+        user: candidate.user,
+      }),
     );
-    if (result.exitCode !== 0)
-      return yield* context.failure("Could not read the SQL Server database inventory.");
-    return result.stdout.trim().split(/\r?\n/u).filter(Boolean);
+    return result.exitCode === 0 && firstTrimmedLine(result.stdout) === "1";
   });
-  return { admin, delta, verify, listSiblings, managed: { prove, adoption } };
+  return { admin, observe, verify, managed: { prove } };
 };

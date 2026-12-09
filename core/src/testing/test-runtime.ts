@@ -668,7 +668,6 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
 
   const runtimeProviderRegistryService = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(runtimeProvider.capabilities),
     select: (target) =>
       Effect.succeed(
         outputRegisteredTestProvider(runtimeProvider, typeof target === "object" ? target : undefined),

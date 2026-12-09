@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { AppPlan, PortNumber, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import { invocationToolingForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
@@ -46,8 +45,7 @@ const planRedis = (password: string | undefined, withConsumer = false) =>
       },
       root,
     );
-    const planner = yield* AppPlanner;
-    return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
   }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(Registry.layer),

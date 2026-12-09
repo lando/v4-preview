@@ -287,6 +287,9 @@ describe("build-time internal links", () => {
     await copyFile(new URL(script), join(cliRoot, "scripts/build.mjs"));
     await copyFile(new URL("./strict-fragments.mjs", script), join(cliRoot, "scripts/strict-fragments.mjs"));
     await copyFile(new URL("./site-urls.mjs", script), join(cliRoot, "scripts/site-urls.mjs"));
+    await mkdir(join(cliRoot, "src/lib"), { recursive: true });
+    for (const file of ["source-links.ts", "repository.ts"])
+      await copyFile(new URL(`../src/lib/${file}`, script), join(cliRoot, "src/lib", file));
     await copyFile(join(root, "public/pixel.svg"), join(cliRoot, "public/pixel.svg"));
     await writeFile(
       join(cliRoot, "package.json"),

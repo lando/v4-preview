@@ -407,7 +407,6 @@ const makeDestroyLayer = (
               : { kind: "absent" as const },
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
         ...(options.ownedEvidence === true

@@ -13,7 +13,8 @@ import { makeLandoPaths } from "@lando/paths";
 import { makePodmanApiClient, makeRuntimeProvider } from "@lando/provider-lando";
 import { PluginLoadError } from "@lando/sdk/errors";
 import { AbsolutePath, LoadScopedLandofile, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -87,21 +88,19 @@ test.skipIf(liveSocket === undefined)(
       );
       const service = ServiceName.make("probe");
       const plan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(
-            LoadScopedLandofile.make({
-              stage: "load-scoped",
-              pendingSites: [],
-              context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
-              document: {
-                name,
-                runtime: 4,
-                provider: ProviderId.make("lando"),
-                services: { [service]: { type: serviceType.id, home: false, appMount: false } },
-              },
-            }),
-            provider.capabilities,
-          ),
+        planWithCapabilities(
+          LoadScopedLandofile.make({
+            stage: "load-scoped",
+            pendingSites: [],
+            context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
+            document: {
+              name,
+              runtime: 4,
+              provider: ProviderId.make("lando"),
+              services: { [service]: { type: serviceType.id, home: false, appMount: false } },
+            },
+          }),
+          provider.capabilities,
         ).pipe(
           Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
           Effect.provide(registry),

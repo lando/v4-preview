@@ -1,8 +1,14 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, type PluginRegistry, ProcessRunner } from "@lando/sdk/services";
-import { type Context, Effect, Layer, Option } from "effect";
+import {
+  AppPlanner,
+  PathsService,
+  PluginRegistry,
+  ProcessRunner,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { Context, Effect, Layer, Option } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 
 import { resolveAppIdentity } from "../planner/app-identity.ts";
@@ -12,6 +18,7 @@ import {
   applyAuthoredHealthcheck,
   validateAuthoredAppMount,
 } from "../planner/authored.ts";
+import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
@@ -32,8 +39,10 @@ export const layer = Layer.effect(
     const paths = yield* PathsService;
     const policy = yield* FileSyncPolicy.make;
     const context = yield* Effect.context<PluginRegistry>();
+    const declared = declaredCapabilitiesFrom(Context.get(context, PluginRegistry), paths.platform);
     return AppPlanner.of({
-      plan: Effect.fn("AppPlanner.plan")(function* (landofile, providerCapabilities, options) {
+      plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
+        const registry = yield* RuntimeProviderRegistry;
         const kind = options?.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
@@ -75,15 +84,20 @@ export const layer = Layer.effect(
           ),
         );
         const plannedIdentity = { ...identity, dataName, dataRoot: AbsolutePath.make(dataRoot) };
-        const plan = yield* planApp({
-          landofile,
-          providerCapabilities,
-          appRoot: projectCoordinate,
-          dataName,
-          kind,
-          identity: plannedIdentity,
-          ...(options?.readOnly === true ? { readOnly: true } : {}),
-        }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy));
+        const plan = yield* planWithCapabilitySource(
+          { registry, declared },
+          options?.capabilities ?? "available",
+          (placement) =>
+            planApp({
+              landofile,
+              placement,
+              appRoot: projectCoordinate,
+              dataName,
+              kind,
+              identity: plannedIdentity,
+              ...(options?.readOnly === true ? { readOnly: true } : {}),
+            }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
+        );
         return { ...plan, root: identity.appRoot, identity: plannedIdentity };
       }),
     } satisfies Context.Service.Shape<typeof AppPlanner>);

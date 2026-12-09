@@ -19,13 +19,13 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, RuntimeProvider } from "@lando/sdk/services";
+import { PathsService, RuntimeProvider } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as ServiceLando from "../../src/index.ts";
 import { acquireTempAppRoot, writeFixture } from "./live-app-scope.ts";
 import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { PhpAcceptanceError, type PhpEvidence } from "./php-ownership-evidence.ts";
-
 export const web = ServiceName.make("web");
 export const canonicalBase = "docker.io/library/php:8.3-apache-bookworm";
 export const phpPage = `<?php
@@ -77,7 +77,7 @@ export const planOwnershipFixture = Effect.fn("ServiceOwnership.plan")(function*
     [{ file, value: Schema.encodeSync(LandofileShape)(authored) }],
     { appRoot: root, file },
   );
-  return yield* Effect.flatMap(AppPlanner, (planner) => planner.plan(loaded, capabilities)).pipe(
+  return yield* planWithCapabilities(loaded, capabilities).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
     Effect.provide(
       Layer.mergeAll(ServiceLando.services, Registry.layerWith({}, [ServiceLando.plugin]), FileSystem.layer),

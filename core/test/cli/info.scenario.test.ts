@@ -332,7 +332,6 @@ const makeInfoLayer = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -860,7 +859,6 @@ describe("lando info — resolved log sources", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(caps),
           select: () => Effect.succeed(provider),
         }),
       ),

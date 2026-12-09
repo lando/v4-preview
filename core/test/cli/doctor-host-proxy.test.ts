@@ -74,7 +74,6 @@ const tempRoot = async (prefix = "lando-doctor-host-proxy-"): Promise<string> =>
 const buildRegistry = (provider: typeof testProvider) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 

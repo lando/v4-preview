@@ -78,7 +78,6 @@ export const fixture = (
     appliedPlansFor: () => Effect.succeed(options.prior === undefined ? [] : [options.prior]),
     resolveAppliedPlan: () => Effect.succeed(options.prior),
     list: Effect.succeed([ProviderId.make("lando")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const layer = Layer.mergeAll(

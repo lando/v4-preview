@@ -68,7 +68,7 @@
     "prune": "bun prune",
     "format": "biome format --write .",
     "fix": "biome check --write .",
-    "fix:compat-exceptions": "bun run scripts/schema-compatibility/exceptions.ts",
+    "fix:compat-exceptions": "bun run scripts/check-schema-compatibility.ts --write",
     "clean": "bun run --filter='*' clean && rm -rf dist .tsbuildinfo",
     "codegen": "bun run scripts/codegen.ts",
     "codegen:check": "bun run codegen && bun run check:codegen-drift",

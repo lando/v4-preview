@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  PluginRegistry,
-  type ServiceFeatureDefinition,
-  type ServiceType,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceFeatureDefinition, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -45,8 +40,9 @@ const planWithFeature = (feature: ServiceFeatureDefinition) => {
   };
   return Effect.gen(function* () {
     const registry = yield* PluginRegistry;
-    return yield* Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, APP_ROOT), TestRuntimeProvider.capabilities),
+    return yield* planWithCapabilities(
+      literalTestLandofile(landofile, APP_ROOT),
+      TestRuntimeProvider.capabilities,
     ).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provideService(PluginRegistry, {

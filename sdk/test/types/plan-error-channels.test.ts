@@ -401,8 +401,13 @@ type LegacyLogsAppError =
 
 describe("SDK plan-carrying error channels", () => {
   // When: extract each public channel. Then: require exact member-set equality under tsc.
-  test("AppPlanner.plan retains its pre-refactor members", () => {
-    assertType<Equal<ErrOf<ReturnType<ServiceOf<typeof AppPlanner>["plan"]>>, LegacyAppPlannerChannel>>(true);
+  test("AppPlanner.plan adds only provider selection to the planner members", () => {
+    assertType<
+      Equal<
+        ErrOf<ReturnType<ServiceOf<typeof AppPlanner>["plan"]>>,
+        LegacyAppPlannerChannel | ProviderSelectionError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -422,16 +427,6 @@ describe("SDK plan-carrying error channels", () => {
 
   test("LandofileService.discover retains its pre-refactor members", () => {
     assertType<Equal<ErrOf<ServiceOf<typeof LandofileService>["discover"]>, LegacyDiscoverChannel>>(true);
-    expect(true).toBe(true);
-  });
-
-  test("RuntimeProviderRegistry.capabilities retains its pre-refactor members", () => {
-    assertType<
-      Equal<
-        ErrOf<ServiceOf<typeof RuntimeProviderRegistry>["capabilities"]>,
-        NoProviderInstalledError | ProviderConfigError | ProviderUnavailableError
-      >
-    >(true);
     expect(true).toBe(true);
   });
 

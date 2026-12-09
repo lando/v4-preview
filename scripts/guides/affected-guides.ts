@@ -41,6 +41,11 @@ export interface AffectedGuidesSelection {
   readonly diagnostics: readonly RegistryDiagnostic[];
   /** Changed paths that selected a guide, so they are not reported as unmatched. */
   readonly selectedPaths: readonly string[];
+  /** Explicit source-map ownership, independent of selection; empty for an invalid registry. */
+  readonly sourceOwnership: readonly {
+    readonly path: string;
+    readonly owners: readonly Pick<HomeGuideEntry, "feature" | "guide">[];
+  }[];
 }
 
 interface SelectAffectedGuidesInput {
@@ -111,6 +116,7 @@ export const selectAffectedGuides = async (
       guides: [],
       diagnostics: registry.diagnostics,
       selectedPaths: [],
+      sourceOwnership: [],
     };
   }
   const discovered = await discoverGuideMdxFiles(input.root);
@@ -190,5 +196,9 @@ export const selectAffectedGuides = async (
     guides,
     diagnostics: parseDiagnostics,
     selectedPaths: [...selectedPaths].sort(),
+    sourceOwnership: changed.map((path) => ({
+      path,
+      owners: registry.ownersOf(path).map(({ feature, guide }) => ({ feature, guide })),
+    })),
   };
 };

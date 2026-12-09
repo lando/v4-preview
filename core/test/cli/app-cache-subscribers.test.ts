@@ -63,9 +63,11 @@ const fixtureFor = async (event: string) => {
     appCache: appCommandCachePath(fixture.cacheRoot, "observer-cache", fixture.root),
     refresh: withAppDiscovery(
       fixture.root,
-      refreshAppCache({ capabilities: "declared", cwd: fixture.root, cacheRoot: fixture.cacheRoot }).pipe(
-        Effect.provide(layer),
-      ),
+      refreshAppCache({
+        capabilities: "declared-first",
+        cwd: fixture.root,
+        cacheRoot: fixture.cacheRoot,
+      }).pipe(Effect.provide(layer)),
     ),
   };
 };

@@ -516,7 +516,9 @@ test.each(["destroy --root", "first start", "same-root reconciliation"] as const
               case "first start":
                 return (yield* startApp({}, identityTarget(desired))).app;
               case "same-root reconciliation":
-                return (yield* reconcileAppDataIdentity(identityTarget(desired))).plan.identity?.dataName;
+                return (yield* reconcileAppDataIdentity(identityTarget(desired), {
+                  capabilities: "available",
+                })).plan.identity?.dataName;
               default:
                 return operation satisfies never;
             }
