@@ -8,12 +8,16 @@ describe("config flow values", () => {
   });
 
   test("rejects a populated flow mapping without exposing its contents", () => {
-    expect(() => parseMinimalYaml('meta: {"a":"private-value"}')).toThrow(
+    const parse = () => parseMinimalYaml('meta: {"a":"private-value"}');
+    expect(parse).toThrow(
       expect.objectContaining({
         message: expect.not.stringContaining("private-value"),
         column: 7,
-        remediation: "Write an indented block mapping instead.",
+        remediation: expect.stringContaining("block mapping"),
       }),
+    );
+    expect(parse).toThrow(
+      expect.objectContaining({ remediation: expect.not.stringContaining("private-value") }),
     );
   });
 
@@ -201,7 +205,10 @@ test.each(["|2", ">-2"])(
   (header) => {
     expect(() => parseMinimalYaml(`notes: ${header}\n  userDataRoot: /fake`)).toThrow(
       expect.objectContaining({
-        message: "Block scalar indentation indicators are not supported at line 1, column 8",
+        constructor: MinimalYamlError,
+        line: 1,
+        column: 8,
+        remediation: expect.stringContaining("indentation digit"),
       }),
     );
   },

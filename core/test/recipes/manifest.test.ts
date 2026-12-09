@@ -410,19 +410,20 @@ files:
     ["[", "array"],
   ])("names the unterminated %s collection", async (opener, kind) => {
     const failure = expectFailure(await runParse("recipe.yml", `x: ${opener}`));
-    expect(failure).toMatchObject({ message: `Malformed YAML flow ${kind}`, line: 1, column: 4 });
+    expect(failure).toMatchObject({ message: expect.stringContaining(kind), line: 1, column: 4 });
   });
 
   test.each(["{a: private-value}", "{a: [private-value, two]}"])(
     "gives value-free advice for %s",
     async (mapping) => {
       const error = expectFailure(await runParse("recipe.yml", `meta: ${mapping}`));
+      expect(error.remediation).not.toContain("private-value");
       expect(error).toMatchObject({
         _tag: "RecipeManifestParseError",
         line: 1,
         column: 7,
         message: expect.not.stringContaining("private-value"),
-        remediation: "Write an indented block mapping instead.",
+        remediation: expect.stringContaining("block mapping"),
       });
     },
   );

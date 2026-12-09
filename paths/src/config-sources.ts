@@ -10,7 +10,7 @@ import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 
 export type { ColdSetting, ConfigOrigin, MergedConfigSources } from "./config-view.ts";
 export { coldSettings, configRecord, mergeGlobalConfigSources } from "./config-view.ts";
-export { configReferenceLocation } from "./config-yaml-reference.ts";
+export { configReferenceLocation };
 
 export const rejectedEnvSettingIssue = ({
   variable,

@@ -288,6 +288,7 @@ const empty = (offset: number): YamlMapping => ({
 const isItem = (body: string) => /^-(?:[ \t]|$)/.test(body);
 const explicitKey = /^\?[ \t]/;
 const explicitValue = /^:(?:[ \t]|$)/;
+const unsupportedLineBreak = /\r(?!\n)|[\u2028\u2029]/;
 function stripYamlLineComment(body: string, valueStart: number): string {
   let quote: "'" | '"' | undefined;
   let flowDepth = 0;
@@ -319,7 +320,7 @@ function stripYamlLineComment(body: string, valueStart: number): string {
 
 function scanLines(text: string, policy: YamlReadPolicy) {
   const rawLines = text.split(/\r?\n/);
-  const checkLineBreaks = /\r(?!\n)|[\u2028\u2029]/.test(text);
+  const checkLineBreaks = unsupportedLineBreak.test(text);
   const lineStarts: number[] = [];
   const lines: Line[] = [];
   let lineOffset = 0;
@@ -330,7 +331,7 @@ function scanLines(text: string, policy: YamlReadPolicy) {
     const raw = bom ? rawLine.slice(1) : rawLine;
     lineStarts.push(start);
     lineOffset += rawLine.length + (text[lineOffset + rawLine.length] === "\r" ? 2 : 1);
-    const lineBreak = checkLineBreaks ? raw.search(/[\r\u2028\u2029]/) : -1;
+    const lineBreak = checkLineBreaks ? raw.search(unsupportedLineBreak) : -1;
     if (lineBreak >= 0)
       fail({
         code: "line-break",

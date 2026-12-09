@@ -3,7 +3,6 @@ import { type YamlDocument, type YamlNode, yamlChild, yamlLine } from "@lando/sd
 type KeyPath = readonly (string | number)[];
 type Definition = { readonly path: KeyPath; readonly node: YamlNode };
 
-// Keep syntax only for a projected tree that actually contains references, never for an unrelated candidate.
 const references = new WeakMap<
   object,
   { readonly doc: YamlDocument; readonly anchors: Map<string, Definition> }
@@ -60,10 +59,7 @@ export const configReferenceLocation = (tree: object, path: KeyPath) => {
   let referenced = false;
   for (const key of path) {
     const node = entry.node;
-    referenced ||=
-      !!node.anchor ||
-      node.kind === "alias" ||
-      (node.kind === "mapping" && node.entries.some((e) => e.merge));
+    referenced ||= !!node.anchor || (node.kind === "mapping" && node.entries.some((e) => e.merge));
     const child = field(entry, key);
     if (!child) break;
     entry = resolve(child);

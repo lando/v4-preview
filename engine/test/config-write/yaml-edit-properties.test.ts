@@ -120,18 +120,16 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
     document,
     operation,
   }: {
-    readonly document: DocumentModel;
+    readonly document: RenderedDocument;
     readonly operation: Operation;
-  }) => {
-    const rendered = renderDocument(document);
-    return verifiedEdit(rendered, expectationFor(rendered, operation)).pipe(Effect.as(true));
-  };
+  }) => verifiedEdit(document, expectationFor(document, operation)).pipe(Effect.as(true));
 
-  const edits = Arbitrary.all({ document: documentModel, choice: operationChoice }).pipe(
-    Arbitrary.map(({ document, choice }) => ({
-      document,
-      operation: chooseOperation(renderDocument(document), choice),
-    })),
+  const choices = Arbitrary.all({ document: documentModel, choice: operationChoice });
+  const edits = choices.pipe(
+    Arbitrary.map(({ document: model, choice }) => {
+      const document = renderDocument(model);
+      return { document, operation: chooseOperation(document, choice) };
+    }),
   );
 
   test("a supported edit changes only its model-authorized bytes and keeps every other comment", async () => {
@@ -149,7 +147,7 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
     const coverage = { map: 0, list: 0, compact: 0, emptyMap: 0, emptyList: 0 };
     const result = await Effect.runPromise(
       Arbitrary.checkEffect(
-        Arbitrary.all({ document: documentModel, choice: operationChoice }),
+        choices,
         ({ document: model, choice }) =>
           Effect.gen(function* () {
             const document = renderDocument(model);
@@ -205,7 +203,6 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
   });
   const lf = (root: MapNode): DocumentModel => ({ root, crlf: false, finalNewline: true });
 
-  // Named regressions use the same oracle as generated cases.
   test.each<{ readonly name: string; readonly document: DocumentModel; readonly operation: Operation }>([
     {
       name: "a field added to an empty mapping keeps its trailing and sibling comments",
@@ -247,7 +244,9 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
   ])("$name", async ({ document, operation }) => {
     // Given a document and an edit from the model
     // When the edit is prepared
-    const result = await Effect.runPromise(supportedEdit({ document, operation }).pipe(Effect.result));
+    const result = await Effect.runPromise(
+      supportedEdit({ document: renderDocument(document), operation }).pipe(Effect.result),
+    );
     // Then it meets every property of a supported edit
     expect(Result.isFailure(result) ? result.failure : undefined).toBeUndefined();
   });
@@ -287,9 +286,7 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
       if (unsupported === undefined) return yield* Effect.fail(`no construct ${construct}`);
       const { lines, path, reason } = unsupported;
       const ending = document.crlf ? "\r\n" : "\n";
-      const withLines = (added: ReadonlyArray<string>) =>
-        `${document.text}${document.finalNewline ? "" : ending}${added.join(ending)}${document.finalNewline ? ending : ""}`;
-      const source = withLines(lines);
+      const source = `${document.text}${document.finalNewline ? "" : ending}${lines.join(ending)}${document.finalNewline ? ending : ""}`;
       const tree = yield* parse(source).pipe(
         Effect.mapError((error) => `${show(source)} fails to parse: ${error.message}`),
       );
