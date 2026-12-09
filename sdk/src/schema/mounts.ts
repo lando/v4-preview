@@ -265,9 +265,9 @@ export interface PlannedFileSyncSession {
  * The single derivation of the sessions an app's accelerated binds need. The
  * planner builds `AppPlan.fileSync` from it and verifiers compare against it.
  * A bind that names a `syncOwner` shares that service's session and adds none.
- * A bind marked accelerated without a `mountKey`, or whose owner is in the
- * plan without an accelerated bind of the same key and source, yields
- * `undefined`. A selection may leave the owner out.
+ * A bind marked accelerated without a `mountKey`, or whose owner is missing
+ * from the plan or has no accelerated bind of the same key and source, yields
+ * `undefined`.
  */
 export const plannedFileSyncSessions = (plan: {
   readonly name: string;
@@ -279,9 +279,7 @@ export const plannedFileSyncSessions = (plan: {
       if (mount.type !== "bind" || mount.realization !== "accelerated") continue;
       if (mount.mountKey === undefined) return undefined;
       if (mount.syncOwner !== undefined) {
-        const owner = plan.services[mount.syncOwner];
-        if (owner === undefined) continue;
-        const owned = owner.mounts.some(
+        const owned = plan.services[mount.syncOwner]?.mounts.some(
           (candidate) =>
             candidate.type === "bind" &&
             candidate.realization === "accelerated" &&
@@ -289,7 +287,7 @@ export const plannedFileSyncSessions = (plan: {
             candidate.mountKey === mount.mountKey &&
             candidate.source === mount.source,
         );
-        if (!owned) return undefined;
+        if (owned !== true) return undefined;
         continue;
       }
       sessions.push({
