@@ -21,13 +21,13 @@ const makeDirectories = (...paths: ReadonlyArray<string>) => {
   }
 };
 
-/** Inode keys of the directories above `path`, up to and including `/`. */
+/** Inode keys of the directories above `path`, up to and including the filesystem root. */
 const ancestorInodes = (path: string): ReadonlySet<string> => {
   const keys = new Set<string>();
   for (let ancestor = dirname(path); ; ancestor = dirname(ancestor)) {
     const stat = fs.statSync(ancestor, { bigint: true });
     keys.add(`${stat.dev}:${stat.ino}`);
-    if (ancestor === "/") return keys;
+    if (dirname(ancestor) === ancestor) return keys;
   }
 };
 
