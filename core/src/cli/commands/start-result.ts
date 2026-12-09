@@ -197,7 +197,7 @@ export const buildStartSummary = (
               title: "Parked",
               rows: parkedNames.map((name) => ({ label: name })),
               notes: [
-                `Lando's holding process runs in place of ${parkedNames.length === 1 ? "this service's own command" : "these services' own commands"}. Run \`lando start\` to run ${parkedNames.length === 1 ? "it" : "them"}.`,
+                `Lando's holding process runs in place of ${parkedNames.length === 1 ? "this service's own command" : "these services' own commands"}. Run \`lando start\` to run ${parkedNames.length === 1 ? "it" : "them"}, which discards files written outside the app and its storage.`,
               ],
             },
           ]),
@@ -237,7 +237,7 @@ const renderPlainStartAppResult = (result: StartAppResult): string => {
     parked.length === 0
       ? []
       : [
-          `Parked: ${parked.join(", ")}. Lando's holding process runs in place of ${parked.length === 1 ? "the service's own command" : "their own commands"}; run \`lando start\` to run ${parked.length === 1 ? "it" : "them"}.`,
+          `Parked: ${parked.join(", ")}. Lando's holding process runs in place of ${parked.length === 1 ? "the service's own command" : "their own commands"}; run \`lando start\` to run ${parked.length === 1 ? "it" : "them"}, which discards files written outside the app and its storage.`,
         ];
   return [summary, ...parkedNote, ...expectedCheckMessages(result.checks)].join("\n");
 };

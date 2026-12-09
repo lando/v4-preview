@@ -111,7 +111,7 @@ Init writes `.lando.yml` only. `lando bundle` and `lando jekyll` add the Gemfile
     </Step>
     <Step name="park-again-after-stop">
       <Run command="lando stop" />
-      <Verify command="lando jekyll --version" expect={{ stderr: { regex: "Started builder parked: its own process is not running\\. Run `lando start` to run it\\." } }} />
+      <Verify command="lando jekyll --version" expect={{ stderr: { regex: "Started builder parked: its own process is not running\\. Run `lando start` to run it, which discards files written outside the app and its storage\\." } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

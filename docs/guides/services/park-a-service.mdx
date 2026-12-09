@@ -182,7 +182,7 @@ Here `started` is `["db", "web"]` and `parked` is `["web"]`.
         <Run command="lando stop" />
         <Verify command="lando --format=json bundle install" expect={{ stdout: { regex: "\"started\":\\[\"db\",\"web\"\\],\"parked\":\\[\"web\"\\]" } }} />
         <Run command="lando stop" />
-        <Verify command="lando bundle --version" expect={{ stderr: { regex: "Started web parked: its own process is not running\\. Run `lando start` to run it\\." } }} />
+        <Verify command="lando bundle --version" expect={{ stderr: { regex: "Started web parked: its own process is not running\\. Run `lando start` to run it, which discards files written outside the app and its storage\\." } }} />
       </Step>
     </Hidden>
     <Step name="cleanup">
@@ -263,7 +263,7 @@ A parked service gets less than a started one, because its own process isn't the
 - Its `build.app` steps don't run. The next ordinary start runs them in the new container. The image itself is built as usual, so `build.artifact` steps do run.
 - Its routes stay published, but nothing in the container listens, so the proxy answers with an error until the service runs. `lando start` and `lando check` don't check its URLs. `lando check --only` with one of its check ids fails with `CheckNotFoundError` and says the service is parked.
 
-Parking lasts until the next start of that service. `lando start`, `lando start -s web`, `lando restart`, and `lando rebuild` all replace a parked container with one that runs the service's own command. While a service is parked, `lando restart -s` of a service that depends on it fails and tells you to start the dependency with `lando start -s <dependency>`. `lando stop` stops a parked service like any other container. What you installed into the app mount or a volume stays, such as the gems in `vendor/bundle` here.
+Parking lasts until the next start of that service. `lando start`, `lando start -s web`, `lando restart`, and `lando rebuild` all replace a parked container with one that runs the service's own command. While a service is parked, `lando restart -s` of a service that depends on it fails and tells you to start the dependency with `lando start -s <dependency>`. `lando stop` stops a parked service like any other container. Because the next start replaces the container, [keep what you install while parked](#keep-what-you-install-while-parked) outside the container's own files.
 
   <Scenario id="check-skips-parked" render={false} reason="Parked services are left out of URL checks and check --only explains why">
     <Step name="start">
@@ -310,6 +310,15 @@ Parking lasts until the next start of that service. `lando start`, `lando start 
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+
+## Keep what you install while parked
+
+The next ordinary start of a parked service replaces its container, so only what lives outside that container survives:
+
+- the app mount, which is your project directory, so a `node_modules` or `vendor` directory in the project stays;
+- the service's storage: volumes under `storage:` and the ones its service type adds, such as the `vendor/bundle` volume that holds Bundler's gems here, its [persistent home](./home-and-host.mdx), and Lando's package download caches.
+
+Everything else written inside the container is discarded, including packages you install with the system package manager, such as `apt-get install`, and files written anywhere else, such as under `/tmp`. Install project dependencies into the project or the service's storage. Put system packages in a [`build.artifact` step](./build-steps.mdx), so every container of the service starts from an image that already has them.
 
 ## What can't be parked
 
@@ -377,12 +386,23 @@ A `start` task still runs if it finds its service already parked, for example af
         <Fetch url="{{route:web}}/" expect={{ status: 502 }} />
       </Step>
     </Hidden>
+    <Hidden reason="Writes while parked: the app mount keeps a file, the container's own /tmp does not">
+      <Step name="parked-writes">
+        <Run command="lando exec web -- sh -c 'echo kept > parked-kept.txt && echo lost > /tmp/parked-lost.txt'" />
+      </Step>
+    </Hidden>
     <Step name="install-and-start">
       <Run command="lando exec web -- bundle install" />
       <Run command="lando start" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"" } }} />
       <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "Hello from web" } }} />
     </Step>
+    <Hidden reason="Starting web normally replaced its container: the app file stays, the /tmp file is gone">
+      <Step name="unpark-discards">
+        <Verify command="lando exec web -- cat parked-kept.txt" expect={{ stdout: "kept\n" }} />
+        <Verify command="lando exec web -- test -e /tmp/parked-lost.txt" expectExit={1} />
+      </Step>
+    </Hidden>
     <Step name="tool-parks-after-stop">
       <Run command="lando stop" />
       <Run command="lando bundle install" />

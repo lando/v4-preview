@@ -137,7 +137,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
     for (const name of parked) {
       yield* events.publish(
         MessageInfoEvent.make({
-          body: `Started ${name} parked: its own process is not running. Run \`lando start\` to run it.`,
+          body: `Started ${name} parked: its own process is not running. Run \`lando start\` to run it, which discards files written outside the app and its storage.`,
           timestamp: DateTime.nowUnsafe(),
         }),
       );

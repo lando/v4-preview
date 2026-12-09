@@ -474,7 +474,7 @@ expect(lastRun.stdout).not.toMatch(/"started":|"parked":/);`} displayCode={`land
 expect(lastRun.exitCode).toBe(0);
 lastRun = yield* context.runCli("lando npm install");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stderr).toContain("Started app parked: its own process is not running. Run \`lando start\` to run it.");`} displayCode={`lando npm install`} />
+expect(lastRun.stderr).toContain("Started app parked: its own process is not running. Run \`lando start\` to run it, which discards files written outside the app and its storage.");`} displayCode={`lando npm install`} />
     </Step>
     <Step name="authored-task-starts-normally">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
