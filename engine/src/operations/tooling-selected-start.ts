@@ -1,4 +1,5 @@
 import { RedactionService } from "@lando/redaction/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
 import {
@@ -23,6 +24,13 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { observeServices } from "./service-observation.ts";
 import { type StartAppError, startAppForTarget } from "./start.ts";
 import type { ContainerStepPreparation, PrepareContainerStep } from "./tooling-compile.ts";
+import {
+  type ToolingStepTask,
+  commandStoppedStart,
+  parkable,
+  parkedStartAdvice,
+  withRemediation,
+} from "./tooling-start-advice.ts";
 
 const activationServices = [
   AppPlanner,
@@ -42,9 +50,14 @@ const activationServices = [
   StateStore,
 ] as const;
 
-/** Partial runtimes can exec but cannot activate. Capture services, not fiber-local references. */
+/**
+ * Partial runtimes can exec but cannot activate. Capture services, not fiber-local references.
+ * When a step's service stops on its own command before the step runs, the failure says how to
+ * let `task` park it instead.
+ */
 export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
+  task: ToolingStepTask,
   signal: AbortSignal | undefined,
 ): Effect.fn.Return<PrepareContainerStep<StartAppError> | undefined> {
   const context = Context.pick(...activationServices)(yield* Effect.context<never>());
@@ -52,7 +65,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   const activation = Context.makeUnsafe<Context.Service.Identifier<(typeof activationServices)[number]>>(
     context.mapUnsafe,
   );
-  return Effect.fnUntraced(function* (provider, service, whenStopped) {
+  return Effect.fnUntraced(function* (provider, { index, service, whenStopped }) {
     const idle: ContainerStepPreparation = { refreshed: false, started: [], parked: [], inconclusive: false };
     const observed = (yield* observeServices(Effect.succeed(provider), target.plan, [service])).get(
       String(service),
@@ -82,6 +95,12 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
       target,
       undefined,
       { pendingStartPolicy: "same-scope" },
+    ).pipe(
+      mapFailures((error, role) =>
+        role === undefined && commandStoppedStart(error, service) && parkable(target.plan, service)
+          ? withRemediation(error, parkedStartAdvice(task, index, service))
+          : error,
+      ),
     );
     const parked = started.servicesStarted.flatMap((entry) => (entry.parked === true ? [entry.name] : []));
     const events = yield* EventService;

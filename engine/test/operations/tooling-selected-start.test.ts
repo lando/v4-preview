@@ -3,6 +3,7 @@ import { ServiceExecError, ServiceNotFoundError, ServiceStartError } from "@land
 import {
   type AppPlan,
   type LandofileEvents,
+  PortNumber,
   ServiceName,
   type ServiceRunStatus,
   type ToolingTaskShape,
@@ -43,7 +44,8 @@ const body = { service: appserver, cmd: "install" } satisfies ToolingTaskShape;
 
 const fixture = (
   status: ServiceRunStatus | "inspect-failed",
-  startFailure?: ServiceStartError,
+  /** A provider failure, or `command-exits`: apply succeeds, then appserver's own command stops it. */
+  startFailure?: ServiceStartError | "command-exits",
   execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
   initiallyParked: ReadonlyArray<ServiceName> = [],
 ) => {
@@ -98,10 +100,15 @@ const fixture = (
         appliedPlans.push(selected);
       }).pipe(
         Effect.andThen(
-          startFailure === undefined
+          startFailure === undefined || startFailure === "command-exits"
             ? Effect.sync(() => {
                 for (const { name, parked: held } of Object.values(selected.services)) {
-                  observed.set(name, "running");
+                  observed.set(
+                    name,
+                    startFailure === "command-exits" && name === appserver && held !== true
+                      ? "exited"
+                      : "running",
+                  );
                   if (held === true) parked.add(name);
                   else parked.delete(name);
                 }
@@ -271,7 +278,11 @@ test("tooling propagates a selected start failure without attempting exec", asyn
     "exited",
     new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
   );
-  expect(await run(f)).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceStartError" } });
+  // A start that failed for any reason but its service's own command keeps the provider's advice.
+  expect(await run(f)).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ServiceStartError", remediation: providerFailure.remediation },
+  });
   expect(f.executed).toEqual([]);
 });
 
@@ -371,4 +382,88 @@ test("a service type's step-level whenStopped overrides its task's", async () =>
     cmds: [{ cmd: "install", whenStopped: "park" }],
   });
   expect(result).toMatchObject({ _tag: "Success", success: { parked: ["appserver"] } });
+});
+
+const exitedOnStart = new ServiceStartError({
+  ...providerFailure,
+  operation: "bringUp.start",
+  message: "provider-lando container did not reach running state.",
+  details: { startFailure: { status: "exited", exitCode: 1 } },
+});
+const parkAdvice = (fix: string) =>
+  `If \`lando install\` sets up what appserver's command needs, ${fix}, then run \`lando install\` again. Otherwise run \`lando logs -s appserver\` to see why appserver's command exited.`;
+
+test.each([
+  ["readiness sees it stop", "command-exits", "ServiceNotReadyError"],
+  ["the provider sees it exit", exitedOnStart, "ServiceStartError"],
+] as const)(
+  "a Landofile task whose service stops on its own command when %s says how the task can park it",
+  async (_label, failure, tag) => {
+    const f = fixture("exited", failure);
+    expect(await run(f)).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: tag,
+        remediation: parkAdvice(
+          "set `tooling.install.whenStopped: park` so Lando starts appserver parked for it",
+        ),
+      },
+    });
+    expect(f.executed).toEqual([]);
+  },
+);
+
+test("the advice names the step that chose the stopped service", async () => {
+  const f = fixture("exited", exitedOnStart);
+  const result = await run(f, {
+    cmds: [
+      { service: ":host", cmd: "printf ready" },
+      { service: appserver, cmd: "install" },
+    ],
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      remediation: parkAdvice(
+        "set `tooling.install.cmds.1.whenStopped: park` so Lando starts appserver parked for it",
+      ),
+    },
+  });
+});
+
+test("a service type's task whose service stops on its own command says to park the service by hand", async () => {
+  const f = fixture("exited", exitedOnStart);
+  expect(await runContributed(f, body)).toMatchObject({
+    _tag: "Failure",
+    failure: { remediation: parkAdvice("run `lando start -s appserver --park`") },
+  });
+});
+
+test("a service that cannot be parked keeps the provider's advice", async () => {
+  const f = fixture("exited", exitedOnStart);
+  const database: AppPlan = {
+    ...appPlan,
+    services: {
+      ...appPlan.services,
+      [appserver]: {
+        ...web,
+        name: appserver,
+        dependsOn: [dependency],
+        connection: { family: "postgres", port: PortNumber.make(5432), creds: { user: "lando" } },
+      },
+    },
+  };
+  const result = await Effect.runPromise(
+    compileTestLandofile({ name: appPlan.name, tooling: { install: body } }, appPlan.root).pipe(
+      Effect.flatMap((landofile) =>
+        runTooling({ name: "install" }, { plan: database, root: database.root, app, landofile }),
+      ),
+      Effect.provide(f.layer),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ServiceStartError", remediation: providerFailure.remediation },
+  });
 });

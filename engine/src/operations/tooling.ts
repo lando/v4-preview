@@ -234,6 +234,12 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   const prepareContainerStep = usesContainer
     ? yield* prepareToolingContainerStep(
         { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+        {
+          tool: options.name,
+          key: toolingLookupKey,
+          authored: authoredTaskNames.has(toolingLookupKey),
+          shape: client.task,
+        },
         options.signal,
       )
     : undefined;

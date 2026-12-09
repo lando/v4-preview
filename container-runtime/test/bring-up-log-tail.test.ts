@@ -415,6 +415,8 @@ describe("bringUp start-failure log tail", () => {
       const error = expectServiceStartError(await flipBringUp(plan, api));
       // Then
       expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
+      // Callers that can park it themselves tell this failure apart by its details.
+      expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
     },
   );
 

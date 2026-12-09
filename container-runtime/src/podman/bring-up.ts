@@ -1429,6 +1429,7 @@ const startService = Effect.fnUntraced(function* (
         service,
         operation: "bringUp.start",
         message: `provider-${deps.options.ctx.providerId} container did not reach running state.`,
+        details: { startFailure: failure },
         remediation: exitedOnStartRemediation(deps, plan, service),
       }),
     );

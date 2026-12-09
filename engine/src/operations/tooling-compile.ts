@@ -231,10 +231,16 @@ export interface ContainerStepPreparation {
   readonly inconclusive: boolean;
 }
 
+/** The body step about to run in a container, by its position in the task. */
+export interface ContainerStep {
+  readonly index: number;
+  readonly service: ServiceName;
+  readonly whenStopped: ToolingWhenStopped;
+}
+
 export type PrepareContainerStep<E> = (
   provider: RuntimeProviderShape,
-  service: ServiceName,
-  whenStopped: ToolingWhenStopped,
+  step: ContainerStep,
 ) => Effect.Effect<ContainerStepPreparation, E>;
 
 /** Exec details from a provider that refused because the container is idle. Other failures keep their own remediation. */
@@ -296,7 +302,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   const parked: string[] = [];
   const primary = input.plan.primaryService;
   const compared = new Set<string>();
-  for (const { whenStopped, ...typedInvocation } of input.invocations) {
+  for (const [index, { whenStopped, ...typedInvocation }] of input.invocations.entries()) {
     let invocation = {
       ...typedInvocation,
       ...(typedInvocation.env === undefined
@@ -313,7 +319,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
       const target = findService(input.plan.services);
       prepared =
         input.prepareContainerStep !== undefined && target !== undefined
-          ? yield* input.prepareContainerStep(provider, target.name, whenStopped)
+          ? yield* input.prepareContainerStep(provider, { index, service: target.name, whenStopped })
           : undefined;
       if (prepared?.refreshed) appliedPlan = yield* readAppliedPlan;
       for (const name of prepared?.started ?? []) {
