@@ -1,8 +1,10 @@
+import { canonicalImageReference } from "@lando/sdk/schema";
 import type { AppFeatureContext, AppFeatureDefinition, AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
+import { POSTGRES_VERSIONS } from "./postgres.ts";
 
 export { PHP_MONGOSH_RELEASE } from "./php-db-client-sources.ts";
 
@@ -17,7 +19,7 @@ export type PhpDbClientFamily = (typeof PHP_DB_CLIENT_FAMILIES)[number];
 export const PHP_DB_CLIENT_VERSIONS = {
   mysql: ["8.0", "8.4", "9.7"],
   mariadb: ["10.6", "10.11", "11.4"],
-  postgres: ["14", "15", "16", "17", "18"],
+  postgres: ["14", ...POSTGRES_VERSIONS],
   mongodb: ["6", "7", "8"],
 } as const;
 
@@ -69,6 +71,24 @@ type ClientDetection =
   | { readonly kind: "known"; readonly install: ClientInstall }
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
 
+const imageVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceView): string | undefined => {
+  const image = view.normalizedConfig.image;
+  const build = view.normalizedConfig.build;
+  if (image === undefined || (build !== undefined && "context" in build)) return undefined;
+  const reference = canonicalImageReference(image);
+  const repository = family === "mongodb" ? "mongo" : family;
+  if (reference.replace(/[:@][^/]*$/u, "") !== `docker.io/library/${repository}`) return undefined;
+  if (reference.includes("@")) return undefined;
+  const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
+  const numeric = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
+  if (numeric === undefined) return undefined;
+  const depth = family === "mariadb" ? 2 : 1;
+  const parts = numeric.split(".");
+  if (parts.length < depth) return undefined;
+  const candidate = parts.slice(0, depth).join(".");
+  return versionsFor(family).includes(candidate) ? candidate : undefined;
+};
+
 const familyFromService = (view: AppFeatureServiceView): ClientDetection | undefined => {
   const serviceType = view.serviceType;
   const separator = serviceType.indexOf(":");
@@ -77,7 +97,10 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
   if (family === "mysql" && separator <= 0 && view.normalizedConfig.image !== undefined) {
     return { kind: "unknown-mysql", serviceName: view.serviceName };
   }
-  const requested = separator <= 0 ? PHP_DB_CLIENT_DEFAULTS[family] : serviceType.slice(separator + 1);
+  const requested =
+    separator <= 0
+      ? (imageVersionFor(family, view) ?? PHP_DB_CLIENT_DEFAULTS[family])
+      : serviceType.slice(separator + 1);
   return versionsFor(family).includes(requested)
     ? { kind: "known", install: { family, version: requested } }
     : undefined;

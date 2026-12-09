@@ -29,7 +29,7 @@ import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from 
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
-const VERSIONS = ["15", "16", "17", "18", "19"] as const;
+export const POSTGRES_VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
   "15": "postgres:15",
   "16": "postgres:16",
@@ -184,7 +184,7 @@ export const postgresServiceType: ServiceType = {
   base: "lando",
   plannedPort: selectPort,
   extraArgsRemediation: configFileDbExtraArgsRemediation(Object.values(ARTIFACTS), "Postgres"),
-  versions: VERSIONS,
+  versions: POSTGRES_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,

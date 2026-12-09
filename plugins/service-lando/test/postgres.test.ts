@@ -110,7 +110,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("publishes catalog versions 15 through 19 with default 16", () => {
+  test("publishes catalog versions 15 through 19 with default 16", async () => {
     expect(postgresServiceType.versions).toEqual(["15", "16", "17", "18", "19"]);
     expect(postgresServiceType.artifacts).toEqual({
       "15": "postgres:15",
@@ -119,6 +119,25 @@ describe("postgres ServiceType", () => {
       "18": "postgres:18",
       "19": "postgres:19",
     });
+    const plan = await planPostgres({ type: "postgres" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
+  });
+
+  test("treats postgres:19 as a catalog image for extraArgs", async () => {
+    const plan = await planPostgres({
+      type: "postgres",
+      image: "postgres:19",
+      extraArgs: ["-c", "max_connections=200"],
+    });
+    const customPlan = await planPostgres({
+      type: "postgres",
+      image: "postgres:14",
+      extraArgs: ["-c", "max_connections=200"],
+    });
+
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
+    expect(plan.command).toEqual(["postgres", "-c", "port=5432"]);
+    expect(customPlan.command).toBeUndefined();
   });
 
   test.each(["postgres:18", "postgres:19"] as const)(
