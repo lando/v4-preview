@@ -3871,8 +3871,15 @@ describe("AppPlannerLayer.layer", () => {
       if (failure instanceof NotImplementedError) {
         expect(failure._tag).toBe("NotImplementedError");
         expect(failure.message).toContain("worker");
-        expect(failure.message.toLowerCase()).toContain("global");
-        expect(failure.remediation.toLowerCase()).toContain("global");
+        expect(failure.message).toContain("services.worker.storage[0]");
+        // The offered host bind must be the one the storage guide's executable example and
+        // scenario fixture use, so the remediation cannot drift away from a valid snippet.
+        const offered = /mounts: \["([^"]+)"\]/u.exec(failure.remediation)?.[1];
+        expect(typeof offered).toBe("string");
+        const guide = await Bun.file(
+          new URL("../../../docs/guides/storage/fixtures/share-storage/.lando.yml", import.meta.url),
+        ).text();
+        expect(guide).toContain(`- "${offered}"`);
       }
     });
   });

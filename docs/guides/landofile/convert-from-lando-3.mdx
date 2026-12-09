@@ -160,7 +160,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` `type: l337` | A Lando 4 `compose` service. See [`l337` services](#l337-services) | No |
 | One of those variables that disagrees with `port:` or isn't a port number | `unsupported` | Yes |
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
-| `api: 4` storage with `scope: global` | `unsupported` | Yes |
+| `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent: { sidecar: false }` | No |
 | A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | `unsupported`, naming the versions you can pick | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; image build `ssh`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
@@ -223,7 +223,7 @@ Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the w
 - A `:ro` suffix, as in `app-mount: /app:ro` or `./config:/etc/app:ro`, becomes `readOnly: true`, and so does Compose's `read_only: true`. Lando 3 passed a camelCase `readOnly` key to Compose, which doesn't accept it, so conversion drops that key.
 - A `!path` entry in `excludes` reopened that path from the app root. On the app mount it becomes an `includes` entry. On any other mount, conversion adds a separate bind of `./path` at that location, because Lando 3 re-bound it from the app root rather than from the mount's source.
 - `type: copy` becomes a live bind with a `needs-review` note, because the files are no longer copied into the image. Ownership settings (`owner`, `user`, `group`, `permissions`) have no Lando 4 mount equivalent and are dropped; set ownership in an image build step instead.
-- `storage` keeps Lando 3's volume sharing. A service-scoped entry without a source gets its own volume named `<container>--storage--<target words>-<8-hex digest>`, so two services that both store `/data` keep separate data. `<container>` is usually `lando-<data slug>--<service>`, where the slug comes from the folder's data name (the name this folder's data was first created under, matching the current app name until you rename); target words are lowercase words joined by hyphens, capped at 48 characters, and the digest distinguishes exact target paths. `scope: app` and `scope: project` share `lando-<data slug>_<target words>--<8-hex digest>` across services using that target. For example, `/foo/bar` and `/foo-bar` have the same readable words but different digests. An explicit `source` keeps its name verbatim as `store:`. Conversion does not move data out of Lando 3 volumes. `scope: global` is `unsupported`, because Lando 4 has no global data storage scope.
+- `storage` keeps Lando 3's volume sharing. A service-scoped entry without a source gets its own volume named `<container>--storage--<target words>-<8-hex digest>`, so two services that both store `/data` keep separate data. `<container>` is usually `lando-<data slug>--<service>`, where the slug comes from the folder's data name (the name this folder's data was first created under, matching the current app name until you rename); target words are lowercase words joined by hyphens, capped at 48 characters, and the digest distinguishes exact target paths. `scope: app` and `scope: project` share `lando-<data slug>_<target words>--<8-hex digest>` across services using that target. For example, `/foo/bar` and `/foo-bar` have the same readable words but different digests. An explicit `source` keeps its name verbatim as `store:`. Conversion does not move data out of Lando 3 volumes. `scope: global` is `unsupported`, because Lando 4 does not share a data store across apps. For rebuildable data that every app should share, declare `kind: cache` with its own `key`; for data that must survive and be shared, mount a host directory with `mounts:`. See [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 - `endpoints` on an `api: 4` service did nothing in Lando 3 and is dropped.
 - `ports` entries with `/http` or `/https`, such as `5173:5173/http`, become HTTP endpoints published on the same host port. A host port of `0`, as in `0:80`, becomes a publication on a random host port, which is what Lando 3 asked Docker for.
 
@@ -427,6 +427,23 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando node-env --host-service worker --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"node-env\"[\\s\\S]*\"service\":\\s*\"worker\"" } }} />
     </Step>
     <Step name="service-option-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="global-storage-refusal" render>
+    <Step name="preview-global-storage">
+      <UseFixture name="lando3-global-storage" />
+      <Run command="lando app:config:translate --from lando3 --format=json" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"keyPath\":\\s*\\[\\s*\"services\",\\s*\"utils\",\\s*\"storage\",\\s*0,\\s*\"scope\"\\s*\\]" } }} />
+    </Step>
+    <Step name="write-refused">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" expectExit={1} />
+      <Verify errorTag="ConfigTranslateError" expect={{ regex: "Cannot write translation: unsupported" }} />
+      <Verify file="lando3-global-storage/.lando.yml" expect={{ regex: "scope: global" }} />
+    </Step>
+    <Step name="global-storage-cleanup">
       <Cleanup />
     </Step>
   </Scenario>
