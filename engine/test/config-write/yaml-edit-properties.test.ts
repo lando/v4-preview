@@ -24,6 +24,7 @@ import {
   expectationFor,
   operationChoice,
 } from "./yaml-edit-oracle";
+import { flowAndMergeCases } from "./yaml-reference-cases";
 
 // Fixed seeds keep every run on the same cases; a failure prints its shrunk input and replay token.
 const SEED = 2601;
@@ -260,7 +261,7 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
       readonly reason: UnsupportedEditReason;
     }
   > = {
-    "flow list": { lines: ["pz: [p1, p2]"], path: ["pz", 0], reason: "flow-collection" },
+    "nested flow list": { lines: ["pz: [[p1], p2]"], path: ["pz", 0, 0], reason: "flow-collection" },
     anchor: { lines: ["pz: &anc", "  q: w1"], path: ["pz", "q"], reason: "anchor-or-alias" },
     alias: { lines: ["pa: &anc w1", "pz: *anc"], path: ["pz"], reason: "anchor-or-alias" },
     tag: { lines: ["pz: !override", "  q: w1"], path: ["pz", "q"], reason: "tag-or-merge-key" },
@@ -308,5 +309,16 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
     // Then the editor refuses with the construct's reason code
     expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
     expect(result).toMatchObject({ runs: RUNS / 4, discards: 0 });
+  });
+
+  test("flow item edits and merge overrides preserve every byte outside their splice and every comment", async () => {
+    const result = await Effect.runPromise(
+      Arbitrary.checkEffect(
+        flowAndMergeCases,
+        ({ document, expected }) => verifiedEdit(document, expected).pipe(Effect.as(true)),
+        { seed: SEED + 2, runs: RUNS },
+      ),
+    );
+    expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
   });
 });

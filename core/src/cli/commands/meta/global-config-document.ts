@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write/mutation";
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { landofileSyntax } from "@lando/engine/config-write/verbs";
-import { emitConfigYaml, writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
+import { writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
@@ -108,13 +108,6 @@ export const requireMutableGlobalLandofile = Effect.fnUntraced(function* (
     );
 });
 
-export const decodeGlobalConfigDocument = (filePath: string) => (next: unknown) =>
-  Effect.fromResult(emitConfigYaml({ file: filePath, value: next })).pipe(
-    Effect.flatMap((content) => compileGlobalConfigDocument(filePath, content)),
-    Effect.map(Result.succeed),
-    Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
-  );
-
 export const globalConfigDocument = <ERead, EWrite, RRead>(
   file: string,
   verb: GlobalConfigVerb,
@@ -135,7 +128,6 @@ export const globalConfigDocument = <ERead, EWrite, RRead>(
   syntax: landofileSyntax(file),
   configCommand: "lando global:config",
   schema: "LandofileShape" as const,
-  decode: decodeGlobalConfigDocument(file),
   validateText: (content: string) =>
     compileGlobalConfigDocument(file, content).pipe(
       Effect.map(Result.succeed),

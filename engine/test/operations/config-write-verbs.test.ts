@@ -38,6 +38,23 @@ const fixture = () => {
 };
 
 describe("config write verbs", () => {
+  test("unset of a required merged key reports its source, not a missing key", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runUnsetVerb({
+          ...io,
+          readText: Effect.succeed("defaults: &base\n  name: demo\n<<: *base\n"),
+          key: "name",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+      { reason: "merged-key", path: ["name"], message: expect.stringContaining("*base") },
+    ]);
+    expect(writes).toEqual([]);
+  });
   test.each([
     [Schema.Number, "90", 90],
     [Schema.Boolean, "true", true],

@@ -2,7 +2,12 @@ import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import type { ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
-import { type ConfigDocument, persistMutation, resolveDocumentEffect as resolve } from "./document.ts";
+import {
+  type ConfigDocument,
+  persistMutation,
+  resolveDocumentEffect as resolve,
+  validateRevision,
+} from "./document.ts";
 import { setAtPath, unsetAtPath } from "./dot-path";
 import { prepareConfigEdit } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
@@ -68,30 +73,23 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const attempts: DecodeAttempt[] = [];
   let baseline: readonly ValidationIssue[] | undefined;
   for (const candidate of candidates) {
+    const changed = !authoredTreesEqual(tree, candidate.next);
+    const text = changed
+      ? yield* prepareConfigEdit({ ...input, path, source, tree, next: candidate.next, operation: "set" })
+      : source;
     const evaluated = yield* captureCommandWarnings(
-      Effect.suspend(() => resolve(input.decode(candidate.next))),
+      validateRevision(input, { text, tree: candidate.next }, "candidate"),
     );
     const decoded = evaluated.value;
     const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
     if (Result.isFailure(decoded) && baseline === undefined) {
       const { value: original } = yield* captureCommandWarnings(
-        Effect.suspend(() => resolve((input.decodeBaseline ?? input.decode)(tree))),
+        validateRevision(input, { text: source, tree }, "baseline"),
       );
       baseline = Result.isFailure(original) ? original.failure : [];
     }
     const blocking = blockingIssues(remainingIssues, baseline ?? [], path);
     if (blocking.length === 0) {
-      const changed = !authoredTreesEqual(tree, candidate.next);
-      const text = changed
-        ? yield* prepareConfigEdit({
-            ...input,
-            path,
-            source,
-            tree,
-            next: candidate.next,
-            operation: "set",
-          })
-        : source;
       yield* persistMutation(input, {
         text,
         shouldWrite: changed && !input.dryRun,
@@ -158,13 +156,18 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
       ? selectedEntryRefusal(target, { next: mutation.next, operation: "unset" }, input)
       : undefined;
   if (rename !== undefined) return yield* Effect.fail(rename);
-  const evaluated = yield* captureCommandWarnings(Effect.suspend(() => resolve(input.decode(mutation.next))));
+  // Validate what would actually be written, not a hypothetical removal of a required merged key.
+  const text =
+    mutation.changed && path !== undefined
+      ? yield* prepareConfigEdit({ ...input, path, source, tree, next: mutation.next, operation: "unset" })
+      : source;
+  const evaluated = yield* captureCommandWarnings(
+    validateRevision(input, { text, tree: mutation.next }, "candidate"),
+  );
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
   const original = Result.isFailure(decoded)
-    ? (yield* captureCommandWarnings(
-        Effect.suspend(() => resolve((input.decodeBaseline ?? input.decode)(tree))),
-      )).value
+    ? (yield* captureCommandWarnings(validateRevision(input, { text: source, tree }, "baseline"))).value
     : decoded;
   const baseline = Result.isFailure(original) ? original.failure : [];
   const issues = blockingIssues(remainingIssues, baseline, path);
@@ -177,10 +180,6 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
       }),
     );
   }
-  const text =
-    mutation.changed && path !== undefined
-      ? yield* prepareConfigEdit({ ...input, path, source, tree, next: mutation.next, operation: "unset" })
-      : source;
   yield* persistMutation(input, {
     text,
     shouldWrite: !input.dryRun && mutation.changed,

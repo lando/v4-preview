@@ -550,17 +550,19 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it, such as an entry inside a one-line `[a, b]` list or a value behind an anchor or alias. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
+In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a mapping or list turns the outer list into a block list. Lando refuses to expand a list if that would discard an anchor or alias, or to edit inside a nested flow collection.
 
-- `path` is where Lando stopped, such as `["services", "web", "routes"]` for an entry of a one-line `routes` list.
-- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `tag-or-merge-key`, or `scalar-parent`.
-- `suggestion`, when present, is a command that replaces a larger value as a whole, for example:
+If a mapping uses `<<: *base`, `set` edits its own key or adds a local override for an inherited key. Setting the current value leaves the file alone: the key still inherits future changes. `unset` refuses with `merged-key` if the merge source would still supply the key. If `environment` is inherited, Lando also refuses to set `environment.X` alone: YAML would replace the whole inherited mapping, not just `X`. Set `environment` to the complete mapping you want, or edit the merge source.
+
+An alias such as `web: *base` shares the entire value, rather than merging its fields. If you try to edit through the alias, Lando names the definition path and points you to `lando app:config edit`. Changing the definition by hand affects every alias of that anchor.
+
+A refused edit leaves `.lando.yml` unchanged. With `--format=json`, the `LandofileWriteValidationError` issue has a `path` showing where Lando stopped and a `reason` such as `merged-key`, `flow-collection`, or `anchor-or-alias`. For some refusals, `suggestion` gives a command to replace a larger value as a whole, for example:
 
 ```sh
 lando app:config set 'services.web.routes' "<value>" --type yaml
 ```
 
-`<value>` is a template: replace it with the complete new value for that key, such as the whole routes list. Lando only suggests a command after checking that writing that key whole would succeed, and it never copies your current values into the suggestion. With no suggestion, use `lando app:config edit` or edit the file by hand.
+`<value>` is a template: replace it with the complete new value for that key, such as the whole routes list. Lando checks that a whole-value replacement can make the requested edit before it suggests that command. It never copies your current values into the suggestion. With no suggestion, use `lando app:config edit` or edit the file by hand.
 
 ### Set a list or a mapping
 
@@ -1385,7 +1387,7 @@ expect(saved).not.toContain("x-buffer");
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="flow-list-edits" render={false} reason="A one-line list takes text inline, refuses an entry edit with a verified suggestion, and becomes a block list for a mapping">
+  <Scenario id="flow-list-edits" render={false} reason="Flow list edits preserve unrelated bytes and expand mapping items under the original key">
     <Step name="scaffold-flow-list">
       <UseFixture name="flow-list-edits" />
     </Step>
@@ -1393,18 +1395,67 @@ expect(saved).not.toContain("x-buffer");
       <Run command="lando app:config set 'services.web.routes[+]' ws.lndo.site" />
       <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site, ws\\.lndo\\.site\\] # one-line list\\n$" }} />
     </Step>
-    <Step name="refuse-flow-list-entry">
-      <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} />
-      <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"flow-collection\"" } }} />
-      <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "lando app:config set 'services\\.web\\.routes' \\\\\"<value>\\\\\" --type yaml" } }} />
-      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site, ws\\.lndo\\.site\\] # one-line list\\n$" }} />
+    <Step name="replace-and-remove-flow-items">
+      <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[web\\.lndo\\.site, ws\\.lndo\\.site\\] # one-line list\\n$" }} />
+      <Run command="lando app:config unset 'services.web.routes[1]' --format=json" />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[web\\.lndo\\.site\\] # one-line list\\n$" }} />
     </Step>
     <Step name="append-a-mapping-to-a-flow-list">
-      <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: web.lndo.site, pathPrefix: /v2}" --type yaml`} />
-      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: # one-line list\\n      - api\\.lndo\\.site\\n      - ws\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n$" }} />
+      <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: api.lndo.site, pathPrefix: /v2}" --type yaml --format=json`} />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: # one-line list\\n      - web\\.lndo\\.site\\n      - hostname: api\\.lndo\\.site\\n        pathPrefix: /v2\\n$" }} />
     </Step>
     <Step name="cleanup-flow-list">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="shared-value-edits" render={false} reason="Shared defaults stay shared unless a whole key is explicitly overridden">
+    <Step name="edit-own-and-inherited-keys">
+      <Run runtime="library" displayCode="lando app:config set services.web.image nginx --format=json" code={`const file = join(context.testDir, ".lando.yml");
+const source = "name: shared-edits\nx-base: &base\n  image: alpine\n  environment:\n    X: one\n    Y: two\nx-copy: &copy *base\nx-alias: *copy\nservices:\n  web:\n    <<: *base # defaults\nx-list: # key\n  [one, two] # items\n";
+yield* Effect.promise(() => Bun.write(file, source));
+const same = yield* context.runCli("lando app:config set services.web.image alpine --format=json");
+expect(JSON.parse(same.stdout)).toMatchObject({ok:true,result:{changed:false}});
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);
+for (const [cmd, reason, origin] of [
+  ["unset services.web.image","merged-key","*base"],
+  ["set services.web.environment.X three","merged-key","*base"],
+  ["set x-alias.image nginx","anchor-or-alias","x-base.image"],
+] as const) {
+  const result = yield* context.runCli("lando app:config " + cmd + " --format=json");
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout).error.issues[0]).toMatchObject({reason,message:expect.stringContaining(origin),suggestion:expect.stringContaining("lando app:config edit")});
+  expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);
+}
+for (const image of ["nginx","caddy"]) {
+  const set = yield* context.runCli("lando app:config set services.web.image " + image + " --format=json");
+  expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
+  expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source.replace("# defaults\n","# defaults\n    image: " + image + "\n"));
+}
+const own = yield* Effect.promise(() => Bun.file(file).text());
+const unset = yield* context.runCli("lando app:config unset services.web.image --format=json");
+expect(JSON.parse(unset.stdout).error.issues[0].reason).toBe("merged-key");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(own);
+const expanded = yield* context.runCli(["lando","app:config","set","x-list[1]","{name: two}","--type","yaml","--format=json"]);
+expect(JSON.parse(expanded.stdout)).toMatchObject({ok:true,result:{changed:true}});
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(own.replace("  [one, two] # items","  - one # items\n  - name: two"));`} />
+    </Step>
+    <Step name="expand-a-list-item-without-losing-references">
+      <Run runtime="library" displayCode="lando app:config set 'x-items[1]' '[two, three]' --type yaml --format=json" code={`const file = join(context.testDir, ".lando.yml");
+const header = "name: list-edits\nx-word: &word one\n";
+for (const first of ["*word","one"]) {
+  const source = header + "x-items: [" + first + ", two] # items\n";
+  yield* Effect.promise(() => Bun.write(file, source));
+  const set = yield* context.runCli(["lando","app:config","set","x-items[1]","[two, three]","--type","yaml","--format=json"]);
+  const final = yield* Effect.promise(() => Bun.file(file).text());
+  if (first === "*word") {
+    expect(JSON.parse(set.stdout).error.issues[0].reason).toBe("anchor-or-alias");
+    expect(final).toBe(source);
+  } else {
+    expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
+    expect(final).toBe(header + "x-items: # items\n  - one\n  - [two, three]\n");
+  }
+}`} />
     </Step>
   </Scenario>
   <Scenario id="empty-map-edits" render={false} reason="Adding fields to empty mappings preserves surrounding comments and blank lines">

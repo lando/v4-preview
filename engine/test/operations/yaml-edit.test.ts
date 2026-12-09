@@ -426,6 +426,61 @@ for (const mode of ["landofile", "config"] as const) {
     });
     expect(Result.isFailure(result) && result.failure.remediation).toContain("`lando config edit`");
   });
+  test.each([
+    ["a: [  'a,b',  two, three, ] # list\n", "a[0]", "it's", "a: [  'it''s',  two, three, ] # list\n"],
+    [
+      'a: # key\r\n  [one, "a,b",  three] # list\r\n',
+      "a[1]",
+      "x,y",
+      'a: # key\r\n  [one, "x,y",  three] # list\r\n',
+    ],
+    ["a: [one, 'two']", "a[1]", "new", "a: [one, 'new']"],
+    ["a: [ one, ]", "a[0]", "two", "a: [ two, ]"],
+    ["a: [  one,  two, three, ]", "a[0]", undefined, "a: [  two, three, ]"],
+    ['a: [one,  "a,b", three, ]', "a[1]", undefined, "a: [one,  three, ]"],
+    ["a: [one,  two, three, ]", "a[2]", undefined, "a: [one,  two, ]"],
+    ["a: # key\n  [one] # list\n", "a[0]", undefined, "a: # key\n  [] # list\n"],
+    ["a: [one, ]", "a[0]", undefined, "a: [ ]"],
+    [
+      "a: # key\n  [one, two]  # list\n",
+      "a[0]",
+      { name: "three" },
+      "a: # key\n  - name: three  # list\n  - two\n",
+    ],
+    ['a: ["one", two] # key\n', "a[1]", ["a,b", 3], 'a: # key\n  - "one"\n  - ["a,b", 3]\n'],
+  ] as const)("edits flow item %s at %s", async (source, key, value, expected) => {
+    expect(await prepare(source, key, value === undefined ? "unset" : "set", value)).toEqual(
+      Result.succeed(expected),
+    );
+  });
+  const merged = "a: &base\n  image: ubuntu\n  env:\n    X: one\n    Y: two\nweb:\n  <<: *base # defaults\n";
+  test.each([
+    [merged, "web.image", "debian", `${merged}  image: debian\n`],
+    [`${merged}  image: alpine # own\n`, "web.image", "debian", `${merged}  image: debian # own\n`],
+  ])("sets an own override without changing its merge source", async (source, key, value, expected) => {
+    expect(await prepare(source, key, "set", value)).toEqual(Result.succeed(expected));
+  });
+  test.each([
+    [merged, "web.image", "unset", "*base"],
+    [`${merged}  image: alpine\n`, "web.image", "unset", "*base"],
+    [merged, "web.env.X", "set", "*base"],
+    ["web:\n  <<:\n    image: alpine\n", "web.image", "unset", 'web["<<"]'],
+    ["a: &a\n  env: test\nb: &b\n  image: alpine\nweb:\n  <<: [*a, *b]\n", "web.image", "unset", "*b"],
+  ] as const)("refuses a shallow merge edit at %s %s", async (source, key, op, origin) => {
+    const result = await prepare(source, key, op, "new");
+    expect(Result.isFailure(result) && result.failure.issues[0]).toMatchObject({
+      reason: "merged-key",
+      message: expect.stringContaining(origin),
+      suggestion: expect.stringContaining("lando config edit"),
+    });
+  });
+  test.each([
+    ["a: &a one\nb: [*a, two]\n", "b[1]"],
+    ["b: [&a one, two]\n", "b[+]"],
+  ])("does not expand away references in %s", async (source, key) => {
+    const result = await prepare(source, key, "set", { k: 1 });
+    expect(Result.isFailure(result) && result.failure.issues[0]?.reason).toBe("anchor-or-alias");
+  });
   describe(`${mode} verified offset edits`, () => {
     if (mode === "config") {
       test("expanding an empty mapping preserves its comment separator", async () => {
@@ -642,14 +697,14 @@ test.each<{
   readonly tree?: Record<string, unknown>;
 }>([
   {
-    source: "# keep\nservices:\n  web:\n    routes: [one, two] # r\n",
+    source: "# keep\nservices:\n  web:\n    routes: [[hunter2], two] # r\n",
     key: "services.web.routes[0]",
     reason: "flow-collection",
     path: ["services", "web", "routes"],
     replaces: "services.web.routes",
   },
   {
-    source: "# keep\na:\n  - key: [1]\n",
+    source: "# keep\na:\n  - key: [[1]]\n",
     key: "a[0].key[0]",
     reason: "flow-collection",
     path: ["a", 0, "key"],
@@ -679,11 +734,11 @@ test.each<{
   { source: "# keep\na:\n  b: &shared.default v\n", key: "a", reason: "anchor-in-subtree", path: ["a"] },
   // Replacing `s.a` splices cleanly, but the result lacks `extra`, so the verifier rejects the suggestion.
   {
-    source: "# keep\ns:\n  a: [1]\n",
+    source: "# keep\ns:\n  a: [[1]]\n",
     key: "s.a[0]",
     reason: "flow-collection",
     path: ["s", "a"],
-    tree: { s: { a: [1] }, extra: 1 },
+    tree: { s: { a: [[1]] }, extra: 1 },
   },
   {
     source: "# keep\na:\n  b: |\n    x\n",
@@ -709,7 +764,7 @@ test.each<{
         key,
         path: editPath,
         tree: authored,
-        next: setAtPath(authored, editPath, 3),
+        next: setAtPath(authored, editPath, "rotated"),
         operation: "set",
         syntax: landofileSyntax("/fixture.yml"),
         file: "/fixture.yml",
@@ -731,11 +786,12 @@ test.each<{
   if (replaces === undefined) expect(remediation).toStartWith("Use `lando app:config edit`");
   else expect(remediation).toStartWith(`Replace \`${replaces}\` as a whole: \`${command}\``);
   expect(remediation).toContain("`lando app:config edit` or edit the file by hand");
+  expect(JSON.stringify(Result.isFailure(result) && result.failure)).not.toMatch(/hunter2|rotated/u);
 });
 
-test("a suggested replacement never repeats authored values", async () => {
+test("an alias refusal follows the chain to its definition without repeating authored values", async () => {
   // Given
-  const source = "# keep\nsecrets:\n  token: [hunter2] # r\n";
+  const source = "x-base: &base\n  token: hunter2\ncopy: &copy *base\nsecrets: *copy\n";
   const parse = (content: string) =>
     parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
       Effect.map((parsed) => (Predicate.isObject(parsed) ? parsed : {})),
@@ -746,10 +802,10 @@ test("a suggested replacement never repeats authored values", async () => {
     Effect.result(
       prepareConfigEdit({
         source,
-        key: "secrets.token[0]",
-        path: ["secrets", "token", 0],
+        key: "secrets.token",
+        path: ["secrets", "token"],
         tree,
-        next: setAtPath(tree, ["secrets", "token", 0], "rotated"),
+        next: setAtPath(tree, ["secrets", "token"], "rotated"),
         operation: "set",
         syntax: landofileSyntax("/fixture.yml"),
         file: "/fixture.yml",
@@ -758,10 +814,14 @@ test("a suggested replacement never repeats authored values", async () => {
     ),
   );
   // Then
-  expect(Result.isFailure(result) && result.failure.issues[0]?.suggestion).toContain("'secrets.token'");
+  expect(Result.isFailure(result) && result.failure.issues[0]).toMatchObject({
+    reason: "anchor-or-alias",
+    message: expect.stringMatching(/x-base\.token.*&base/),
+    suggestion: expect.stringContaining("lando app:config edit"),
+  });
   const reported = JSON.stringify(Result.isFailure(result) && result.failure);
   expect(reported).toContain("lando app:config edit");
-  expect(reported).not.toMatch(/hunter2|rotated/u);
+  expect(reported).not.toMatch(/hunter2|rotated|lando app:config set/u);
 });
 
 test("authored equality distinguishes symbol-backed directives from empty maps", () => {

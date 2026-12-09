@@ -20,33 +20,48 @@ export const landofileSyntax = (file: string, cwd = dirname(file)) => ({
   parse: (content: string) => parseLandofile({ file, cwd, content }),
 });
 
-export interface ConfigDocument<
+type Validation<D, E, R> =
+  | { readonly validateText: (text: string) => D | Effect.Effect<D, E, R> }
+  | {
+      readonly validateText?: undefined;
+      readonly decode: (tree: unknown) => D | Effect.Effect<D, E, R>;
+      /** Compare pre-existing issues without reporting other sources' warnings. */
+      readonly decodeBaseline?: (tree: unknown) => D | Effect.Effect<D, E, R>;
+    };
+
+export type ConfigDocument<
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
   ERead,
   EWrite,
   EAfter = never,
   R = never,
   EParse = never,
-> {
+> = Validation<D, EAfter | EParse, R> & {
   readonly file: string;
   /** Persisted text, never the seeded editor buffer. An absent file reads as empty text. */
   readonly readText: Effect.Effect<string, ERead, R>;
   readonly syntax: DocumentSyntax<EParse, R>;
   /** The command namespace for this document, such as `lando app:config`; refusals name its verbs. */
   readonly configCommand: string;
-  readonly decode: (next: unknown) => D | Effect.Effect<D, EAfter, R>;
-  /** Decodes the unchanged file for comparison; must not record warnings. Defaults to `decode`. */
-  readonly decodeBaseline?: ((current: unknown) => D | Effect.Effect<D, EAfter, R>) | undefined;
-  /** Validates exact editor bytes when tree decoding alone cannot preserve document semantics. */
-  readonly validateText?: ((text: string) => D | Effect.Effect<D, EAfter | EParse, R>) | undefined;
   readonly afterDecode?: (decoded: D) => EAfter | undefined;
   /** Schema that describes this document's keys; set failures name what the written key takes. */
   readonly schema?: ConfigSchemaName | undefined;
   readonly writeText: (file: string, text: string) => Effect.Effect<void, EWrite, R>;
-}
+};
 
 export const resolveDocumentEffect = <A, E, R>(value: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.isEffect(value) ? value : Effect.succeed(value);
+
+export const validateRevision = <D, E, R>(
+  validation: Validation<D, E, R>,
+  revision: { readonly text: string; readonly tree: unknown },
+  role: "candidate" | "baseline",
+) =>
+  Effect.suspend(() => {
+    if (validation.validateText) return resolveDocumentEffect(validation.validateText(revision.text));
+    const decode = role === "baseline" ? (validation.decodeBaseline ?? validation.decode) : validation.decode;
+    return resolveDocumentEffect(decode(revision.tree));
+  });
 
 export const persistMutation = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,

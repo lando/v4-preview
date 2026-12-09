@@ -49,6 +49,19 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
         message: "The edited serialization does not round-trip to the intended authored tree.",
         path: edit.path,
       };
+  const fail = (suggestion: string | undefined, remediation: string) =>
+    Effect.fail(
+      writeValidationErrorFromIssues({
+        file: input.file,
+        path: input.key,
+        issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
+        remediation: `${remediation} The file was left unchanged.`,
+      }),
+    );
+  if (refusal.suggestion) {
+    const suggestion = refusal.suggestion(input.configCommand);
+    return yield* fail(suggestion, suggestion);
+  }
   // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
   // The splice itself refuses a document-wide scanner problem and a replaced subtree that defines an anchor.
   let replaceable: ValidationIssuePath | undefined;
@@ -71,12 +84,8 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   }
   const suggestion =
     replaceable === undefined ? undefined : replacementSuggestion(input.configCommand, replaceable);
-  return yield* Effect.fail(
-    writeValidationErrorFromIssues({
-      file: input.file,
-      path: input.key,
-      issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
-      remediation: `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand. The file was left unchanged.`,
-    }),
+  return yield* fail(
+    suggestion,
+    `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand.`,
   );
 });

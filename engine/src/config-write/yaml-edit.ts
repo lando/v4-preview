@@ -1,10 +1,12 @@
-import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { type YamlDocument, yamlLine } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
+import { editFlowList } from "./yaml-flow-edit";
+import { fragment, itemFragment } from "./yaml-fragment";
 import {
+  type FlowListTarget,
   type LocatedEntry,
   explicitRefusal,
   listItemsUnder,
@@ -19,41 +21,14 @@ export interface YamlEdit {
   readonly operation: "set" | "unset" | "append";
 }
 
-const fragment = (key: string, value: unknown, indent: number, ending: string) => {
-  const emitted = emitLandofileYamlEither({ [key]: value });
-  if (Result.isFailure(emitted)) return Result.fail(emitted.failure.message);
-  return Result.succeed(
-    emitted.success
-      .trimEnd()
-      .split("\n")
-      .map((line) => " ".repeat(indent) + line)
-      .join(ending),
-  );
-};
-
-/**
- * One list item as the Landofile emitter writes it: the first line without its `- ` marker, then
- * continuation lines indented to `contentIndent`, the column where the item's first key starts.
- */
-const itemFragment = (value: unknown, contentIndent: number) => {
-  const emitted = emitLandofileYamlEither({ value: [value] });
-  if (Result.isFailure(emitted)) return Result.fail(emitted.failure.message);
-  const [first = "", ...rest] = emitted.success.trimEnd().split("\n").slice(1);
-  return Result.succeed([
-    first.slice("  - ".length),
-    ...rest.map((line) => " ".repeat(contentIndent) + line.slice("    ".length)),
-  ]);
-};
-
 export const spliceYamlEdit = (
   doc: YamlDocument,
   input: YamlEdit,
 ): Result.Result<string, UnsupportedEdit> => {
   const segments = input.path;
   const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
-  const located = locateYamlEdit(doc, segments);
+  const located = locateYamlEdit(doc, segments, input.operation);
   if (Result.isFailure(located)) return Result.fail(located.failure);
-  const { entry, parent, entries, indent } = located.success;
   const { text: source } = doc;
   const firstLine = yamlLine(doc, 0);
   const ending = source.slice(firstLine.contentEnd, firstLine.end) || "\n";
@@ -81,6 +56,14 @@ export const spliceYamlEdit = (
     const newline = holder.line.end > holder.line.contentEnd ? ending : "";
     return splice(holder.keyEnd, holder.line.end, `${suffix}${ending}${children}${newline}`);
   };
+  const flowChange = (target: FlowListTarget, value: unknown) =>
+    Result.flatMap(editFlowList(doc, target, { ...input, value, ending }), (change) =>
+      "children" in change
+        ? blockUnder(target.holder, change.children)
+        : splice(change.start, change.end, change.text),
+    );
+  if ("flow" in located.success) return flowChange(located.success, getAtPath(input.next, segments));
+  const { entry, parent, entries, indent } = located.success;
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(source);
     const { key, prefix, parent, emptyFlowParent } = located.success;
@@ -101,22 +84,8 @@ export const spliceYamlEdit = (
       return unsupported("uncertain-syntax", "Expected a list to append to.", segments);
     const item: unknown = list.at(-1);
     const node = entry.member.value;
-    if (node.kind === "sequence" && node.style === "flow") {
-      const emitted = fragment("value", item, 0, ending);
-      if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
-      const inline = emitted.success.slice("value:".length).trimStart();
-      const inner = source.slice(node.start + 1, node.end - 1).trimEnd();
-      if (inner.trim() !== "" && (item === null || typeof item !== "object") && !inline.includes(ending)) {
-        const hasTrailingComma = inner.endsWith(",");
-        const offset = node.start + 1 + inner.length - Number(hasTrailingComma);
-        return splice(offset, offset, `, ${inline}`);
-      }
-      if (typeof segments.at(-1) === "number")
-        return unsupported("flow-collection", "Flow collections on the edited path.", segments);
-      const block = fragment("value", list, entry.indent, ending);
-      if (Result.isFailure(block)) return unrepresentable(block.failure);
-      return blockUnder(entry, block.success.slice(block.success.indexOf(ending) + ending.length));
-    }
+    if (node.kind === "sequence" && node.style === "flow")
+      return flowChange({ flow: node, holder: entry, index: node.items.length }, item);
     if (node.kind !== "sequence" || node.style !== "block")
       return unsupported(
         "uncertain-syntax",

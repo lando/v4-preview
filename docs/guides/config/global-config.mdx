@@ -376,6 +376,14 @@ Inside a list of mappings, `[field=value]` selects the one entry whose `field` i
     </Step>
   </Scenario>
   <Scenario id="config-edit-refusal" render={false} reason="config.yml edits append to an empty list as block YAML, and edits the text editor cannot make or an entry selector that matches nothing are refused with a reason code and the file left alone">
+    <Step name="edit-a-flow-list-in-place">
+      <Run runtime="library" displayCode="lando config set 'notify.commands[1]' app:restart --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+const source = "notify:\n  commands: [app:start,  'app:stop',] # notify\n";
+yield* Effect.promise(() => Bun.write(file, source));
+const result = yield* context.runCli("lando config set 'notify.commands[1]' app:restart --format=json");
+expect(JSON.parse(result.stdout)).toMatchObject({ok:true,result:{changed:true}});
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source.replace("app:stop","app:restart"));`} />
+    </Step>
     <Step name="append-to-empty-list">
       <Run runtime="library" displayCode="lando config set 'notify.commands[+]' app:start --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
 yield* Effect.promise(() => Bun.write(file, "notify:\n  commands: [] # keep\njobs:\n  - name: report\n"));
