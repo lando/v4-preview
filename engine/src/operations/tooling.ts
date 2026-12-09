@@ -49,6 +49,7 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
@@ -59,6 +60,8 @@ export interface RunToolingOptions {
   readonly name: string;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
+  /** Asks for declared inputs this invocation left out; only an interactive terminal caller sets it. */
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
@@ -75,7 +78,7 @@ export interface RunToolingOptions {
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
-export { protectSuppliedValues } from "./tooling-input-admission.ts";
+export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 
 export const runToolingRedactionTokens = (result: RunToolingResult): ReadonlyArray<string> =>

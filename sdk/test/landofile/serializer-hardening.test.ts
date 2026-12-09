@@ -241,7 +241,7 @@ describe("Landofile serializer hardening — sortKeys option", () => {
   });
 
   test("sortKeys:true keeps a tooling task's flags and args in declaration order", () => {
-    // Given: args without `order` are read in declaration order; flags keep the author's order too.
+    // Given: flags are asked, and args without `order` are read, in declaration order.
     const tooling = {
       deploy: {
         flags: { zone: { prompt: { message: "Zone?" } }, alpha: { boolean: true } },

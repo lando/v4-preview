@@ -539,6 +539,13 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-questions",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-service-option",
       "invalid": {
         "status": "invalid",
@@ -924,6 +931,10 @@
     {
       "fixture": "docs/guides/flags-and-args/fixtures/malformed-task",
       "digest": "38bea87cbb745818b7960bc0079e07d5e38e2e7ef3ed2f4dc0fc4b91bc452ed5"
+    },
+    {
+      "fixture": "docs/guides/flags-and-args/fixtures/prompt-demo",
+      "digest": "99ba742f16b93249391075408c18bb0ac1338331bbb0c5aaf8c4221fa3499778"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/shared-flag-names",

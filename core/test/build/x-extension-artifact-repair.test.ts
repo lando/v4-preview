@@ -70,6 +70,7 @@ import { evolveHistoricalShorthand, shorthandDelta } from "./x-extension-shortha
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps, timestampsDelta } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -149,7 +150,7 @@ const beforeSchemaParity = (): JsonSchema =>
     ),
   );
 
-const expectedLandofile = (): JsonSchema =>
+const beforeToolingPrompt = (): JsonSchema =>
   evolveHistoricalBuildPrepare(
     evolveHistoricalBuildSteps(
       evolveHistoricalWhenStopped(
@@ -171,6 +172,8 @@ const expectedLandofile = (): JsonSchema =>
       ),
     ),
   );
+
+const expectedLandofile = (): JsonSchema => evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare");
 
 describe("closed x-* extension artifact repair", () => {
   test("pins the independently reviewed tooling sensitivity delta and source provenance", async () => {

@@ -28,8 +28,8 @@ export interface EmitLandofileOptions {
    * Defaults to `false`, preserving construction order with no behavior change.
    * Array element order is never reordered. Canonical-write call sites may opt
    * into sorted output for stabler diffs. A tooling task's `flags` and `args`
-   * keep their authored order even then, because args without `order` are read
-   * in declaration order.
+   * keep their order even then: missing flags are asked for, and args without
+   * `order` are read, in declaration order.
    */
   readonly sortKeys?: boolean;
   /**

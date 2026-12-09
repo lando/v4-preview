@@ -44,6 +44,7 @@ import { evolveHistoricalShorthand } from "./x-extension-shorthand-proof.ts";
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -160,7 +161,7 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalBuildPrepare(
+  const beforePrompt = evolveHistoricalBuildPrepare(
     evolveHistoricalBuildSteps(
       evolveHistoricalWhenStopped(
         evolveHistoricalIni(
@@ -187,6 +188,7 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
       ),
     ),
   );
+  const expected = evolveHistoricalToolingPrompt(beforePrompt, "directive");
   const result = source === "input" ? evolveHistoricalRecipeSecretReferences(expected) : expected;
   evolvedTypedCache.set(source, result);
   return result;

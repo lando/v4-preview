@@ -156,7 +156,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
-| `moreHttpPorts`, `plugins`, `pluginDirs`, tooling `level`, `usage`, `examples`, and `interactive` | `dropped`, with where to set it by hand | No |
+| A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |
+| `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `certs: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
@@ -198,6 +199,64 @@ Where file sync accelerates the service's app mount, Lando refuses `build.prepar
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
 When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service stays unversioned and a `needs-review` note explains that Lando 4 will choose the version itself (for `node`, from `.nvmrc` or `package.json` `engines.node`). Pin the version that matches your data before you start the app. `php`, `go`, `python`, and `ruby` always need a version in Lando 4, so an unversioned one is `unsupported` until you set it in the Lando 3 file.
+
+## Tooling questions
+
+A Lando 3 option that asked for its value with `interactive` converts to a Lando 4 flag that asks with [`prompt`](../tooling/flags-and-args.mdx#ask-for-a-missing-value):
+
+```yaml nolint
+# Lando 3 .lando.yml
+tooling:
+  word:
+    service: web
+    cmd: /app/word.sh
+    options:
+      word:
+        passthrough: true
+        alias:
+          - w
+        describe: Print what the word is
+        interactive:
+          type: input
+          message: What is the word?
+          default: bird
+          weight: 600
+```
+
+```yaml
+# Converted .lando.yml
+tooling:
+  word:
+    cmd: /app/word.sh
+    flags:
+      word:
+        alias: w
+        default: bird
+        description: "Print what the word is"
+        prompt:
+          message: "What is the word?"
+    service: web
+```
+
+`lando word` still asks on a terminal, and `lando word --word=fox` still doesn't. Lando 4 takes the kind of question from the flag itself, so the rest of the question moves onto the flag:
+
+| Lando 3 `interactive` | Converted flag |
+| --- | --- |
+| `message` | `prompt.message`. A question without one asks with the option name |
+| `default` | `default`, which Lando 4 offers as the answer |
+| `type: input` | A text question |
+| `type: confirm` | `boolean: true`, a yes or no question |
+| `type: list`, `rawlist`, or `expand` with `choices` | `choices`, a list question |
+| `type: password` | `sensitive: true`, a masked question. Its `default` is dropped |
+
+Read these diagnostics before you rely on a converted question:
+
+- Lando 3 asked only while the option had no value or the value `false`, so an option with any other `default` never asked. Conversion keeps that default and reports the question as `dropped`. Add `prompt` to the flag by hand if you want Lando 4 to ask. An option with `default: false` still asked, and Enter gave the question's own `default`, so that becomes the flag default, with a `rewritten` note.
+- Lando 3 asked in `weight` order, lowest first, and in declaration order among equal weights. Lando 4 asks in the order the flags are declared, so conversion writes the flags in Lando 3's asking order and the questions come in the same order as before. A flag that doesn't ask counts as weight `0`, Lando 3's default. Reorder the flags in the converted file to change the order.
+- Without a terminal Lando 4 never asks. It uses the flag `default`, which is now the question's `default`, so a script gets that value without passing the flag.
+- A `number` or `editor` question converts to a text question with a `needs-review` note. A `checkbox` question, any other type, and `when`, `validate`, and `filter` are `dropped`.
+
+Lando 3 never asked for positional arguments. To ask for one in Lando 4, add `prompt` to the converted arg.
 
 ## Service ports
 
@@ -482,6 +541,29 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="dockerfile-hooks-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tooling-questions" render>
+    <Step name="preview-questions">
+      <UseFixture name="lando3-questions" />
+      <Run command="lando app:config:translate --from lando3 --format=json" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"dropped\"[\\s\\S]*Lando 3 never asked this question, because the option's default always gave it a value\\." } }} />
+    </Step>
+    <Step name="write-questions">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file="lando3-questions/.lando.yml" expect={{ regex: "      word:\n        alias: w\n        default: bird\n        description: \"Print what the word is\"\n        prompt:\n          message: \"What is the word\\?\"\n" }} />
+      <Verify file="lando3-questions/.lando.yml" expect={{ regex: "      environment:\n        default: dev\n        description: \"Where to print it\"\n      zone:\n[\\s\\S]*?\n      word:\n" }} />
+      <Verify file="lando3-questions/.lando.yml" expect={{ not: { regex: "interactive|weight" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Hidden reason="A question Lando 3 asked over a false option default keeps the question's default as the flag default">
+      <Step name="question-default-over-false-option">
+        <Verify file="lando3-questions/.lando.yml" expect={{ regex: "      backup:\n        boolean: true\n        default: true\n        prompt:\n          message: \"Back up first\\?\"\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="questions-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

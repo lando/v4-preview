@@ -142,8 +142,8 @@ const DROPPED_TASK_KEYS: Readonly<Record<string, readonly [string, string]>> = {
     "Move the examples into the task description or project documentation.",
   ],
   interactive: [
-    "Lando 4 tooling does not prompt for input.",
-    "Pass values as flags or arguments, or give them defaults.",
+    "Lando 3 read interactive on a task's options; on the task itself it asked nothing.",
+    "To ask for a value in Lando 4, add prompt.message to a flag or arg.",
   ],
 };
 
