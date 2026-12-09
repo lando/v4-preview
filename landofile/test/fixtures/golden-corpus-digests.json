@@ -494,6 +494,13 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-global-storage",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-layers",
       "invalid": {
         "status": "invalid",
@@ -1951,6 +1958,14 @@
         "status": "invalid",
         "tag": "NotImplementedError"
       }
+    },
+    {
+      "fixture": "docs/guides/storage/fixtures/share-storage-refused",
+      "digest": "9fc05deeacc75428b6a51f6e71fd857e84de0075af35b8dc78eba7c821a47f9d"
+    },
+    {
+      "fixture": "docs/guides/storage/fixtures/share-storage",
+      "digest": "59e909575eec319c410dd96477e08d1981262a9d83bbdf76685a22377b1b1bb9"
     },
     {
       "fixture": "docs/guides/storage/fixtures/storage-reset",

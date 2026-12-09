@@ -1,0 +1,10 @@
+services:
+  web:
+    type: "node:22"
+    storage:
+      - store: npm-cache
+        target: /var/lib/npm-cache
+        kind: cache
+        key: npm-cache
+    mounts:
+      - "~/shared:/shared"

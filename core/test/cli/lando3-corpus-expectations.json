@@ -725,13 +725,13 @@
           "sourceId": "core/examples/storage/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "db", "storage", 3, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         },
         {
           "sourceId": "core/examples/storage/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "alpine", "persistent-storage", 2, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         }
       ]
     },
@@ -747,7 +747,7 @@
           "sourceId": "core/examples/storage/app2/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "alpine", "storage", 0, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         }
       ]
     },
