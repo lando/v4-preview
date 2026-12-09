@@ -50,6 +50,26 @@ export const collectSmokeE2eFiles = (root: string): Promise<readonly string[]> =
 
 const asPathArgs = (files: readonly string[]): readonly string[] => files.map((file) => `./${file}`);
 
+type Shard = { readonly flag: string; readonly index: number; readonly count: number };
+
+const takeShard = (
+  args: ReadonlyArray<string>,
+  selection: string,
+): { readonly shard: Shard | undefined; readonly rest: ReadonlyArray<string> } => {
+  const flags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  if (flags.length > 1) throw new Error(`Pass only one --shard for ${selection}.`);
+  const flag = flags[0];
+  const rest = args.filter((arg) => arg !== flag);
+  if (flag === undefined) return { shard: undefined, rest };
+  const spec = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(flag);
+  const index = Number(spec?.[1]);
+  const count = Number(spec?.[2]);
+  if (spec === null || index > count) {
+    throw new Error(`${selection} takes --shard=<i>/<n> with 1 <= i <= n; got ${flag}`);
+  }
+  return { shard: { flag, index, count }, rest };
+};
+
 export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
@@ -58,9 +78,10 @@ export const expandGuideSelection = async (
   const nonLive = args.includes(NON_LIVE_FLAG);
   if (!nonLive && !args.includes(SMOKE_E2E_FLAG)) return args;
   if (nonLive) {
-    if (args.length !== 1 || env.LANDO_GUIDE_E2E === "1") {
+    const { shard, rest } = takeShard(args, NON_LIVE_FLAG);
+    if (rest.length !== 1 || env.LANDO_GUIDE_E2E === "1") {
       throw new Error(
-        `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
+        `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone (apart from --shard) without LANDO_GUIDE_E2E=1.`,
       );
     }
     const files = await collectScenarioFiles(root, (prefix) => !hasExplicitE2eLayer(prefix));
@@ -69,32 +90,33 @@ export const expandGuideSelection = async (
         `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
       );
     }
-    return asPathArgs(files);
+    if (shard === undefined) return asPathArgs(files);
+    // Bun deals the files round-robin and passes a leg it deals none, which would hide a skipped leg.
+    if (files.length < shard.count) {
+      throw new Error(
+        `${NON_LIVE_FLAG} found ${files.length} non-live scenarios for ${shard.count} shards; lower the shard count`,
+      );
+    }
+    return [...asPathArgs(files), shard.flag];
   }
-  const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
-  if (shardFlags.length > 1) throw new Error(`Pass only one --shard for ${SMOKE_E2E_FLAG}.`);
-  const shardFlag = shardFlags[0];
-  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== shardFlag);
+  const { shard, rest: bunArgs } = takeShard(
+    args.filter((arg) => arg !== SMOKE_E2E_FLAG),
+    SMOKE_E2E_FLAG,
+  );
   const files = await collectSmokeE2eFiles(root);
   if (files.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
-  if (shardFlag === undefined) return [...asPathArgs(files), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
-  const spec = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(shardFlag);
-  const index = Number(spec?.[1]);
-  const count = Number(spec?.[2]);
-  if (spec === null || index > count) {
-    throw new Error(`${SMOKE_E2E_FLAG} takes --shard=<i>/<n> with 1 <= i <= n; got ${shardFlag}`);
-  }
+  if (shard === undefined) return [...asPathArgs(files), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
   // A shard with no files would hide a skipped leg.
-  if (files.length < count) {
+  if (files.length < shard.count) {
     throw new Error(
-      `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${count} shards; lower the shard count`,
+      `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${shard.count} shards; lower the shard count`,
     );
   }
-  const selected = await selectSmokeE2eShard(files, root, { index, count });
+  const selected = await selectSmokeE2eShard(files, root, shard);
   return [...asPathArgs(selected), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
 };
 

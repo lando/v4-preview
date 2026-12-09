@@ -114,3 +114,30 @@ questions. Decide from it:
 Everything in the live region repeats in the source-mapped document after
 exit. The mapped document stays the authoritative annotated output; the live
 region exists only so a job that never exits still leaves a trail.
+
+## December 2026: a slow runner, not a stall
+
+The next cap hits carried live output, and the output never stopped. Job
+147870594078 (run 48163720468) passed 845 of 986
+scenarios before the cap cancelled it, and every scenario was uniformly slower
+than on a fast run (`storage:reset-one-service-storage` took 67 seconds against
+46).
+
+| | |
+| --- | --- |
+| Window | 2026-12-08 16:37Z to 2026-12-09 01:57Z, runs 48108218023 to 48209115761 |
+| Completed runs | 15 |
+| Job duration | median 28.4 min, p90 30.3 min |
+| Cancelled at cap | 2 |
+| Failed after 29 minutes | 3 |
+
+The healthy runs no longer finish in 10 minutes. The job's work grew until it
+sat within a few minutes of the cap on a normal day, so ordinary runner
+variance tipped it over. Windows x64 (p90 27.3 minutes over 60 runs) and macOS
+Intel (p90 29.3 minutes over 19 runs) sat just as close.
+
+All three now run as two legs; see
+[the guide scenario jobs](./ci.md#guide-e2e-smoke-subset). In the sampled
+logs, the heavier leg carries 50.5 to 50.9% of a cell's test time, which puts
+a windows-arm64 leg near 16 minutes at the old p90. `timeout-minutes` stays 30,
+so a genuine stall still fails at the cap.
