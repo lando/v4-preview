@@ -54,7 +54,7 @@ const fromProblem = (
     case "tab":
       return parseError(file, `Tabs are not supported in Landofiles at line ${line}`, line);
     case "line":
-      return parseError(file, `Malformed YAML at line ${line}`, line, 1);
+      return located(`Malformed YAML at line ${line}`);
     case "indentation":
       return located(`Malformed YAML indentation at line ${line}`);
     case "colon-space":
