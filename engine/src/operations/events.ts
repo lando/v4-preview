@@ -22,6 +22,7 @@ import type {
 import { LANDO_HOST_EVENT_ENV, ServiceName, isDownRunStatus } from "@lando/sdk/schema";
 // allow: SIZE_OK - the lifecycle bracket owns admission, execution, and failure compensation as one scoped coordinator.
 import {
+  BuildOrchestrator,
   EnvironmentValueResolver,
   EventService,
   type LandoEvent,
@@ -47,7 +48,7 @@ import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
-import { containerCmdStepService, isTeardownPreEvent } from "./event-step-availability.ts";
+import { containerCmdStepService, isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
@@ -150,7 +151,8 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
   const resolved: EventStepPlan[] = [];
   const unavailable: UnavailableTeardownStep[] = [];
   for (const entry of compiled) {
-    if (entry.status !== "active") {
+    // A one-off container needs neither a running service nor one in the selection.
+    if (entry.status !== "active" || isEphemeralStep(entry.step)) {
       resolved.push(entry);
       continue;
     }
@@ -232,6 +234,43 @@ const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<Una
       context: { app: String(plan.id), event, index: String(index), service, status },
     })),
   );
+
+/**
+ * Destroy runs `post-stop` after it removed the app's containers and possibly its storage, so an
+ * ephemeral step there has no service to copy and would recreate volumes. Skip each with a warning.
+ */
+export const skipEphemeralSteps = Effect.fnUntraced(function* (plan: AppPlan, event: LandofileEventName) {
+  const steps = plan.events?.[event] ?? [];
+  const skipped = new Set(steps.filter((entry) => entry.status === "active" && isEphemeralStep(entry.step)));
+  if (skipped.size === 0) return plan;
+  const reason = "lando destroy removed its service";
+  yield* publishCommandWarnings(
+    [...skipped].map((entry) => {
+      const service = hostStepService(entry.step, plan.primaryService) ?? "";
+      return {
+        code: "LANDO_EVENT_STEP_SKIPPED" as const,
+        message: `Skipped events.${event}[${entry.sourceIndex}]: ${reason}, so no one-off container of ${service} can run it.`,
+        remediation: "Move the step to pre-stop or pre-destroy to run it before Lando removes the app.",
+        context: {
+          app: String(plan.id),
+          event,
+          index: String(entry.sourceIndex),
+          service,
+          status: "removed",
+        },
+      };
+    }),
+  );
+  return {
+    ...plan,
+    events: {
+      ...plan.events,
+      [event]: steps.map((entry) =>
+        skipped.has(entry) ? { ...entry, status: "skipped" as const, skipReason: reason } : entry,
+      ),
+    },
+  };
+});
 
 export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   plan: AppPlan,
@@ -371,6 +410,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const context: ExpressionContext = payload === undefined ? {} : { event: payload };
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
+      const builds = yield* Effect.serviceOption(BuildOrchestrator);
       yield* runToolingStepProgram(
         program,
         context,
@@ -383,6 +423,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             : { prepareContainerStep: options.prepareContainerStep }),
           ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
+          builds,
           privateFileAccess: privateFileAccess.value,
           environmentResolver,
           ...(Option.isSome(processRunner) ? { processRunner: processRunner.value } : {}),

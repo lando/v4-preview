@@ -25,6 +25,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIncludeChecksum } from "./x-extension-include-checksum-proof.ts";
 import { evolveHistoricalIncludeWhen } from "./x-extension-include-when-proof.ts";
@@ -189,7 +190,9 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
       ),
     ),
   );
-  const expected = evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforePrompt, "directive"));
+  const expected = evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforePrompt, "directive")),
+  );
   const result = source === "input" ? evolveHistoricalRecipeSecretReferences(expected) : expected;
   evolvedTypedCache.set(source, result);
   return result;

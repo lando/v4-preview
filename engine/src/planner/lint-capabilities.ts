@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 import { routerEnabledFrom } from "../config/router-config.ts";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
@@ -35,6 +36,7 @@ import { servicePullPolicy } from "./pull-policy.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import {
   agentSocketCapabilityErrors,
+  assertEphemeralStepsSupported,
   assertRouteNetworkingSupported,
   assertServiceInitSupported,
   mountResourceIntent,
@@ -222,6 +224,13 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       capabilities,
       routerEnabledFrom(resolution.globalConfig?.router, landofile.router) &&
         [...resolution.routes.values()].some((routes) => (routes?.length ?? 0) > 0),
+    ),
+  );
+  yield* check(
+    assertEphemeralStepsSupported(
+      provider,
+      capabilities,
+      Object.values(landofile.events ?? {}).some((steps) => (steps ?? []).some(isEphemeralStep)),
     ),
   );
   for (const { feature } of resolution.endpointProjection.preparedApp.activations) {

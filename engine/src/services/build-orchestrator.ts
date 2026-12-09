@@ -33,6 +33,30 @@ const SelectedProvider = Context.Reference<RuntimeProviderShape | undefined>(
   { defaultValue: (): RuntimeProviderShape | undefined => undefined },
 );
 
+/**
+ * The artifact builds one lifecycle operation shares. A step that needs a service's image before
+ * the operation's own build (an ephemeral `pre-start` step) builds it with the operation's
+ * `refresh`; within the operation each service is refreshed once, and later builds reuse that
+ * result instead of refreshing it again.
+ */
+export interface OperationBuilds {
+  readonly refresh: boolean;
+  readonly built: Set<string>;
+}
+
+export const OperationBuildsRef = Context.Reference<OperationBuilds | undefined>(
+  "@lando/engine/OperationBuilds",
+  { defaultValue: (): OperationBuilds | undefined => undefined },
+);
+
+export const withOperationBuilds = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  options: { readonly refresh: boolean },
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() =>
+    effect.pipe(Effect.provideService(OperationBuildsRef, { refresh: options.refresh, built: new Set() })),
+  );
+
 export const withBuildProvider = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   provider: RuntimeProviderShape,
@@ -84,6 +108,7 @@ export const layer = Layer.effect(
       build: Effect.fn("BuildOrchestrator.build")(function* (plan, options) {
         yield* validateHealthcheckExecution(plan, hostProbeRunners);
         const refresh = options?.refresh === true;
+        const operation = yield* OperationBuildsRef;
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
         const redaction = yield* registerBuildRedaction(plan);
         // Prepare jobs build nothing of their own; their service's build covers them.
@@ -117,7 +142,7 @@ export const layer = Layer.effect(
                   paths,
                   progress,
                   provider,
-                  refresh,
+                  refresh: refresh && operation?.built.has(String(service.name)) !== true,
                   plan,
                   redaction,
                   service,
@@ -134,6 +159,7 @@ export const layer = Layer.effect(
           }).pipe(Effect.map((waves) => waves.flat()));
           const realized: Record<string, ServicePlan> = { ...plan.services };
           for (const { service } of built) realized[service.name] = service;
+          if (refresh) for (const { service } of built) operation?.built.add(String(service.name));
           const services = withPrepareJobArtifacts(realized);
           if (built.some((entry) => entry.dispatched))
             yield* sweepAppBuildTranscripts({

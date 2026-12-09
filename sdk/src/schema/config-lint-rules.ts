@@ -322,13 +322,13 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. A lint-only warning flags a container step in an event that runs while its service is down.",
+      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down.",
     examplePaths: ["events.pre-buidl", "events.pre-start[0]"],
     reasons: [
       {
         id: "container-step-unavailable",
         summary:
-          'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. Move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',
+          'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. In `pre-start` or `post-stop`, set `ephemeral: true` to run it in a one-off container of the service. Otherwise move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',
       },
     ],
   },

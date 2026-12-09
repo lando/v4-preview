@@ -23,8 +23,13 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import {
+  BuildOrchestrator,
+  type CommandSpec,
+  type EphemeralServiceTarget,
   EventService,
+  type ExecChunk,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ShellRunner,
   ToolingEngine,
   type ToolingInvocation,
@@ -35,12 +40,14 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, type Context, DateTime, Effect, Layer } from "effect";
+import { Cause, type Context, DateTime, Effect, Layer, Stream } from "effect";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
   runAppEvent,
   runPostAppEvent,
+  skipEphemeralSteps,
 } from "../../src/operations/events.ts";
 import {
   compileEffectiveEvents,
@@ -1691,7 +1698,7 @@ describe("events that run while a service may be down", () => {
       );
       expect(result).toBeInstanceOf(LandofileEventStepFailedError);
       expect(result.remediation).toBe(
-        'Fix pre-start step 1, then rerun the lifecycle command. Move the command to services.web.build.app to run it once in each new container, or to post-start to run it on every start, or set service: ":host" to run it on the host.',
+        'Fix pre-start step 1, then rerun the lifecycle command. Set ephemeral: true to run it in a one-off container of web before the service starts, move it to services.web.build.app to run it once in each new container or to post-start to run it on every start, or set service: ":host" to run it on the host.',
       );
     },
   );
@@ -1718,7 +1725,236 @@ describe("events that run while a service may be down", () => {
       {
         code: "LANDO_EVENT_STEP_FAILED",
         remediation:
-          'Fix post-stop step 1, then rerun the lifecycle command. Move the command to pre-stop, or set service: ":host" to run it on the host.',
+          'Fix post-stop step 1, then rerun the lifecycle command. Set ephemeral: true to run it in a one-off container of web, move it to pre-stop, or set service: ":host" to run it on the host.',
+      },
+    ]);
+  });
+});
+
+describe("ephemeral event steps", () => {
+  const metadata = eventPlan().metadata;
+  const web = {
+    name: ServiceName.make("web"),
+    type: "test",
+    provider: ProviderId.make("test"),
+    image: "alpine:3",
+    mounts: [
+      {
+        type: "bind" as const,
+        source: "/tmp/ephemeral-app",
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        realization: "accelerated" as const,
+        mountKey: "app-mount",
+      },
+    ],
+    environment: {},
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  };
+  const appWith = (
+    landofileEvents: NonNullable<Parameters<typeof compileEffectiveEvents>[0]["landofile"]["events"]>,
+  ) =>
+    withEventsPlan(
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("web"),
+        services: { web, worker: { ...web, name: ServiceName.make("worker"), mounts: [] } },
+      },
+      compileEffectiveEvents({
+        landofile: { events: landofileEvents },
+        hostEvents: {},
+        services: { web: {}, worker: {} },
+        primary: "web",
+      }),
+    );
+  interface OneOff {
+    readonly target: EphemeralServiceTarget;
+    readonly command: CommandSpec;
+  }
+  const harness = (
+    options: {
+      readonly exitCode?: number;
+      readonly capable?: boolean;
+      /** Services the runtime reports as exited. */
+      readonly down?: ReadonlyArray<string>;
+    } = {},
+  ) => {
+    const oneOffs: OneOff[] = [];
+    const built: string[][] = [];
+    const execs: ToolingInvocation[] = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, ephemeralServiceRun: options.capable ?? true },
+      inspect: (target) =>
+        Effect.succeed({
+          app: target.app,
+          service: target.service,
+          providerId: ProviderId.make("test"),
+          publications: { status: "unknown" as const },
+          status: options.down?.includes(String(target.service)) === true ? "exited" : "running",
+        }),
+      runEphemeralService: (target, command) => {
+        oneOffs.push({ target, command });
+        return Stream.make<ReadonlyArray<ExecChunk>>(
+          { kind: "stdout", chunk: new TextEncoder().encode("ran") },
+          { exitCode: options.exitCode ?? 0 },
+        );
+      },
+    };
+    const layer = Layer.mergeAll(
+      eventRuntime(execs),
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+          select: () => Effect.succeed(provider),
+        }),
+      ),
+      Layer.succeed(
+        BuildOrchestrator,
+        BuildOrchestrator.of({
+          build: (plan) =>
+            Effect.sync(() => {
+              built.push(Object.keys(plan.services));
+              return {
+                ...plan,
+                services: Object.fromEntries(
+                  Object.values(plan.services).map((service) => [
+                    service.name,
+                    { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
+                  ]),
+                ),
+              };
+            }),
+          buildApp: () => Effect.void,
+        }),
+      ),
+      Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
+    );
+    return { oneOffs, built, execs, layer };
+  };
+
+  test("a pre-start step runs in a one-off copy of its built service, with the host files, and never execs", async () => {
+    // Given: the app is not running, and its file-synced app mount is empty until the first sync.
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", service: "web", ephemeral: true }] });
+    const run = harness();
+    // When
+    await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer)));
+    // Then
+    expect(run.execs).toEqual([]);
+    expect(run.built).toEqual([["web"]]);
+    expect(run.oneOffs).toHaveLength(1);
+    const [oneOff] = run.oneOffs;
+    expect(oneOff?.target.service).toBe(ServiceName.make("web"));
+    expect(oneOff?.target.plan.services[ServiceName.make("web")]).toMatchObject({
+      artifact: { kind: "ref", ref: "built/web" },
+      mounts: [{ type: "bind", source: "/tmp/ephemeral-app", target: "/app", realization: "passthrough" }],
+    });
+    expect(oneOff?.command.command).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+  });
+
+  test("a bare ephemeral step copies the primary service", async () => {
+    const plan = appWith({ "post-stop": [{ cmd: "cleanup", ephemeral: true }] });
+    const run = harness();
+    await Effect.runPromise(runPostAppEvent(plan, "post-stop").pipe(Effect.provide(run.layer)));
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("web")]);
+    expect(run.execs).toEqual([]);
+  });
+
+  test("a non-zero exit fails the step like an exec step does", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "false", service: "worker", ephemeral: true }] });
+    const run = harness({ exitCode: 4 });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer), Effect.flip),
+    );
+    expect(error).toBeInstanceOf(LandofileEventStepFailedError);
+    expect(error).toMatchObject({ event: "pre-start", index: 0, exitCode: 4, service: "worker" });
+  });
+
+  test("a provider without one-off service containers fails the step with a capability error", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", ephemeral: true }] });
+    const run = harness({ capable: false });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer), Effect.flip),
+    );
+    expect(error).toBeInstanceOf(LandofileEventStepFailedError);
+    expect(run.oneOffs).toEqual([]);
+    expect(error.remediation).toContain("Choose a provider that runs one-off service containers");
+  });
+
+  test("an ephemeral pre-stop step runs although its service is down, and is not skipped", async () => {
+    const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker", ephemeral: true }] });
+    const run = harness();
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runAppEvent(plan, "pre-stop");
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(run.layer)),
+    );
+    expect(warnings).toEqual([]);
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+  });
+
+  test.each(["pre-start", "post-start", "pre-restart", "post-restart"] as const)(
+    "a selected %s runs an ephemeral step whose service is down and not selected",
+    async (event) => {
+      const plan = appWith({ [event]: [{ cmd: "composer install", service: "worker", ephemeral: true }] });
+      const run = harness({ down: ["worker"] });
+      const notices = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event, { services: ["web"] });
+          return yield* events.query("message.info");
+        }).pipe(Effect.provide(run.layer)),
+      );
+      expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+      expect(notices.filter(({ body }) => body.startsWith("Skipped"))).toEqual([]);
+    },
+  );
+
+  test("an ephemeral step skips the idle-target start task brackets pass, so its down service stays stopped", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "check", service: "worker", ephemeral: true }] });
+    const run = harness({ down: ["worker"] });
+    const prepared: string[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "pre-start", undefined, {
+        prepareContainerStep: (_provider, step) =>
+          Effect.sync(() => {
+            prepared.push(String(step.service));
+            return { refreshed: false, started: [], parked: [], inconclusive: false };
+          }),
+      }).pipe(Effect.provide(run.layer)),
+    );
+    expect(prepared).toEqual([]);
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+  });
+
+  test("destroy skips an ephemeral post-stop step with a coded warning, since it removed the service", async () => {
+    const plan = appWith({
+      "post-stop": [
+        { cmd: "cleanup", service: "web", ephemeral: true },
+        { cmd: "echo done", service: ":host" },
+      ],
+    });
+    const run = harness();
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop"), "post-stop");
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(run.layer), Effect.provide(hostShellRunnerLayer)),
+    );
+    expect(run.oneOffs).toEqual([]);
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_EVENT_STEP_SKIPPED",
+        context: { app: String(plan.id), event: "post-stop", index: "0", service: "web", status: "removed" },
       },
     ]);
   });

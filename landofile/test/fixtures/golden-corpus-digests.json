@@ -747,6 +747,10 @@
       "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-ephemeral",
+      "digest": "b75e26b0152682dbbf6e51a3c652bcedffdfa5fc4aa231d71d79a833f270c46d"
+    },
+    {
       "fixture": "docs/guides/events/fixtures/events-failure",
       "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },

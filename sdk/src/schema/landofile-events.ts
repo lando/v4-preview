@@ -62,6 +62,10 @@ const EventCmdFields = {
   user: Schema.optionalKey(Schema.String).annotateKey({
     description: "User this cmd step runs as inside the target service.",
   }),
+  ephemeral: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description:
+      "When true, runs this cmd step in a temporary container created from the target service's image, mounts, environment, and user, then removes it. The service and its peers are not started, so the step works in pre-start and post-stop. Not allowed with service :host or in post-destroy.",
+  }),
 };
 
 const EventCommandFields = {

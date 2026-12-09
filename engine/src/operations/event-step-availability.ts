@@ -24,12 +24,17 @@ export const isTeardownPreEvent = (event: string): event is TeardownPreEvent =>
 export const isContainerUnavailableEvent = (event: string): event is HostEventContainerForbiddenName =>
   (CONTAINER_UNAVAILABLE_EVENTS as ReadonlyArray<string>).includes(event);
 
+/** A `cmd` step that runs in a one-off container of its service, which needs no running service. */
+export const isEphemeralStep = (step: string | object): boolean =>
+  typeof step !== "string" && "ephemeral" in step && step.ephemeral === true;
+
 /**
- * The service a project `cmd` step execs in, or undefined for a host step and for `task:` and
- * `command:` steps, whose targets are decided by the task or command they run.
+ * The service a project `cmd` step execs in, or undefined for a host step, an ephemeral step, and
+ * `task:` and `command:` steps, whose targets are decided by the task or command they run.
  */
 export const containerCmdStepService = (step: EventStep, primary: string | undefined): string | undefined => {
   if (typeof step === "string") return primary;
+  if (isEphemeralStep(step)) return undefined;
   if ("task" in step && step.task !== undefined) return undefined;
   if ("command" in step && step.command !== undefined) return undefined;
   const service = "service" in step && step.service !== undefined ? step.service : primary;
@@ -45,12 +50,12 @@ export const containerUnavailableAdvice = (
     case "pre-start":
       return {
         message: `runs in service ${service} before Lando starts it, so the service may not be running.`,
-        suggestion: `Move the command to services.${service}.build.app to run it once in each new container, or to post-start to run it on every start, or set service: ":host" to run it on the host.`,
+        suggestion: `Set ephemeral: true to run it in a one-off container of ${service} before the service starts, move it to services.${service}.build.app to run it once in each new container or to post-start to run it on every start, or set service: ":host" to run it on the host.`,
       };
     case "post-stop":
       return {
         message: `runs in service ${service} after Lando stops it.`,
-        suggestion: `Move the command to pre-stop, or set service: ":host" to run it on the host.`,
+        suggestion: `Set ephemeral: true to run it in a one-off container of ${service}, move it to pre-stop, or set service: ":host" to run it on the host.`,
       };
     case "post-destroy":
       return {

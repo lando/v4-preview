@@ -175,12 +175,55 @@ test("warns about container steps in events that run while their service is down
     );
     expect(findings[0]?.suggestion).toContain("services.web.build.app");
     expect(findings[1]?.suggestion).toBe(
-      'Move the command to pre-stop, or set service: ":host" to run it on the host.',
+      'Set ephemeral: true to run it in a one-off container of web, move it to pre-stop, or set service: ":host" to run it on the host.',
     );
     expect(findings[0]?.source).toMatchObject({
       file: join(root, ".lando.yml"),
       path: ["events", "pre-start", 0],
     });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("ephemeral steps need no running service, but cannot target the host or run after destroy", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-event-ephemeral-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: events",
+        "primary: web",
+        "services:",
+        "  web:",
+        "    type: nginx",
+        "events:",
+        "  pre-start:",
+        "    - cmd: composer install",
+        "      ephemeral: true",
+        "  post-stop:",
+        "    - cmd: cleanup",
+        "      service: ':host'",
+        "      ephemeral: true",
+        "  post-destroy:",
+        "    - cmd: archive",
+        "      service: web",
+        "      ephemeral: true",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    // Then
+    const findings = result.violations.filter(({ rule }) => rule === "landofile.event");
+    expect(findings.map(({ path, severity }) => ({ path, severity }))).toEqual([
+      { path: ["events", "post-stop", 0, "service"], severity: "error" },
+      { path: ["events", "post-destroy", 0, "ephemeral"], severity: "error" },
+    ]);
+    expect(findings[1]?.suggestion).toContain("pre-destroy");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -37,6 +37,7 @@ import {
   publishAndRunPostAppEvent,
   runAppEvent,
   runAppInitEvents,
+  skipEphemeralSteps,
   unavailableTeardownSteps,
 } from "./events.ts";
 import {
@@ -345,7 +346,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     teardownEvents === undefined
       ? undefined
       : yield* publishAndRunPostAppEvent(
-          teardownEvents.plan,
+          yield* skipEphemeralSteps(teardownEvents.plan, "post-stop"),
           "post-stop",
           PostStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
         );
