@@ -2,31 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { runCli } from "../../src/cli/index.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const runSourcePath = resolve(repoRoot, "core/src/cli/run.ts");
 
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runSourceCli = async (args: ReadonlyArray<string>): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runSourceCli = (args: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: repoRoot }, args);
 
 describe("native CLI dispatch unification", () => {
   test("source and compiled entries delegate to the native dispatcher", async () => {

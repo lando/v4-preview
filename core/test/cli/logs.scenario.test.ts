@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { followLogsApp, logsApp, renderLogsAppResult } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
@@ -44,16 +44,9 @@ import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream, Struct } from "ef
 import { logsSpec } from "../../src/cli/command-specs/app/logs.ts";
 import { globalLogsSpec } from "../../src/cli/command-specs/meta/global/logs.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   ...Struct.omit(TestRuntimeProvider.capabilities, [
@@ -129,22 +122,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeLogsLayer = (
   overrides: {

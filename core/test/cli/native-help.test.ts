@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { Effect } from "effect";
 import { suggestCommandForSuffix } from "../../src/cli/built-in-command-registry.ts";
@@ -9,9 +9,7 @@ import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
 import { metaEventsFollowSpec } from "../../src/cli/command-specs/meta/events/follow.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { unknownCommandError } from "../../src/cli/unknown-command-error.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const nonHiddenBuiltInCount = Object.values(COMMAND_REGISTRY_MANIFEST.commands).filter(
   (entry) => !entry.hidden,
@@ -22,22 +20,12 @@ type RunOptions = {
   readonly env?: Readonly<Record<string, string>>;
 };
 
-const runCli = async (argv: ReadonlyArray<string>, options: RunOptions = {}) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    // Default outside any app: a Landofile above the repo would route unknown commands to tooling.
-    cwd: options.cwd ?? tmpdir(),
-    ...(options.env === undefined ? {} : { env: options.env }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+// Default outside any app: a Landofile above the repo would route unknown commands to tooling.
+const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
+  runSource(
+    { root: options.cwd ?? tmpdir(), ...(options.env === undefined ? {} : { env: options.env }) },
+    argv,
+  );
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;
