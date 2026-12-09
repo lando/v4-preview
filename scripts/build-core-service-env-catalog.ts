@@ -13,6 +13,7 @@ const SOURCES = [
   "plugins/service-lando/src/app-features/mailpit.ts",
   "plugins/service-lando/src/services/_creds-helpers.ts",
   "sdk/src/database-creds/families.ts",
+  "engine/src/planner/local-ca-trust.ts",
   "engine/src/subsystems/networking.ts",
   "engine/src/subsystems/host-proxy/transport-feature.ts",
 ] as const;

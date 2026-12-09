@@ -88,6 +88,13 @@ Check the route names before starting the app:
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "landofile.route" } }} />
     </Step>
   </Scenario>
+  <Scenario id="local-ca-trust-planned" render={false} reason="Every service of an app with an HTTPS route gets the local CA file and LANDO_LOCAL_CA_CERT, a lando service also NODE_EXTRA_CA_CERTS, and planning it needs no CA">
+    <Step name="describe">
+      <UseFixture name="local-ca-trust" />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .service + ":" + ([.createConfig.environment[] | select(.name == "LANDO_LOCAL_CA_CERT" or .name == "NODE_EXTRA_CA_CERTS") | .name] | sort | join("+"))] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*edge:LANDO_LOCAL_CA_CERT,web:LANDO_LOCAL_CA_CERT[+]NODE_EXTRA_CA_CERTS\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .service + ":" + ([.createConfig.mounts[] | select(.target == "/etc/lando/certs/lando-local-ca.pem") | "\\(.provenance) \\(.readOnly)"] | join(","))] | sort | join(";")'`} expect={{ stdout: { regex: "^\\s*edge:derived true;web:derived true\\s*$" } }} />
+    </Step>
+  </Scenario>
   <Scenario id="plan-without-certificate-authority" render={false} reason="Planning a certs: true app must not need mkcert or the local CA">
     <Step name="configure">
       <UseFixture name="certificate-routes" />
@@ -141,6 +148,26 @@ mkcert v1.4.4 is not installed at <path>.
 ```
 
 When mkcert is installed but the local CA is missing, the second line reads `mkcert has no local CA in <path>.` The fix is the same.
+
+## Trust the local CA inside services
+
+When the router serves an app's HTTPS routes, or a service in the app uses `certs: true`, the app presents certificates the local CA signed. Lando gives every service in that app the local CA, so a client in one container can verify the router or another service's certificate without `-k` or `--insecure`. You don't configure anything, and there is no setting to turn it off.
+
+When the app starts, Lando copies the CA certificate, never its key, into the app's certificate folder under the Lando data directory, mounts it read-only in each service, and sets `LANDO_LOCAL_CA_CERT` to its path. A `type: lando` service, which includes Lando's own types such as `php`, `node`, and `nginx`, also gets `NODE_EXTRA_CA_CERTS`:
+
+```text
+LANDO_LOCAL_CA_CERT=/etc/lando/certs/lando-local-ca.pem
+NODE_EXTRA_CA_CERTS=/etc/lando/certs/lando-local-ca.pem
+```
+
+Node.js reads `NODE_EXTRA_CA_CERTS`, so it trusts the CA as well as its usual public roots. Lando sets it unless the service's `environment:` sets it, so a value the image sets with `ENV` is replaced. To keep your own value, set `NODE_EXTRA_CA_CERTS` under the service's `environment:` and include the local CA in that file. A `type: lando` service that also receives [corporate CAs](../config/corporate-network-trust.mdx) gets `NODE_EXTRA_CA_CERTS=/etc/lando/certs/lando-node-extra-ca.pem` instead. Lando writes that file on the host before the container starts, with the local CA and the service's corporate CAs, so Node.js trusts both from its first start. Raw Compose services (`type: compose`) get only the file and `LANDO_LOCAL_CA_CERT`, so their image's own settings stay as they are. Give clients that don't trust the CA the file directly, for example when a service with `certs: true` serves HTTPS on its internal name:
+
+```sh
+curl --cacert "$LANDO_LOCAL_CA_CERT" https://web.myapp.internal
+```
+
+
+The CA never becomes part of a service image. Lando checks the copy on every start and rewrites it only when the CA changed, which also recreates the app's services so they mount the new copy. An unchanged CA recreates nothing. `lando destroy` deletes the copy with the app's other certificates. Like a `certs: true` leaf, the copy needs the local CA that `lando setup` creates, and commands that only plan the app never read the CA.
 
 ## Skip host trust
 

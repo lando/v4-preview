@@ -160,6 +160,10 @@
       "digest": "eff4ccb649e3da396f2e7983962ccb65927d44cfdb482938bf8a359a5b9c6785"
     },
     {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/local-ca-trust",
+      "digest": "d5d50b83dc5a9b0cc2e232ffe5a811532fe88255dcc98aa01d43554199eb841f"
+    },
+    {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
       "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },

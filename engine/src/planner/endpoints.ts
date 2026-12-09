@@ -38,7 +38,6 @@ import {
 } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
-import { sortRecord } from "../services/draft.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
@@ -51,6 +50,7 @@ import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts
 import { collectFileSyncEntries } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
+import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
 import {
@@ -111,6 +111,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly ordinaryFileSyncReason: FileSyncPolicyReason;
   readonly selectFileSyncEngine: Effect.Effect<SelectedFileSyncPolicy | undefined, FileSyncSelectionError>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
+  readonly localCaSource?: string | undefined;
 }): Effect.fn.Return<
   FinalizedServices,
   | LandofileValidationError
@@ -420,8 +421,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities.hostReachability,
     );
     const servicePlan = {
-      ...planned,
-      environment: sortRecord(planned.environment),
+      ...withLocalCaTrust(planned, input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),

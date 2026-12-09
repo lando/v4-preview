@@ -2865,11 +2865,18 @@ describe("AppPlannerLayer.layer", () => {
         readOnly: false,
         realization: "passthrough",
       });
+      // The default HTTPS route makes the service trust the local root, which is its only other bind.
       expect(
         web?.mounts.filter(
           (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
         ),
-      ).toEqual([]);
+      ).toEqual([
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
+      ]);
       expect(web?.endpoints).toEqual([
         {
           kind: "internal",
@@ -2968,11 +2975,18 @@ describe("AppPlannerLayer.layer", () => {
         readOnly: false,
         realization: "passthrough",
       });
+      // The default HTTPS route makes the service trust the local root, which is its only other bind.
       expect(
         web?.mounts.filter(
           (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
         ),
-      ).toEqual([]);
+      ).toEqual([
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
+      ]);
 
       expect(worker?.type).toBe("node:22");
       expect(worker?.artifact).toEqual({ kind: "ref", ref: "node:22-alpine" });

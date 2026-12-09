@@ -224,6 +224,10 @@ When proxy injection runs for a service, `type: lando` services receive `HTTP_PR
 is no lowercase `http_proxy`/`https_proxy` pair written into the service. `NO_PROXY` is always
 written when injection runs, as a comma-joined string, even when `noProxy` resolved to an empty
 list (an empty string is still a defined `NO_PROXY=` env entry, not an absent variable).
+Lando appends the hostnames its router answers, so a service's requests to Lando URLs never go
+through the proxy: the `proxy.defaultDomain` suffix, such as `.lndo.site`, which covers every app's
+default and scratch hostnames, and, when the router is enabled, the app's own routes outside that
+domain. A wildcard route such as `*.api.example.com` is added as the suffix `.api.example.com`.
 
 `lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
 resolved), `proxyInjectIntoServices`, and `noProxyCount`. It does not print the resolved proxy URL

@@ -6,7 +6,14 @@ import { join } from "node:path";
 import { containerHostConfigFragment } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { type AppPlan, GlobalConfig, LandofileShape, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  GlobalConfig,
+  LandofileShape,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import {
   type ArtifactBuildRequest,
   BuildOrchestrator,
@@ -23,6 +30,8 @@ import {
   testCaPem,
 } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
+import { localCaCertificatePath } from "../../src/lifecycle/service-certificate-paths.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -168,11 +177,25 @@ test("injects global, project, and inline CAs into lando-base services", async (
       certificates.map((certificate) => certificate.source),
     );
     expect(web.environment.HTTPS_PROXY).toBe("http://proxy.example.test:8443");
-    expect(web.environment.NO_PROXY).toBe("localhost");
+    // The router answers every default-domain hostname, this app's and other apps', so they bypass the proxy.
+    expect(web.environment.NO_PROXY).toBe("localhost,.lndo.site");
+    // Node reads its extra CAs only when it starts, before the local root joins the injected bundle.
+    expect(web.environment.NODE_EXTRA_CA_CERTS).toBe("/etc/lando/certs/lando-node-extra-ca.pem");
+    expect(web.mounts).toContainEqual(
+      expect.objectContaining({
+        type: "bind",
+        origin: "derived",
+        target: "/etc/lando/certs/lando-node-extra-ca.pem",
+        readOnly: true,
+      }),
+    );
+    expect(web.environment.LANDO_LOCAL_CA_CERT).toBe(LOCAL_CA);
     expect(edge.environment.LANDO_CA_BUNDLE).toBeUndefined();
     expect(edge.environment.LANDO_CA_DIR).toBeUndefined();
     expect(edge.environment.LANDO_CA_CERT).toBeUndefined();
-    expect(edge.mounts.some((mount) => String(mount.target).includes("lando-"))).toBe(false);
+    expect(
+      edge.mounts.some((mount) => String(mount.target).startsWith("/usr/local/share/ca-certificates/")),
+    ).toBe(false);
     expect(edge.mounts.some((mount) => String(mount.target) === "/etc/lando/certs/ca-bundle.pem")).toBe(
       false,
     );
@@ -378,6 +401,153 @@ test.each([
       authoredPath,
       remediation,
     });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const LOCAL_CA = "/etc/lando/certs/lando-local-ca.pem";
+
+const withTrustApp = async (
+  landofile: Record<string, unknown>,
+  body: (result: Awaited<ReturnType<typeof plan>>, certsDir: string) => void,
+) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-local-ca-"));
+  const appRoot = join(root, "app");
+  const cacheRoot = join(root, "cache");
+  try {
+    await mkdir(appRoot, { recursive: true });
+    const result = await plan({
+      appRoot,
+      cacheRoot,
+      config: Schema.decodeUnknownSync(GlobalConfig)({}),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "local-ca", runtime: 4, ...landofile }),
+    });
+    body(
+      result,
+      makeLandoPaths({ platform: "linux", home: appRoot, env: {}, userCacheRoot: cacheRoot }).certsDir,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+const localCaMounts = (service: ServicePlan | undefined) =>
+  (service?.mounts ?? []).filter((mount) => String(mount.target) === LOCAL_CA);
+
+test("every service of an app with an HTTPS route trusts the local root", async () => {
+  await withTrustApp(
+    {
+      services: {
+        web: { type: "node:22" },
+        edge: { type: "compose", image: "nginx:alpine", home: false },
+      },
+    },
+    (result, certsDir) => {
+      expect(result.routes.map((route) => route.scheme)).toEqual(["https"]);
+      const source = localCaCertificatePath(certsDir, routeOwnerFromPlan(result).ownerKey);
+      for (const name of ["web", "edge"]) {
+        const service = result.services[ServiceName.make(name)];
+        expect(localCaMounts(service)).toEqual([
+          {
+            type: "bind",
+            origin: "derived",
+            source,
+            target: PortablePath.make(LOCAL_CA),
+            readOnly: true,
+            createHostPath: false,
+            realization: "passthrough",
+          },
+        ]);
+        expect(service?.environment.LANDO_LOCAL_CA_CERT).toBe(LOCAL_CA);
+      }
+      // A compose image may set its own NODE_EXTRA_CA_CERTS, which a planned value would replace.
+      expect(result.services[ServiceName.make("web")]?.environment.NODE_EXTRA_CA_CERTS).toBe(LOCAL_CA);
+      expect(result.services[ServiceName.make("edge")]?.environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
+    },
+  );
+});
+
+test("a service's own NODE_EXTRA_CA_CERTS and mount at the root's path stay as authored", async () => {
+  await withTrustApp(
+    {
+      services: {
+        web: {
+          type: "node:22",
+          environment: { NODE_EXTRA_CA_CERTS: "/srv/extra.pem" },
+          mounts: [{ type: "bind", source: "./my-root.pem", target: LOCAL_CA }],
+        },
+      },
+    },
+    (result) => {
+      const web = result.services[ServiceName.make("web")];
+      expect(web?.environment.NODE_EXTRA_CA_CERTS).toBe("/srv/extra.pem");
+      expect(web?.environment.LANDO_LOCAL_CA_CERT).toBe(LOCAL_CA);
+      expect(localCaMounts(web)).toEqual([expect.objectContaining({ origin: "authored" })]);
+    },
+  );
+});
+
+test("a lando service cannot set LANDO_LOCAL_CA_CERT, which names the mounted root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-local-ca-reserved-"));
+  const appRoot = join(root, "app");
+  try {
+    await mkdir(appRoot, { recursive: true });
+    const exit = await Effect.runPromiseExit(
+      planEffect({
+        appRoot,
+        cacheRoot: join(root, "cache"),
+        config: Schema.decodeUnknownSync(GlobalConfig)({}),
+        landofile: Schema.decodeUnknownSync(LandofileShape)({
+          name: "local-ca",
+          runtime: 4,
+          services: { web: { type: "node:22", environment: { LANDO_LOCAL_CA_CERT: "/srv/mine.pem" } } },
+        }),
+      }),
+    );
+    expect(String(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "planned")).toMatch(
+      /reserved LANDO_\* keys: LANDO_LOCAL_CA_CERT/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["the router is disabled", { router: { enabled: false } }, {}],
+  ["every route is plain HTTP", {}, { routes: [{ hostname: "plain.lndo.site", scheme: "http" }] }],
+])("services do not get the local root when %s", async (_label, app, web) => {
+  await withTrustApp({ ...app, services: { web: { type: "node:22", ...web } } }, (result) => {
+    const service = result.services[ServiceName.make("web")];
+    expect(localCaMounts(service)).toEqual([]);
+    expect(service?.environment.LANDO_LOCAL_CA_CERT).toBeUndefined();
+    expect(service?.environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
+  });
+});
+
+test("NO_PROXY covers the default domain and the app's routes outside it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-no-proxy-"));
+  const appRoot = join(root, "app");
+  try {
+    await mkdir(appRoot, { recursive: true });
+    const result = await plan({
+      appRoot,
+      cacheRoot: join(root, "cache"),
+      config: Schema.decodeUnknownSync(GlobalConfig)({
+        proxy: { defaultDomain: "dev.example.test" },
+        network: { proxy: { https: "http://proxy.example.test:8443", injectIntoServices: true } },
+      }),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({
+        name: "no-proxy",
+        runtime: 4,
+        services: {
+          web: { type: "node:22", routes: ["shop.example.com", "web.dev.example.test", "*.api.example.com"] },
+        },
+      }),
+    });
+    expect(result.services[ServiceName.make("web")]?.environment.NO_PROXY).toBe(
+      ".dev.example.test,shop.example.com,.api.example.com",
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -86,6 +86,10 @@ Global Mailpit is `mailpit.global.internal`. Non-global `type: lando` services g
 
 Issued leaf certs list the service name and `<service>.<app>.internal` as SANs.
 
+## Call a service over HTTPS
+
+When an app has an HTTPS route or a service with `certs: true`, every service in it gets the local Lando CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `certs: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. Node.js in a `type: lando` service trusts it through `NODE_EXTRA_CA_CERTS`. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+
 ## Join another network
 
 To reach the containers of another Compose project on the same engine, or to give a few services a private network, declare it under top-level `networks:` and list it on the service. The service stays on its app network. On the extra network it answers to `<service>.<app>.internal` and any `aliases` you set, not to its bare service key, because other projects share that network. `<service>.<app>.internal` also resolves inside the app, so it's the safe name when a joined network has a service with the same bare name as one of yours. If the other stack is only used by this app, fold it in with `include:` instead and reach its services by key. See [Reach another project's services](../config/networks.mdx).

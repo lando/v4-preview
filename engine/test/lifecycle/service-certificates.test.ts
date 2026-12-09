@@ -15,11 +15,20 @@ import { Cause, Context, Effect, Exit, Fiber, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
+  localCaCertificatePath,
   removeServiceCertificates,
   serviceCertificatePaths,
   serviceCertificatesOwnerDir,
 } from "../../src/lifecycle/service-certificate-paths.ts";
-import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
+import {
+  prepareServiceCertificates,
+  stampPreparedCertificates,
+} from "../../src/lifecycle/service-certificates.ts";
+import {
+  LOCAL_CA_CONTAINER_PATH,
+  LOCAL_CA_NODE_BUNDLE_CONTAINER_PATH,
+  withLocalCaTrust,
+} from "../../src/planner/local-ca-trust.ts";
 import { layer as eventLayer } from "../../src/services/event-service.ts";
 import {
   DAY_MS,
@@ -473,5 +482,223 @@ test("an apply interrupted while the pair is being published still publishes the
     await interrupted;
     // Then: the interrupt waited for publication, so the renewed key and certificate are both in place
     expect(await readPair(leaf)).toEqual(TEST_CERTIFICATES.serviceFromRootB);
+  });
+});
+
+describe("the local root copy the app's services trust", () => {
+  const trusting = (certsDir: string, plan: AppPlan, owner = routeOwnerFromPlan(plan).ownerKey) =>
+    basePlan(
+      Object.values(plan.services).map((entry) =>
+        withLocalCaTrust(entry, localCaCertificatePath(certsDir, owner), "lando"),
+      ),
+    );
+  const localCaIdentities = (plan: AppPlan) =>
+    Object.values(plan.services).map((entry) =>
+      entry.mounts.flatMap((mount) =>
+        mount.type === "bind" && mount.target === LOCAL_CA_CONTAINER_PATH ? [mount.sourceIdentity] : [],
+      ),
+    );
+
+  test("is written once from the root and stamped on every service, without a generated leaf", async () => {
+    await withHarness(async (harness) => {
+      const plan = trusting(harness.certsDir, basePlan([service("web"), service("db")]));
+      const path = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey);
+      // When
+      const prepared = await harness.prepare(plan);
+      // Then
+      expect(await readFile(path, "utf8")).toBe(TEST_CERTIFICATES.rootA);
+      expect((await stat(path)).mode & 0o777).toBe(0o644);
+      const identity = sha256Hex(TEST_CERTIFICATES.rootA);
+      expect(localCaIdentities(prepared)).toEqual([[identity], [identity]]);
+      expect(harness.counts()).toEqual({ resolves: 1, rootReads: 1, issues: 0 });
+    });
+  });
+
+  test("shares the one root reading with generated leaves", async () => {
+    await withHarness(async (harness) => {
+      const { plan } = planWithCertificate(harness.certsDir);
+      await harness.prepare(trusting(harness.certsDir, plan));
+      expect(harness.counts()).toEqual({ resolves: 1, rootReads: 1, issues: 1 });
+    });
+  });
+
+  test("keeps the create fingerprint while the root is unchanged and changes it when the root changes", async () => {
+    await withHarness(async (harness) => {
+      const plan = trusting(harness.certsDir, basePlan([service("web")]));
+      const path = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey);
+      const first = await harness.prepare(plan);
+      const before = await stat(path);
+      // When: the same root again
+      const second = await harness.prepare(plan);
+      // Then: no rewrite and an identical create configuration
+      expect((await stat(path)).ino).toBe(before.ino);
+      expect(fingerprint(second)).toBe(fingerprint(first));
+      // When: the authority's root changes
+      harness.authority.root = TEST_CERTIFICATES.rootB;
+      const third = await harness.prepare(plan);
+      // Then: the copy follows it and the service is recreated
+      expect(await readFile(path, "utf8")).toBe(TEST_CERTIFICATES.rootB);
+      expect(fingerprint(third)).not.toBe(fingerprint(first));
+    });
+  });
+
+  test("leaves an authored mount at the root's path alone", async () => {
+    await withHarness(async (harness) => {
+      const authored = basePlan([
+        {
+          ...service("web"),
+          mounts: [
+            { ...leafBind("/host/certs-apply/root.pem", LOCAL_CA_CONTAINER_PATH), origin: "authored" },
+          ],
+        },
+      ]);
+      expect(await harness.prepare(authored)).toEqual(authored);
+      expect(harness.counts()).toEqual({ resolves: 0, rootReads: 0, issues: 0 });
+    });
+  });
+
+  const noRoot = () =>
+    new CaError({
+      caId: "fake",
+      message: "mkcert v1.4.4 is not installed at /data/bin/mkcert.",
+      remediation: "Run `lando setup` to download mkcert and install the local CA.",
+    });
+
+  test("without a root, an app that only routes HTTPS starts without local-root trust", async () => {
+    await withHarness(async (harness) => {
+      // Given a route-only app whose services were planned to trust the root, and no root.
+      harness.authority.rootFailure = noRoot();
+      const plan = trusting(harness.certsDir, basePlan([service("web")]));
+      // When
+      const prepared = await harness.prepare(plan);
+      // Then the applied plan has no root bind or variable, and nothing is written.
+      expect(prepared).toEqual(basePlan([service("web")]));
+      const path = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey);
+      await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  test("without a resolvable authority, an app that only routes HTTPS starts without local-root trust", async () => {
+    await withHarness(async (harness) => {
+      const plan = trusting(harness.certsDir, basePlan([service("web")]));
+      const prepared = await Effect.runPromise(
+        prepareServiceCertificates(plan).pipe(Effect.provideService(PathsService, harness.paths)),
+      );
+      expect(prepared.plan).toEqual(basePlan([service("web")]));
+      // The proof stamps a plan that still names the trust the same way.
+      expect(await Effect.runPromise(stampPreparedCertificates(plan, prepared.certificates))).toEqual(
+        prepared.plan,
+      );
+    });
+  });
+
+  test("without a root, a service that needs a generated leaf still fails with the setup remediation", async () => {
+    await withHarness(async (harness) => {
+      harness.authority.rootFailure = noRoot();
+      const { plan } = planWithCertificate(harness.certsDir);
+      const error = caFailure(await harness.prepareExit(trusting(harness.certsDir, plan)));
+      expect(error).toMatchObject({
+        _tag: "CaError",
+        remediation: "Run `lando setup` to download mkcert and install the local CA.",
+      });
+    });
+  });
+
+  test("a root that is not a certificate fails instead of withholding trust", async () => {
+    await withHarness(async (harness) => {
+      harness.authority.root = "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n";
+      const error = caFailure(
+        await harness.prepareExit(trusting(harness.certsDir, basePlan([service("web")]))),
+      );
+      expect(error.message).toContain("not a PEM certificate");
+    });
+  });
+
+  test("a readable root whose copy cannot be written fails", async () => {
+    await withHarness(async (harness) => {
+      const plan = trusting(harness.certsDir, basePlan([service("web")]));
+      // A directory where the copy goes makes the write fail on every platform.
+      await mkdir(localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey), {
+        recursive: true,
+      });
+      expect(caFailure(await harness.prepareExit(plan)).message).toContain("Unable to");
+    });
+  });
+
+  test("rejects a plan whose root copy is outside this runtime's certificate directory", async () => {
+    await withHarness(async (harness) => {
+      const plan = trusting(join(harness.root, "other-data", "certs"), basePlan([service("web")]));
+      const error = caFailure(await harness.prepareExit(plan));
+      expect(error.remediation).toContain("Re-run the command");
+      const copy = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(plan).ownerKey);
+      await expect(stat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  test("writes Node's extra CAs from the service's injected CAs and the root before the container starts", async () => {
+    await withHarness(async (harness) => {
+      // Given a service whose image build installs two CAs and whose Node reads the injected bundle.
+      const corporate = TEST_CERTIFICATES.rootB;
+      const team = TEST_CERTIFICATES.serviceFromRootB.certificate.trimEnd();
+      const files = [
+        { path: join(harness.root, "corporate.pem"), pem: corporate },
+        { path: join(harness.root, "team.pem"), pem: team },
+      ];
+      for (const file of files) await writeFile(file.path, file.pem);
+      const injecting = {
+        ...service("web"),
+        environment: { NODE_EXTRA_CA_CERTS: "/etc/lando/certs/ca-bundle.pem" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [
+              {
+                id: "lando.security:trust-store",
+                phase: "build",
+                command: "install-lando-cas",
+                caFiles: files.map(({ path, pem }) => ({
+                  path,
+                  digest: sha256Hex(pem),
+                  archiveName: `lando-${sha256Hex(pem)}.crt`,
+                })),
+              },
+            ],
+          },
+        },
+      };
+      const plan = trusting(harness.certsDir, basePlan([injecting]));
+      const web = plan.services[ServiceName.make("web")];
+      const bundle = web?.mounts.find((mount) => mount.target === LOCAL_CA_NODE_BUNDLE_CONTAINER_PATH);
+      if (bundle?.type !== "bind") throw new Error("expected Node's extra-CA bind");
+      // When
+      const prepared = await harness.prepare(plan);
+      // Then Node starts with a file that already holds the injected CAs and the local root.
+      expect(web?.environment.NODE_EXTRA_CA_CERTS).toBe(LOCAL_CA_NODE_BUNDLE_CONTAINER_PATH);
+      const content = await readFile(bundle.source, "utf8");
+      expect(content).toBe(`${TEST_CERTIFICATES.rootA}${corporate}${team}\n`);
+      expect(
+        prepared.services[ServiceName.make("web")]?.mounts.find(
+          (mount) => mount.target === LOCAL_CA_NODE_BUNDLE_CONTAINER_PATH,
+        ),
+      ).toMatchObject({ sourceIdentity: sha256Hex(content) });
+      // When the root changes, the file follows it and the service is recreated.
+      harness.authority.root = TEST_CERTIFICATES.rootB;
+      const rotated = await harness.prepare(plan);
+      expect(await readFile(bundle.source, "utf8")).toBe(`${TEST_CERTIFICATES.rootB}${corporate}${team}\n`);
+      expect(fingerprint(rotated)).not.toBe(fingerprint(prepared));
+      // When an injected CA changes after planning, apply refuses instead of writing stale trust.
+      await writeFile(files[0]?.path ?? "", TEST_CERTIFICATES.rootA);
+      expect(caFailure(await harness.prepareExit(plan)).remediation).toContain("Re-run the command");
+    });
+  });
+
+  test("a proof prepared without the root copy cannot stamp a plan that binds it", async () => {
+    await withHarness(async (harness) => {
+      const plain = basePlan([service("web")]);
+      const { certificates } = await Effect.runPromise(harness.run(plain));
+      const exit = await Effect.runPromiseExit(
+        stampPreparedCertificates(trusting(harness.certsDir, plain), certificates),
+      );
+      expect(caFailure(exit).remediation).toContain("Re-run the command");
+    });
   });
 });
