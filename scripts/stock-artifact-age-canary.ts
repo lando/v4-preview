@@ -24,22 +24,26 @@ export const runStockArtifactAgeCanary = async (
   return rows;
 };
 
+const singleLine = (value: string): string => value.replaceAll(/[\r\n]+/gu, " ").trim();
+
+const sanitizeMarkdownCell = (value: string): string => singleLine(value).replaceAll("|", "\\|");
+
 const formatNewerUpstreamCycles = (
   findings: readonly UpstreamCycleFinding[],
   fetchError: string | undefined,
-  failedProducts: readonly string[],
 ): readonly string[] => {
   const lines: string[] = ["## Newer upstream cycles", ""];
   if (findings.length > 0) {
     lines.push("| Service | Catalog max | Newer cycle | Release date |", "| --- | --- | --- | --- |");
     for (const row of findings) {
-      lines.push(`| \`${row.service}\` | \`${row.catalogMax}\` | \`${row.cycle}\` | ${row.releaseDate} |`);
+      lines.push(
+        `| \`${row.service}\` | \`${row.catalogMax}\` | \`${row.cycle}\` | ${sanitizeMarkdownCell(row.releaseDate)} |`,
+      );
     }
   }
   if (fetchError !== undefined) {
-    const detail = findings.length > 0 && failedProducts.length > 0 ? failedProducts.join(", ") : fetchError;
     if (findings.length > 0) lines.push("");
-    lines.push(`Not checked: ${detail}`);
+    lines.push(`Not checked: ${singleLine(fetchError)}`);
     return lines;
   }
   if (findings.length === 0) lines.push("None.");
@@ -49,11 +53,7 @@ const formatNewerUpstreamCycles = (
 export const formatCanarySummary = (
   lookups: readonly TagLookup[],
   now: number,
-  upstream: {
-    readonly findings?: readonly UpstreamCycleFinding[];
-    readonly fetchError?: string;
-    readonly failedProducts?: readonly string[];
-  } = {},
+  upstream: Partial<UpstreamCycleReport> = {},
 ): string => {
   const findings = upstream.findings ?? [];
   const lines = [
@@ -61,6 +61,7 @@ export const formatCanarySummary = (
     "",
     "Advisory: stock service catalog images and built-in defaults, including PHP Apache, FPM, and CLI bases.",
     "Mutable Docker Hub tags use tag update time. Other registries and digest pins use image config creation time (Linux amd64 preferred for an index).",
+    "Newer upstream cycles compare mapped stock service catalogs and versioned defaults against endoflife.date (skipping node, Tomcat, and Xdebug, which have their own bump workflows).",
     "This does not replace the stock PHP weekly refresh or rebuild `refresh:true`.",
     "",
     `Checked ${lookups.length} image references. Images older than ${STALE_AFTER_DAYS} days are stale.`,
@@ -85,7 +86,7 @@ export const formatCanarySummary = (
       lines.push(`| \`${row.tag}\` | ${observation} |`);
     }
   }
-  lines.push("", ...formatNewerUpstreamCycles(findings, upstream.fetchError, upstream.failedProducts ?? []));
+  lines.push("", ...formatNewerUpstreamCycles(findings, upstream.fetchError));
   return `${lines.join("\n")}\n`;
 };
 
@@ -108,9 +109,8 @@ if (import.meta.main) {
   let markdown: string;
   try {
     const lookups = await runStockArtifactAgeCanary();
-    const now = Date.now();
-    const upstream = await loadNewerUpstreamCycles({ now: () => now });
-    markdown = formatCanarySummary(lookups, now, upstream);
+    const upstream = await loadNewerUpstreamCycles();
+    markdown = formatCanarySummary(lookups, Date.now(), upstream);
     for (const row of lookups) {
       if (row.verdict === "stale") {
         warning(

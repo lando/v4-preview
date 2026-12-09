@@ -242,7 +242,9 @@ test("upstream fetch failure warns once and still prints the age table", async (
       preload,
       `globalThis.fetch = async (url) => {
         const href = String(url);
-        if (href.startsWith("https://endoflife.date/")) return new Response(null, { status: 503 });
+        if (href.startsWith("https://endoflife.date/")) {
+          return new Response(null, { status: 503, headers: { "retry-after": "0" } });
+        }
         return href.startsWith("https://hub.docker.com/")
           ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
           : new Response(null, { status: 404 });
@@ -263,6 +265,41 @@ test("upstream fetch failure warns once and still prints the age table", async (
     expect(stdout).toMatch(/## Newer upstream cycles\n\nNot checked: Failed to fetch /u);
     expect(stdout).not.toMatch(/## Newer upstream cycles\n\nNone\./u);
     expect(stdout).not.toContain("::warning title=Newer upstream cycle::");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the CLI emits one warning per newer upstream cycle and includes it in the summary", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-canary-cycles-"));
+  try {
+    const preload = join(root, "fake-cycles.ts");
+    const script = resolve(import.meta.dirname, "../../../scripts/stock-artifact-age-canary.ts");
+    await Bun.write(
+      preload,
+      `globalThis.fetch = async (url) => {
+        const href = String(url);
+        if (href === "https://endoflife.date/api/valkey.json") {
+          return Response.json([{ cycle: "999.1", releaseDate: "2026-11-19", eol: false, lts: false }]);
+        }
+        if (href.startsWith("https://endoflife.date/")) return Response.json([]);
+        return href.startsWith("https://hub.docker.com/")
+          ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
+          : new Response(null, { status: 404 });
+      };`,
+    );
+    const child = Bun.spawn([process.execPath, "--preload", preload, script], {
+      env: { ...process.env, GITHUB_STEP_SUMMARY: "" },
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const [stdout, status] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    expect(status).toBe(0);
+    expect(stdout).toMatch(
+      /::warning title=Newer upstream cycle::valkey: catalog \d+(?:\.\d+)*; upstream 999\.1 \(2026-11-19\)/u,
+    );
+    expect(stdout).toMatch(/\| `valkey` \| `\d+(?:\.\d+)*` \| `999\.1` \| 2026-11-19 \|/u);
+    expect(stdout).not.toContain("Not checked:");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
