@@ -91,13 +91,21 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
       filePath: "/demo/.lando.yml",
       key: "name",
       value: "demo-app",
+      affectedPaths: ["name"],
       changed: true,
       dryRun: false,
     },
   ],
   [
     "app:config:unset",
-    { subcommand: "unset", filePath: "/demo/.lando.yml", key: "x-note", changed: true, dryRun: false },
+    {
+      subcommand: "unset",
+      filePath: "/demo/.lando.yml",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      affectedPaths: ["x-note"],
+    },
   ],
   ["app:config:validate", { subcommand: "validate", filePath: "/demo/.lando.yml", valid: true, issues: [] }],
 ]);
@@ -120,6 +128,7 @@ const globalConfigSuccessValues = new Map<string, unknown>([
       subcommand: "set",
       key: "name",
       value: "global",
+      affectedPaths: ["name"],
       changed: true,
       dryRun: false,
       filePath: "/global/.lando.yml",
@@ -127,7 +136,14 @@ const globalConfigSuccessValues = new Map<string, unknown>([
   ],
   [
     "meta:global:config:unset",
-    { subcommand: "unset", key: "x-note", changed: true, dryRun: false, filePath: "/global/.lando.yml" },
+    {
+      subcommand: "unset",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+      affectedPaths: ["x-note"],
+    },
   ],
   [
     "meta:global:config:validate",

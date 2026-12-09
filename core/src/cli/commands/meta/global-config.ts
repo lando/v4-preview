@@ -102,6 +102,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
     subcommand: "set",
     key,
     value: outcome.value,
+    affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
     filePath,
@@ -129,7 +130,14 @@ export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(function* (
     { verb: "unset", dryRun },
     (attempt) => runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
   );
-  return { subcommand: "unset", key, changed: outcome.changed, dryRun: outcome.dryRun, filePath };
+  return {
+    subcommand: "unset",
+    key,
+    affectedPaths: outcome.affectedPaths,
+    changed: outcome.changed,
+    dryRun: outcome.dryRun,
+    filePath,
+  };
 });
 
 export const globalConfigValidate = Effect.fn("GlobalConfig.validate")(function* (
@@ -193,6 +201,7 @@ export const renderGlobalConfigResult = (
         subcommand: result.subcommand,
         key: "key" in result ? result.key : undefined,
         changed: "changed" in result ? result.changed : undefined,
+        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
         dryRun: "dryRun" in result ? result.dryRun : undefined,
         merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "global-app Landofile",

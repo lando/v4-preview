@@ -5,6 +5,7 @@ import { Result } from "effect";
 export type UnsupportedEditReason =
   | "uncertain-syntax"
   | "tag-or-merge-key"
+  | "merged-key"
   | "anchor-or-alias"
   | "flow-collection"
   | "scalar-parent"
@@ -19,6 +20,8 @@ export interface UnsupportedEdit {
   readonly message: string;
   /** The path prefix where the editor stopped; empty for the document root or the whole document. */
   readonly path: ValidationIssuePath;
+  readonly suggestion?: (configCommand: string) => string;
+  readonly definitionPath?: ValidationIssuePath;
 }
 
 export const unsupported = (

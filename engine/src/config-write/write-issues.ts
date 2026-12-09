@@ -27,13 +27,13 @@ const issueIdentity = ({ path, message, source }: ValidationIssue): string =>
 export const blockingIssues = (
   issues: readonly ValidationIssue[],
   baseline: readonly ValidationIssue[],
-  path: ValidationIssuePath | undefined,
+  paths: readonly ValidationIssuePath[],
 ): readonly ValidationIssue[] => {
   const existing = new Set(baseline.map(issueIdentity));
   return issues.filter(
     (issue) =>
       !existing.has(issueIdentity(issue)) ||
-      path?.every((segment, index) => issue.path[index] === segment) === true,
+      paths.some((path) => path.every((segment, index) => issue.path[index] === segment)),
   );
 };
 

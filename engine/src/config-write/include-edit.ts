@@ -123,7 +123,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
     const located = Result.flatMap(readEditDocument(source, syntax.policy), (doc) =>
-      locateYamlEdit(doc, [key]),
+      locateYamlEdit(doc, [key], "append"),
     );
     if (Result.isFailure(located)) return yield* editManually([key], located.failure.message);
     return { kind: "duplicate" as const };

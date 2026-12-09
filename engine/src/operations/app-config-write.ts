@@ -21,11 +21,7 @@ import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
-import {
-  type ValueType,
-  emitConfigYaml,
-  writeValidationErrorFromIssues,
-} from "../config-write/write-core.ts";
+import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import {
   findDiscoveredLandofilePath,
   loadLandofileLayers,
@@ -103,8 +99,6 @@ const appConfigDocument = <ERead, EWrite, RRead>(
     syntax: landofileSyntax(file, appRoot),
     // A rejected candidate is a validation result; discovery, I/O, and sibling-layer
     // parse failures stay fatal so inference never mistakes them for a wrong type.
-    decode: (next: unknown) =>
-      Effect.fromResult(emitConfigYaml({ file, value: next })).pipe(Effect.flatMap(validateText)),
     validateText,
     writeText: attempt.writeText,
   };
@@ -137,6 +131,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     key,
     value,
     filePath: store.file,
+    affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
   };
@@ -157,6 +152,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   );
   return {
     subcommand: "unset" as const,
+    affectedPaths: outcome.affectedPaths,
     key,
     filePath: store.file,
     changed: outcome.changed,

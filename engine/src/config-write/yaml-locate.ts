@@ -1,4 +1,4 @@
-import type { ValidationIssuePath } from "@lando/sdk/schema";
+import { type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import {
   type YamlBlockItem,
   type YamlDocument,
@@ -7,6 +7,7 @@ import {
   type YamlNode,
   YamlReadError,
   type YamlReadPolicy,
+  type YamlSequence,
   type YamlSpan,
   readYamlDocument,
   yamlChild,
@@ -14,6 +15,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit.ts";
+import { aliasRefusal, mergeSource } from "./yaml-reference.ts";
 
 export const readEditDocument = (source: string, policy: YamlReadPolicy) => {
   try {
@@ -25,6 +27,11 @@ export const readEditDocument = (source: string, policy: YamlReadPolicy) => {
 };
 
 type Member = YamlEntry | YamlBlockItem;
+export interface FlowListTarget {
+  readonly flow: Extract<YamlSequence, { style: "flow" }>;
+  readonly holder: LocatedEntry;
+  readonly index: number;
+}
 export interface LocatedEntry {
   readonly member: Member;
   readonly line: YamlLine;
@@ -39,6 +46,15 @@ export interface LocatedEntry {
 
 // A multiline value's span includes later lines; a header splice must stop before its comment.
 const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
+  if (node.anchor) {
+    const first =
+      node.kind === "mapping"
+        ? node.entries[0]?.keySpan
+        : node.kind === "sequence" && node.style === "block"
+          ? node.items[0]?.marker
+          : undefined;
+    if (first && first.start >= yamlLine(doc, node.anchor.end).end) return node.anchor.end;
+  }
   switch (node.kind) {
     case "mapping": {
       const first = node.entries[0];
@@ -106,7 +122,7 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
     valueEnd,
     regionEnd,
     deletionEnd,
-    ...(marker ? { marker } : {}),
+    ...(marker && marker.start >= line.start ? { marker } : {}),
   };
 };
 
@@ -128,19 +144,34 @@ type LocatedEdit = {
 export const locateYamlEdit = (
   doc: YamlDocument,
   segments: ValidationIssuePath,
-): Result.Result<LocatedEdit, UnsupportedEdit> => {
+  operation: "set" | "unset" | "append",
+  definition = false,
+): Result.Result<LocatedEdit | FlowListTarget, UnsupportedEdit> => {
   let scope: YamlNode = doc.root;
   let parent: LocatedEntry | undefined;
   for (const [i, segment] of segments.entries()) {
     const at = segments.slice(0, i);
     const child = yamlChild(scope, segment);
+    if (child && "explicit" in child && child.explicit) return explicitRefusal([...at, segment]);
     let members: readonly Member[];
     switch (scope.kind) {
-      case "mapping":
-        if (scope.entries.some((e) => e.merge))
-          return unsupported("tag-or-merge-key", "An affected mapping uses merge keys.", at);
+      case "mapping": {
+        const last = i + 1 === segments.length;
+        if ((operation === "unset" && last) || (!child && (!last || operation !== "set"))) {
+          const path = [...at, segment];
+          const source = mergeSource(doc, scope, path);
+          if (source)
+            return Result.fail({
+              reason: "merged-key",
+              path,
+              message: `The mapping's merge keys supply this value from \`${source}\`. ${last && operation === "unset" ? "Removing it would leave the merged value in effect." : "Editing below it would replace the entire inherited value."}`,
+              suggestion: (command) =>
+                `Set \`${formatValidationIssuePath(path)}\` as a whole instead, or edit the merge source with \`${command} edit\`.`,
+            });
+        }
         members = scope.entries;
         break;
+      }
       case "sequence":
         if (scope.style === "block" && typeof segment === "number") {
           members = scope.items;
@@ -182,15 +213,29 @@ export const locateYamlEdit = (
     }
     const path = [...at, segment];
     const node = entry.member.value;
-    if ("explicit" in entry.member && entry.member.explicit) return explicitRefusal(path);
-    if (node.anchor || node.kind === "alias")
+    if (node.kind === "alias") return aliasRefusal(doc, node, { path, rest: segments.slice(i + 1) });
+    if (node.anchor && !definition)
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
     if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent });
     const flowMapping = node.kind === "mapping" && node.style === "flow";
     const nextKey = segments[i + 1];
+    if (node.kind === "sequence" && node.style === "flow" && typeof nextKey === "number") {
+      const item = node.items[nextKey]?.value;
+      if (item?.kind === "alias")
+        return aliasRefusal(doc, item, { path: [...path, nextKey], rest: segments.slice(i + 2) });
+      if (item?.anchor && (!definition || operation !== "set"))
+        return unsupported("anchor-or-alias", "An anchor is defined on the edited item.", [...path, nextKey]);
+      if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in entry.member)
+        return Result.succeed({ flow: node, holder: entry, index: nextKey });
+      return unsupported("flow-collection", "Cannot edit a nested flow collection.", path);
+    }
     // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
-    if (flowMapping && doc.text.slice(node.start, node.end) === "{}" && typeof nextKey === "string") {
+    if (
+      flowMapping &&
+      doc.text.slice(node.anchor?.end ?? node.start, node.end).trimStart() === "{}" &&
+      typeof nextKey === "string"
+    ) {
       const item = "marker" in entry.member;
       return Result.succeed({
         entry: undefined,
@@ -219,7 +264,7 @@ export const listItemsUnder = (
 
 export const nextLineComment = (doc: YamlDocument, entry: LocatedEntry) => {
   const node = entry.member.value;
-  if (node.start < entry.line.end) return "";
+  if ((node.anchor?.valueStart ?? node.start) < entry.line.end) return "";
   if ((node.kind === "mapping" || node.kind === "sequence") && node.style === "block") return "";
   const end = headerEnd(doc, node);
   const suffix = doc.text.slice(end, yamlLine(doc, end).contentEnd);

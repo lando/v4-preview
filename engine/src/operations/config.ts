@@ -12,7 +12,7 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
+import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -67,7 +67,7 @@ export interface ConfigOptions {
 const ConfigValueResultSchema = Schema.Struct({
   config: Schema.optionalKey(Schema.Never),
   raw: Schema.optionalKey(Schema.Never),
-  subcommand: Schema.Literals(["set", "unset", "edit", "validate", "telemetry"]),
+  subcommand: Schema.Literals(["edit", "validate", "telemetry"]),
   key: Schema.optionalKey(Schema.String),
   value: Schema.optionalKey(Schema.Unknown),
   path: Schema.optionalKey(Schema.String),
@@ -120,8 +120,14 @@ const ConfigReadResultSchema = Schema.Union([
   Schema.Struct({ ...ConfigViewFields, config: GlobalConfigView, raw: Schema.optionalKey(Schema.Never) }),
   Schema.Struct({ ...ConfigViewFields, raw: Schema.Unknown, config: Schema.optionalKey(Schema.Never) }),
 ]);
+const ConfigMutationResultSchema = Schema.Struct({
+  ...ConfigValueResultSchema.fields,
+  subcommand: Schema.Literals(["set", "unset"]),
+  affectedPaths: ConfigAffectedPaths,
+});
 export const ConfigResultSchema = Schema.Union([
   ConfigReadResultSchema,
+  ConfigMutationResultSchema,
   ConfigValueResultSchema,
   Schema.Struct({ ...ConfigDescribeResultSchema.fields, format: ConfigValueResultSchema.fields.format }),
 ]);
@@ -240,7 +246,7 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
 const metaConfigSet = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
-  typeof ConfigValueResultSchema.Type,
+  typeof ConfigMutationResultSchema.Type,
   ConfigError | ConfigWriteConflictError | LandofileWriteValidationError | NotImplementedError,
   GlobalConfigSources
 > {
@@ -283,6 +289,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
     key,
     value: outcome.value,
     changed: outcome.changed,
+    affectedPaths: outcome.affectedPaths,
     dryRun: outcome.dryRun,
     configPath: path,
     format: options.format ?? "table",
@@ -292,7 +299,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
 const metaConfigUnset = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
-  typeof ConfigValueResultSchema.Type,
+  typeof ConfigMutationResultSchema.Type,
   ConfigError | ConfigWriteConflictError | LandofileWriteValidationError | NotImplementedError,
   GlobalConfigSources
 > {
@@ -321,6 +328,7 @@ const metaConfigUnset = Effect.fnUntraced(function* (
     subcommand: "unset",
     key,
     changed: outcome.changed,
+    affectedPaths: outcome.affectedPaths,
     dryRun: outcome.dryRun,
     configPath: path,
     format: options.format ?? "table",
@@ -418,7 +426,9 @@ export const describeConfig = Effect.fn("AppOperation.configDescribe")(function*
 export const config = Effect.fn("AppOperation.config")(function* (
   inputOptions: ConfigOptions = {},
 ): Effect.fn.Return<
-  typeof ConfigValueResultSchema.Type | typeof ConfigReadResultSchema.Type,
+  | typeof ConfigMutationResultSchema.Type
+  | typeof ConfigValueResultSchema.Type
+  | typeof ConfigReadResultSchema.Type,
   | ConfigError
   | ConfigWriteConflictError
   | LandoCommandError

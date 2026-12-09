@@ -1,7 +1,12 @@
 import { Effect } from "effect";
 
 import { LandofileParseError } from "../errors/index.ts";
-import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "../yaml/reader.ts";
+import {
+  LANDOFILE_YAML_POLICY,
+  type YamlValueHooks,
+  readYamlDocument,
+  yamlDocumentValue,
+} from "../yaml/reader.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type ParseCoordinates, yamlParseFailure } from "./parse-diagnostic.ts";
 
@@ -19,14 +24,16 @@ export interface ParseOptions {
   };
 }
 
+export const landofileValueHooks = Object.freeze<YamlValueHooks>({
+  tag: (name, value) => (name === "!override" ? override(value) : reset()),
+});
+
 const parseYaml = ({ content, file, limits }: ParseOptions): Record<string, unknown> => {
   const document = readYamlDocument(content, LANDOFILE_YAML_POLICY, {
     ...(limits?.maxContentBytes === undefined ? {} : { maxBytes: limits.maxContentBytes }),
     ...(limits?.maxDepth === undefined ? {} : { maxDepth: limits.maxDepth }),
   });
-  const resolved = yamlDocumentValue(document, {
-    tag: (name, value) => (name === "!override" ? override(value) : reset()),
-  });
+  const resolved = yamlDocumentValue(document, landofileValueHooks);
   const check = (value: unknown, member: boolean): void => {
     if (isMergeDirective(value)) {
       if (!member)

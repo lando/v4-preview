@@ -11,10 +11,14 @@ import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
 const shellQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** A template command, never authored values: they may hold secrets. */
-const replacementSuggestion = (configCommand: string, path: ValidationIssuePath): string => {
+export const replacementSuggestion = (
+  configCommand: string,
+  path: ValidationIssuePath,
+  type = "yaml",
+): string => {
   const selector = formatValidationIssuePath(path);
-  const command = `${configCommand} set ${shellQuoted(selector)} "<value>" --type yaml`;
-  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new YAML value.`;
+  const command = `${configCommand} set ${shellQuoted(selector)} "<value>"${type === "infer" ? "" : ` --type ${type}`}`;
+  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new value.`;
 };
 
 export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
@@ -26,6 +30,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     readonly tree: Record<string, unknown>;
     readonly configCommand: string;
     readonly syntax: DocumentSyntax<E, R>;
+    readonly document?: ReturnType<typeof readEditDocument>;
   },
 ) {
   const verify = Effect.fnUntraced(function* (text: string) {
@@ -33,8 +38,8 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     return Result.isSuccess(parsed) && authoredTreesEqual(parsed.success, input.next);
   });
   const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;
-  const edit: YamlEdit = list === undefined ? input : { next: input.next, path: list, operation: "append" };
-  const document = readEditDocument(input.source, input.syntax.policy);
+  const edit: YamlEdit = list === undefined ? input : { ...input, path: list, operation: "append" };
+  const document = input.document ?? readEditDocument(input.source, input.syntax.policy);
   const spliced = Result.flatMap(document, (doc) => spliceYamlEdit(doc, edit));
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
   const canonical =
@@ -49,6 +54,19 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
         message: "The edited serialization does not round-trip to the intended authored tree.",
         path: edit.path,
       };
+  const fail = (suggestion: string | undefined, remediation: string) =>
+    Effect.fail(
+      writeValidationErrorFromIssues({
+        file: input.file,
+        path: input.key,
+        issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
+        remediation: `${remediation} The file was left unchanged.`,
+      }),
+    );
+  if (refusal.suggestion) {
+    const suggestion = refusal.suggestion(input.configCommand);
+    return yield* fail(suggestion, suggestion);
+  }
   // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
   // The splice itself refuses a document-wide scanner problem and a replaced subtree that defines an anchor.
   let replaceable: ValidationIssuePath | undefined;
@@ -71,12 +89,8 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   }
   const suggestion =
     replaceable === undefined ? undefined : replacementSuggestion(input.configCommand, replaceable);
-  return yield* Effect.fail(
-    writeValidationErrorFromIssues({
-      file: input.file,
-      path: input.key,
-      issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
-      remediation: `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand. The file was left unchanged.`,
-    }),
+  return yield* fail(
+    suggestion,
+    `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand.`,
   );
 });
