@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -502,9 +502,13 @@ describe("meta:setup command", () => {
           readonly report?: (userDataRoot: string) => string;
         } = {},
       ) => {
-        const base = await mkdtemp(join(tmpdir(), "lando-setup-repair-"));
+        const base = await realpath(await mkdtemp(join(tmpdir(), "lando-setup-repair-")));
+        await chmod(base, 0o700);
         const userDataRoot = join(base, "data");
-        await mkdir(join(userDataRoot, "setup"), { recursive: true });
+        for (const directory of [userDataRoot, join(userDataRoot, "setup")]) {
+          await mkdir(directory);
+          await chmod(directory, 0o755);
+        }
         const rootOwned = new Set([join(userDataRoot, "setup")]);
         const hardLink = join(userDataRoot, "linked");
         if (options.hardLink === true) await writeFile(hardLink, "");
@@ -519,10 +523,11 @@ describe("meta:setup command", () => {
             Effect.map(real.lstat(path), (stat) => {
               if (options.hardLink === true && path === hardLink) return { ...stat, uid: 0, nlink: 2 };
               if (rootOwned.has(path)) return { ...stat, uid: 0 };
-              // The host's temp tree may be group-writable (its umask is not 022), which the walker
-              // would refuse; the fixture's own roots are the user's, as they are on a 022 host.
-              return path === base || path.startsWith(`${base}/`)
-                ? { ...stat, mode: (stat.mode ?? 0) & ~0o022 }
+              // The planner checks every directory from `/` down to a root. The fixture owns `base`
+              // and below; the directories above it are the host's ($TMPDIR and its parents, which
+              // may be writable by a group), so setup sees them as on a stock host.
+              return path === "/" || base.startsWith(`${path}/`)
+                ? { ...stat, uid: 0, mode: (stat.mode ?? 0) & ~0o022 }
                 : stat;
             }),
         });
