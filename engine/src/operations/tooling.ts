@@ -53,7 +53,7 @@ import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
-import { prepareToolingContainerStep } from "./tooling-selected-start.ts";
+import { type ConfirmParkedStart, prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
 export interface RunToolingOptions {
   readonly name: string;
@@ -68,6 +68,8 @@ export interface RunToolingOptions {
   readonly stdinStream?: ToolingInvocation["stdinStream"];
   readonly terminalResize?: ToolingInvocation["terminalResize"];
   readonly signal?: AbortSignal;
+  /** Lets a person at a terminal start a step's service parked after its own command stopped it. */
+  readonly confirmParkedStart?: ConfirmParkedStart;
 }
 
 export type RunToolingResult = ToolingResult & {
@@ -240,7 +242,12 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
           authored: authoredTaskNames.has(toolingLookupKey),
           shape: client.task,
         },
-        options.signal,
+        {
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(options.confirmParkedStart === undefined
+            ? {}
+            : { confirmParkedStart: options.confirmParkedStart }),
+        },
       )
     : undefined;
   const result = yield* withLiveToolingTree(

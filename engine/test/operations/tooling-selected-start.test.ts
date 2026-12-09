@@ -467,3 +467,76 @@ test("a service that cannot be parked keeps the provider's advice", async () => 
     failure: { _tag: "ServiceStartError", remediation: providerFailure.remediation },
   });
 });
+
+/** Runs the Landofile task with a person who answers `answer` to every parked-start question. */
+const runAsking = async (f: ReturnType<typeof fixture>, task: ToolingTaskShape, answer: boolean) => {
+  const questions: string[] = [];
+  const result = await Effect.runPromise(
+    compileTestLandofile({ name: appPlan.name, tooling: { install: task } }, appPlan.root).pipe(
+      Effect.flatMap((landofile) =>
+        runTooling(
+          {
+            name: "install",
+            confirmParkedStart: (question) =>
+              Effect.sync(() => {
+                questions.push(question);
+                return answer;
+              }),
+          },
+          { plan: appPlan, root: appPlan.root, app, landofile },
+        ),
+      ),
+      Effect.provide(f.layer),
+      Effect.result,
+    ),
+  );
+  return { result, questions };
+};
+const question = "appserver exited before it could run `install`. Start appserver parked and run it?";
+
+test("a person who agrees gets the stopped service started parked and the step run once", async () => {
+  const f = fixture("exited", "command-exits");
+  const { result, questions } = await runAsking(f, body, true);
+  expect(questions).toEqual([question]);
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { exitCode: 0, started: ["cache", "appserver"], parked: ["appserver"] },
+  });
+  expect(f.appliedPlans.map((selected) => selected.services[appserver]?.parked)).toEqual([undefined, true]);
+  expect(f.executed).toEqual([{ service: "appserver", user: "app-user" }]);
+});
+
+test("a person who declines gets the advice to park it", async () => {
+  const f = fixture("exited", exitedOnStart);
+  const { result, questions } = await runAsking(f, body, false);
+  expect(questions).toEqual([question]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      remediation: parkAdvice(
+        "set `tooling.install.whenStopped: park` so Lando starts appserver parked for it",
+      ),
+    },
+  });
+  expect(f.executed).toEqual([]);
+});
+
+test.each([
+  ["a task that states whenStopped", { ...body, whenStopped: "start" }, exitedOnStart],
+  [
+    "a step that states whenStopped",
+    { cmds: [{ cmd: "install", service: appserver, whenStopped: "start" }] },
+    exitedOnStart,
+  ],
+  [
+    "a start that failed for another reason",
+    body,
+    new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
+  ],
+] as const)("nobody is asked for %s", async (_label, task, failure) => {
+  const f = fixture("exited", failure);
+  const { result, questions } = await runAsking(f, task, true);
+  expect(questions).toEqual([]);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceStartError" } });
+  expect(f.appliedPlans).toHaveLength(1);
+});

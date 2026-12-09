@@ -1,5 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, unscopedFailureReason } from "@lando/sdk/command-result";
+import type { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
 import {
@@ -18,7 +19,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, DateTime, Effect } from "effect";
+import { type Cause, Context, DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { observeServices } from "./service-observation.ts";
@@ -27,6 +28,7 @@ import type { ContainerStepPreparation, PrepareContainerStep } from "./tooling-c
 import {
   type ToolingStepTask,
   commandStoppedStart,
+  declaresWhenStopped,
   parkable,
   parkedStartAdvice,
   withRemediation,
@@ -50,15 +52,25 @@ const activationServices = [
   StateStore,
 ] as const;
 
+/** Asks the person running a tool whether to start its stopped service parked; `false` when nobody can answer. */
+export type ConfirmParkedStart = (question: string) => Effect.Effect<boolean>;
+
+export interface ToolingStepStartOptions {
+  readonly signal?: AbortSignal;
+  /** Present only for a person at a terminal, never for machine output or MCP. */
+  readonly confirmParkedStart?: ConfirmParkedStart;
+}
+
 /**
  * Partial runtimes can exec but cannot activate. Capture services, not fiber-local references.
  * When a step's service stops on its own command before the step runs, the failure says how to
- * let `task` park it instead.
+ * let `task` park it instead; a task that leaves `whenStopped` to its default may also ask to
+ * start the service parked and run the step once.
  */
 export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   task: ToolingStepTask,
-  signal: AbortSignal | undefined,
+  { signal, confirmParkedStart }: ToolingStepStartOptions,
 ): Effect.fn.Return<PrepareContainerStep<StartAppError> | undefined> {
   const context = Context.pick(...activationServices)(yield* Effect.context<never>());
   if (activationServices.some((service) => !context.mapUnsafe.has(service.key))) return undefined;
@@ -85,23 +97,41 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
         ]);
       return idle;
     }
-    const park = whenStopped === "park";
-    const started = yield* startAppForTarget(
-      {
-        services: [service],
-        ...(park ? { park } : {}),
-        ...(signal === undefined ? {} : { signal }),
-      },
-      target,
-      undefined,
-      { pendingStartPolicy: "same-scope" },
-    ).pipe(
-      mapFailures((error, role) =>
-        role === undefined && commandStoppedStart(error, service) && parkable(target.plan, service)
-          ? withRemediation(error, parkedStartAdvice(task, index, service))
-          : error,
-      ),
-    );
+    const start = (park: boolean) =>
+      startAppForTarget(
+        {
+          services: [service],
+          ...(park ? { park } : {}),
+          ...(signal === undefined ? {} : { signal }),
+        },
+        target,
+        undefined,
+        { pendingStartPolicy: "same-scope" },
+      );
+    const stoppedOnItsCommand = (error: StartAppError): error is ServiceNotReadyError | ServiceStartError =>
+      commandStoppedStart(error, service) && parkable(target.plan, service);
+    const retryParked = (cause: Cause.Cause<StartAppError>) => {
+      const reason = unscopedFailureReason(cause);
+      return confirmParkedStart === undefined ||
+        declaresWhenStopped(task, index) ||
+        reason?._tag !== "Fail" ||
+        !stoppedOnItsCommand(reason.error)
+        ? Effect.failCause(cause)
+        : confirmParkedStart(
+            `${service} exited before it could run \`${task.tool}\`. Start ${service} parked and run it?`,
+          ).pipe(Effect.flatMap((accepted) => (accepted ? start(true) : Effect.failCause(cause))));
+    };
+    const started =
+      whenStopped === "park"
+        ? yield* start(true)
+        : yield* start(false).pipe(
+            mapFailures((error, role) =>
+              role === undefined && stoppedOnItsCommand(error)
+                ? withRemediation(error, parkedStartAdvice(task, index, service))
+                : error,
+            ),
+            Effect.catchCause(retryParked),
+          );
     const parked = started.servicesStarted.flatMap((entry) => (entry.parked === true ? [entry.name] : []));
     const events = yield* EventService;
     for (const name of parked) {
