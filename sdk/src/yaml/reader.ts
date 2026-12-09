@@ -276,7 +276,7 @@ interface Line {
   readonly start: number;
   readonly indent: number;
   readonly number: number;
-  readonly tabColumn?: number;
+  readonly tabColumn: number | undefined;
 }
 const empty = (offset: number): YamlMapping => ({
   kind: "mapping",
@@ -319,35 +319,36 @@ function stripYamlLineComment(body: string, valueStart: number): string {
 
 function scanLines(text: string, policy: YamlReadPolicy) {
   const rawLines = text.split(/\r?\n/);
+  const checkLineBreaks = /\r(?!\n)|[\u2028\u2029]/.test(text);
   const lineStarts: number[] = [];
   const lines: Line[] = [];
   let lineOffset = 0;
-  for (const [index, rawLine] of rawLines.entries()) {
-    const number = index + 1;
-    const bom = index === 0 && rawLine.startsWith("\ufeff") ? 1 : 0;
+  for (const rawLine of rawLines) {
+    const number = lineStarts.length + 1;
+    const bom = number === 1 && rawLine.startsWith("\ufeff") ? 1 : 0;
     const start = lineOffset + bom;
-    const raw = rawLine.slice(bom);
+    const raw = bom ? rawLine.slice(1) : rawLine;
     lineStarts.push(start);
     lineOffset += rawLine.length + (text[lineOffset + rawLine.length] === "\r" ? 2 : 1);
-    const lineBreak = raw.search(/[\r\u2028\u2029]/);
+    const lineBreak = checkLineBreaks ? raw.search(/[\r\u2028\u2029]/) : -1;
     if (lineBreak >= 0)
       fail({
         code: "line-break",
         character: raw[lineBreak] === "\r" ? "U+000D" : raw[lineBreak] === "\u2028" ? "U+2028" : "U+2029",
         at: { line: number, column: lineBreak + 1 },
       });
-    const tab = raw.indexOf("\t");
     const body = raw.trimStart();
     if (!body || body.startsWith("#")) continue;
     const contentStart = raw.length - body.length;
     let indent = 0;
     while (raw.charCodeAt(indent) === 32) indent++;
+    const tab = indent < contentStart ? raw.indexOf("\t", indent) : -1;
     const line = {
       body: body.trimEnd(),
       number,
       indent,
       start: start + contentStart,
-      ...(tab >= 0 && tab < contentStart ? { tabColumn: tab + 1 } : {}),
+      tabColumn: tab >= 0 && tab < contentStart ? tab + 1 : undefined,
     };
     if (!body.includes("#")) {
       lines.push(line);
