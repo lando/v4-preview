@@ -31,6 +31,7 @@ import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -194,7 +195,7 @@ test("does not evolve a log-source object with an extra property", () => {
   // When the optional-field delta is replayed.
   const evolved = evolveHistoricalTimestamps(historical, "authoring");
   // Then the unrelated object stays unchanged, rather than gaining timestamps.
-  expect(jsonEquals(evolved, normalizeJsonSchema(historical))).toBe(true);
+  assertProofEquals(evolved, normalizeJsonSchema(historical));
 });
 
 test.each(mutations)(
@@ -219,7 +220,7 @@ test.each(mutations)(
         ),
       ),
     );
-    expect(jsonEquals(evolved, current)).toBe(true);
+    assertProofEquals(evolved, current);
     const changed = mutateFirst(current, change);
     expect(changed).not.toBe(current);
     const mutated = normalizeJsonSchema(wireObject(changed));
