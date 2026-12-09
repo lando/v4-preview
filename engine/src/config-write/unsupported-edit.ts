@@ -3,16 +3,12 @@ import { Result } from "effect";
 
 /** Why the source editor refused an edit, as a stable code; the message says it for people. */
 export type UnsupportedEditReason =
-  | "tabs-or-document-marker"
-  | "uncertain-indentation"
   | "uncertain-syntax"
-  | "duplicate-key"
   | "tag-or-merge-key"
   | "anchor-or-alias"
   | "flow-collection"
   | "scalar-parent"
   | "block-scalar-parent"
-  | "bare-item-marker"
   | "sparse-index"
   | "anchor-in-subtree"
   | "unrepresentable-value"

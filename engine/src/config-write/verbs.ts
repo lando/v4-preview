@@ -21,6 +21,7 @@ import { authoredTreesEqual } from "./yaml-verify.ts";
 export {
   type ConfigDocument,
   editorFailedError,
+  landofileSyntax,
   noEditorError,
 } from "./document.ts";
 export { runEditVerb } from "./edit.ts";
@@ -47,7 +48,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const refusal = Result.isSuccess(parsedPath) ? input.checkPath?.(parsedPath.success) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
-  const tree = yield* resolve(input.parse(source));
+  const tree = yield* resolve(input.syntax.parse(source));
   yield* Effect.fromResult(parsedPath);
   const target = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
   const { path } = target;
@@ -147,7 +148,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   const refusal = Result.isSuccess(parsedPath) ? input.checkPath?.(parsedPath.success) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
-  const tree = yield* resolve(input.parse(source));
+  const tree = yield* resolve(input.syntax.parse(source));
   yield* Effect.fromResult(parsedPath);
   const target = yield* Effect.fromResult(resolveWriteTarget(tree, input.key, input.file));
   const path = target._tag === "Resolved" ? target.path : undefined;

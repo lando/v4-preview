@@ -548,10 +548,10 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it: an entry inside a one-line `[a, b]` list, a value behind an anchor or alias, or a file indented with tabs. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
+Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it, such as an entry inside a one-line `[a, b]` list or a value behind an anchor or alias. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
 
 - `path` is where Lando stopped, such as `["services", "web", "routes"]` for an entry of a one-line `routes` list.
-- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `duplicate-key`, or `tabs-or-document-marker`.
+- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `tag-or-merge-key`, or `scalar-parent`.
 - `suggestion`, when present, is a command that replaces a larger value as a whole, for example:
 
 ```sh

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { Arbitrary, Effect, Predicate, Result, Schema } from "effect";
+import { landofileSyntax } from "../../src/config-write/document.ts";
 import { setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
 import type { UnsupportedEditReason } from "../../src/config-write/unsupported-edit";
@@ -53,7 +54,7 @@ const prepare = (input: {
       input.operation === "set"
         ? setAtPath(input.tree, input.path, input.value)
         : unsetAtPath(input.tree, input.path).next,
-    parse,
+    syntax: landofileSyntax("/fixture.yml"),
     file: "/fixture.yml",
     configCommand: "lando app:config",
   }).pipe(Effect.result);
@@ -250,8 +251,6 @@ const UNSUPPORTED: Record<
   string,
   {
     readonly lines: ReadonlyArray<string>;
-    /** The same content as the Landofile parser reads it, where it rejects `lines` outright. */
-    readonly parsedAs?: ReadonlyArray<string>;
     readonly path: Path;
     readonly reason: UnsupportedEditReason;
   }
@@ -260,19 +259,6 @@ const UNSUPPORTED: Record<
   anchor: { lines: ["pz: &anc", "  q: w1"], path: ["pz", "q"], reason: "anchor-or-alias" },
   alias: { lines: ["pa: &anc w1", "pz: *anc"], path: ["pz"], reason: "anchor-or-alias" },
   tag: { lines: ["pz: !override", "  q: w1"], path: ["pz", "q"], reason: "tag-or-merge-key" },
-  tab: { lines: ["#\tpz"], parsedAs: ["# pz"], path: ["k0"], reason: "tabs-or-document-marker" },
-  "bare marker": {
-    lines: ["pz:", "  - ", "    q: w1"],
-    parsedAs: ["pz:", "  - q: w1"],
-    path: ["pz", 0, "q"],
-    reason: "bare-item-marker",
-  },
-  "bare marker without a space": {
-    lines: ["pz:", "  -", "    q: w1"],
-    parsedAs: ["pz:", "  - q: w1"],
-    path: ["pz", 0, "q"],
-    reason: "uncertain-syntax",
-  },
 };
 
 const unsupportedEdits = Arbitrary.all({
@@ -291,13 +277,13 @@ const refusedEdit = ({
     const document = renderDocument(model);
     const unsupported = UNSUPPORTED[construct];
     if (unsupported === undefined) return yield* Effect.fail(`no construct ${construct}`);
-    const { lines, parsedAs = lines, path, reason } = unsupported;
+    const { lines, path, reason } = unsupported;
     const ending = document.crlf ? "\r\n" : "\n";
     const withLines = (added: ReadonlyArray<string>) =>
       `${document.text}${document.finalNewline ? "" : ending}${added.join(ending)}${document.finalNewline ? ending : ""}`;
     const source = withLines(lines);
-    const tree = yield* parse(withLines(parsedAs)).pipe(
-      Effect.mapError((error) => `${show(withLines(parsedAs))} fails to parse: ${error.message}`),
+    const tree = yield* parse(source).pipe(
+      Effect.mapError((error) => `${show(source)} fails to parse: ${error.message}`),
     );
     const result = yield* prepare({ source, tree, path, operation: "set", value: "w2" });
     if (Result.isSuccess(result))
@@ -309,7 +295,7 @@ const refusedEdit = ({
   });
 
 test("an edit through unsupported syntax refuses with its reason code", async () => {
-  // Given documents carrying flow lists, anchors, aliases, tags, tabs, or bare item markers
+  // Given documents carrying flow lists, anchors, aliases, or tags
   // When an edit addresses them
   const result = await Effect.runPromise(
     Arbitrary.checkEffect(unsupportedEdits, refusedEdit, { seed: SEED, runs: RUNS / 4 }),

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
-import { parseLandofile, reset } from "@lando/sdk/landofile";
+import { emitLandofileYamlEither, parseLandofile, reset } from "@lando/sdk/landofile";
 import { Effect, Predicate, Result } from "effect";
+import { configYamlSyntax, landofileSyntax } from "../../src/config-write/document.ts";
 import { resolveSelector, setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
 import { authoredTreesEqual } from "../../src/config-write/yaml-verify";
@@ -55,6 +56,8 @@ const fixtures = [
     expected: "a:\n  - three # keep\n  - two\n",
   },
   { source: "a:\n  b: 1\n  c: 2\n# tail\nd: 4\n", key: "a", value: 3, expected: "a: 3\n# tail\nd: 4\n" },
+  { source: "a:\n  b: 1 # deleted\n  c: 2\n", key: "a", value: 3, expected: "a: 3\n" },
+  { source: "a:\n  - one # deleted\n  - two\n", key: "a", value: 3, expected: "a: 3\n" },
   { source: "a: old # keep\n", key: "a", value: "${secret:x}", expected: 'a: "${secret:x}" # keep\n' },
   { source: '# c\na: ["x", "y"] # keep\nb: 1\n', key: "a", value: "z", expected: "# c\na: z # keep\nb: 1\n" },
   {
@@ -216,16 +219,6 @@ const listItemEdits: ReadonlyArray<{
   { source: "jobs:\n  - name: one\n    overlap: skip\n", key: "jobs[0]", expected: "jobs: []\n" },
   { source: jobs, key: "jobs[0].name", value: "one", expected: jobs },
   { source: jobs, key: "jobs[0].missing", expected: jobs },
-];
-
-// Item shapes only the Landofile reader accepts: nested fields, `{}` items, and block scalars.
-const nestedListItemEdits: typeof listItemEdits = [
-  // Comments moved above the marker sit at its column, not inside the previous item's block scalar.
-  {
-    source: "jobs:\n  - |\n    echo one\n  - name: two\n    # runs nightly\n    run: x\n",
-    key: "jobs[1].name",
-    expected: "jobs:\n  - |\n    echo one\n  # runs nightly\n  - run: x\n",
-  },
   // Unsetting a field removes the comments indented under it, not the ones at its column.
   {
     source: "jobs:\n  - name: one\n    env:\n      X: 1\n      # about X\n    # trailing\n",
@@ -256,17 +249,6 @@ const nestedListItemEdits: typeof listItemEdits = [
     expected: "jobs:\n  - env:\n      X: 2\n    name: one\n",
   },
   {
-    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
-    key: "jobs[0].run",
-    expected: "jobs:\n\n  - name: one\n",
-  },
-  {
-    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
-    key: "jobs[0].name",
-    value: "two",
-    expected: "jobs:\n  - run: |+\n      echo\n\n    name: two\n",
-  },
-  {
     source: "jobs:\n  - {} # keep\n",
     key: "jobs[0].env.X",
     value: 1,
@@ -293,6 +275,25 @@ const nestedListItemEdits: typeof listItemEdits = [
 ];
 
 // One new entry after a list's existing entries, in the list's own style.
+const nestedListItemEdits: typeof listItemEdits = [
+  {
+    source: "jobs:\n  - |\n    echo one\n  - name: two\n    # runs nightly\n    run: x\n",
+    key: "jobs[1].name",
+    expected: "jobs:\n  - |\n    echo one\n  # runs nightly\n  - run: x\n",
+  },
+  {
+    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
+    key: "jobs[0].run",
+    expected: "jobs:\n\n  - name: one\n",
+  },
+  {
+    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
+    key: "jobs[0].name",
+    value: "two",
+    expected: "jobs:\n  - run: |+\n      echo\n\n    name: two\n",
+  },
+];
+
 const appends: typeof listItemEdits = [
   {
     source: "jobs:\n  - name: one\n    # about one\n  # after the list\n",
@@ -386,7 +387,7 @@ for (const mode of ["landofile", "config"] as const) {
           operation,
           next,
           tree,
-          parse,
+          syntax: mode === "config" ? configYamlSyntax : landofileSyntax("/fixture.yml"),
           file: "/fixture.yml",
           configCommand: "lando config",
         }),
@@ -421,6 +422,24 @@ for (const mode of ["landofile", "config"] as const) {
   });
   describe(`${mode} verified offset edits`, () => {
     if (mode === "landofile") {
+      test("does not use canonical re-emission to change an explicit key, but can edit its sibling", async () => {
+        const key = "k".repeat(1025);
+        const emitted = emitLandofileYamlEither({ [key]: 1, sibling: 2 });
+        if (Result.isFailure(emitted)) throw emitted.failure;
+        const refused = await prepare(emitted.success, key, "set", 3);
+        expect(Result.isFailure(refused) && refused.failure.issues[0]).toMatchObject({
+          reason: "uncertain-syntax",
+          path: [key],
+        });
+        expect(await prepare(emitted.success, "sibling", "set", 3)).toEqual(
+          Result.succeed(emitted.success.replace("sibling: 2", "sibling: 3")),
+        );
+      });
+      test("expanding next-line flow preserves the key and value comments", async () => {
+        expect(await prepare("a: # key\n  [] # value\n", "a[+]", "set", "one")).toEqual(
+          Result.succeed("a: # key\n  - one # value\n"),
+        );
+      });
       test.each([
         [
           "x-notes: |\n  notes\nx-script: |\n  echo hello\n  # script comment\n",
@@ -528,11 +547,6 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed(expected));
     });
-    test("refuses ambiguous source even if the caller supplies a last-wins tree", async () => {
-      const result = await prepare("# keep\na: 1\na: 2\n", "a", "set", 3, { a: 2 });
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) expect(result.failure.remediation).toContain("lando config edit");
-    });
     test.each([
       ["# keep\na: [1]\n", "a.b"],
       ["# keep\na: scalar\n", "a.b"],
@@ -569,7 +583,6 @@ for (const mode of ["landofile", "config"] as const) {
 }
 
 test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>([
-  ['# keep\na: 1\n"a": 2\n', "a", { a: 2 }],
   ["# keep\na: !reset\n", "a"],
   ["# keep\na: &base\n  b: 1\n", "a.b"],
   ["# keep\na:\n  b: &base value\n", "a"],
@@ -591,7 +604,7 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
         tree,
         next: setAtPath(tree, key, 3),
         operation: "set",
-        parse,
+        syntax: landofileSyntax("/fixture.yml"),
         file: "/fixture.yml",
         configCommand: "lando app:config",
       }),
@@ -610,22 +623,6 @@ test.each<{
   readonly replaces?: string;
   readonly tree?: Record<string, unknown>;
 }>([
-  {
-    source: "# keep\na:\n  - \n    key: v\n",
-    key: "a[0].key",
-    reason: "bare-item-marker",
-    path: ["a", 0],
-    replaces: "a[0]",
-    tree: { a: [{ key: "v" }] },
-  },
-  {
-    source: "# keep\na:\n  -\n    key: v\n",
-    key: "a[0].key",
-    reason: "uncertain-syntax",
-    path: ["a"],
-    replaces: "a",
-    tree: { a: [{ key: "v" }] },
-  },
   {
     source: "# keep\nservices:\n  web:\n    routes: [one, two] # r\n",
     key: "services.web.routes[0]",
@@ -655,36 +652,13 @@ test.each<{
     path: ["a", 0, "key"],
   },
   {
-    source: "# keep\na:\n  - &x key: v\n",
+    source: "# keep\na:\n  - &x\n    key: v\n",
     key: "a[0].key",
     reason: "anchor-or-alias",
     path: ["a", 0],
-    tree: { a: [{ key: "v" }] },
   },
   { source: "# keep\na:\n  - k: 1\n    j: &x v\n", key: "a[0]", reason: "anchor-in-subtree", path: ["a", 0] },
-  {
-    source: "# keep\na:\n  - - x\n",
-    key: "a[0][0]",
-    reason: "uncertain-syntax",
-    path: ["a", 0],
-    tree: { a: [["x"]] },
-  },
-  {
-    source: "# keep\na:\n  - k: 1\n    k: 2\n",
-    key: "a[0].k",
-    reason: "duplicate-key",
-    path: ["a", 0],
-    replaces: "a[0]",
-    tree: { a: [{ k: 2 }] },
-  },
-  {
-    source: "# keep\na: 1\nb:\t2\n",
-    key: "a",
-    reason: "tabs-or-document-marker",
-    path: [],
-    tree: { a: 1, b: 2 },
-  },
-  { source: "# keep\nb: 1\nb: 2\n", key: "b", reason: "duplicate-key", path: [], tree: { b: 2 } },
+  { source: "# keep\na:\n  b: &shared.default v\n", key: "a", reason: "anchor-in-subtree", path: ["a"] },
   // Replacing `s.a` splices cleanly, but the result lacks `extra`, so the verifier rejects the suggestion.
   {
     source: "# keep\ns:\n  a: [1]\n",
@@ -719,7 +693,7 @@ test.each<{
         tree: authored,
         next: setAtPath(authored, editPath, 3),
         operation: "set",
-        parse,
+        syntax: landofileSyntax("/fixture.yml"),
         file: "/fixture.yml",
         configCommand: "lando app:config",
       }),
@@ -759,7 +733,7 @@ test("a suggested replacement never repeats authored values", async () => {
         tree,
         next: setAtPath(tree, ["secrets", "token", 0], "rotated"),
         operation: "set",
-        parse,
+        syntax: landofileSyntax("/fixture.yml"),
         file: "/fixture.yml",
         configCommand: "lando app:config",
       }),

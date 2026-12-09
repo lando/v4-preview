@@ -1,6 +1,5 @@
 import { basename, dirname, posix, resolve } from "node:path";
 import { classify } from "@lando/landofile/include-source";
-import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
@@ -12,10 +11,10 @@ import {
   validationIssuesFromSchemaIssue,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { landofileSyntax } from "./document.ts";
 import { prepareConfigEdit } from "./prepare-edit.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
-import { scanYamlLines } from "./yaml-lines.ts";
-import { locateYamlEdit } from "./yaml-locate.ts";
+import { locateYamlEdit, readEditDocument } from "./yaml-locate.ts";
 
 const decodeIncludeList = Schema.decodeUnknownResult(Schema.Array(IncludeEntry));
 const configCommand = "lando app:config";
@@ -61,15 +60,8 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       : "template";
   if (rootForm !== undefined) return { kind: "manual" as const, rootForm, rootPath: file, includePath };
 
-  const parse = (content: string) =>
-    parseLandofile({ file, content, cwd: dirname(file) }).pipe(
-      Effect.flatMap((tree) =>
-        isPlainRecord(tree)
-          ? Effect.succeed(tree)
-          : fail([validationIssue([], "Expected a Landofile mapping.")]),
-      ),
-    );
-  const tree = yield* parse(source);
+  const syntax = landofileSyntax(file);
+  const tree = yield* syntax.parse(source);
   const includes = Object.hasOwn(tree, key) ? tree[key] : [];
   if (isMergeDirective(includes))
     return yield* editManually([key], "Cannot append to a list with an !override or !reset directive.");
@@ -130,7 +122,9 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   }
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
-    const located = Result.flatMap(scanYamlLines(source), (lines) => locateYamlEdit(lines, [key]));
+    const located = Result.flatMap(readEditDocument(source, syntax.policy), (doc) =>
+      locateYamlEdit(doc, [key]),
+    );
     if (Result.isFailure(located)) return yield* editManually([key], located.failure.message);
     return { kind: "duplicate" as const };
   }
@@ -143,7 +137,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
     tree,
     next: { ...tree, [key]: [...includes, includePath] },
     configCommand,
-    parse,
+    syntax,
     operation: "set",
   });
   return { kind: "inserted" as const, content };

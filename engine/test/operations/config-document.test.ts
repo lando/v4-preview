@@ -3,7 +3,7 @@ import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import type { ConfigDocument } from "../../src/config-write/document.ts";
+import { type ConfigDocument, configYamlSyntax } from "../../src/config-write/document.ts";
 import { runEditVerb, runSetVerb } from "../../src/config-write/verbs.ts";
 
 const file = "/tmp/config-document.yml";
@@ -13,9 +13,12 @@ const fixture = (source = "name: app\nport: 80\n") => {
   const io = {
     file,
     readText: Effect.succeed(source),
-    parse: (text: string) => {
-      parsed.push(text);
-      return parseMinimalYaml(text);
+    syntax: {
+      ...configYamlSyntax,
+      parse: (text: string) => {
+        parsed.push(text);
+        return configYamlSyntax.parse(text);
+      },
     },
     configCommand: "lando config",
     decode: (tree: unknown) =>
