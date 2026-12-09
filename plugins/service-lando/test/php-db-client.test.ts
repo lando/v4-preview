@@ -198,6 +198,11 @@ describe("PHP dbClient option", () => {
       family: "mariadb",
       version: "11.4",
     });
+    expect(resolvePhpDbClient("mariadb:11.8")).toEqual({
+      mode: "explicit",
+      family: "mariadb",
+      version: "11.8",
+    });
     expect(resolvePhpDbClient("mysql:8.0")).toEqual({ mode: "explicit", family: "mysql", version: "8.0" });
     expect(resolvePhpDbClient("postgres:16")).toEqual({
       mode: "explicit",
@@ -409,19 +414,67 @@ describe("PHP dbClient option", () => {
     expect(String(right?.command)).toContain("postgresql-client-19");
   });
 
-  test("Given postgres:19 and stock PHP auto selection, when planning an app, then it installs postgresql-client-19", async () => {
+  const planPhpDbClientStep = async (
+    db: NonNullable<LandofileShape["services"]>[ServiceName],
+    family: "mariadb" | "postgres",
+  ) => {
     const appPlan = await planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "postgres:19" },
+      [ServiceName.make("db")]: db,
     });
     const app = appPlan.services[ServiceName.make("app")];
     if (app === undefined) throw new Error("PHP app service missing");
-    const postgresStep = buildStepsFor(app).find(
-      (step) => step.id === "service-lando.php:db-client:postgres",
-    );
-    expect(String(postgresStep?.command)).toContain("postgresql-client-19");
-    expect(postgresStep?.buildKeyInputs).toMatchObject({
+    return buildStepsFor(app).find((step) => step.id === `service-lando.php:db-client:${family}`);
+  };
+
+  test("Given postgres:19 and stock PHP auto selection, when planning an app, then it installs postgresql-client-19", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
       dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a custom image, when planning an app, then PHP auto selection preserves the authored major", async () => {
+    const step = await planPhpDbClientStep(
+      { type: "postgres:18", image: "pgvector/pgvector:pg18" },
+      "postgres",
+    );
+    expect(String(step?.command)).toContain("postgresql-client-18");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "18", source: { package: "postgresql-client-18" } },
+    });
+  });
+
+  test("Given versioned postgres with a different official image, when planning an app, then PHP auto selection follows the official image series", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:18", image: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a replacement build, when planning an app, then PHP auto selection falls back to default", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19", build: { context: "." } }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-16");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "16", source: { package: "postgresql-client-16" } },
+    });
+  });
+
+  test("Given mariadb:11.8 and stock PHP auto selection, when planning an app, then it installs the 11.8 client", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb:11.8" }, "mariadb");
+    expect(String(step?.command)).toContain("mariadb-server/11.8/repo/debian");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "mariadb", version: "11.8", source: { package: "mariadb-client" } },
+    });
+  });
+
+  test("Given an uncataloged official MariaDB image, when planning an app, then PHP auto selection falls back to default", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb", image: "mariadb:10.3" }, "mariadb");
+    expect(String(step?.command)).toContain("mariadb-server/11.4/repo/debian");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "mariadb", version: "11.4", source: { package: "mariadb-client" } },
     });
   });
 

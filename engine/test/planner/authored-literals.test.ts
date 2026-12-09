@@ -8,7 +8,7 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, GlobalConfig, ServiceName } from "@lando/sdk/schema";
-import { ConfigService, StateStore } from "@lando/sdk/services";
+import { ConfigService, PluginRegistry, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as PlanCache from "../../src/cache/app-plan.ts";
@@ -85,25 +85,26 @@ const database = (password: string, rootPassword = true) =>
 
 test("preserves convergence eligibility for all catalog database versions and image spellings", () =>
   withRoot(async (root) => {
-    const services = (
-      [
-        ["postgres", "15 16 17 18 19", "postgres:%"],
-        ["mysql", "8.0 8.4 9.7", "mysql:%"],
-        ["mariadb", "11.4", "mariadb:%"],
-        ["mongodb", "7", "mongo:%"],
-        ["mssql", "2019 2022", "mcr.microsoft.com/mssql/server:%-latest"],
-      ] as const
-    ).flatMap(([family, versions, image]) => [
-      { type: family },
-      ...versions.split(" ").flatMap((version) => {
-        const ref = image.replace("%", version);
-        return [
-          { type: `${family}:${version}` },
-          { type: family, image: ref },
-          { type: `${family}:${version}`, image: ref },
-        ];
-      }),
-    ]);
+    const catalogFamilies = ["postgres", "mysql", "mariadb", "mongodb", "mssql"] as const;
+    const services = await Effect.runPromise(
+      Effect.gen(function* () {
+        const registry = yield* PluginRegistry;
+        const types = yield* Effect.forEach(catalogFamilies, (family) => registry.loadServiceType(family));
+        return types.flatMap((serviceType) => {
+          const family = serviceType.id;
+          const artifacts = Object.entries(serviceType.artifacts ?? {});
+          expect(artifacts.length, `expected catalog artifacts for ${family}`).toBeGreaterThan(0);
+          return [
+            { type: family },
+            ...artifacts.flatMap(([version, ref]) => [
+              { type: `${family}:${version}` },
+              { type: family, image: ref },
+              { type: `${family}:${version}`, image: ref },
+            ]),
+          ];
+        });
+      }).pipe(Effect.provide(Registry.layer)),
+    );
     await writeFile(
       join(root, ".lando.yml"),
       `name: proof\nservices:\n${services

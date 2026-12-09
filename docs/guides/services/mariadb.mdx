@@ -61,6 +61,25 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="mariadb-11-8-php-db-client" render={false} reason="Catalog mariadb:11.8 plans with stock PHP dbClient auto and explicit mariadb:11.8">
+    <Step name="scaffold">
+      <UseFixture name="mariadb-demo" />
+      <Run command="lando app:config:set services.db.type mariadb:11.8" />
+      <Run command="lando app:config:set services.app.type php:8.3" />
+      <Run command="lando app:config:set services.app.dbClient auto" />
+    </Step>
+    <Step name="auto">
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"service":\\s*"db"[^}]*"ref":\\s*"mariadb:11\\.8"' } }} />
+    </Step>
+    <Step name="explicit">
+      <Run command="lando app:config:set services.app.dbClient mariadb:11.8" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:

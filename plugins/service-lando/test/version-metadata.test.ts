@@ -4,6 +4,12 @@ import { resolve } from "node:path";
 import { serviceTypeVersionMatrices } from "../../../scripts/build-service-type-reference.ts";
 import { serviceTypes } from "../src/index.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
+import {
+  PHP_DB_CLIENT_FAMILIES,
+  PHP_DB_CLIENT_VERSIONS,
+  phpDbClientBuildSteps,
+  resolvePhpDbClient,
+} from "../src/services/php-db-client.ts";
 
 const EXPECTED_OWNED_MATRICES = {
   dotnet: {
@@ -79,6 +85,23 @@ describe("canonical ServiceType version metadata", () => {
     for (const [family, artifacts] of Object.entries(EXPECTED_OWNED_MATRICES)) {
       expect(generated).toContain(`| \`${family}\` |`);
       for (const artifact of Object.values(artifacts)) expect(generated).toContain(`\`${artifact}\``);
+    }
+  });
+
+  test("keeps PHP dbClient versions and install sources aligned with every catalog database version", () => {
+    const matrices = new Map(serviceTypeVersionMatrices().map((matrix) => [matrix.family, matrix.versions]));
+    for (const family of PHP_DB_CLIENT_FAMILIES) {
+      const catalogVersions = matrices.get(family);
+      expect(catalogVersions, `missing catalog matrix for ${family}`).toBeDefined();
+      for (const version of catalogVersions ?? []) {
+        expect(PHP_DB_CLIENT_VERSIONS[family]).toContain(version);
+        expect(resolvePhpDbClient(`${family}:${version}`)).toEqual({
+          mode: "explicit",
+          family,
+          version,
+        });
+        expect(phpDbClientBuildSteps([{ family, version }])).toHaveLength(1);
+      }
     }
   });
 });

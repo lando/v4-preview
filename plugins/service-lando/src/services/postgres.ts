@@ -8,6 +8,7 @@ import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from ".
 import {
   POSTGRES_DATA as DATA_TARGET,
   applyDatabaseVersion,
+  databaseClientVersionMetadata,
   databaseVersionFeature,
 } from "./_data-version.ts";
 import {
@@ -194,6 +195,7 @@ export const postgresServiceType: ServiceType = {
       const creds = credsFor(input);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, POSTGRES_LISTENER);
+      const clientVersionMetadata = databaseClientVersionMetadata("postgres", input.service);
       return {
         base: "lando",
         connection: { family: "postgres", creds, port },
@@ -218,6 +220,7 @@ export const postgresServiceType: ServiceType = {
           creds,
           port,
         }),
+        ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };
     });
   },

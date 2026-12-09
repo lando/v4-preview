@@ -1,8 +1,11 @@
-import { canonicalImageReference } from "@lando/sdk/schema";
 import type { AppFeatureContext, AppFeatureDefinition, AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { DATABASE_CLIENT_VERSION_KEY, officialImageSeries } from "./_data-version.ts";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import { MARIADB_VERSIONS } from "./mariadb.ts";
+import { mongodbServiceType } from "./mongodb.ts";
+import { MYSQL_VERSIONS } from "./mysql.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
 import { POSTGRES_VERSIONS } from "./postgres.ts";
 
@@ -16,11 +19,13 @@ export const PHP_DB_CLIENT_FEATURE_ID = "service-lando.php.db-client" as const;
 export const PHP_DB_CLIENT_FAMILIES = ["mariadb", "mongodb", "mysql", "postgres"] as const;
 export type PhpDbClientFamily = (typeof PHP_DB_CLIENT_FAMILIES)[number];
 
+const uniqueVersions = (versions: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(versions)];
+
 export const PHP_DB_CLIENT_VERSIONS = {
-  mysql: ["8.0", "8.4", "9.7"],
-  mariadb: ["10.6", "10.11", "11.4"],
-  postgres: ["14", ...POSTGRES_VERSIONS],
-  mongodb: ["6", "7", "8"],
+  mysql: [...MYSQL_VERSIONS],
+  mariadb: uniqueVersions(["10.6", ...MARIADB_VERSIONS]),
+  postgres: uniqueVersions(["14", ...POSTGRES_VERSIONS]),
+  mongodb: uniqueVersions(["6", ...(mongodbServiceType.versions ?? ["7"]), "8"]),
 } as const;
 
 export const PHP_DB_CLIENT_DEFAULTS = {
@@ -71,22 +76,18 @@ type ClientDetection =
   | { readonly kind: "known"; readonly install: ClientInstall }
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
 
-const imageVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceView): string | undefined => {
+const resolvedVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceView): string | undefined => {
+  const recorded = view.resolutionMetadata?.[DATABASE_CLIENT_VERSION_KEY];
+  if (typeof recorded === "string") {
+    return versionsFor(family).includes(recorded) ? recorded : undefined;
+  }
   const image = view.normalizedConfig.image;
   const build = view.normalizedConfig.build;
   if (image === undefined || (build !== undefined && "context" in build)) return undefined;
-  const reference = canonicalImageReference(image);
   const repository = family === "mongodb" ? "mongo" : family;
-  if (reference.replace(/[:@][^/]*$/u, "") !== `docker.io/library/${repository}`) return undefined;
-  if (reference.includes("@")) return undefined;
-  const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
-  const numeric = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
-  if (numeric === undefined) return undefined;
-  const depth = family === "mariadb" ? 2 : 1;
-  const parts = numeric.split(".");
-  if (parts.length < depth) return undefined;
-  const candidate = parts.slice(0, depth).join(".");
-  return versionsFor(family).includes(candidate) ? candidate : undefined;
+  const depth = family === "mariadb" || family === "mysql" ? 2 : 1;
+  const candidate = officialImageSeries(image, repository, depth);
+  return candidate !== undefined && versionsFor(family).includes(candidate) ? candidate : undefined;
 };
 
 const familyFromService = (view: AppFeatureServiceView): ClientDetection | undefined => {
@@ -99,7 +100,7 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
   }
   const requested =
     separator <= 0
-      ? (imageVersionFor(family, view) ?? PHP_DB_CLIENT_DEFAULTS[family])
+      ? (resolvedVersionFor(family, view) ?? PHP_DB_CLIENT_DEFAULTS[family])
       : serviceType.slice(separator + 1);
   return versionsFor(family).includes(requested)
     ? { kind: "known", install: { family, version: requested } }
@@ -181,7 +182,13 @@ export const phpDbClientFeature: AppFeatureDefinition = {
   activatedBy: { services: { hasFeature: PHP_FEATURE_ID } },
   selectors: {
     hasFeature: [PHP_FEATURE_ID],
-    types: ["mariadb", "mongodb", "mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "postgres"],
+    types: [
+      "mariadb",
+      "mongodb",
+      "mysql",
+      ...MYSQL_VERSIONS.map((version) => `mysql:${version}`),
+      "postgres",
+    ],
   },
   apply: applyPhpDbClient,
 };

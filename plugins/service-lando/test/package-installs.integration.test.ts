@@ -37,6 +37,7 @@ import {
 import { PHP_FEATURE_ID, php83ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { liveBuildLabels, makeLiveBuildApi } from "./support/live-build-cache.ts";
+import { planMysqlApp } from "./support/mysql-planner.ts";
 import {
   BUILD_TEST_REF_PREFIX,
   NODE_PM_ARTIFACT_REF_SUFFIX,
@@ -204,6 +205,55 @@ describe("catalog package installs — live provider", () => {
       expect(version.stdout).toContain("PHP_CodeSniffer");
       expect(shown.exitCode, shown.stderr).toBe(0);
       expect(shown.stdout).toContain("squizlabs/php_codesniffer");
+    },
+    600_000,
+  );
+
+  test.skipIf(resolveLiveProviderSocket() === undefined)(
+    "installs PostgreSQL 19 and MariaDB 11.8 clients into the stock PHP image",
+    async () => {
+      // Given a stock PHP service alongside postgres:19 and mariadb:11.8 siblings,
+      const socket = resolveLiveProviderSocket();
+      expect(socket).toBeDefined();
+      if (socket === undefined) return;
+      const provider = await liveProvider(socket.socketPath);
+      const planned = await planMysqlApp({
+        [serviceName]: { type: "php:8.3" },
+        [ServiceName.make("pg")]: { type: "postgres:19" },
+        [ServiceName.make("maria")]: { type: "mariadb:11.8" },
+      });
+      const plan: AppPlan = {
+        ...planned,
+        id: AppId.make("php-db-clients-smoke"),
+        provider: providerId,
+      };
+      const service = plan.services[serviceName];
+      if (service === undefined) throw new Error("web service missing");
+      const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
+
+      // When the artifact is built,
+      const artifact = await buildArtifactWithSources(provider, {
+        labels: liveBuildLabels(),
+        app: plan.id,
+        service: serviceName,
+        plan,
+        buildKey,
+        ref: `${BUILD_TEST_REF_PREFIX}${crypto.randomUUID()}-php-db-clients`,
+      });
+      const psql = await runBuiltImage(socket.socketPath, artifact.ref, ["psql", "--version"]);
+      const pgDump = await runBuiltImage(socket.socketPath, artifact.ref, ["pg_dump", "--version"]);
+      const mariadb = await runBuiltImage(socket.socketPath, artifact.ref, ["mariadb", "--version"]);
+      const mariadbDump = await runBuiltImage(socket.socketPath, artifact.ref, ["mariadb-dump", "--version"]);
+
+      // Then matching PostgreSQL 19 and MariaDB 11.8 client tools are installed.
+      expect(psql.exitCode, psql.stderr).toBe(0);
+      expect(psql.stdout).toMatch(/\b19\./);
+      expect(pgDump.exitCode, pgDump.stderr).toBe(0);
+      expect(pgDump.stdout).toMatch(/\b19\./);
+      expect(mariadb.exitCode, mariadb.stderr).toBe(0);
+      expect(mariadb.stdout).toMatch(/\b11\.8\./);
+      expect(mariadbDump.exitCode, mariadbDump.stderr).toBe(0);
+      expect(mariadbDump.stdout).toMatch(/\b11\.8\./);
     },
     600_000,
   );
