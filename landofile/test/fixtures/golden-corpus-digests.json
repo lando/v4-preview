@@ -536,6 +536,13 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-events",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-global-storage",
       "invalid": {
         "status": "invalid",

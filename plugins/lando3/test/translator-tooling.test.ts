@@ -695,9 +695,9 @@ describe("events", () => {
     // Then
     expect(fragment(result).events).toEqual({
       "pre-start": [
-        { cmd: "mkdir -p /app/private", service: "appserver" },
-        { cmd: "{{ load('scripts/paperback.sh') | text }}", service: "node" },
-        { cmd: "drush cr", service: "appserver" },
+        { cmd: "mkdir -p /app/private", service: "appserver", ephemeral: true },
+        { cmd: "{{ load('scripts/paperback.sh') | text }}", service: "node", ephemeral: true },
+        { cmd: "drush cr", service: "appserver", ephemeral: true },
       ],
       "post-db-import": [{ cmd: "drush updb" }],
       "post-restart": [{ cmd: "drush cr", service: "appserver" }],
@@ -742,6 +742,36 @@ describe("events", () => {
     expect(notes[1]?.remediation).toContain("pre-stop");
     expect(notes[3]?.remediation).toContain("pre-destroy");
     expect(notes[0]?.message).toContain("skips the step");
+    expect(notes[1]?.message).toContain("one-off container");
+    // Lando 3 started the service for these; Lando 4 runs post-stop's command in a one-off copy.
+    expect(section(result, "events")).toEqual({
+      "pre-stop": [{ cmd: "backup", service: "appserver" }],
+      "post-stop": [{ cmd: "cleanup", service: "appserver", ephemeral: true }],
+      "pre-destroy": [{ cmd: "backup", service: "appserver" }],
+      "post-destroy": [{ cmd: "cleanup", service: "appserver" }],
+      "post-start": [{ cmd: "warm", service: "appserver" }],
+    });
+  });
+
+  test("runs pre-start container commands, bare or named, in a one-off container of the service", async () => {
+    // Given / When
+    const result = await translate(
+      "services: {appserver: {type: 'php:8.3'}, node: {type: 'node:22'}}\nevents:\n  pre-start: [composer install, {node: npm ci}]\n",
+    );
+    // Then
+    expect(section(result, "events")).toEqual({
+      "pre-start": [
+        { cmd: "composer install", service: "appserver", ephemeral: true },
+        { cmd: "npm ci", service: "node", ephemeral: true },
+      ],
+    });
+    const notes = result.diagnostics.filter(
+      ({ kind, keyPath }) => kind === "needs-review" && keyPath[0] === "events",
+    );
+    expect(notes.map(({ remediation }) => remediation)).toEqual([
+      "If the command needs a running appserver or another service, such as a database, move it to post-start.",
+      "If the command needs a running node or another service, such as a database, move it to post-start.",
+    ]);
   });
 
   test("keeps nested lando calls as shell steps so no converted event re-enters the runtime", async () => {
@@ -785,7 +815,9 @@ describe("events", () => {
       `${services.startsWith("{") ? "" : services}\nevents: {pre-start: [echo]}\n`,
     );
     // Then
-    expect(section(result, "events")).toEqual({ "pre-start": [{ cmd: "echo", service: expected }] });
+    expect(section(result, "events")).toEqual({
+      "pre-start": [{ cmd: "echo", service: expected, ephemeral: true }],
+    });
   });
 
   test("preserves dynamic service selection for bracket events", async () => {
