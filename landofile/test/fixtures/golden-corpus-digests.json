@@ -80,6 +80,14 @@
       }
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare-mixed-users",
+      "digest": "c29831bbdf1097bd410bdb6b3be01ee2d7413ba032abf8df72125f44f967d051"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare",
+      "digest": "2bc2b8bc7a402c5a63bdb6a29da5ff7def094203fa470b2807354ac79470683f"
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",
       "digest": "621cbd2dffc27d274fe031378f04d8285856a8d0c8f0285e5de6e2ec34388813"
     },

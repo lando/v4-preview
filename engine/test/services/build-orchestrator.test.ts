@@ -15,6 +15,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -642,6 +643,48 @@ describe("BuildOrchestratorLayer.layer", () => {
         ["post-build", ServiceName.make("cache")],
       ]),
     );
+  });
+
+  test("runs a build.prepare job on its service's built image without building one for it", async () => {
+    // Given a service with an artifact step and its generated prepare job carrying the same steps
+    const steps = {
+      "@lando/core/service-features": {
+        buildSteps: [{ id: "authored-artifact:1", phase: "build", command: ["sh", "-c", "apk add jq"] }],
+      },
+    };
+    const built = { ...web, artifact: { kind: "ref" as const, ref: "node:22" }, extensions: steps };
+    const job: ServicePlan = {
+      ...built,
+      name: ServiceName.make("web-prepare"),
+      user: "1000:1000",
+      provenance: { clonedBy: { feature: BUILD_PREPARE_JOB_EXTENSION_KEY, from: "web" } },
+      extensions: { ...steps, [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" } },
+    };
+    const prepared: AppPlan = { ...plan, services: { [built.name]: built, [job.name]: job } };
+    const dispatched: string[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      buildArtifact: (spec: ArtifactBuildRequest) =>
+        Effect.sync(() => {
+          dispatched.push(String(spec.service));
+          return { providerId, ref: `${spec.service}:${spec.buildKey.slice(0, 8)}` };
+        }),
+    };
+
+    // When
+    const builtPlan = await withTempUserRoots(() =>
+      Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) => orchestrator.build(prepared)).pipe(
+          Effect.provide(layer(provider)),
+        ),
+      ),
+    );
+
+    // Then
+    expect(dispatched).toEqual(["web"]);
+    expect(builtPlan.services[job.name]?.artifact).toEqual(builtPlan.services[built.name]?.artifact);
+    expect(builtPlan.services[job.name]?.artifact).toMatchObject({ kind: "ref", origin: "build" });
+    expect(builtPlan.services[job.name]?.user).toBe("1000:1000");
   });
 
   test("publishes transcript-bearing task lifecycle events for real service builds", async () => {

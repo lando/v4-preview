@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   type BindMountPlan,
   type MountPlan,
   PortablePath,
@@ -85,6 +87,45 @@ test.each([
     advisesReinstall ? "Rerun the dependency install or other setup the service needs there." : undefined,
   );
   expect(body).not.toContain("lando rebuild");
+});
+
+test("a removed shadow does not advise a reinstall when a prepare job runs on the new container", async () => {
+  const desired = {
+    ...plan,
+    services: {
+      [web.name]: {
+        ...web,
+        mounts: [appMount],
+        extensions: { [BUILD_PREPARE_EXTENSION_KEY]: { job: "web-prepare", digest: "abc" } },
+      },
+    },
+  };
+  const warnings = await runNotice(shadowedVendor, desired);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.remediation).toBeUndefined();
+});
+
+test("a removed shadow warns once for its service, not again for the service's prepare job", async () => {
+  const job = ServiceName.make("web-prepare");
+  const prepared = (mounts: readonly MountPlan[]): AppPlan => ({
+    ...plan,
+    services: {
+      [web.name]: { ...web, mounts },
+      [job]: {
+        ...web,
+        name: job,
+        mounts,
+        extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: String(web.name), digest: "abc" } },
+      },
+    },
+  });
+  const warnings = await runNotice(
+    prepared([{ ...appMount, excludes: ["vendor"] }, vendorShadow]),
+    prepared([appMount]),
+  );
+  expect(warnings.map((warning) => warning.context)).toEqual([
+    { service: String(web.name), target: vendorShadow.target, store: vendorShadow.store },
+  ]);
 });
 
 test.each([

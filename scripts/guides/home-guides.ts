@@ -39,6 +39,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/services/build-key.ts"],
   },
   {
+    feature: "build-prepare-job",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/planner/build-prepare.ts"],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
