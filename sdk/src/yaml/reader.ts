@@ -482,6 +482,7 @@ class Reader {
     if (raw.startsWith("[") || raw.startsWith("{")) {
       if (this.policy.flow === "json") return this.json(raw, start, site.depth);
       if (!raw.endsWith(raw.startsWith("[") ? "]" : "}")) return fail({ code: "flow", at: this.at(start) });
+      this.checkDepth(site.depth + 1, start);
       const inner = raw.slice(1, -1);
       if (raw.startsWith("{")) {
         if (inner.trim() || this.policy.flow === "sequences")
@@ -494,7 +495,6 @@ class Reader {
           });
         return { kind: "mapping", style: "flow", entries: [], ...extent };
       }
-      this.checkDepth(site.depth + 1, start);
       const items: YamlItem[] = [];
       if (inner.trim()) {
         const { parts, malformed, mappingOffset } = splitInlineArray(inner);

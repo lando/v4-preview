@@ -104,6 +104,12 @@ test.each([
 ] as const)("rejects stacked anchors in %s", (text, column) => {
   expect(problem(text)).toEqual({ code: "anchor", form: "second", name: "b", at: { line: 1, column } });
 });
+test("an empty flow mapping counts toward the 64-level collection limit", () => {
+  const nested = (lists: number) => `x: ${"[".repeat(lists)}{}${"]".repeat(lists)}`;
+  // The root mapping and the innermost {} each account for one level.
+  expect(() => readYamlDocument(nested(62), landofile)).not.toThrow();
+  expect(problem(nested(63))).toEqual({ code: "depth", limit: 64, at: { line: 1, column: 67 } });
+});
 test("alias depth is independent of collection depth", () => {
   expect(problem("a: &a 1\nb: &b *a\nc: *b", { maxDepth: 1 })).toEqual({
     code: "alias-limit",
