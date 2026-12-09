@@ -50,14 +50,16 @@ export const parkedProcessIntent = (
 export const parkRefusal = (
   plan: Pick<AppPlan, "services">,
   service: ServicePlan,
-): "companion" | "completion-intent" | "database" | undefined =>
-  clonedServiceParent(service) !== undefined
-    ? "companion"
-    : completionIntentServices(plan).has(String(service.name))
-      ? "completion-intent"
-      : service.connection !== undefined || service.dataVersion !== undefined
-        ? "database"
-        : undefined;
+): "companion" | "completion-intent" | "database" | undefined => {
+  if (clonedServiceParent(service) !== undefined) return "companion";
+  if (completionIntentServices(plan).has(String(service.name))) return "completion-intent";
+  if (service.connection !== undefined || service.dataVersion !== undefined) return "database";
+  return undefined;
+};
+
+/** A dependency gate's finding for a parked dependency outside the schedule. */
+export const parkedDependencyFinding = (dependency: string): string =>
+  `Dependency ${dependency} is parked, so its own process is not running, and this operation does not start it. `;
 
 /** The advice offered for a parkable service whose own command exits before it is ready. */
 export const parkSuggestion = (service: string): string =>

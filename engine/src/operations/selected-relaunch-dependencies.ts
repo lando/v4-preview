@@ -1,4 +1,5 @@
 import { gateId } from "@lando/container-runtime/dependency-gates";
+import { parkedDependencyFinding } from "@lando/container-runtime/parking";
 import { unscheduledDependencyRemediation } from "@lando/container-runtime/podman/bring-up";
 import { ServiceStartError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
@@ -37,7 +38,7 @@ export const refuseParkedDependencies = Effect.fnUntraced(function* (
       providerId: String(blocked.service.provider),
       operation: "bringUp.schedule",
       service: String(blocked.service.name),
-      message: `Dependency ${dependency} is parked, so its own process is not running, and this operation does not start it. Service ${blocked.service.name} could not start because dependency gate ${gate} was not satisfied.`,
+      message: `${parkedDependencyFinding(dependency)}Service ${blocked.service.name} could not start because dependency gate ${gate} was not satisfied.`,
       remediation: unscheduledDependencyRemediation(plan, dependency),
       details: { dependencyStopped: { service: dependency, gate, parked: true } },
     }),

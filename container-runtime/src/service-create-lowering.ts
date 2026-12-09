@@ -145,11 +145,7 @@ const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobReali
     case "supervised":
       return { enforcedBy: "lando-service-run", stop: entrypoint.stop };
     case "parked":
-      return {
-        enforcedBy: "engine",
-        signal: PARKED_STOP.signal,
-        gracePeriodSeconds: PARKED_STOP.gracePeriodSeconds,
-      };
+      return { enforcedBy: "engine", ...PARKED_STOP };
     case "image":
     case "plan": {
       const { StopSignal, StopTimeout } = knobs.topLevel;

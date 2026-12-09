@@ -89,7 +89,7 @@ import {
   verifiedNativeId,
 } from "../native-ownership.ts";
 import { NativeVolumeSchema } from "../native-volume-identity.ts";
-import { parkRefusal, parkSuggestion } from "../parking.ts";
+import { parkRefusal, parkSuggestion, parkedDependencyFinding } from "../parking.ts";
 import {
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
@@ -2116,13 +2116,15 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         const action =
           diagnostic?.action ?? (diagnoseListener ? listenerAuthorityAction(dependency) : undefined);
         const unavailable = blocked.dependencyUnavailable;
+        const stoppedFinding =
+          blocked.dependencyParked === true
+            ? parkedDependencyFinding(blocked.dependency)
+            : `Dependency ${blocked.dependency} is not running, and this operation does not start it. `;
         const exitMessage =
           exit === undefined
             ? unavailable === undefined
               ? stopped
-                ? blocked.dependencyParked === true
-                  ? `Dependency ${blocked.dependency} is parked, so its own process is not running, and this operation does not start it. `
-                  : `Dependency ${blocked.dependency} is not running, and this operation does not start it. `
+                ? stoppedFinding
                 : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
             : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;

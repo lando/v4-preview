@@ -2,7 +2,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { mapFailures, unscopedFailureReason } from "@lando/sdk/command-result";
 import type { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import { type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
+import { COMMAND_WARNING_CODES, type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -91,7 +91,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
           {
             code: "LANDO_SERVICE_PARKED",
             message: `Service ${service} is parked, so its own process is not running.`,
-            remediation: "Run `lando start` to run the service's own process.",
+            remediation: COMMAND_WARNING_CODES.LANDO_SERVICE_PARKED.remediation,
             context: { service: String(service) },
           } satisfies LandoCommandWarning,
         ]);
