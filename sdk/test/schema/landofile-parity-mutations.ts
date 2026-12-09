@@ -15,7 +15,7 @@ export type MutationKind =
   | "build-unknown-key"
   | "build-wrong-type"
   | "build-list-map-swap"
-  | "build-mixed-families"
+  | "build-dockerfile-conflict"
   | "build-renamed-key"
   | "build-valid"
   | "build-expression"
@@ -175,17 +175,17 @@ export const publicationCases: readonly PublicationCase[] = [
   },
   {
     id: "build-mixed-expression",
-    kind: "build-mixed-families",
+    kind: "build-expression",
     input: build({ app: "{{ recipe.steps }}", context: "." }),
-    authoring: false,
-    runtime: false,
+    authoring: true,
+    runtime: true,
   },
   {
     id: "build-mixed-literal",
-    kind: "build-mixed-families",
+    kind: "build-valid",
     input: build({ app: "echo app", context: "." }),
-    authoring: false,
-    runtime: false,
+    authoring: true,
+    runtime: true,
   },
   { id: "build-empty", kind: "build-wrong-type", input: build({}), authoring: false, runtime: false },
   {
@@ -211,7 +211,7 @@ export const publicationCases: readonly PublicationCase[] = [
   },
   {
     id: "build-conflicting-files",
-    kind: "build-mixed-families",
+    kind: "build-dockerfile-conflict",
     input: build({ dockerfile: "Dockerfile", dockerfile_inline: "FROM nginx" }),
     authoring: false,
     runtime: false,

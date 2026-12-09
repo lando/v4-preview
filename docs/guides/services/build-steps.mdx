@@ -43,6 +43,37 @@ lando start
 
 Each key takes one entry or an ordered array. Lando runs the list top to bottom and keeps the order you wrote.
 
+## Add steps to a Dockerfile build
+
+One `build:` block can name a Dockerfile and list steps. The Dockerfile makes the image, `build.artifact` steps are added on top of it, and `build.app` steps run in the container made from it, with your project mounted:
+
+```yaml
+services:
+  app:
+    type: lando
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.dev
+      artifact:
+        - run: apt-get update -y && apt-get install -y --no-install-recommends jq
+          user: root
+      app:
+        - composer install
+```
+
+`context` is the app folder when you set `dockerfile`, `dockerfile_inline`, `args`, or `target` without it. A block with only `artifact` or `app` builds no Dockerfile: its steps go on the service's usual image.
+
+The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
+
+## Choose where setup work runs
+
+A `build.app` step starts after the service's own command. Lando publishes the service's routes and waits for it to be ready only after the steps finish. That suits a service that keeps running while the step's work is missing, such as a PHP or static web server.
+
+A service whose command exits without that work, such as a dev server that needs `node_modules`, can stop before its steps run. Run the setup before the command instead:
+
+- Put it in the command, for example `command: sh -c "npm ci && exec npm run dev"`. It runs on every start.
+- Run it as its own service that exits when it finishes, and make this service wait for it with `depends_on` and `condition: service_completed_successfully`. That service also runs on every start, and it needs its own image or `build:`.
+
 ## Step forms
 
 An entry is either a plain string or an object:
@@ -211,6 +242,35 @@ lando app:cache:refresh
     </Step>
     <Step name="cleanup-invalid">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dockerfile-with-steps-plans" render={false} reason="A Dockerfile build with artifact and app steps lints and plans">
+    <Step name="lint-dockerfile-steps">
+      <UseFixture name="build-steps-dockerfile" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect-dockerfile-steps">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dockerfile\":\\s*\"Dockerfile[.]dev\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cat /opt/artifact-marker /app/seed[.]txt > /tmp/app-step-output\"" } }} />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="cleanup-dockerfile-plan">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dockerfile-with-steps-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Artifact steps layer on the Dockerfile image and app steps read the mounted project">
+    <Step name="start-dockerfile-steps">
+      <UseFixture name="build-steps-dockerfile" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read-app-step-output">
+      <Verify command="lando exec app -- cat /tmp/app-step-output" expect={{ stdout: { regex: "^from-dockerfile\\nfrom-project\\n$" } }} />
+    </Step>
+    <Step name="cleanup-dockerfile-steps">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

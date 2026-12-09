@@ -13,6 +13,7 @@ import { type JsonSchema, isJsonObject, jsonEquals } from "../../../scripts/sche
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import sensitivityDelta from "./fixtures/x-extension-tooling-sensitivity.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   CLOSED_EXTENSION_JUSTIFICATION,
   CONFIG_COMMANDS,
@@ -148,15 +149,17 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalWhenStopped(
-    evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+  evolveHistoricalBuildSteps(
+    evolveHistoricalWhenStopped(
+      evolveHistoricalIni(
+        evolveHistoricalEnvironmentName(
+          evolveHistoricalScheduleOverlap(
+            evolveHistoricalPrimary(
+              evolveHistoricalMountCreateHostPath(
+                evolveHistoricalPackageCache(
+                  evolveHistoricalDotenv(
+                    evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+                  ),
                 ),
               ),
             ),

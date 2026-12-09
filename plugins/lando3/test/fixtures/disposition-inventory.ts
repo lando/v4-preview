@@ -528,7 +528,11 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       disposition: "target",
       owner: "build-hooks",
       golden: [
-        diagnostic(service(`type: node:22, ${key}: [echo ok]`), "rewritten", ["services", "s", "build"]),
+        diagnostic(
+          service(`type: node:22, ${key}: [echo ok]`),
+          key.startsWith("build") ? "needs-review" : "rewritten",
+          ["services", "s", "build"],
+        ),
       ],
     }),
   ),

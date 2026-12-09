@@ -91,10 +91,6 @@ export const CONFIG_LINT_RULES = {
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {
-        id: "build.mixed-families",
-        summary: "The build object combines Compose image-build and Lando build-script keys.",
-      },
-      {
         id: "build.dockerfile-conflict",
         summary: "The build object sets both `dockerfile` and `dockerfile_inline`.",
       },

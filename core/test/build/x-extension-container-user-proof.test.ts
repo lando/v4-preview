@@ -9,6 +9,7 @@ import {
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import delta from "./fixtures/x-extension-container-user.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   FIXTURE_PATH,
   loadNormalizedArtifact,
@@ -222,24 +223,26 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalWhenStopped(
-    evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(
-                    evolveSchemaParity(
-                      evolveHistoricalExtraArgs(
-                        evolveHistoricalRouteText(
-                          evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalBuildSteps(
+    evolveHistoricalWhenStopped(
+      evolveHistoricalIni(
+        evolveHistoricalEnvironmentName(
+          evolveHistoricalScheduleOverlap(
+            evolveHistoricalPrimary(
+              evolveHistoricalMountCreateHostPath(
+                evolveHistoricalPackageCache(
+                  evolveHistoricalDotenv(
+                    evolveHistoricalRouteMembers(
+                      evolveSchemaParity(
+                        evolveHistoricalExtraArgs(
+                          evolveHistoricalRouteText(
+                            evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                          ),
                         ),
+                        "bare",
                       ),
                       "bare",
                     ),
-                    "bare",
                   ),
                 ),
               ),

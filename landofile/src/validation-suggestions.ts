@@ -165,8 +165,6 @@ const reasonSuggestion = (
       return issue.suggestion;
     case "build.unsupported-key":
       return "Remove the unsupported build key.";
-    case "build.mixed-families":
-      return "Keep either Compose image-build keys or Lando build-script keys in build, not both.";
     case "build.dockerfile-conflict":
       return "Keep exactly one of dockerfile and dockerfile_inline.";
     case "build.empty":

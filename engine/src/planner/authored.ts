@@ -213,8 +213,8 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     const authoredArtifact =
       composeArtifact ??
       (service.image === undefined ? undefined : { kind: "ref" as const, ref: service.image });
-    const artifactScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.artifact) : [];
-    const appScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.app) : [];
+    const artifactScripts = normalizeBuildScripts(build?.artifact);
+    const appScripts = normalizeBuildScripts(build?.app);
     const servicePlan: ServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan

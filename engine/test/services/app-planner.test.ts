@@ -1279,6 +1279,57 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test("a Dockerfile build keeps its artifact and app steps", async () => {
+    await withTempCwd(async (appRoot) => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "dockerfile-build-steps",
+        runtime: 4,
+        services: {
+          worker: {
+            type: "lando",
+            home: false,
+            build: {
+              dockerfile: "Dockerfile.dev",
+              artifact: { run: "apk add --no-cache jq", user: "root" },
+              app: ["composer install", "sh ./bin/warm-cache"],
+            },
+          },
+        },
+      });
+
+      // When
+      const appPlan = await plan(landofile);
+
+      // Then
+      const worker = appPlan.services[ServiceName.make("worker")];
+      expect(worker?.artifact).toEqual({
+        kind: "build",
+        context: AbsolutePath.make(appRoot),
+        spec: PortablePath.make("Dockerfile.dev"),
+      });
+      const { buildSteps } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          buildSteps: Schema.Array(
+            Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
+              Schema.Record(Schema.String, Schema.Unknown),
+            ]),
+          ),
+        }),
+      )(worker?.extensions["@lando/core/service-features"]);
+      expect(buildSteps.filter(({ id }) => id.startsWith("authored-"))).toEqual([
+        {
+          id: "authored-artifact:1",
+          phase: "build",
+          command: ["sh", "-c", "apk add --no-cache jq"],
+          user: "root",
+        },
+        { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "composer install"] } },
+        { id: "authored-app:2", phase: "app", command: { command: ["sh", "-c", "sh ./bin/warm-cache"] } },
+      ]);
+    });
+  });
+
   test("image plus Lando-family build scripts remains valid", async () => {
     await withTempCwd(async () => {
       // Given
