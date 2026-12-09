@@ -184,6 +184,10 @@
       "digest": "31d47121fc6cd3b48dd655d7fb64f7f87228dcf731f426277748e68ab1579589"
     },
     {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
+      "digest": "3c7c8bf6c875ca9a3c89a7a26be28b6c03db56adaf98e8db11b73534f6a9646c"
+    },
+    {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-resource-invalid-cpus",
       "invalid": {
         "status": "invalid",

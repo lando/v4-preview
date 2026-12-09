@@ -146,6 +146,36 @@ describe("provider-lando Compose runtime knobs (live)", () => {
   );
 
   test.skipIf(liveSocketPath.length === 0)(
+    "Given a service that authors no logging, when Podman creates the container, then its console log is capped at 30 MB",
+    async () => {
+      const api = makePodmanApiClient(liveSocketPath);
+      const liveRequest = api.request;
+      if (liveRequest === undefined) throw new Error("live Podman client exposes no request transport");
+
+      try {
+        const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
+
+        // Podman's own inspect reports the cap; its Docker-compatible inspect leaves it out.
+        const response = await Effect.runPromise(
+          liveRequest({ method: "GET", path: `/libpod/containers/${containerName}/json` }),
+        );
+        expect(response.status).toBe(200);
+        const inspect: unknown = JSON.parse(response.body);
+        expect(field(field(field(inspect, "HostConfig"), "LogConfig"), "Size")).toBe("30MB");
+      } finally {
+        await Effect.runPromise(
+          Effect.result(liveRequest({ method: "POST", path: `/containers/${containerName}/stop` })),
+        );
+        await Effect.runPromise(
+          Effect.result(liveRequest({ method: "DELETE", path: `/containers/${containerName}?force=true` })),
+        );
+      }
+    },
+    60_000,
+  );
+
+  test.skipIf(liveSocketPath.length === 0)(
     "Given deploy.resources, when Podman creates the container, then HostConfig carries every limit and a container with its own cgroup enforces them",
     async () => {
       const api = makePodmanApiClient(liveSocketPath);

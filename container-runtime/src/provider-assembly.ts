@@ -264,6 +264,7 @@ const makeProviderResources = (options: ProviderPlanStateOptions) => {
       : {
           dataPlane: makeProviderDataPlane({
             providerId: options.ctx.providerId,
+            ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
             api: options.api,
             capabilities: options.capabilities,
             redactor: options.redactor,

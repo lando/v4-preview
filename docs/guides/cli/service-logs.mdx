@@ -87,6 +87,16 @@ Each line then reads `<service> <stream>: <timestamp> <line>`. The timestamp is 
 
 `--timestamps` works with `--follow`. It changes text output only: `--format=json` and `--format=yaml` already report each collected line's timestamp, and stay the same with or without the flag.
 
+## Keep more console output
+
+`lando logs` reads the console output the container engine stored for the service. By default, newly created service containers keep about 30 MB of it each. Once the limit is reached, earlier lines are discarded. `--tail` and `--since` can only return output the engine still retains.
+
+Containers created before the default was introduced keep their old logging settings. Run `lando rebuild` from your app directory to recreate the services with the new default. This replaces the containers and their stored console history. For global services, use `lando global:rebuild`.
+
+The limit covers stdout and stderr only. Lando does not limit a log file the service writes inside its container, including one you declare under `logs:`. Scratch apps and Lando's global services get the same limit.
+
+To keep more or less, set `logging:` on the service. See [Change how much console output a service keeps](../config/compose-service-block.mdx#change-how-much-console-output-a-service-keeps).
+
 ## Select a PHP console alias
 
 For a stock PHP service with Lando-generated startup, select `access` or `error`:

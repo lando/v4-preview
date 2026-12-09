@@ -198,6 +198,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     capabilities,
     redactor: redactorFor(ctx),
     volumeCreationLabels: dialect.volumeCreationLabels,
+    ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
     ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
     ...(api === undefined

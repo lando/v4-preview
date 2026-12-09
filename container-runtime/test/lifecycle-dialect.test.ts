@@ -218,6 +218,40 @@ describe("lifecycle dialect", () => {
     },
   );
 
+  test.each([
+    { dialect: libpodLifecycleDialect, logConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
+    {
+      dialect: dockerLifecycleDialect,
+      logConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+    },
+  ] as const)(
+    "$dialect.engine create bounds log storage to about 30 MB when the service authors no logging",
+    async ({ dialect, logConfig }) => {
+      // Given
+      const fake = makeBringUpApi();
+      // When
+      await Effect.runPromise(bringUp(plan, { api: fake.api, ctx, dialect }));
+      // Then
+      const create = fake.requests.find((request) => request.path.startsWith("/containers/create?"));
+      expect(create?.body).toHaveProperty("HostConfig.LogConfig", logConfig);
+    },
+  );
+
+  test.each([{ dialect: libpodLifecycleDialect }, { dialect: dockerLifecycleDialect }] as const)(
+    "$dialect.engine create sends authored logging alone, with none of the default bound",
+    async ({ dialect }) => {
+      // Given a service that names a driver and no size options
+      const extensions = { compose: { logging: { driver: "journald" } } };
+      const appliedPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };
+      const fake = makeBringUpApi([{ status: 201, body: "{}" }], { plan: appliedPlan });
+      // When
+      await Effect.runPromise(bringUp(appliedPlan, { api: fake.api, ctx, dialect }));
+      // Then
+      const create = fake.requests.find((request) => request.path.startsWith("/containers/create?"));
+      expect(create?.body).toHaveProperty("HostConfig.LogConfig", { Type: "journald" });
+    },
+  );
+
   for (const dialect of [dockerLifecycleDialect, libpodLifecycleDialect]) {
     test(`${dialect.engine} uses explicit shared-only membership without a later connect`, async () => {
       // Given

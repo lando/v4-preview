@@ -199,7 +199,11 @@ export const buildServiceCreateRequest = (
   Result.map(
     createBody(plan, service, lowered, {
       ...materials,
-      hostConfig: { ...createHostConfig(lowered), ...lowered.knobs.hostConfig },
+      hostConfig: {
+        ...createHostConfig(lowered),
+        LogConfig: lowered.defaultLogConfig,
+        ...lowered.knobs.hostConfig,
+      },
       networkingConfig: {
         EndpointsConfig: Object.fromEntries(
           lowered.networks.createBody.map(({ name, aliases }) => [

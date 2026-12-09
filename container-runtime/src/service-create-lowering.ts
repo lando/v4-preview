@@ -17,7 +17,7 @@ import {
 import { type ContainerMountIntent, containerMountIntent } from "./container-mounts.ts";
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
-import type { LifecycleDialect } from "./dialect.ts";
+import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
@@ -76,6 +76,7 @@ export interface ServiceCreateLowering {
   readonly startIntervalNs: number | undefined;
   readonly stop: CreateStop;
   readonly knobs: PodmanComposeKnobRealization;
+  readonly defaultLogConfig: ContainerLogConfig;
   readonly networks: CreateNetworks;
 }
 
@@ -206,6 +207,7 @@ export const lowerServiceCreate = (
       startIntervalNs,
       stop: createStop(process, knobs),
       knobs,
+      defaultLogConfig: dialect.defaultLogConfig,
       networks: createNetworks(plan, service, dialect),
     };
   });
