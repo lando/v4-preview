@@ -177,7 +177,11 @@ Each command resolves config once, at startup, and keeps that snapshot. Long-liv
 
 Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` lists it under `warnings` with code `LANDO_CONFIG_UNKNOWN_KEY`. The entry's `message` names the key, `remediation` holds the closest match when there is one, and `context` carries the key as `path` and the file that set it as `file`. A drop-in is named by its own path, not as `config.yml`.
 
-`config.yml` and its drop-ins type and quote values by the same rules as a Landofile: only `true`, `false`, `null`, and decimal numbers are typed. An unquoted value YAML would read as structure is an error, and so is one YAML would read as a boolean, null, or number in another spelling, such as `True`, `~`, or `1e3`. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). Two things differ here: a `|` or `>` block scalar is not accepted, so write the value as one quoted string, and there are no YAML anchors, aliases, or tags, so quote a value that starts with `&`, `*`, or `!`.
+`config.yml` and its drop-ins type and quote values by the same rules as a Landofile: only `true`, `false`, `null`, and decimal numbers are typed. An unquoted value YAML would read as structure is an error, and so is one YAML would read as a boolean, null, or number in another spelling, such as `True`, `~`, or `1e3`. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). As in a Landofile, align a list entry's fields under its first key. Each field can hold a nested mapping.
+
+You can write a list as `[one, two]`, use `|` or `>` for multiline text, and reuse values with anchors, aliases, and `<<`. Write a populated mapping as an indented block, not an inline JSON object. The only syntax reserved for Landofiles is the `!override` and `!reset` tags.
+
+If validation finds a bad value supplied by an alias, the issue names the setting that received it. Edit the anchor definition in the file: `lando config set` and `unset` do not change values through an alias.
 
 Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. A backslash that starts no escape, as in `"C:\Users\me"`, is a parse error. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
 
@@ -382,17 +386,28 @@ const unmatched = yield* context.runCli("lando config set 'jobs[name=nightly].ev
 expect(unmatched.exitCode, unmatched.stdout + unmatched.stderr).toBe(1);
 expect(JSON.parse(unmatched.stdout).error.issues).toMatchObject([{ reason: "no-match", path: ["jobs"] }]);`} />
     </Step>
-    <Step name="refuse-tab-in-file">
+    <Step name="preserve-tab-before-comment">
       <Run runtime="library" displayCode="lando config set router.httpPort 8081 --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
-const source = "router:\n  httpPort: 8080 # chosen\tby hand\n";
+const source = "router:\n  httpPort: 8080\t# chosen by hand\n";
 yield* Effect.promise(() => Bun.write(file, source));
-const refused = yield* context.runCli("lando config set router.httpPort 8081 --format=json");
-expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
-const error = JSON.parse(refused.stdout).error;
-expect(error._tag).toBe("LandofileWriteValidationError");
-expect(error.issues).toMatchObject([{ reason: "tabs-or-document-marker", path: [] }]);
-expect(error.remediation).toContain("lando config edit");
-expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);`} />
+const edited = yield* context.runCli("lando config set router.httpPort 8081 --format=json");
+expect(edited.exitCode, edited.stdout + edited.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("router:\n  httpPort: 8081\t# chosen by hand\n");`} />
+    </Step>
+    <Step name="read-anchored-block-scalar">
+      <Run runtime="library" displayCode="lando config get serviceDefaults.environment --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+yield* Effect.promise(() => Bun.write(file, "serviceDefaults:\n  environment:\n    FIRST: &message |-\n      first line\n      second line\n    COPY: *message\n"));
+const result = yield* context.runCli("lando config get serviceDefaults.environment --format=json");
+expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+expect(JSON.parse(result.stdout).result.value).toEqual({ FIRST: "first line\nsecond line", COPY: "first line\nsecond line" });`} />
+    </Step>
+    <Step name="edit-tab-separated-landofile">
+      <Run runtime="library" displayCode="lando app:config set services.web.image nginx --format=json" code={`const file = join(context.testDir, ".lando.yml");
+const source = "name: tab-separated\nservices:\n  web:\n    image:\tbusybox\t# keep\n";
+yield* Effect.promise(() => Bun.write(file, source));
+const edited = yield* context.runCli("lando app:config set services.web.image nginx --format=json");
+expect(edited.exitCode, edited.stdout + edited.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source.replace("busybox", "nginx"));`} />
     </Step>
   </Scenario>
   <Scenario id="raw-entry-selector" render={false} reason="A config.yml list entry is read by a field, and a field two entries share is refused">
@@ -638,7 +653,7 @@ The headline gives the issue count. Each line under `issues:` names where the ba
 
 ```
 Invalid config file /home/user/.config/lando/config.yml: 1 validation issue.
-  ↳ Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`. Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.
+  ↳ Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`. Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`.
 code: ConfigError
 commandId: meta:config
 path: /home/user/.config/lando/config.yml
@@ -747,7 +762,7 @@ await Effect.runPromise(config({ subcommand: "unset", key: "router.httpPort" }).
     </Step>
   </Scenario>
 
-Broken YAML syntax is the one case `set` and `unset` cannot repair, since there is no tree to write into. Both `--source raw` and the resolved views fail with the same `Invalid YAML in config file <path>: ...` message, and the error carries no `issues`. The detail is a location, never the rejected text: `Unsupported YAML value at line 2, column 13`, `Malformed YAML at line 1, column 1`, `Block scalars are not supported in config.yml at line 1, column 11`, `YAML reads this unquoted value as a number at line 2, column 13`, `Tabs are not allowed in YAML indentation at line 2, column 1`, or `Malformed YAML indentation at line N, column M`. A line indented to a depth no parent key opened is that last error, never a setting. YAML indents with spaces only, so a tab in indentation is always an error. The `remediation` names the file and the fix for that error. Fix the syntax with `lando config edit` or your own editor.
+When the YAML syntax is broken, `set` and `unset` have no tree to write into. Both `--source raw` and the resolved views fail with `Invalid YAML in config file <path>: ...`, and the error carries no `issues`. The detail names the problem and its location, never the rejected value. For example, `Malformed YAML indentation at line N, column M` means a line is indented to a depth no parent key opened. Use spaces for indentation; a tab after a colon or before a comment is fine. The `remediation` names the file and the fix. Correct the syntax with `lando config edit` or your own editor.
 
 JSON errors also carry `error.line` and `error.column`, both starting at 1. These fields identify the syntax error without parsing the message. They are absent when the error has no source location, such as a file read failure.
 
@@ -769,9 +784,10 @@ const noRoots = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", LANDO_US
 const bs = String.fromCharCode(92);
 yield* Effect.promise(() => fs.mkdir(join(conf, "config.d"), { recursive: true }));
 const cases = [
-  { text: "logLevel: |\n  debug-canary\n", line: 1, column: 11, detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
-  { text: "logLevel: >\n  debug-canary\n", line: 1, column: 11, detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
+  { text: "logLevel: |2\n  debug-canary\n", line: 1, column: 11, detail: "Block scalar indentation indicators are not supported", fix: /indentation digit/ },
+  { text: 'router: {"httpPort":"canary"}\n', line: 1, column: 9, detail: "Inline objects are not supported", fix: /indented block mapping/ },
   { text: "router:\n  httpPort: 8080\n   httpsPort: 8443\n", line: 3, column: 4, detail: "Malformed YAML indentation at line 3, column 4", fix: /lando config edit/ },
+  { text: "hostEvents:\n  post-start:\n    -   cmd: a\n      shell: b\n", line: 4, column: 7, detail: "Malformed YAML indentation at line 4, column 7", fix: /lando config edit/ },
   { text: "router:\n\thttpPort: 8080\n", line: 2, column: 1, detail: "Tabs are not allowed in YAML indentation at line 2, column 1", fix: /Indent with spaces/ },
   { text: 'userDataRoot: "C:' + bs + "Users" + bs + 'canary"\n', line: 1, column: 18, detail: "at line 1, column 18", fix: /single quotes/ },
   { text: "logLevel: debug: canary\n", line: 1, column: 16, detail: "at line 1, column 16", fix: /Quote the whole value/ },
@@ -820,6 +836,10 @@ yield* Effect.promise(() => fs.writeFile(file, 'logLevel: "' + bs + 'x64ebug"\nr
 const decoded = yield* context.runCli("lando config --source raw --format=json", { env: noRoots });
 expect(decoded.exitCode, decoded.stdout).toBe(0);
 expect(JSON.parse(decoded.stdout).result.raw).toMatchObject({ logLevel: "debug", router: { httpPort: 8080 } });
+yield* Effect.promise(() => fs.writeFile(file, "jobs:\n  -   name: check\n      options:\n        retries: 2\n"));
+const nested = yield* context.runCli("lando config --source raw --format=json", { env: noRoots });
+expect(nested.exitCode, nested.stdout).toBe(0);
+expect(JSON.parse(nested.stdout).result.raw.jobs).toEqual([{ name: "check", options: { retries: 2 } }]);
 `} displayCode="lando config validate --format=json" />
     </Step>
   </Scenario>

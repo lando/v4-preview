@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { configEditRecoveryDir, resolveConfigDiscovery, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
-import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
+import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   ConfigError,
@@ -19,6 +19,7 @@ import { Effect, Result, Schema } from "effect";
 import { configFileError } from "../config/config-file-error.ts";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
+import { configYamlSyntax } from "../config-write/document.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -156,7 +157,7 @@ const readConfigText = (path: string): Effect.Effect<string, ConfigError> =>
   });
 
 const parseConfigText = (path: string) => (text: string) =>
-  Effect.try({ try: () => parseMinimalYaml(text), catch: (cause) => configReadError(path, cause) });
+  Effect.try({ try: () => configYamlSyntax.parse(text), catch: (cause) => configReadError(path, cause) });
 
 const installationStore = (path: string) =>
   configStore({
@@ -217,7 +218,7 @@ const installationDocument = (
 ) => ({
   file: path,
   readText: Effect.succeed(attempt.text),
-  parse: parseConfigText(path),
+  syntax: { ...configYamlSyntax, parse: parseConfigText(path) },
   configCommand: "lando config",
   schema: "GlobalConfig" as const,
   decode: (input: unknown) => decodeConfigCandidate(input, path),
@@ -371,19 +372,22 @@ const metaConfigEdit = Effect.fnUntraced(function* (
         ...installationDocument(path, attempt),
         dryRun,
         openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
-        parse: (content) =>
-          Effect.try({
-            try: () => parseMinimalYaml(content),
-            catch: (cause) =>
-              cause instanceof DuplicateYamlKeyError
-                ? configFileError(new InvalidConfigFile(path, cause))
-                : new LandofileWriteValidationError({
-                    message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
-                    file: path,
-                    issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-                    remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
-                  }),
-          }),
+        syntax: {
+          ...configYamlSyntax,
+          parse: (content) =>
+            Effect.try({
+              try: () => configYamlSyntax.parse(content),
+              catch: (cause) =>
+                cause instanceof DuplicateYamlKeyError
+                  ? configFileError(new InvalidConfigFile(path, cause))
+                  : new LandofileWriteValidationError({
+                      message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
+                      file: path,
+                      issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
+                      remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
+                    }),
+            }),
+        },
       });
     },
   );

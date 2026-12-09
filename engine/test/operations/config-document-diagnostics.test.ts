@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { MessageWarnEvent } from "@lando/sdk/events";
 import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Effect, Result } from "effect";
+import { configYamlSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 import {
   CommandWarnings,
@@ -15,7 +15,7 @@ import * as Events from "../../src/services/event-service.ts";
 const io = {
   file: "/unused/config.yml",
   readText: Effect.succeed("port: 80\n"),
-  parse: parseMinimalYaml,
+  syntax: configYamlSyntax,
   configCommand: "lando config",
   writeText: () => Effect.die("No-op/preview must not persist"),
 };

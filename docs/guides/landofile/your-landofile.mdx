@@ -124,6 +124,8 @@ services:
 
 `lando app:config --format=json` fails with `LandofileParseError` at the line and column of `True`. The `message` says `YAML reads this unquoted value as a boolean.`, and the `remediation` gives both fixes: write `true` or `false`, or quote the value. A key follows the same reading. Keys are always text in Lando, so an unquoted key such as `007:`, `1.0:`, or `True:`, which YAML would turn into `7`, `1`, or `true`, fails until you quote it. `80:`, `true:`, and `null:` are fine as written.
 
+Indent with spaces. You can use a tab after a key's colon, after a list marker, or before a comment. Inside a quoted key or value, a literal tab stays a tab.
+
 The two quote styles differ in one way. Double quotes decode YAML escapes: `"\x41\tB"` is `A`, a tab, then `B`, and `\n`, `\"`, `\\`, `\uXXXX`, and the rest of the YAML 1.2 set work the same way. A backslash that starts no YAML escape is an error, not text. `"C:\Users\me"` fails with `LandofileParseError` at the `\U`. Write `\\` for each backslash, or use single quotes. Single quotes take no escapes, so `'C:\temp\new'` keeps its backslashes, and `''` is how you write one apostrophe.
 
 Lando also refuses unquoted values that YAML reads as structure. It doesn't guess. Each one fails with `LandofileParseError`, the line and column, and the fix:
@@ -548,10 +550,10 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it: an entry inside a one-line `[a, b]` list, a value behind an anchor or alias, or a file indented with tabs. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
+Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it, such as an entry inside a one-line `[a, b]` list or a value behind an anchor or alias. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
 
 - `path` is where Lando stopped, such as `["services", "web", "routes"]` for an entry of a one-line `routes` list.
-- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `duplicate-key`, or `tabs-or-document-marker`.
+- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `tag-or-merge-key`, or `scalar-parent`.
 - `suggestion`, when present, is a command that replaces a larger value as a whole, for example:
 
 ```sh
@@ -911,17 +913,21 @@ const cases = [
   { lines: ["x-cron: */5 * * * *"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
+  { lines: ["x-map:", "    missing colon"], line: 3, column: 5, remediation: /Correct the YAML syntax/ },
   { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },
+  { lines: ["x-list:", "  -", "    a: 1"], line: 3, column: 3, remediation: /after the -/ },
+  { lines: ["x-value: &a &b one"], line: 2, column: 13, remediation: /extra anchor/, message: /only one anchor/ },
   { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
   { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
 ];
-for (const { lines, line, column, remediation } of cases) {
+for (const { lines, line, column, remediation, message } of cases) {
   yield* write(lines);
   const config = yield* context.runCli(read);
   expect(config.exitCode, lines.join(" / ") + config.stdout).toBe(1);
   const error = JSON.parse(config.stdout).error;
   expect(error, lines.join(" / ")).toMatchObject({ _tag: "LandofileParseError", line, column });
   expect(error.remediation, lines.join(" / ")).toMatch(remediation);
+  if (message !== undefined) expect(error.message, lines.join(" / ")).toMatch(message);
   const lint = yield* context.runCli("lando app:config:lint --format=json");
   expect(lint.exitCode, lint.stdout).toBe(1);
   expect(JSON.parse(lint.stdout).result.violations[0]).toMatchObject({

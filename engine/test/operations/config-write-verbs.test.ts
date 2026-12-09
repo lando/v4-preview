@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { configYamlSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 import { writeValidationErrorFromIssues } from "../../src/config-write/write-core.ts";
 
@@ -25,7 +25,7 @@ const fixture = () => {
         calls.push("read");
         return "name: app\nport: 80\n";
       }),
-      parse: parseMinimalYaml,
+      syntax: configYamlSyntax,
       configCommand: "lando config",
       decode,
       writeText: (file: string, text: string) =>

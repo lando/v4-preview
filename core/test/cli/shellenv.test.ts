@@ -95,8 +95,8 @@ describe.skipIf(!["linux", "win32"].includes(process.platform) || process.arch !
 describe("shellenv executable detection", () => {
   test.each([
     ["userDataRoot: private-first\nuserDataRoot: private-last\n", /line 2, column 1.*line 1, column 1/],
-    ["notes: |\n  userDataRoot: private-body\n", /line 1, column 8/],
-    ["notes: >\n  userDataRoot: private-body\n", /line 1, column 8/],
+    ["notes:\n\tuserDataRoot: private-body\n", /line 2, column 1/],
+    ["notes: [private-body\n", /line 1, column 8/],
   ] as const)(
     "cold and dispatched shellenv emit no shell code for rejected configuration: %s",
     async (yaml, location) => {

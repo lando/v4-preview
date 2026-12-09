@@ -2385,17 +2385,18 @@ describe("lando start", () => {
     });
   });
 
-  test("reports malformed Landofile file path and line", async () => {
+  test("reports malformed Landofile file path, line, and column", async () => {
     await withTempCwd(async (dir) => {
       await Bun.write(join(dir, ".lando.yml"), "name: bad\nservices:\n\tweb: app\n");
 
       const result = await runCli(["start"], dir);
 
       expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("Landofiles");
+      expect(result.stderr).toContain("Tabs are not allowed in YAML indentation at line 3, column 1");
       expect(result.stderr).toContain("filePath:");
       expect(result.stderr).toContain(".lando.yml");
       expect(result.stderr).toContain("line: 3");
+      expect(result.stderr).toContain("column: 1");
     });
   });
 

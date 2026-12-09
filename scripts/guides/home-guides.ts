@@ -277,7 +277,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/global-config.mdx",
     sources: [
       "paths/src/yaml-min.ts",
-      "paths/src/yaml-keys.ts",
       "paths/src/config-sources.ts",
       "engine/src/config/config-file-error.ts",
       "paths/src/overlay.ts",
@@ -295,11 +294,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-config-edit-regions",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: [
-      "engine/src/config-write/unsupported-edit.ts",
-      "engine/src/config-write/yaml-lines.ts",
-      "engine/src/config-write/yaml-locate.ts",
-    ],
+    sources: ["engine/src/config-write/unsupported-edit.ts", "engine/src/config-write/yaml-locate.ts"],
   },
   {
     feature: "landofile-config-writes",
@@ -314,7 +309,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+    sources: ["sdk/src/yaml/reader.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
     feature: "landofile-scalar-rules",

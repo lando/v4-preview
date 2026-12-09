@@ -103,8 +103,8 @@ test("keeps roots and effective config aligned without relocating discovery", ()
 
 test.each([
   "logLevel: none\nlogLevel: debug\nuserDataRoot: /hidden\n",
-  "notes: |\n  userDataRoot: /hidden\n",
-  "notes: >\n  userDataRoot: /hidden\n",
+  "notes: |2\n  userDataRoot: /hidden\n",
+  "notes: >2\n  userDataRoot: /hidden\n",
   'notes: "unterminated',
 ])("only higher-precedence roots can select state past a rejected file: %s", (bad) => {
   const input = fixture();
@@ -329,7 +329,7 @@ test("ambiguous discovery root prevents reading files from a fallback directory"
 });
 test.each([
   [String.raw`notes: "bad\q"`, "Invalid YAML escape or Unicode code point at line 1, column 12"],
-  ["notes: |", "Block scalars are not supported in config.yml at line 1, column 8"],
+  ["notes: |2", "Block scalar indentation indicators are not supported at line 1, column 8"],
 ])("reports the rejected config file and located category for %s", (yaml, category) => {
   const input = fixture();
   const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");

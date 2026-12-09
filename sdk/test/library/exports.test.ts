@@ -18,29 +18,6 @@ describe("@lando/sdk package exports", () => {
       value: { name: "demo" },
     });
   });
-  test("yaml entry point exports the shared scalar policy and document emitter", async () => {
-    // Given / When: a consumer imports the public YAML entry point.
-    const yaml = await import("@lando/sdk/yaml");
-    // Then: the shared lexer remains available alongside the emitter.
-    expect(Object.keys(yaml).sort()).toEqual([
-      "YamlEmitError",
-      "YamlScalarSyntaxError",
-      "decimalNumberText",
-      "decodeYamlDoubleQuoted",
-      "decodeYamlQuotedScalar",
-      "decodeYamlSingleQuoted",
-      "emitYamlDocument",
-      "isYamlPlainSafe",
-      "numberText",
-      "plainYamlScalarProblem",
-      "quoteYamlScalar",
-      "resolveYamlPlainKey",
-      "resolveYamlPlainScalar",
-      "stripYamlLineComment",
-      "yamlMappingKeyText",
-      "yamlScalarText",
-    ]);
-  });
   test("landofile entry point exports translation validation", async () => {
     const landofile = await import("@lando/sdk/landofile");
     expect(landofile.validateConfigTranslateResult).toBeDefined();

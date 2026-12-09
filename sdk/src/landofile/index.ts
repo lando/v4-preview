@@ -64,7 +64,6 @@ export {
   isLegacyTagged,
   parseLegacyLandofile,
 } from "./legacy/index.ts";
-export { splitMappingEntry } from "./mapping-entry.ts";
 export {
   isLandofileOverride,
   isLandofileReset,
@@ -88,11 +87,8 @@ export {
   withValueOrigins,
 } from "./overlay-origins.ts";
 export {
-  type LandofileTag,
-  type LandofileTagOccurrence,
   type LoadHint,
   type ParseOptions,
-  detectLandofileTags,
   parseLandofile,
 } from "./parser.ts";
 export {
