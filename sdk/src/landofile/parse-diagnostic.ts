@@ -53,6 +53,11 @@ const fromProblem = (
       );
     case "tab":
       return parseError(file, `Tabs are not supported in Landofiles at line ${line}`, line);
+    case "line-break":
+      return located(
+        `Unsupported line break character ${p.character} at line ${line}, column ${column}`,
+        "Save the file with LF or CRLF line endings.",
+      );
     case "line":
       return located(`Malformed YAML at line ${line}`);
     case "indentation":
@@ -73,7 +78,7 @@ const fromProblem = (
         "Use a flow list for the nested sequence or quote the whole value to read it as a string.",
       );
     case "flow":
-      return located("Malformed YAML flow collection.");
+      return located(`Malformed YAML flow ${p.opener === "{" ? "mapping" : "array"}.`);
     case "scalar":
       return located(p.message, p.remediation);
     case "quoted":

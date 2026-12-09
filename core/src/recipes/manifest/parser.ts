@@ -37,6 +37,12 @@ const failure = (options: RecipeYamlParseOptions, problem: YamlProblem): RecipeM
     );
   const { at } = problem;
   switch (problem.code) {
+    case "line-break":
+      return error(
+        `Unsupported line break character ${problem.character} at line ${at.line}, column ${at.column}`,
+        at,
+        "Save the file with LF or CRLF line endings.",
+      );
     case "depth":
       return error(
         `recipe.yml nesting depth exceeds the maximum depth of ${problem.limit} at line ${at.line}`,
@@ -68,7 +74,7 @@ const failure = (options: RecipeYamlParseOptions, problem: YamlProblem): RecipeM
       return error(indicator.message, at, indicator.remediation);
     }
     case "flow":
-      return error("Malformed YAML flow array", at);
+      return error(`Malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}`, at);
     case "flow-mapping": {
       const fix = flowMappingRemediation(
         options.content.slice(problem.span.start, problem.span.end),

@@ -133,15 +133,10 @@ export type YamlProblem =
   | ({ readonly at: YamlPosition } & (
       | { readonly code: "depth"; readonly limit: number }
       | {
-          readonly code:
-            | "tab"
-            | "line"
-            | "indentation"
-            | "colon-space"
-            | "empty-item"
-            | "nested-sequence"
-            | "flow";
+          readonly code: "tab" | "line" | "indentation" | "colon-space" | "empty-item" | "nested-sequence";
         }
+      | { readonly code: "flow"; readonly opener: "[" | "{" }
+      | { readonly code: "line-break"; readonly character: "U+000D" | "U+2028" | "U+2029" }
       | { readonly code: "duplicate-key"; readonly first: YamlPosition; readonly key: string }
       | { readonly code: "scalar"; readonly message: string; readonly remediation: string }
       | { readonly code: "quoted"; readonly token: YamlPosition }
@@ -377,6 +372,13 @@ function scanLines(
     const raw = rawLine.slice(bom);
     lineStarts.push(start);
     lineOffset += rawLine.length + (text[lineOffset + rawLine.length] === "\r" ? 2 : 1);
+    const lineBreak = raw.search(/[\r\u2028\u2029]/);
+    if (lineBreak >= 0)
+      fail({
+        code: "line-break",
+        character: raw[lineBreak] === "\r" ? "U+000D" : raw[lineBreak] === "\u2028" ? "U+2028" : "U+2029",
+        at: { line: number, column: lineBreak + 1 },
+      });
     const tab = raw.indexOf("\t");
     if (tab >= 0 && policy.tabs === "all") fail({ code: "tab", at: { line: number, column: tab + 1 } });
     const body = raw.trimStart();
@@ -474,7 +476,7 @@ class YamlDocumentReader {
       value = JSON.parse(raw);
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
-      return fail({ code: "flow", at: this.at(start) });
+      return fail({ code: "flow", opener: raw.startsWith("{") ? "{" : "[", at: this.at(start) });
     }
     // On valid JSON only a quoted object key can be followed by a colon.
     const scopes: (Map<string, number> | undefined)[] = [];
@@ -499,7 +501,8 @@ class YamlDocumentReader {
   flowCollection(raw: string, start: number, site: ScalarSite): YamlNode {
     if (this.policy.flow === "json") return this.json(raw, start, site.depth);
     const mapping = raw.startsWith("{");
-    if (!raw.endsWith(mapping ? "}" : "]")) return fail({ code: "flow", at: this.at(start) });
+    if (!raw.endsWith(mapping ? "}" : "]"))
+      return fail({ code: "flow", opener: mapping ? "{" : "[", at: this.at(start) });
     const depth = site.depth + 1;
     this.checkDepth(depth, start);
     const extent = span(start, start + raw.length);
@@ -526,7 +529,7 @@ class YamlDocumentReader {
           parentKey: undefined,
           at: this.at(start + 1 + mappingOffset),
         });
-      if (malformed) return fail({ code: "flow", at: this.at(start) });
+      if (malformed) return fail({ code: "flow", opener: "[", at: this.at(start) });
       let cursor = start + 1;
       for (const part of parts) {
         const itemStart = cursor + part.length - part.trimStart().length;

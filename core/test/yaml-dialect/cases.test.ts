@@ -333,6 +333,13 @@ const CASES: ReadonlyArray<DialectCase> = [
   },
 
   // Line endings and byte order marks.
+  ...["\r", "\u2028", "\u2029"].flatMap((ch) =>
+    ["x: a", 'x: "a', "# a"].map((prefix) => ({
+      name: `unsupported line break ${ch.charCodeAt(0)} after ${prefix}`,
+      input: `# first\r\n${prefix}${ch}b${prefix.includes('"') ? '"' : ""}`,
+      expect: err(`${ch}b`),
+    })),
+  ),
   { name: "CRLF line endings", input: 'a: 1\r\nb: "two"\r\n', expect: ok({ a: 1, b: "two" }) },
   { name: "an error on a CRLF line", input: 'a: 1\r\nb: "\\q"\r\n', expect: err("\\q") },
   {

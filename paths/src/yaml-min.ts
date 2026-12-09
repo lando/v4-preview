@@ -56,6 +56,11 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
   const error = (category: string, remediation?: string) =>
     new MinimalYamlError(category, problem.at, { remediation });
   switch (problem.code) {
+    case "line-break":
+      return error(
+        `Unsupported line break character ${problem.character}`,
+        "Save the file with LF or CRLF line endings.",
+      );
     case "tab":
       return error("Tabs are not allowed in YAML indentation", "Indent with spaces.");
     case "line":
@@ -78,7 +83,9 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
       return error(indicator.message, indicator.remediation);
     }
     case "flow":
-      return error("Unsupported YAML value");
+      return new MinimalYamlError("Unsupported YAML value", problem.at, {
+        detail: `: malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}.`,
+      });
     case "block-scalar":
       return error("Block scalars are not supported in config.yml", "Write the value as one quoted string.");
     case "duplicate-key":

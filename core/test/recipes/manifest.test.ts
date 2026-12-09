@@ -406,6 +406,14 @@ files:
     }
   });
 
+  test.each([
+    ["{", "mapping"],
+    ["[", "array"],
+  ])("names the unterminated %s collection", async (opener, kind) => {
+    const failure = expectFailure(await runParse("recipe.yml", `x: ${opener}`));
+    expect(failure).toMatchObject({ message: `Malformed YAML flow ${kind}`, line: 1, column: 4 });
+  });
+
   test("simple inline flow mapping is rejected with a block rewrite in the message", async () => {
     const yaml = `id: flow
 title: Flow
