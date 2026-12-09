@@ -179,7 +179,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `build.sbom` | rejected | Remove build.sbom. |
 | `build.secrets` | rejected | Remove build.secrets. |
 | `build.shm_size` | rejected | Remove build.shm_size. |
-| `build.ssh` | rejected | Remove build.ssh. |
+| `build.ssh` | rejected | Remove build.ssh. Clone private code once the service runs instead. Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts. |
 | `build.tags` | rejected | Remove build.tags. |
 | `build.target` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.ulimits` | rejected | Remove build.ulimits. |

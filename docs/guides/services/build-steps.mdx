@@ -194,6 +194,30 @@ Two limits:
 - Lando doesn't read the files a `build.app` step uses. Editing `package-lock.json` doesn't rerun `npm ci` in a container that stayed. Run `lando rebuild` for that.
 - A `tmpfs` mount is emptied whenever its container stops, including `lando stop` and `lando restart`, which keep the container, and the step isn't rerun to fill it.
 
+## Fetch private code
+
+An image build can't use your SSH agent or SSH keys. A `build.artifact` step that runs `git clone git@...` fails for lack of credentials, and `lando app:config:lint` rejects Compose `build.ssh`, so a Dockerfile can't use `RUN --mount=type=ssh` either. Nothing secret ends up in an image that way, and your images stay shareable between apps.
+
+Clone private code in a `build.app` step instead. App steps run after the service starts, inside the container, and Lando has already connected your SSH agent there and shared your host's `known_hosts`. [Deliver the sidecar SSH agent](../subsystems/ssh-sidecar.mdx#what-lands-in-the-container) explains how.
+
+```yaml fixture="build-steps-private-clone/.lando.yml"
+name: build-steps-private-clone
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      app:
+        - test -d vendor/acme || git clone git@github.com:acme/private.git vendor/acme
+        - npm ci
+```
+
+The `test -d` guard keeps the step harmless when it runs again, because the clone lands in your app mount and outlives the container. The service's image needs `git` and an SSH client.
+
+A service built from a Dockerfile takes `build.app` steps too; see [Add steps to a Dockerfile build](#add-steps-to-a-dockerfile-build). A `post-start` event on the service can run the clone as well; see [Run tasks at app lifecycle events](../landofile/events.mdx).
+
+Lando connects your SSH agent to every service except those on the `l337` base, such as `type: compose`. Those services get no SSH agent, and that includes a `type: compose` service converted from a Lando 3 `l337` or raw Compose service, so neither `build.app` steps nor events can clone over SSH there. Clone the repository on your host into the app folder the service mounts instead.
+
 ## Read step output and failures
 
 Lando shows every line a step prints while the step runs, in both phases. In a terminal the latest lines sit under the running step in the task tree. Piped or in CI, each line is printed with the step's id in front. For `build.artifact` steps the lines are the container engine's build output: each instruction, then what its command printed.
@@ -271,6 +295,19 @@ lando app:cache:refresh
     </Step>
   </Scenario>
 
+  <Scenario id="private-clone-after-start" render>
+    <Step name="scaffold-private-clone">
+      <UseFixture name="build-steps-private-clone" />
+    </Step>
+    <Step name="lint-private-clone">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-private-clone">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="prepare-steps-mixed-users" render={false} reason="A build.prepare list whose steps name different users fails planning">
     <Step name="plan-mixed-users">
       <UseFixture name="build-steps-prepare-mixed-users" />
@@ -278,6 +315,19 @@ lando app:cache:refresh
       <Verify errorTag="LandofileValidationError" expect={{ regex: "build[.]prepare steps as different users" }} />
     </Step>
     <Step name="cleanup-mixed-users">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compose-build-ssh-rejected" render={false} reason="Regression coverage: Compose build.ssh fails lint and the suggestion points at a build.app clone">
+    <Step name="scaffold-build-ssh">
+      <UseFixture name="build-steps-compose-ssh" />
+    </Step>
+    <Step name="lint-build-ssh">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"build\",\\s*\"ssh\"\\s*\\][^\\n]*\"suggestion\":\\s*\"Remove build\\.ssh\\.[^\"]*build\\.app" } }} />
+    </Step>
+    <Step name="cleanup-build-ssh">
       <Cleanup />
     </Step>
   </Scenario>

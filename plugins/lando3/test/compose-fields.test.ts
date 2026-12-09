@@ -133,6 +133,20 @@ describe("Compose field lowering", () => {
     expect(result.diagnostics[0]?.remediation).toBeTruthy();
   });
 
+  test("points build.ssh at a post-start clone when an image build asks for SSH", () => {
+    // Given / When
+    const result = lowerComposeFields({ build: { context: ".", ssh: ["default"] } }, ctx, options);
+    // Then
+    expect(result.blocked).toBe(true);
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        kind: "unsupported",
+        keyPath: [...ctx.keyPath, "overrides", "build", "ssh"],
+        remediation: expect.stringMatching(/build\.app[\s\S]*type: compose[^.]*gets no SSH agent/u),
+      }),
+    ]);
+  });
+
   test.each(["environment", "labels"])("normalizes lists when %s uses assignments", (key) => {
     // Given
     const input = { [key]: ["A=1", "B=2", "TOKEN=a=b", "EMPTY="] };

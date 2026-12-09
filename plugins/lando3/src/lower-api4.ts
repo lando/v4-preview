@@ -21,6 +21,7 @@ import {
   rejectedComposeKey,
   rewrittenServiceKey,
   unsafeBuildSource,
+  unsupportedBuildSsh,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
 
@@ -80,7 +81,7 @@ export const lowerApi4Service = (
       unsafeBuildSource({
         ctx,
         relative,
-        detail: "Remote contexts and host SSH forwarding are not allowed.",
+        detail: "Remote contexts are not allowed.",
       }),
     );
     blocked = true;
@@ -110,8 +111,11 @@ export const lowerApi4Service = (
       build.args = Object.fromEntries(args.entries.map(({ name, value }) => [name, value]));
     }
     if (Object.keys(build).length > 1) patch.build = build;
-    if (image.ssh) unsafe(["image", "ssh"]);
-    else cursor.acceptNoOp(["image", "ssh"]);
+    cursor.acceptNoOp(["image", "ssh"]);
+    if (image.ssh) {
+      diagnostics.push(unsupportedBuildSsh({ ctx, relative: ["image", "ssh"] }));
+      blocked = true;
+    }
     for (const key of ["context", "groups", "steps"]) cursor.take(["image", key]);
     entries(image.context).forEach((item, index) => {
       if (hasPlainObjectPrototype(item)) dropOwned(item, ["image", "context", index]);

@@ -59,10 +59,17 @@ describe("API-4 service lowering", () => {
     expect(result.patch.command).toBe(command);
     expect(result.diagnostics).toEqual([]);
   });
-  test("blocks SSH forwarding when enabled", () => {
-    const result = lowerApi4Service({ image: { ssh: true } }, ctx);
+  test.each([true, "agent", ["~/.ssh/deploy_key"]])("blocks image ssh %j and names build.app", (ssh) => {
+    const result = lowerApi4Service({ image: { ssh } }, ctx);
     expect(paths(result, "unsupported")).toEqual([path("image", "ssh")]);
+    expect(result.diagnostics[0]?.remediation).toContain("build.app");
+    expect(result.diagnostics[0]?.remediation).toMatch(/type: compose[^.]*gets no SSH agent/u);
     expect(result.blocked).toBe(true);
+  });
+  test("accepts image ssh false without a diagnostic", () => {
+    const result = lowerApi4Service({ image: { ssh: false } }, ctx);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.blocked).toBeUndefined();
   });
   test.each(["https://example.test/repo", "git@example.test:repo"])(
     "blocks remote context %s and drops local context once",

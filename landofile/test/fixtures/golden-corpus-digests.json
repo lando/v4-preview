@@ -65,6 +65,13 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ComposeKeyRejectedError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
     },
@@ -86,6 +93,10 @@
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare",
       "digest": "2bc2b8bc7a402c5a63bdb6a29da5ff7def094203fa470b2807354ac79470683f"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-private-clone",
+      "digest": "24c4a418ffd5caa7be0281bf621fa77b004abc36043e0a730f5f0856a18b6938"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",

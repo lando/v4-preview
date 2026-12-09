@@ -120,3 +120,11 @@ export const unsafeBuildSource = (
     remediation:
       "Use a local build source inside the app root, or add an image and configure the build by hand.",
   });
+
+export const unsupportedBuildSsh = (args: ServiceLocation): ConfigTranslateDiagnostic =>
+  unsupportedServiceKey({
+    ...args,
+    message: "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails.",
+    remediation:
+      "Move the private clone out of the image build and run it once the service is up. Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A Lando 3 l337 or raw Compose service converts to type: compose, which gets no SSH agent: clone the repository on your host into the app folder the service mounts.",
+  });

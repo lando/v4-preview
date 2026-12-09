@@ -443,25 +443,25 @@
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "buildx", "image", "ssh"],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "buildkit", "image", "ssh"],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 11],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "The build source cannot be converted safely: Remote contexts are not allowed."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 12],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "The build source cannot be converted safely: Remote contexts are not allowed."
         }
       ]
     },
