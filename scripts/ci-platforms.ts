@@ -7,7 +7,7 @@ export interface CiPlatform {
   readonly providerTimeoutMinutes: number;
   readonly liveProviderIntegration: boolean;
   /**
-   * Legs the generated guide scenario job runs as. Split a cell whose p90 passes 60% of its
+   * Legs the generated guide scenario job runs as. Split a cell whose p90 passes 75% of its
    * 30-minute cap instead of raising the cap, which stays a stall detector.
    */
   readonly guideScenarioShards: number;
