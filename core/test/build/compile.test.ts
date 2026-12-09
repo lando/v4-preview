@@ -39,7 +39,7 @@ const runCommand = async (cmd: Array<string>, options: RunCommandOptions = {}): 
   const proc = Bun.spawn({
     cmd,
     cwd: options.cwd ?? coreRoot,
-    ...(options.env === undefined ? {} : { env: options.env }),
+    env: options.env ?? { ...process.env },
     stdout: "pipe",
     stderr: "pipe",
   });
