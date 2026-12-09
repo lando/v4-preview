@@ -14,6 +14,7 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "../../logs-input";
 
@@ -36,8 +37,13 @@ export const appsScratchLogsSpec: LandoCommandSpec<LogsAppResult> = {
   streaming: StreamFrame,
   streamingMode: (input) => (scratchLogsFollowFromInput(input) ? "live" : undefined),
   flags: {
-    service: Flags.string({ char: "s", description: "Filter logs to a single scratch service." }),
+    service: Flags.string({
+      char: "s",
+      description: "Filter logs to a specific scratch service (repeatable).",
+      multiple: true,
+    }),
     follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+    timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
     tail: Flags.integer({ description: "Show last N lines per service." }),
     since: Flags.string({
       description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -51,9 +57,10 @@ export const appsScratchLogsSpec: LandoCommandSpec<LogsAppResult> = {
     return followScratchLogs(scratchIdFromInput(input), {
       ...options,
       follow: true,
+      timestamps: logTimestampsFromInput(input),
       ...(signal === undefined ? {} : { signal }),
     });
   },
   streamFrames: logLinesToStreamFrames,
-  render: (result) => renderScratchLogsResult(result),
+  render: (result, input) => renderScratchLogsResult(result, { timestamps: logTimestampsFromInput(input) }),
 };

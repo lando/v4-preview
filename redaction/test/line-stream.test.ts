@@ -430,7 +430,16 @@ describe("redactLineSequence", () => {
     );
 
     // Then neither half survives and the merged line takes the first slot.
-    expect(result).toEqual(["first", "before [redacted] after", "last", undefined]);
+    expect(result).toEqual(["first", "before [redacted] after", undefined, "last"]);
+  });
+
+  test("retains the dedenting line's position after a YAML block collapses", () => {
+    const lines = ["private_key: |-", "  first", "  second", "  third", "other: public"];
+    const result = redactLineSequence(
+      { redactor: createRedactor("secrets"), payloadValues: () => [] },
+      lines,
+    );
+    expect(result).toEqual(["private_key: |-", "  [redacted]", undefined, undefined, "other: public"]);
   });
 
   test("fails a block still open at the end closed in place", () => {

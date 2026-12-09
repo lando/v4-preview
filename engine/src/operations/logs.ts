@@ -12,7 +12,7 @@ import {
   DependencyEnvironmentJob,
   LogSourceId,
   RESERVED_LOG_SOURCE_ID,
-  ServiceName,
+  type ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import {
@@ -43,6 +43,11 @@ export interface FollowLogsAppOptions extends LogsAppOptions {
    * Scope cleanup releases the provider log streams on every path.
    */
   readonly signal?: AbortSignal;
+  /**
+   * Send each line's timestamp to the live sink, which prints it in text output.
+   * Collected lines always carry theirs.
+   */
+  readonly timestamps?: boolean;
 }
 
 export const LogsAppResult = Schema.Struct({
@@ -85,15 +90,16 @@ const unknownServiceError = (requested: string, plan: AppPlan): ToolingExecError
   });
 };
 
+/** The requested services in plan order, or every service when none is requested. */
 export const selectLogServices = (
   plan: AppPlan,
-  filter?: string,
+  requested: ReadonlyArray<string> = [],
 ): Effect.Effect<ReadonlyArray<ServicePlan>, ToolingExecError> => {
   const services = Object.values(plan.services);
-  if (filter === undefined) return Effect.succeed(services);
-  const matched = services.filter((service) => String(service.name) === filter);
-  if (matched.length === 0) return Effect.fail(unknownServiceError(filter, plan));
-  return Effect.succeed(matched);
+  if (requested.length === 0) return Effect.succeed(services);
+  const missing = requested.find((name) => !services.some((service) => String(service.name) === name));
+  if (missing !== undefined) return Effect.fail(unknownServiceError(missing, plan));
+  return Effect.succeed(services.filter((service) => requested.includes(String(service.name))));
 };
 
 const knownSourceIds = (services: ReadonlyArray<ServicePlan>): ReadonlyArray<string> => {
@@ -202,6 +208,15 @@ const servicesForPlan = Effect.fnUntraced(function* (
   SdkLogsAppError,
   RuntimeProviderRegistry
 > {
+  if ("service" in options) {
+    return yield* Effect.fail(
+      new ToolingExecError({
+        message: "logs: the singular service option is no longer supported.",
+        tool: "app:logs",
+        remediation: 'Pass { services: [ServiceName.make("web")] } instead of { service: "web" }.',
+      }),
+    );
+  }
   const registry = yield* RuntimeProviderRegistry;
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(
@@ -225,7 +240,7 @@ const servicesForPlan = Effect.fnUntraced(function* (
     );
   }
 
-  const services = yield* selectLogServices(plan, options.service);
+  const services = yield* selectLogServices(plan, options.services);
   yield* validateSource(options.source, services, provider.capabilities.serviceLogSources);
   return {
     services: services.filter(
@@ -236,6 +251,32 @@ const servicesForPlan = Effect.fnUntraced(function* (
     ),
     provider,
   };
+});
+
+/**
+ * A generated dependency-environment job can run before any apply that includes it is recorded.
+ * For a requested service the applied plan lacks, the desired plan of the same app supplies it
+ * when it is such a job; every other service keeps its applied plan.
+ */
+const withUnappliedJobs = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  requested: ReadonlyArray<ServiceName>,
+  desired: Effect.Effect<AppPlan | undefined, never, LogsAppServices>,
+): Effect.fn.Return<AppPlan, never, LogsAppServices> {
+  const unapplied = requested.filter((name) => !Object.hasOwn(plan.services, name));
+  if (unapplied.length === 0) return plan;
+  const candidate = yield* desired;
+  if (candidate?.id !== plan.id || candidate.root !== plan.root || candidate.provider !== plan.provider) {
+    return plan;
+  }
+  const jobs = unapplied.flatMap((name) => {
+    const service = candidate.services[name];
+    return service !== undefined &&
+      Schema.is(DependencyEnvironmentJob)(service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY])
+      ? [[name, service] as const]
+      : [];
+  });
+  return jobs.length === 0 ? plan : { ...plan, services: { ...plan.services, ...Object.fromEntries(jobs) } };
 });
 
 const resolvePlanServices = Effect.fnUntraced(function* (
@@ -253,36 +294,20 @@ const resolvePlanServices = Effect.fnUntraced(function* (
   const resolution = target === undefined ? yield* resolveAppliedLogsTarget : undefined;
   const observedTarget = resolution?.target;
   const initialPlan = observedTarget?.plan ?? target?.plan ?? (yield* planDesiredApp).plan;
-  const plan =
+  const recorded =
     observedTarget !== undefined || (resolution?.exact === true && resolution.root === initialPlan.root)
       ? initialPlan
       : yield* observedAppPlan(initialPlan);
-
-  if (
-    target === undefined &&
-    options.service !== undefined &&
-    !Object.hasOwn(plan.services, options.service)
-  ) {
-    const candidate =
-      observedTarget === undefined
-        ? initialPlan
-        : yield* planDesiredApp.pipe(
-            Effect.map((target) => target.plan),
-            Effect.catch(() => Effect.succeed(undefined)),
-          );
-    const service = candidate?.services[ServiceName.make(options.service)];
-    if (
-      candidate?.id === plan.id &&
-      candidate.root === plan.root &&
-      candidate.provider === plan.provider &&
-      Schema.is(DependencyEnvironmentJob)(service?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY])
-    ) {
-      const { services, provider } = yield* servicesForPlan(candidate, options, plan);
-      return { plan: candidate, services, provider };
-    }
-  }
-
-  const { services, provider } = yield* servicesForPlan(plan, options);
+  const desired =
+    observedTarget === undefined
+      ? Effect.succeed(initialPlan)
+      : planDesiredApp.pipe(
+          Effect.map((target) => target.plan),
+          Effect.catch(() => Effect.succeed(undefined)),
+        );
+  const plan =
+    target === undefined ? yield* withUnappliedJobs(recorded, options.services ?? [], desired) : recorded;
+  const { services, provider } = yield* servicesForPlan(plan, options, recorded);
   return { plan, services, provider };
 });
 
@@ -362,7 +387,7 @@ const drainLogFollow = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
   logOptions: LogOptions,
   requestedSource: string | undefined,
-  signal: AbortSignal | undefined,
+  options: Pick<FollowLogsAppOptions, "signal" | "timestamps">,
 ): Effect.fn.Return<LogsAppResult, SdkLogsAppError> {
   const sink = yield* Effect.serviceOption(StreamFrameSink);
   const lines: LogsAppLine[] = [];
@@ -382,6 +407,9 @@ const drainLogFollow = Effect.fnUntraced(function* (
             chunk: chunk.line,
             service: String(chunk.service),
             ...(chunk.source === undefined ? {} : { source: String(chunk.source) }),
+            ...(options.timestamps === true && chunk.timestamp !== undefined
+              ? { timestamp: chunk.timestamp.getTime() }
+              : {}),
           })
         : Effect.sync(() => {
             lines.push({
@@ -399,7 +427,7 @@ const drainLogFollow = Effect.fnUntraced(function* (
   // that fails still fails the follow.
   yield* raceJoined(
     Effect.scoped(drain),
-    signal === undefined ? stop : Effect.raceFirst(stop, waitForAbort(signal)),
+    options.signal === undefined ? stop : Effect.raceFirst(stop, waitForAbort(options.signal)),
   );
   return { app: plan.name, ...(Option.isSome(sink) ? {} : { lines }) };
 });
@@ -439,7 +467,7 @@ export const followLogsForPlan = Effect.fn("AppOperation.followLogsForPlan")(fun
     provider,
     logOptionsFor(options, true, since),
     options.source,
-    options.signal,
+    options,
   );
 });
 
@@ -479,6 +507,6 @@ export const followLogsApp = Effect.fn("AppOperation.followLogs")(function* (
     provider,
     logOptionsFor(options, true, since),
     options.source,
-    options.signal,
+    options,
   );
 });

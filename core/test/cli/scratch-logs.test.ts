@@ -186,7 +186,7 @@ describe("scratch:logs", () => {
     const result = await run(
       current,
       TestClock.setTime(3_600_000).pipe(
-        Effect.andThen(scratchLogs(scratchId, { service: "db", tail: 5, since: "15m" })),
+        Effect.andThen(scratchLogs(scratchId, { services: [ServiceName.make("db")], tail: 5, since: "15m" })),
         Effect.provide(TestClock.layer()),
       ),
     );
@@ -207,7 +207,10 @@ describe("scratch:logs", () => {
 
   test("follow passes follow mode to the provider", async () => {
     const current = harness({ plan: appliedPlan() });
-    const result = await run(current, followScratchLogs(scratchId, { service: "web", follow: true }));
+    const result = await run(
+      current,
+      followScratchLogs(scratchId, { services: [ServiceName.make("web")], follow: true }),
+    );
 
     expect(current.calls).toEqual([{ service: "web", follow: true }]);
     expect(result.lines).toEqual([{ service: "web", stream: "stdout", line: "web line" }]);

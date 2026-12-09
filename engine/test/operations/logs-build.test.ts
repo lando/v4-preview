@@ -72,8 +72,13 @@ const makeLayer = (plan: ReturnType<typeof planWith>, userDataRoot: string, stat
     Layer.succeed(StateStore, state),
   );
 
-const transcriptPath = (userDataRoot: string, owner: BuildOwner, phase: string, name: string) =>
-  AbsolutePath.make(join(userDataRoot, "builds", "owners", owner.key, phase, "web", `${name}.log`));
+const transcriptPath = (
+  userDataRoot: string,
+  owner: BuildOwner,
+  phase: string,
+  name: string,
+  service = "web",
+) => AbsolutePath.make(join(userDataRoot, "builds", "owners", owner.key, phase, service, `${name}.log`));
 
 const seed = async (
   state: StateStoreShape,
@@ -82,6 +87,8 @@ const seed = async (
     {
       readonly name: string;
       readonly body?: string;
+      /** Defaults to `web`. */
+      readonly service?: string;
     } & ({ readonly phase: "artifact" } | { readonly phase: "app"; readonly step: string })
   >,
   userDataRoot: string,
@@ -90,14 +97,14 @@ const seed = async (
   const bucket = await Effect.runPromise(openAppBuildResults(state, owner));
   const artifacts = await Effect.runPromise(openArtifactBuildResults(state));
   for (const input of inputs) {
-    const path = transcriptPath(userDataRoot, owner, input.phase, input.name);
+    const path = transcriptPath(userDataRoot, owner, input.phase, input.name, input.service);
     if (input.body !== undefined) {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, input.body);
     }
     const common = {
       buildKey: input.name,
-      service: ServiceName.make("web"),
+      service: ServiceName.make(input.service ?? "web"),
       outcome: "complete" as const,
       durationMs: 1,
       transcriptPath: path,
@@ -173,11 +180,45 @@ describe("buildLogsApp", () => {
 
       // When
       const result = await Effect.runPromise(
-        buildLogsApp({ service: "web", tail: 1 }).pipe(Effect.provide(makeLayer(plan, root, state.service))),
+        buildLogsApp({ services: [ServiceName.make("web")], tail: 1 }).pipe(
+          Effect.provide(makeLayer(plan, root, state.service)),
+        ),
       );
 
       // Then
       expect(result.lines).toEqual([{ service: "web", stream: "stdout", line: "three", source: "build" }]);
+    });
+  });
+
+  test("prints only the selected services' output, in plan order", async () => {
+    await withTempRoots(async (root) => {
+      // Given three services that each recorded image output.
+      const plan = planWith({ web: [], worker: [], database: [] });
+      const state = makeTestStateStore();
+      await seed(
+        state.service,
+        plan,
+        ["web", "worker", "database"].map((service) => ({
+          name: `${service}-image`,
+          phase: "artifact" as const,
+          service,
+          body: `${service} image\n`,
+        })),
+        root,
+      );
+
+      // When two are selected out of plan order.
+      const result = await Effect.runPromise(
+        buildLogsApp({ services: [ServiceName.make("database"), ServiceName.make("web")] }).pipe(
+          Effect.provide(makeLayer(plan, root, state.service)),
+        ),
+      );
+
+      // Then the unselected service's output is left out.
+      expect(result.lines).toEqual([
+        { service: "web", stream: "stdout", line: "web image", source: "build" },
+        { service: "database", stream: "stdout", line: "database image", source: "build" },
+      ]);
     });
   });
 
@@ -190,7 +231,9 @@ describe("buildLogsApp", () => {
 
       // When
       const exit = await Effect.runPromiseExit(
-        buildLogsApp({ service: "database" }).pipe(Effect.provide(makeLayer(plan, root, state.service))),
+        buildLogsApp({ services: [ServiceName.make("database")] }).pipe(
+          Effect.provide(makeLayer(plan, root, state.service)),
+        ),
       );
 
       // Then

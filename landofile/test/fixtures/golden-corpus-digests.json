@@ -1855,6 +1855,10 @@
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/select-services",
+      "digest": "2ea6efe58716a4c510e10ed0442a75cecab06a87e044ae899663acacc1f0dbef"
+    },
+    {
       "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
       "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
     },
