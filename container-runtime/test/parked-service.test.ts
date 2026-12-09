@@ -214,9 +214,23 @@ describe("convergence between parked and normal", () => {
   ] as const)("recreates a service with %s on every mode change, and only then", (_label, base) => {
     const normal = servicePlan({ ...base, mounts: [helperBind] });
     const parked = servicePlan({ ...base, mounts: [helperBind], parked: true });
-    expect(reasons(normal, parked)).toContain("config");
-    expect(reasons(parked, normal)).toContain("config");
+    expect(reasons(normal, parked)).toEqual(["unpark"]);
+    expect(reasons(parked, normal)).toEqual(["park"]);
     expect(reasons(parked, parked)).toEqual([]);
     expect(reasons(normal, normal)).toEqual([]);
+  });
+
+  test("names unparking even when the service probes its own process, which parking drops", () => {
+    const readiness = { ...healthcheck, kind: "tcp", port: 4567 };
+    const normal = servicePlan({ mounts: [helperBind], healthcheck, readiness, readinessSource: "authored" });
+    const { healthcheck: _h, readiness: _r, readinessSource: _s, ...held } = normal;
+    expect(reasons(normal, { ...held, parked: true })).toEqual(["unpark"]);
+  });
+
+  test("reports a configuration change when more than the process mode changed", () => {
+    const normal = servicePlan({ mounts: [helperBind], environment: { NODE_ENV: "development" } });
+    const parked = servicePlan({ mounts: [helperBind], parked: true });
+    expect(reasons(normal, parked)).toEqual(["config"]);
+    expect(reasons(parked, normal)).toEqual(["config"]);
   });
 });

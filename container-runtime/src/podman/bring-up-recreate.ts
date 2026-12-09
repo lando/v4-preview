@@ -8,7 +8,7 @@ import {
 import { Result } from "effect";
 
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
-import { HOST_PROXY_CONTRACT_LABEL } from "../labels.ts";
+import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
 import { preparedInlineSource } from "../private-file-mounts.ts";
 import type { ServiceLoweringError } from "../service-lowering-error.ts";
@@ -16,7 +16,7 @@ import type { ServiceLoweringError } from "../service-lowering-error.ts";
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
 
-export type BringUpRecreateReason = "publish-port" | "bind-source" | "network" | "config";
+export type BringUpRecreateReason = "publish-port" | "bind-source" | "network" | "park" | "unpark" | "config";
 
 export interface BringUpInspectSnapshot {
   readonly publishFingerprint?: string | undefined;
@@ -144,6 +144,34 @@ export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspect
   );
 };
 
+/**
+ * Why a container's create config differs from the plan's: `park` or `unpark` when the plan only
+ * switches between the service's own process and Lando's holder, otherwise `config`. The existing
+ * container matches the plan with its process mode flipped back exactly when nothing else changed.
+ * A parked plan carries no healthcheck or readiness, so parking a service that declares one
+ * cannot be told apart from other drift and reports `config`.
+ */
+const createConfigDrift = (
+  plan: AppPlan,
+  service: ServicePlan,
+  inspected: BringUpInspectSnapshot,
+): "park" | "unpark" | "config" => {
+  const wasParked = inspected.labels?.[PARKED_LABEL] === "true";
+  if (wasParked === (service.parked === true)) return "config";
+  const { parked: _parked, ...normal } = service;
+  const previousMode: ServicePlan = wasParked ? { ...service, parked: true } : normal;
+  return Result.match(commonContainerLabels(plan, previousMode), {
+    // A mode that cannot be lowered, such as a parked one without the helper bind, made no container.
+    onFailure: () => "config",
+    onSuccess: (labels) =>
+      labels[CREATE_CONFIG_LABEL] !== inspected.labels?.[CREATE_CONFIG_LABEL]
+        ? "config"
+        : wasParked
+          ? "unpark"
+          : "park",
+  });
+};
+
 export const bringUpRecreateReasons = (
   plan: AppPlan,
   service: ServicePlan,
@@ -162,7 +190,7 @@ export const bringUpRecreateReasons = (
     }
     if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
     if (inspected.labels?.[CREATE_CONFIG_LABEL] !== expectedLabels[CREATE_CONFIG_LABEL]) {
-      reasons.push("config");
+      reasons.push(createConfigDrift(plan, service, inspected));
     }
     return reasons;
   });

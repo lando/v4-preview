@@ -105,6 +105,7 @@ export const createConfigFingerprint = (
 ): Result.Result<string, ServiceLoweringError> =>
   Result.gen(function* () {
     const process = yield* serviceProcessIntent(service, "prepared");
+    const parked = process.entrypoint.source === "parked";
     // Canonical intent, not one dialect's request body, so every provider fingerprints the same knobs.
     // Knobs the process contract owns cannot cause drift through their authored spelling; an
     // unsupervised service keeps the preserved-knob identity it always had.
@@ -205,12 +206,12 @@ export const createConfigFingerprint = (
             key !== GPG_AGENT_OVERLAY_LABEL,
         ),
       ),
-      healthcheck:
-        process.entrypoint.source === "parked"
-          ? PARKED_HEALTHCHECK
-          : yield* containerHealthcheck(service.healthcheck, plan, service),
+      healthcheck: parked
+        ? PARKED_HEALTHCHECK
+        : yield* containerHealthcheck(service.healthcheck, plan, service),
+      // A parked holder has no process of the service's to probe, like its disabled healthcheck.
       readiness:
-        service.readiness === undefined
+        parked || service.readiness === undefined
           ? undefined
           : {
               ...service.readiness,
