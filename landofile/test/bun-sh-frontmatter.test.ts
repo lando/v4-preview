@@ -100,7 +100,7 @@ test("attributes YAML parse errors to the physical script line", async () => {
   if (Result.isFailure(result)) {
     expect(result.failure).toMatchObject({
       path,
-      issues: [{ message: expect.stringMatching(/line 5\b/) }],
+      issues: [{ line: 5, column: 10, message: expect.stringMatching(/line 5\b/) }],
       cause: { filePath: path, line: 5, column: 10 },
     });
   }
@@ -144,7 +144,7 @@ test("attributes a duplicate front matter key to its physical script line", asyn
     _tag: "Failure",
     failure: {
       path,
-      issues: [{ message: expect.stringContaining('"description"') }],
+      issues: [{ line: 5, column: 3, message: expect.stringContaining('"description"') }],
       cause: {
         _tag: "LandofileParseError",
         filePath: path,

@@ -121,6 +121,9 @@ lando init --recipe=./ --name=demo-app --yes
       <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"parent",\\s*"file":\\s*"[^"]*parent[\\\\/]+recipe\\.yml"' }} />
     </Step>
+    <Step name="locate-condition-in-parent-yaml">
+      <Verify command={`lando meta recipes validate ./child --format=json --jq '.error.issues[] | select(.source.recipe == "parent" and .path == ["variants",0,"when"]) | [.line,.column]'`} expectExit={1} expect={{ stdout: "[12,5]\n" }} />
+    </Step>
   </Scenario>
 
   <Scenario id="parent-decode-failure-has-no-source" render={false} reason="A parent that fails to decode is reported before compilation, without a recipe source.">
@@ -165,7 +168,7 @@ Validate it from that directory:
 lando meta recipes validate ./ --format=json
 ```
 
-The command exits `1` with `RecipeManifestValidationError`. Each issue's `source.layer` is `recipe` and `source.recipe` is `lamp`, and `source.path` points at the reference inside `lamp`'s own source, not at your child. There's no `source.file` because `lamp` is bundled. An issue from a local parent also carries `source.file`, the absolute path of that parent's `recipe.yml` or `recipe.ts`, and an issue in your own recipe names your recipe the same way. Remove the `php` drop and validation passes again.
+The command exits `1` with `RecipeManifestValidationError`. Each issue's `source.layer` is `recipe` and `source.recipe` is `lamp`, and `source.path` points at the reference inside `lamp`'s own source, not at your child. There's no `source.file` because `lamp` is bundled. For a local parent, `source.file` names its `recipe.yml` or `recipe.ts`. When Lando can locate the key in `recipe.yml`, the issue's `line` and `column` point to it in that file, counting from one. Remove the `php` drop and validation passes again.
 
 ## Next
 

@@ -6,6 +6,7 @@ import {
 } from "@lando/landofile/bun-sh-discovery";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
+import { issueCoordinates, knownCoordinates } from "@lando/landofile/source-coordinates";
 import {
   type ToolingNormalizationSource,
   normalizeToolingTask,
@@ -80,7 +81,22 @@ export const compileToolingCommands = (
           ...identity,
           _tag: "Unavailable",
           // Storage bound only; publication bounds again with the invocation redactor.
-          diagnostic: projectToolingDiagnostic(normalized.failure, { redactString: redact }),
+          diagnostic: projectToolingDiagnostic(
+            {
+              _tag: normalized.failure._tag,
+              tool: normalized.failure.tool,
+              message: normalized.failure.message,
+              remediation: normalized.failure.remediation,
+              source: normalized.failure.source,
+              cause: normalized.failure.cause,
+              omittedIssueCount: normalized.failure.omittedIssueCount,
+              issues: normalized.failure.issues.map((issue) => ({
+                ...issue,
+                ...issueCoordinates(issue.source, options.provenance?.documents ?? []),
+              })),
+            },
+            { redactString: redact },
+          ),
         };
       const task = normalized.success;
       const runs = toolingRunSummary(
@@ -176,16 +192,7 @@ const boundedPathSegment = (segment: string, redact: (text: string) => string): 
 
 const reportedIssues = (problem: BunShellScriptProblem): readonly ValidationIssue[] => {
   const reported = problem.error._tag === "BunShellScriptFrontMatterError" ? problem.error.issues : undefined;
-  return reported?.length
-    ? reported
-    : [
-        {
-          path: problem.path,
-          ...(problem.reason === undefined ? {} : { reason: problem.reason }),
-          message: problem.message,
-          ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
-        },
-      ];
+  return reported?.length ? reported : [problem];
 };
 
 /**
@@ -218,6 +225,7 @@ export const scriptLoadError = (
           ...(issue.reason === undefined ? {} : { reason: issue.reason }),
           ...(issue.rule === "landofile.tooling" ? { rule: issue.rule } : {}),
           message: bound(issue.message),
+          ...knownCoordinates(issue),
           ...(issue.suggestion === undefined ? {} : { suggestion: bound(issue.suggestion) }),
           source: { layer: "script" as const, file: bound(problem.file), path },
         },

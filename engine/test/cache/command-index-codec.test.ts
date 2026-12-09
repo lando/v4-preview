@@ -195,7 +195,7 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
         expect(decode(currentAbiBytes(magic, value))).toBeNull();
       },
     );
-    test.each([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 17n])(
+    test.each([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 17n, 19n])(
       "rejects old header %s with a current body",
       (version) => {
         // Given
@@ -239,6 +239,9 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
       { entries: null },
       { entries: {} },
       { entries: [null] },
+      ...[0, -1, 1.5, "1"].map((column) => ({
+        entries: [unavailableWithIssues([{ path: [], message: "Invalid field.", line: 2, column }])],
+      })),
       { entries: new Array(1) },
       ...["_tag", "id", "summary", "sourceKind", "visibility", "input"].map((key) => ({
         entries: [without(entry, key)],

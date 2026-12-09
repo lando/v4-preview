@@ -92,7 +92,7 @@ To find every broken script at once, with the file, line, and column, run lint f
 lando app:config:lint
 ```
 
-Each script problem is a `script.front-matter` finding named by the script's path relative to the app, such as `.lando/scripts/bad.bun.sh: error [script.front-matter] ... is missing the front-matter block.`, with the YAML location or the offending key in the `at` line. Lint reports these even when the Landofile itself fails to load. Fix the script and run your command again. See [Read script findings](../landofile/config-lint.mdx#read-script-findings) for the full list and the JSON shape.
+Each script problem is a `script.front-matter` finding named by the script's path relative to the app. If the block is missing, there’s no YAML key to point to. For a key inside the block, count the column from the start of the script line, including `# `: in `#   LANDO_URL: value`, the reserved name starts at column 5. Lint reports script problems even when the Landofile itself fails to load. Fix the script and run your command again. See [Read script findings](../landofile/config-lint.mdx#read-script-findings) for the full list and the JSON shape.
 
 ## Declare flags and read inputs by name
 
@@ -612,6 +612,10 @@ lando stamp abc1234
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"LANDO_URL\"\\s*\\]" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"environment\\.equals-in-name\"[^{}]*\"path\":\\s*\\[\\s*\"env\",\\s*\"EXAMPLE=\"\\s*\\][^{}]*\"suggestion\":\\s*\"Rename the key without =\\.", not: { regex: "value-canary" } } }} />
+    </Step>
+    <Step name="locate-reserved-name-in-script">
+      <Run command="lando app:reserved --format=json" expectExit={1} />
+      <Verify errorTag="BunShellScriptFrontMatterError" expect={{ regex: '"path":\\s*\\["env","LANDO_URL"\\]\\s*\\},\\s*"line":\\s*4,\\s*"column":\\s*5\\b' }} />
       <Cleanup />
     </Step>
   </Scenario>
