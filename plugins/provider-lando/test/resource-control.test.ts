@@ -23,7 +23,7 @@ const host = (eligible: boolean): DelegatedScopeHost => {
     : { "/sys/fs/cgroup/cgroup.controllers": "cpu memory pids" };
   return {
     uid: () => 1000,
-    isExecutable: (path) => ["/usr/bin/systemd-run", "/usr/bin/env"].includes(path),
+    isExecutable: (path) => ["/usr/bin/systemd-run", "/bin/sh"].includes(path),
     exists: (path) => path in files,
     readText: (path) => files[path],
     ownerUid: () => undefined,

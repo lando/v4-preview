@@ -471,7 +471,9 @@ describe("uninstall managed volume purge", () => {
     try {
       const runtimeDir = join(roots.userDataRoot, "runtime");
       mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      mkdirSync(join(runtimeDir, "storage"), { recursive: true });
       writeFileSync(join(runtimeDir, "bin", "podman"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
       const privateRuntimeDir = join(roots.root, "private-runtime");
       mkdirSync(privateRuntimeDir, { recursive: true });
       const pauseCalls: string[] = [];
@@ -504,7 +506,9 @@ describe("uninstall managed volume purge", () => {
     try {
       const runtimeDir = join(roots.userDataRoot, "runtime");
       mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      mkdirSync(join(runtimeDir, "storage"), { recursive: true });
       writeFileSync(join(runtimeDir, "bin", "podman"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
       const calls: string[] = [];
 
       await defaultRemoveRuntimeDir(runtimeDir, {
@@ -1286,6 +1290,30 @@ describe("uninstall shellenv profile strip", () => {
       content,
       stripped: false,
     });
+  });
+
+  test("discovery failure detail avoids a doubled period when the error ends with a period", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-discovery-period-");
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, {
+            dryRun: true,
+            purge: true,
+            listDiscoveredApps: async () => {
+              throw new Error("Cannot query runtime; retry.");
+            },
+          }),
+        ),
+      );
+      const step = result.steps.find((entry) => entry.id === "running-apps");
+      expect(step?.detail).toBe(
+        "Cannot verify whether Lando apps are running; discovery failed: Cannot query runtime; retry. Uninstall cannot proceed safely.",
+      );
+      expect(step?.detail).not.toContain("retry..");
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
   });
 });
 

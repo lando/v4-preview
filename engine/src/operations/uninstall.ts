@@ -620,7 +620,7 @@ const buildRunningAppsStep = async (
       ...base,
       target: "Lando apps",
       status: "user-owned" as const,
-      detail: `Cannot verify whether Lando apps are running; discovery failed: ${error}. Uninstall cannot proceed safely.`,
+      detail: `Cannot verify whether Lando apps are running; discovery failed: ${error.replace(/\.+$/u, "")}. Uninstall cannot proceed safely.`,
     };
   }
 };

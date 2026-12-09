@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 
-import { writeManagedRuntimeContainersConf } from "../src/runtime-config.ts";
+import { escapeTomlString, writeManagedRuntimeContainersConf } from "../src/runtime-config.ts";
 
 const MANAGED_LOOPBACK_IPS = ["127.0.0.1", "::1"] as const;
 const MANAGED_POLICY = `{
@@ -301,5 +301,28 @@ describe("writeManagedRuntimeContainersConf", () => {
       expect(await readFile(foreign, "utf8")).toBe("foreign-content");
       expect((await lstat(paths.registriesConf)).isFile()).toBe(true);
     });
+  });
+
+  test("escapeTomlString escapes control characters, quotes, and backslashes for Bun.TOML.parse", () => {
+    const raw = `a\\b"c\bd\te\nf\fg\rh\x00i\x1fj\x7fk-é-🚀`;
+    const escaped = escapeTomlString(raw);
+    expect(escaped).toBe('a\\\\b\\"c\\bd\\te\\nf\\fg\\rh\\u0000i\\u001fj\\u007fk-é-🚀');
+    expect(Bun.TOML.parse(`value = "${escaped}"`)).toEqual({ value: raw });
+  });
+
+  test("emits parseable containers.conf when runtimeBinDir contains tabs, quotes, and backslashes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-runtime-config-special-"));
+    const runtimeBinDir = join(root, 'dir\t"with"\\chars', "bin");
+    const runtimeConfigDir = join(root, "config");
+    try {
+      await Effect.runPromise(writeManagedRuntimeContainersConf({ runtimeBinDir, runtimeConfigDir }));
+      const parsed = Bun.TOML.parse(
+        await readFile(join(runtimeConfigDir, "containers.conf"), "utf8"),
+      ) as ManagedContainersConf;
+      expect(parsed.engine?.helper_binaries_dir).toEqual([runtimeBinDir]);
+      expect(parsed.containers?.init_path).toBe(`${runtimeBinDir}/catatonit`);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
