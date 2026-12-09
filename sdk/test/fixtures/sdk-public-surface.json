@@ -478,6 +478,7 @@
       "restoreVolume:<E = never>(spec:VolumeRestoreSpec,options?:{ beforeCommit?:Effect.Effect<void,E>}) => Effect.Effect<void,ProviderError|E,Scope.Scope>",
       "resume?:(target:ServiceSelector,identity:ServiceRuntimeIdentity) => Effect.Effect<void,ProviderError>",
       "run:(spec:EphemeralRunSpec) => Effect.Effect<ExecResult,ProviderError,Scope.Scope>",
+      "runEphemeralService?:(target:EphemeralServiceTarget,command:CommandSpec) => Stream.Stream<ExecChunk,ProviderError,Scope.Scope>",
       "runStream:(spec:EphemeralRunSpec) => Stream.Stream<ExecChunk,ProviderError,Scope.Scope>",
       "runtimeIdentity?:string",
       "engineIdentity?:EngineIdentity",

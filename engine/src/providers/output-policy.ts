@@ -67,6 +67,7 @@ export const providerMemberPolicy = {
   readAppEnvironment: ["environment-read", "effect"],
   exec: ["app-output", "effect"],
   execStream: ["app-output", "stream"],
+  runEphemeralService: ["app-output", "stream"],
   run: ["owner-output", "effect"],
   runStream: ["owner-output", "stream"],
   exportVolume: ["artifact-bytes", "stream"],
@@ -110,7 +111,18 @@ export const withOutputRegistration = (
   register: (target: AppSelector) => Effect.Effect<void, ProviderError>,
 ): RuntimeProviderShape => {
   const before = (target: AppSelector | undefined) => (target === undefined ? Effect.void : register(target));
+  const { runEphemeralService } = runtime;
   const adapters = {
+    ...(runEphemeralService === undefined
+      ? {}
+      : {
+          runEphemeralService: (target, command) =>
+            Stream.unwrap(
+              before(target).pipe(
+                Effect.as(Stream.suspend(() => runEphemeralService.call(runtime, target, command))),
+              ),
+            ),
+        }),
     exec: (target, command) => before(target).pipe(Effect.flatMap(() => runtime.exec(target, command))),
     execStream: (target, command) =>
       Stream.unwrap(

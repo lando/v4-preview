@@ -101,6 +101,10 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
     calls.push({ name: "runStream", args: [spec] });
     return Stream.make({ exitCode: 0 });
   },
+  runServiceStream: (spec) => {
+    calls.push({ name: "runServiceStream", args: [spec] });
+    return Stream.make({ exitCode: 0 });
+  },
   snapshotVolume: (spec) => {
     calls.push({ name: "snapshotVolume", args: [spec] });
     return Effect.succeed({

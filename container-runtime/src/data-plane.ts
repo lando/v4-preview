@@ -724,11 +724,25 @@ type WitnessMountSource = NonNullable<EphemeralRunSpec["mountsFrom"]>;
  */
 type EphemeralLogStorage = "bounded" | "engine-default";
 
+/**
+ * A one-off created from a planned service's create request instead of a helper image. The data
+ * plane names it, stamps the helper labels and stdio flags, and owns its removal and the sweep.
+ * `hostConfig` keeps the service's own `LogConfig` over the run's log storage.
+ */
+export interface ServiceRunCreate {
+  readonly request: (name: string) => {
+    readonly path: `/${string}`;
+    readonly body: Record<string, unknown>;
+    readonly hostConfig: Record<string, unknown>;
+  };
+}
+
 const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")(function* (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
   logStorage: EphemeralLogStorage,
   witnessSource?: WitnessMountSource,
+  serviceCreate?: ServiceRunCreate,
 ) {
   const source = spec.mountsFrom;
   // Podman drops VolumeOptions.Subpath when resolving VolumesFrom. Refuse before
@@ -783,52 +797,72 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
   const owner = yield* helperOwnerIdentityFor(options.helperReclaim);
   registerActiveHelper(name);
-  const response = yield* request(options, "run.create", {
-    method: "POST",
-    path: `/containers/create?name=${encodeURIComponent(name)}`,
-    body: {
-      Image: spec.image,
-      Cmd: spec.command,
-      Labels: ephemeralDataHelperLabels({
-        providerId: options.providerId,
-        remove: spec.remove !== false,
-        ...(owner === undefined ? {} : { owner }),
-        ...(spec.owner === undefined ? {} : { app: String(spec.owner.app) }),
-        ...(spec.owner?.plan?.identity === undefined ? {} : { appRoot: spec.owner.plan.identity.appRoot }),
-        ...(mount === undefined ? {} : { store: mount.store }),
-      }),
-      ...(envList(spec.env) === undefined ? {} : { Env: envList(spec.env) }),
-      ...(witnessSource === undefined
-        ? {
-            ...(spec.user === undefined ? {} : { User: spec.user }),
-            ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
-            HostConfig: {
-              ...logConfig,
-              ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
-              Binds: binds,
-              ...(mounts.length === 0 ? {} : { Mounts: mounts }),
-              ...(source === undefined
-                ? {}
-                : { VolumesFrom: [`${source.containerId}:${source.readOnly ? "ro" : "rw"}`] }),
-            },
-          }
-        : {
-            User: "0:0",
-            Entrypoint: [],
-            HostConfig: {
-              ...logConfig,
-              VolumesFrom: [`${witnessSource.containerId}:${witnessSource.readOnly ? "ro" : "rw"}`],
-              NetworkMode: "none",
-              ReadonlyRootfs: true,
-            },
-          }),
-      OpenStdin: attachStdin,
-      AttachStdin: attachStdin,
-      StdinOnce: attachStdin,
-      AttachStdout: spec.captureStdout === true,
-      AttachStderr: true,
-    },
-  }).pipe(Effect.catchCause(compensate));
+  const labels = ephemeralDataHelperLabels({
+    providerId: options.providerId,
+    remove: spec.remove !== false,
+    ...(owner === undefined ? {} : { owner }),
+    ...(spec.owner === undefined ? {} : { app: String(spec.owner.app) }),
+    ...(spec.owner?.plan?.identity === undefined ? {} : { appRoot: spec.owner.plan.identity.appRoot }),
+    ...(mount === undefined ? {} : { store: mount.store }),
+  });
+  const stdio = {
+    OpenStdin: attachStdin,
+    AttachStdin: attachStdin,
+    StdinOnce: attachStdin,
+    AttachStdout: spec.captureStdout === true,
+    AttachStderr: true,
+  };
+  const serviceRequest = serviceCreate?.request(name);
+  const response = yield* request(
+    options,
+    "run.create",
+    serviceRequest === undefined
+      ? {
+          method: "POST",
+          path: `/containers/create?name=${encodeURIComponent(name)}`,
+          body: {
+            Image: spec.image,
+            Cmd: spec.command,
+            Labels: labels,
+            ...(envList(spec.env) === undefined ? {} : { Env: envList(spec.env) }),
+            ...(witnessSource === undefined
+              ? {
+                  ...(spec.user === undefined ? {} : { User: spec.user }),
+                  ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
+                  HostConfig: {
+                    ...logConfig,
+                    ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
+                    Binds: binds,
+                    ...(mounts.length === 0 ? {} : { Mounts: mounts }),
+                    ...(source === undefined
+                      ? {}
+                      : { VolumesFrom: [`${source.containerId}:${source.readOnly ? "ro" : "rw"}`] }),
+                  },
+                }
+              : {
+                  User: "0:0",
+                  Entrypoint: [],
+                  HostConfig: {
+                    ...logConfig,
+                    VolumesFrom: [`${witnessSource.containerId}:${witnessSource.readOnly ? "ro" : "rw"}`],
+                    NetworkMode: "none",
+                    ReadonlyRootfs: true,
+                  },
+                }),
+            ...stdio,
+          },
+        }
+      : {
+          method: "POST",
+          path: serviceRequest.path,
+          body: {
+            ...serviceRequest.body,
+            HostConfig: { ...logConfig, ...serviceRequest.hostConfig },
+            Labels: labels,
+            ...stdio,
+          },
+        },
+  ).pipe(Effect.catchCause(compensate));
   const accepted = ensureEphemeral2xx(options, spec, { operation: "run.create", response });
   // 409: another container already holds this name, so it is not ours to remove.
   yield* response.status === 409
@@ -1102,6 +1136,7 @@ const runBytes = (
 const runByteStream = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
+  serviceCreate?: ServiceRunCreate,
 ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
   const diagnostic = makeCompletionDiagnosticContext();
   // The stream fiber records the command outcome; the finalizer reads it after that fiber finishes.
@@ -1113,7 +1148,13 @@ const runByteStream = (
   return Stream.scoped(
     Stream.fromEffect(
       Effect.acquireRelease(
-        createEphemeralContainer(options, { ...spec, captureStdout: true }, "bounded"),
+        createEphemeralContainer(
+          options,
+          { ...spec, captureStdout: true },
+          "bounded",
+          undefined,
+          serviceCreate,
+        ),
         (name, exit) =>
           defectCleanup(
             releaseEphemeralContainer({
@@ -1746,6 +1787,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       Stream.unwrap(
         ensureEphemeralVolumes(options, spec).pipe(Effect.map(() => runByteStream(options, spec))),
       ),
+    /** The caller has created the service's volumes; `spec` names the image, argv, and env for diagnostics. */
+    runServiceStream: (
+      spec: EphemeralRunSpec,
+      create: ServiceRunCreate,
+    ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => runByteStream(options, spec, create),
     exportVolume: ((ref: VolumeRef): Stream.Stream<Uint8Array, ProviderError, Scope.Scope> =>
       Stream.scoped(
         Stream.unwrap(

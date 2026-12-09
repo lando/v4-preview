@@ -55,6 +55,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     execStream: stream,
     run: fail,
     runStream: stream,
+    runEphemeralService: stream,
     logs: stream,
     inspect: fail,
     list: fail,

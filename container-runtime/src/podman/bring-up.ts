@@ -43,11 +43,19 @@ import {
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@lando/sdk/services";
+import type {
+  ApplyOptions,
+  ApplyResult,
+  CommandSpec,
+  EphemeralRunSpec,
+  EventService,
+  ProviderError,
+} from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
+import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
@@ -2203,5 +2211,128 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     changed: result.changed || staleNameChanged || createdVolumes.length > 0,
     createdVolumes,
     ...(deps.changes.size === 0 ? {} : { services: Object.fromEntries(deps.changes) }),
+  };
+});
+
+/**
+ * The create request for a one-off copy of one planned service: its image, mounts, environment,
+ * and user, with the step's argv in place of the service process. Ports, healthcheck, restart
+ * policy, and app network aliases are left out, so peers never resolve it as the service. Creates
+ * only the planned volumes the service mounts, reporting each verified creation like apply does.
+ */
+export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphemeralServiceRun")(function* (
+  logicalPlan: AppPlan,
+  target: { readonly service: ServiceName; readonly user?: string },
+  command: CommandSpec,
+  options: BringUpOptions,
+): Effect.fn.Return<{ readonly spec: EphemeralRunSpec; readonly create: ServiceRunCreate }, ProviderError> {
+  const api = options.api;
+  if (api?.request === undefined) return yield* Effect.fail(missingApi(options.ctx, "runEphemeralService"));
+  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const plan = yield* prepareContainerHelperMounts(prepared, options);
+  const service = plan.services[target.service];
+  if (service === undefined)
+    return yield* Effect.fail(
+      new ProviderInternalError({
+        providerId: options.ctx.providerId,
+        operation: "runEphemeralService",
+        message: `Service ${target.service} is not in the app plan.`,
+        remediation: "Plan the app again with `lando start`, then retry.",
+      }),
+    );
+  const deps: BringUpDeps = {
+    api,
+    options,
+    remediation: applyRemediationFor(plan),
+    creationEnvironments: new Map(),
+    changes: new Map(),
+    networkIds: new Map(),
+    startExits: new Map(),
+    redactor: redactorFor(options.ctx),
+  };
+  const mounted = new Set(service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
+  for (const store of plan.stores) {
+    if (!mounted.has(store.name)) continue;
+    for (const fact of yield* ensureVolume(deps, plan, store)) {
+      if (options.onVolumeCreated !== undefined) yield* options.onVolumeCreated(fact);
+    }
+  }
+  const serviceEnvironment = yield* prepareCreationEnvironment(deps, plan, service);
+  const image = yield* prepareCreateImage(deps, service);
+  const lowering = lowerServiceCreate(plan, service, deps.options.dialect ?? libpodLifecycleDialect, {
+    stage: "prepared",
+    endpoints: [],
+  });
+  if (Result.isFailure(lowering)) return yield* loweringStartFailure(deps, service, lowering.failure);
+  const lowered = lowering.success;
+  const createUser = target.user ?? (yield* resolvedCreateUser(deps, lowered.user, image.config?.user));
+  const environment = { ...serviceEnvironment, ...command.env };
+  const built = yield* Effect.try({
+    try: () =>
+      buildServiceCreateRequest(plan, service, lowered, {
+        name: "",
+        environment,
+        ...(createUser === undefined ? {} : { createUser }),
+        onMissingArtifact: (artifact) => {
+          throw podmanFailure(deps, {
+            service,
+            operation: "runEphemeralService.artifact",
+            message: `provider-${deps.options.ctx.providerId} runs a service step only from a built artifact reference.`,
+            details: { artifact },
+          });
+        },
+      }),
+    catch: (cause) =>
+      cause instanceof ServiceStartError
+        ? cause
+        : podmanFailure(deps, {
+            service,
+            operation: "runEphemeralService.create",
+            message: `Failed to build the provider-${deps.options.ctx.providerId} create payload for a ${service.name} step.`,
+            cause,
+          }),
+  });
+  if (Result.isFailure(built)) return yield* loweringStartFailure(deps, service, built.failure);
+  const {
+    ExposedPorts: _exposed,
+    Healthcheck: _healthcheck,
+    NetworkingConfig: _networking,
+    HostConfig: hostConfig,
+    ...body
+  } = built.success.body;
+  const {
+    PortBindings: _ports,
+    RestartPolicy: _restart,
+    ...hostConfigBody
+  } = typeof hostConfig === "object" && hostConfig !== null
+    ? Object.fromEntries(Object.entries(hostConfig))
+    : {};
+  const query = new URLSearchParams(built.success.path.slice(built.success.path.indexOf("?") + 1));
+  const artifact = service.artifact?.kind === "ref" ? service.artifact.ref : "";
+  return {
+    spec: {
+      owner: { app: plan.id, plan },
+      image: artifact,
+      command: command.command,
+      env: environment,
+      ...(createUser === undefined ? {} : { user: createUser }),
+    },
+    create: {
+      request: (name) => {
+        query.set("name", name);
+        return {
+          path: `/containers/create?${query.toString()}`,
+          body: {
+            ...body,
+            // Exec semantics: the image entrypoint and the service-run supervisor never run.
+            Entrypoint: [],
+            Cmd: [...command.command],
+            ...(command.cwd === undefined ? {} : { WorkingDir: command.cwd }),
+            ...(command.tty === true ? { Tty: true } : {}),
+          },
+          hostConfig: hostConfigBody,
+        };
+      },
+    },
   };
 });
