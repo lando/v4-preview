@@ -32,6 +32,7 @@ import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeProviderLayer } from "./provider-fixture.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("crossprocessapp");
@@ -767,6 +768,7 @@ describe("provider-lando cross-process state", () => {
     await withStateDir(async (stateDir) => {
       const fake = makeFakePodmanState();
       const paths = runtimePaths(stateDir);
+      await installLinuxRuntimeFixture(paths.runtimeBinDir);
       const serviceCalls: RuntimeServiceCall[] = [];
       const livePids = new Set<number>();
       const launchCount = () => serviceCalls.filter((call) => call[0] === "launch").length;

@@ -1,6 +1,10 @@
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 import { MANAGED_RUNTIME_BUNDLE_MARKER as MARKER_FILE } from "@lando/container-runtime/podman/managed-status";
+import {
+  hasManagedBundleEntrypoints,
+  readManagedBundleMarker,
+} from "@lando/container-runtime/podman/managed-status-io";
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import { Clock, Effect } from "effect";
@@ -343,29 +347,12 @@ const stringJoin = (base: string, relativePath: string): string => {
   return `${base}/${relativePath}`;
 };
 
-const markerPath = (runtimeBinDir: string): string => stringJoin(runtimeBinDir, MARKER_FILE);
-
 /** Version recorded by the last runtime extraction into `runtimeBinDir`, if any. */
 export const readInstalledVersion = (runtimeBinDir: string): Effect.Effect<string | undefined, never> =>
-  Effect.promise(() =>
-    readFile(markerPath(runtimeBinDir), "utf8").then(
-      (content) => content.trim(),
-      () => undefined,
-    ),
-  );
-
-const runtimeEntrypointNames = (platform: HostPlatform): readonly string[] =>
-  hostPlatformFamily(platform) === "win32" ? ["podman.exe", "gvproxy.exe", "win-sshproxy.exe"] : ["podman"];
+  Effect.promise(() => readManagedBundleMarker(runtimeBinDir).catch(() => undefined));
 
 const hasInstalledRuntimeEntrypoint = (runtimeBinDir: string, platform: HostPlatform): Promise<boolean> =>
-  Promise.all(
-    runtimeEntrypointNames(platform).map((name) =>
-      access(stringJoin(runtimeBinDir, name)).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  ).then((results) => results.every(Boolean));
+  hasManagedBundleEntrypoints(runtimeBinDir, platform).catch(() => false);
 
 const toExtractError = (message: string, cause: unknown): ProviderRuntimeExtractError =>
   cause instanceof ProviderRuntimeExtractError ? cause : new ProviderRuntimeExtractError(message, cause);
@@ -520,8 +507,10 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
           throw new ProviderRuntimeExtractError("Runtime bundle archive does not contain any files.");
         }
         if (!(await hasInstalledRuntimeEntrypoint(tempDir, options.platform))) {
+          const requiredEntrypoints =
+            family === "win32" ? "podman.exe, gvproxy.exe, win-sshproxy.exe" : "podman";
           throw new ProviderRuntimeExtractError(
-            `Runtime bundle archive is missing required ${options.platform} entrypoints: ${runtimeEntrypointNames(options.platform).join(", ")}.`,
+            `Runtime bundle archive is missing required ${options.platform} entrypoints: ${requiredEntrypoints}.`,
           );
         }
         if (family === "linux" && helperPkg !== undefined) {
@@ -560,7 +549,7 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
             }
           }
         }
-        await writeFile(markerPath(tempDir), options.version);
+        await writeFile(stringJoin(tempDir, MARKER_FILE), options.version);
         await mkdir(stringParentDir(options.runtimeBinDir), { recursive: true });
         await replaceRuntimeBinDir(tempDir, options.runtimeBinDir, clock.currentTimeMillisUnsafe());
       } catch (cause) {
