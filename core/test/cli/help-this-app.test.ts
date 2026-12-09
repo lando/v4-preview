@@ -14,10 +14,7 @@ type RunOptions = {
 };
 
 const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
-  runSource(
-    { root: options.cwd ?? repoRoot, ...(options.env === undefined ? {} : { env: options.env }) },
-    argv,
-  );
+  runSource({ root: options.cwd ?? repoRoot, env: options.env }, argv);
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;

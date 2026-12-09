@@ -202,10 +202,7 @@ describe("meta proxy completion", () => {
   );
 });
 
-const runProxy = async (argv: ReadonlyArray<string>) => {
-  const { exitCode: code, stdout, stderr } = await runSource({ root: process.cwd() }, argv);
-  return { code, stdout, stderr };
-};
+const runProxy = (argv: ReadonlyArray<string>) => runSource({ root: process.cwd() }, argv);
 
 test.each([
   { name: "without leading --verbose", prefix: ["--renderer=plain"] },
@@ -224,7 +221,7 @@ test.each([
       "--jq",
       ".",
     ]);
-    expect(result.code, result.stderr).toBe(0);
+    expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(["x", "--format=csv", "--json", "--jq", "."]);
   },
   30_000,
@@ -232,7 +229,7 @@ test.each([
 
 test("a leading --format=json keeps Lando's envelope for bun", async () => {
   const result = await runProxy(["--format=json", "bun", "-e", "console.log('envelope-child');"]);
-  expect(result.code, result.stderr).toBe(0);
+  expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({
     ok: true,
     output: { chunks: [{ _tag: "stdout", chunk: "envelope-child\n" }] },
@@ -241,7 +238,7 @@ test("a leading --format=json keeps Lando's envelope for bun", async () => {
 
 test("bun --help still shows Lando help", async () => {
   const result = await runProxy(["bun", "--help"]);
-  expect(result.code).toBe(0);
+  expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("USAGE");
   expect(result.stdout).toContain("meta:bun");
 }, 30_000);

@@ -22,10 +22,7 @@ type RunOptions = {
 
 // Default outside any app: a Landofile above the repo would route unknown commands to tooling.
 const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
-  runSource(
-    { root: options.cwd ?? tmpdir(), ...(options.env === undefined ? {} : { env: options.env }) },
-    argv,
-  );
+  runSource({ root: options.cwd ?? tmpdir(), env: options.env }, argv);
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;

@@ -38,6 +38,12 @@ Bun.spawn({ cmd: [binary, "version"], env: process.env });
 Bun.spawn(["tar", "-czf", "out.tgz", "."]);
 Bun.spawn([process.execPath, "build", cliEntry]);
 Bun.spawn([process.execPath, "./build.ts", "--outfile", resolve(import.meta.dirname, "lando")]);
+let tarArgv = ["tar", "-czf"];
+tarArgv = [...tarArgv, "out.tgz"];
+Bun.spawn(tarArgv);
+let options = { env: { ...process.env } };
+options = { ...options, stdout: "pipe" };
+Bun.spawn([process.execPath, cliEntry, "version"], options);
 `,
   "scripts/runner.ts": `Bun.spawn([process.execPath, "core/bin/lando.ts", "version"]);
 `,

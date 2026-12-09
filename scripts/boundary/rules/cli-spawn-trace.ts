@@ -2,6 +2,7 @@ import { dirname, join, normalize } from "node:path/posix";
 
 import ts from "@typescript/typescript6";
 
+import { resolveFile } from "../graph.ts";
 import type { ProgramContext } from "../types.ts";
 import {
   type Binding,
@@ -39,10 +40,25 @@ const scriptText = (input: ts.Expression): string | undefined => {
   return binding?.kind === "values" ? binding.values.map(scriptText).join("\n") : undefined;
 };
 
+/** `process.execPath`, `"bun"`, or a fallback chain of them. */
+const isBun = (input: ts.Expression): boolean => {
+  const node = unwrap(input);
+  if (ts.isStringLiteral(node)) return node.text === "bun";
+  if (ts.isBinaryExpression(node)) return isBun(node.left) || isBun(node.right);
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === "execPath" &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "process"
+  );
+};
+
 interface Located {
   readonly file: string;
   readonly node: ts.Expression;
 }
+
+type Check = (file: string, node: ts.Expression) => Promise<boolean>;
 
 /**
  * Decides whether an expression names the Lando CLI (a path or program) or an argv that launches it,
@@ -54,11 +70,22 @@ export const makeCliTracer = (context: ProgramContext) => {
   const known = new Set(context.files.map((file) => file.relativePath));
   const seen = new Set<ts.Node>();
 
-  const resolveModule = (from: string, specifier: string): string | undefined => {
-    if (!specifier.startsWith(".")) return undefined;
-    const base = normalize(join(dirname(from), specifier));
-    return [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")].find((path) => known.has(path));
-  };
+  /** Answers false for a node already being checked, so a binding that refers to itself terminates. */
+  const acyclic =
+    (check: Check): Check =>
+    async (file, input) => {
+      const node = unwrap(input);
+      if (seen.has(node)) return false;
+      seen.add(node);
+      try {
+        return await check(file, node);
+      } finally {
+        seen.delete(node);
+      }
+    };
+
+  const resolveModule = (from: string, specifier: string): string | undefined =>
+    specifier.startsWith(".") ? resolveFile(normalize(join(dirname(from), specifier)), known) : undefined;
 
   const exportedBinding = async (file: string, name: string): Promise<Binding | undefined> => {
     const source = await context.sourceFile(file);
@@ -93,108 +120,69 @@ export const makeCliTracer = (context: ProgramContext) => {
     return located;
   };
 
-  const anyOf = async (
-    candidates: readonly Located[],
-    test: (file: string, node: ts.Expression) => Promise<boolean>,
-  ): Promise<boolean> => {
-    for (const candidate of candidates) if (await test(candidate.file, candidate.node)) return true;
-    return false;
-  };
-
-  /** Follows an identifier to the expressions it can hold, then applies `test` to each. */
-  const throughIdentifier = async (
+  /** The binding `identifier` resolves to and the file that declares it, following a relative import. */
+  const locate = async (
     file: string,
     identifier: ts.Identifier,
-    test: (file: string, node: ts.Expression) => Promise<boolean>,
-    onFunction: (file: string, fn: FunctionLike) => Promise<boolean>,
-  ): Promise<boolean> => {
-    let binding = bindingOf(identifier);
-    let where = file;
-    if (binding?.kind === "import") {
-      const target = resolveModule(file, binding.specifier);
-      if (target === undefined) return false;
-      binding = await exportedBinding(target, binding.name);
-      where = target;
-    }
+  ): Promise<{ readonly where: string; readonly binding: Binding | undefined }> => {
+    const binding = bindingOf(identifier);
+    if (binding?.kind !== "import") return { where: file, binding };
+    const target = resolveModule(file, binding.specifier);
+    if (target === undefined) return { where: file, binding: undefined };
+    return { where: target, binding: await exportedBinding(target, binding.name) };
+  };
+
+  /** The expressions `identifier` can hold: what is assigned to it, or what each caller passes for it. */
+  const heldBy = async (file: string, identifier: ts.Identifier): Promise<readonly Located[]> => {
+    const { where, binding } = await locate(file, identifier);
     switch (binding?.kind) {
       case undefined:
       case "import":
-        return false;
-      case "values":
-        return anyOf(
-          binding.values.map((node) => ({ file: where, node })),
-          test,
-        );
-      case "parameter":
-        return anyOf(await argumentsFor(where, binding.fn, binding.index), test);
       case "function":
-        return onFunction(where, binding.fn);
+        return [];
+      case "values":
+        return binding.values.map((node) => ({ file: where, node }));
+      case "parameter":
+        return argumentsFor(where, binding.fn, binding.index);
     }
   };
 
-  const returnsOf =
-    (test: (file: string, node: ts.Expression) => Promise<boolean>) =>
-    (file: string, fn: FunctionLike): Promise<boolean> =>
-      anyOf(
-        returnedValues(fn).map((node) => ({ file, node })),
-        test,
-      );
-
-  /** True when `input` evaluates to a path or program name that runs Lando. */
-  const namesCli = async (file: string, input: ts.Expression): Promise<boolean> => {
-    const node = unwrap(input);
-    if (seen.has(node)) return false;
-    seen.add(node);
-    try {
-      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-        return CLI_PATH.test(node.text);
-      if (ts.isTemplateExpression(node)) {
-        const last = node.templateSpans.at(-1);
-        if (last === undefined) return CLI_PATH.test(node.head.text);
-        return last.literal.text === "" ? namesCli(file, last.expression) : CLI_PATH.test(last.literal.text);
-      }
-      if (ts.isConditionalExpression(node)) {
-        return (await namesCli(file, node.whenTrue)) || namesCli(file, node.whenFalse);
-      }
-      if (ts.isBinaryExpression(node)) return (await namesCli(file, node.left)) || namesCli(file, node.right);
-      if (ts.isIdentifier(node)) return throughIdentifier(file, node, namesCli, returnsOf(namesCli));
-      if (ts.isPropertyAccessExpression(node)) {
-        if (node.name.text === "LANDO_TEST_COMPILED_CLI") return true;
-        return ["pathname", "href"].includes(node.name.text) && namesCli(file, node.expression);
-      }
-      if (ts.isNewExpression(node)) {
-        const [path] = node.arguments ?? [];
-        return calleeName(node) === "URL" && path !== undefined && namesCli(file, path);
-      }
-      if (!ts.isCallExpression(node)) return false;
-      const name = calleeName(node);
-      if (name !== undefined && CLI_PRODUCERS.has(name)) return true;
-      const last = node.arguments.at(-1);
-      if (name !== undefined && PATH_CALLS.has(name)) return last !== undefined && namesCli(file, last);
-      return ts.isIdentifier(node.expression)
-        ? throughIdentifier(file, node.expression, async () => false, returnsOf(namesCli))
-        : false;
-    } finally {
-      seen.delete(node);
-    }
+  /** The expressions a call to `callee` can return. */
+  const returnedBy = async (file: string, callee: ts.Identifier): Promise<readonly Located[]> => {
+    const { where, binding } = await locate(file, callee);
+    return binding?.kind === "function"
+      ? returnedValues(binding.fn).map((node) => ({ file: where, node }))
+      : [];
   };
 
-  /** `process.execPath`, `"bun"`, `Bun.which("bun")`, or a fallback chain of them. */
-  const isBun = (input: ts.Expression): boolean => {
-    const node = unwrap(input);
-    if (ts.isStringLiteral(node)) return node.text === "bun";
-    if (ts.isBinaryExpression(node)) return isBun(node.left) || isBun(node.right);
-    if (ts.isCallExpression(node)) {
-      const [program] = node.arguments;
-      return calleeName(node) === "which" && program !== undefined && isBun(program);
-    }
-    return (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === "execPath" &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "process"
-    );
+  const anyOf = async (candidates: readonly Located[], check: Check): Promise<boolean> => {
+    for (const candidate of candidates) if (await check(candidate.file, candidate.node)) return true;
+    return false;
   };
+
+  /** True when `node` evaluates to a path or program name that runs Lando. */
+  const namesCli: Check = acyclic(async (file, node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return CLI_PATH.test(node.text);
+    if (ts.isConditionalExpression(node)) {
+      return (await namesCli(file, node.whenTrue)) || namesCli(file, node.whenFalse);
+    }
+    if (ts.isBinaryExpression(node)) return (await namesCli(file, node.left)) || namesCli(file, node.right);
+    if (ts.isIdentifier(node)) return anyOf(await heldBy(file, node), namesCli);
+    if (ts.isPropertyAccessExpression(node)) {
+      if (node.name.text === "LANDO_TEST_COMPILED_CLI") return true;
+      return ["pathname", "href"].includes(node.name.text) && namesCli(file, node.expression);
+    }
+    if (ts.isNewExpression(node)) {
+      const [path] = node.arguments ?? [];
+      return calleeName(node) === "URL" && path !== undefined && namesCli(file, path);
+    }
+    if (!ts.isCallExpression(node)) return false;
+    const name = calleeName(node);
+    if (name !== undefined && CLI_PRODUCERS.has(name)) return true;
+    const last = node.arguments.at(-1);
+    if (name !== undefined && PATH_CALLS.has(name)) return last !== undefined && namesCli(file, last);
+    return ts.isIdentifier(node.expression) && anyOf(await returnedBy(file, node.expression), namesCli);
+  });
 
   /**
    * Whether a Bun argv runs Lando: `run`, flags, and the value after a flag are skipped, and the
@@ -219,28 +207,21 @@ export const makeCliTracer = (context: ProgramContext) => {
     return false;
   };
 
-  /** True when the argv `input` runs Lando: directly, as the script Bun runs, or in a script Bun evaluates. */
-  const launchesCli = async (file: string, input: ts.Expression): Promise<boolean> => {
-    const node = unwrap(input);
-    if (seen.has(node)) return false;
-    seen.add(node);
-    try {
-      if (ts.isConditionalExpression(node)) {
-        return (await launchesCli(file, node.whenTrue)) || launchesCli(file, node.whenFalse);
-      }
-      if (ts.isIdentifier(node)) return throughIdentifier(file, node, launchesCli, returnsOf(launchesCli));
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        return throughIdentifier(file, node.expression, async () => false, returnsOf(launchesCli));
-      }
-      if (!ts.isArrayLiteralExpression(node)) return false;
-      const [first, ...rest] = node.elements;
-      if (first === undefined) return false;
-      if (ts.isSpreadElement(first)) return launchesCli(file, first.expression);
-      return isBun(first) ? bunLaunchesCli(file, rest) : namesCli(file, first);
-    } finally {
-      seen.delete(node);
+  /** True when the argv `node` runs Lando: directly, as the script Bun runs, or in a script Bun evaluates. */
+  const launchesCli: Check = acyclic(async (file, node) => {
+    if (ts.isConditionalExpression(node)) {
+      return (await launchesCli(file, node.whenTrue)) || launchesCli(file, node.whenFalse);
     }
-  };
+    if (ts.isIdentifier(node)) return anyOf(await heldBy(file, node), launchesCli);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      return anyOf(await returnedBy(file, node.expression), launchesCli);
+    }
+    if (!ts.isArrayLiteralExpression(node)) return false;
+    const [first, ...rest] = node.elements;
+    if (first === undefined) return false;
+    if (ts.isSpreadElement(first)) return launchesCli(file, first.expression);
+    return isBun(first) ? bunLaunchesCli(file, rest) : namesCli(file, first);
+  });
 
   return { launchesCli };
 };

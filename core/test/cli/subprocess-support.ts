@@ -21,7 +21,7 @@ type ProcessFixture = {
    * Defaults to the live `process.env`. Bun's own spawn default is the environment at process
    * start, which lacks the isolated Lando roots the test preload sets afterwards.
    */
-  readonly env?: Record<string, string | undefined>;
+  readonly env?: Record<string, string | undefined> | undefined;
   readonly deadlineMs?: number;
 };
 

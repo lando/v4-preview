@@ -28,13 +28,13 @@ export const calleeName = (call: ts.CallExpression | ts.NewExpression): string |
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 };
 
-export const isFunctionLike = (node: ts.Node): node is FunctionLike =>
+const isFunctionLike = (node: ts.Node): node is FunctionLike =>
   ts.isFunctionDeclaration(node) ||
   ts.isArrowFunction(node) ||
   ts.isFunctionExpression(node) ||
   ts.isMethodDeclaration(node);
 
-export const assignmentsTo = (name: string, scope: ts.Node): readonly ts.Expression[] => {
+const assignmentsTo = (name: string, scope: ts.Node): readonly ts.Expression[] => {
   const values: ts.Expression[] = [];
   const visit = (node: ts.Node): void => {
     if (
