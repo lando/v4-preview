@@ -24,6 +24,12 @@ export const within = async <A>(promise: Promise<A>, label: string, milliseconds
   }
 };
 
+/** The `tools/call` that starts a quiet log follower; the catalog must accept it as sent. */
+export const FOLLOW_LOGS_CALL = {
+  name: "app:logs",
+  arguments: { flags: { follow: true, tail: 1, service: ["app"] } },
+} as const;
+
 export const mcpCliClient = (binary: string, cwd: string, env: Record<string, string | undefined>) => {
   const child = Bun.spawn([binary, "mcp", "--tooling"], {
     cwd,
@@ -116,11 +122,7 @@ export const mcpCliClient = (binary: string, cwd: string, env: Record<string, st
       await send({
         id,
         method: "tools/call",
-        params: {
-          name: "app:logs",
-          arguments: { flags: { follow: true, tail: 1, service: "app" } },
-          _meta: { progressToken: "follow" },
-        },
+        params: { ...FOLLOW_LOGS_CALL, _meta: { progressToken: "follow" } },
       });
       return id;
     },
