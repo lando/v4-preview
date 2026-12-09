@@ -12,7 +12,6 @@ import {
   type ProviderCapabilities,
   ServiceName,
   type ServicePlan,
-  clonedServiceParent,
   fileSyncOwner,
   landoServiceContainerName,
   serviceAppMount,
@@ -198,17 +197,3 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
   }
   return updated;
 });
-
-/** A prepare job mounts the project exactly as its service does, so it records the service's file-sync policy. */
-export const withBuildPrepareJobPolicies = <Policy>(
-  policies: Readonly<Record<string, Policy>>,
-  prepared: ReadonlyMap<string, ServicePlan>,
-): Record<string, Policy> => {
-  const recorded = { ...policies };
-  for (const service of prepared.values()) {
-    const parent = clonedServiceParent(service);
-    const policy = parent === undefined ? undefined : policies[parent];
-    if (policy !== undefined) recorded[service.name] = policy;
-  }
-  return recorded;
-};

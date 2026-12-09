@@ -4213,6 +4213,46 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test.each([
+    {
+      label: "ordinary",
+      capabilities: providerLandoCapabilities,
+      reason: "native-provider",
+      web: "ordinary",
+    },
+    {
+      label: "accelerated",
+      capabilities: slowBindMountCapabilities,
+      reason: "sole-engine",
+      web: "accelerated",
+    },
+  ] as const)(
+    "lando info explains the file sync of a dependency environment job on an $label app",
+    async (row) => {
+      await withTempCwd(async () => {
+        // Given a Python service whose dependency environment Lando fills in a generated job.
+        const appPlan = await plan(
+          {
+            name: "pyapp",
+            runtime: 4,
+            services: { [ServiceName.make("web")]: { type: "python:3.12", home: false } },
+          },
+          row.capabilities,
+        );
+
+        // When
+        const info = projectFileSyncPolicy(appPlan);
+
+        // Then every service has a recorded reason; the job always binds the project directly.
+        expect(info.reason).toBe(row.reason);
+        expect(info.services.map(({ service, mode, reason }) => [service, mode, reason])).toEqual([
+          ["web", row.web, row.reason],
+          ["python-env", "ordinary", row.web === "accelerated" ? "generated-job" : row.reason],
+        ]);
+      });
+    },
+  );
+
   test("compatible Python services use one app-scoped dependency environment and one prepare job", async () => {
     await withTempCwd(async () => {
       const appPlan = await plan(

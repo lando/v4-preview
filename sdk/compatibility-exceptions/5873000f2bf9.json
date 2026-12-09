@@ -2,7 +2,7 @@
   "justification": "BindMountPlan gains an optional, planner-owned syncOwner: the service whose file-sync session and volume realize an accelerated bind. Only a generated build.prepare job's copy of its service's accelerated app mount carries it, so the job writes through the service's own sync volume instead of a new, empty one. Every plan written before this change decodes unchanged, and a bind without syncOwner keeps its meaning (its own service's session). The checker reports the MountPlan and ServicePlan anyOf, and the services additionalProperties of every surface that embeds a plan, as unknown because a union member gained a field. The applied-state store moves to version 20 so an older reader, which would drop the key and look for a session the plan never had, refuses the newer record instead of misreading it; v19 records read unchanged. ServiceInfo.appMount and InfoAppResult gain the same optional key additively.",
   "changes": [
     {
-      "fingerprint": "sha256:14431d9a3a918d880d4b1c41c6a30e47320d84cdd04b7235711c723072295079",
+      "fingerprint": "sha256:226447c05d6ccf788295aa9b05e19e4d581157634703c7b24704aa5b8f98a5e7",
       "changeKind": "unsupported-keyword",
       "locations": [
         {
@@ -74,7 +74,7 @@
       ]
     },
     {
-      "fingerprint": "sha256:4cbb55d617744774abb36296febe59f6df24c3cbddee8e3ba2f36dafd1d15e9d",
+      "fingerprint": "sha256:23738369e3fbead3eb026a62aa64a26de7ea7468a0d7423dd2aa3102dedae2d3",
       "changeKind": "unsupported-construct",
       "locations": [
         {
@@ -102,20 +102,6 @@
         {
           "store": "applied-state",
           "version": 20
-        }
-      ]
-    },
-    {
-      "fingerprint": "sha256:940e2c9f7c214f6841ed8e509c6c39df9418a78eeab0b90c69cd9920e3307d69",
-      "changeKind": "unsupported-construct",
-      "locations": [
-        {
-          "surface": "schema:LandoEvent",
-          "path": "$.anyOf"
-        },
-        {
-          "surface": "schema:RendererPanelContext",
-          "path": "$.event.anyOf"
         }
       ]
     }
