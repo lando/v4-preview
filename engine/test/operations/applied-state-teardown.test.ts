@@ -242,6 +242,8 @@ const makeLayer = (input: {
   readonly survivingServices?: ReadonlyArray<string>;
   /** The provider deletes a frozen, locked volume set itself, as every bundled provider does. */
   readonly exactVolumeTeardown?: boolean;
+  /** Status every service reports on inspect; omitted keeps the test provider's own answer. */
+  readonly inspectStatus?: "running" | "exited";
 }) => {
   const destroyCalls: AppPlan[] = [];
   const mutationOrder: string[] = [];
@@ -258,9 +260,22 @@ const makeLayer = (input: {
   const evidenceRoots: string[] = [];
   const published: LandoEvent[] = [];
   let appliedPlan = input.appliedPlan;
+  const inspectStatus = input.inspectStatus;
   const provider = {
     ...TestRuntimeProvider,
     ...(input.exactVolumeTeardown === true ? { exactVolumeTeardown: true } : {}),
+    ...(inspectStatus === undefined
+      ? {}
+      : {
+          inspect: (target: { readonly app: AppId; readonly service: ServiceName }) =>
+            Effect.succeed({
+              app: target.app,
+              service: target.service,
+              providerId,
+              publications: { status: "unknown" as const },
+              status: inspectStatus,
+            }),
+        }),
     id: input.providerId ?? "lando",
     list: (filter: ListFilter) =>
       Effect.sync(() => {
@@ -1688,6 +1703,80 @@ describe("Landofile events on applied-state teardown", () => {
     test("does not gate a destroy that keeps data", async () => {
       await withTempRoot(async (root) => {
         const { harness, exit } = run(root, {});
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+  });
+
+  describe("destroy that removes data while a pre-destroy step's service is down", () => {
+    const run = (
+      root: string,
+      options: { readonly volumes?: boolean; readonly yes?: boolean },
+      inspectStatus: "running" | "exited",
+      executed: string[] = [],
+    ) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "pre-destroy": [{ cmd: "backup", service: String(web.name) }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus });
+      return {
+        harness,
+        exit: Effect.runPromiseExit(
+          withResolvedCwd(
+            root,
+            destroyApp(options).pipe(Effect.provide(Layer.merge(eventRuntime(executed), harness.layer))),
+          ),
+        ),
+      };
+    };
+
+    test("fails closed without --yes and names the step and service", async () => {
+      await withTempRoot(async (root) => {
+        const { harness, exit } = run(root, { volumes: true }, "exited");
+        const outcome = await exit;
+        expect(Exit.isFailure(outcome)).toBe(true);
+        if (Exit.isFailure(outcome)) {
+          const error = Cause.squash(outcome.cause);
+          expect(error).toBeInstanceOf(LandofileEventsSkippedError);
+          expect((error as LandofileEventsSkippedError).reason).toBe(
+            `events.pre-destroy[0] needs service ${web.name}, which is not running`,
+          );
+          expect((error as LandofileEventsSkippedError).remediation).toContain("lando start");
+        }
+        expect(harness.destroyCalls).toEqual([]);
+      });
+    });
+
+    test("skips the step with a warning under --yes", async () => {
+      await withTempRoot(async (root) => {
+        const executed: string[] = [];
+        const { harness, exit } = run(root, { volumes: true, yes: true }, "exited", executed);
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(executed).toEqual([]);
+        expect(
+          harness.published.filter(
+            (event) => event._tag === "message.warn" && event.code === "LANDO_EVENT_STEP_SKIPPED",
+          ),
+        ).toHaveLength(1);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+
+    test("runs the step and does not ask when the service is running", async () => {
+      await withTempRoot(async (root) => {
+        const executed: string[] = [];
+        const { harness, exit } = run(root, { volumes: true }, "running", executed);
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(executed).toEqual(["backup"]);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+
+    test("does not gate a destroy that keeps data", async () => {
+      await withTempRoot(async (root) => {
+        const { harness, exit } = run(root, {}, "exited");
         expect(Exit.isSuccess(await exit)).toBe(true);
         expect(harness.destroyCalls).toHaveLength(1);
       });

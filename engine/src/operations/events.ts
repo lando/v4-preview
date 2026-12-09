@@ -47,6 +47,7 @@ import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
+import { containerCmdStepService, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
@@ -121,6 +122,14 @@ const inspectHostContainer = Effect.fnUntraced(function* (
   );
 });
 
+/** A project step Lando skips because it runs before teardown and its service is already down. */
+export interface UnavailableTeardownStep {
+  readonly event: LandofileEventName;
+  readonly index: number;
+  readonly service: string;
+  readonly status: string;
+}
+
 const resolveCompiledSteps = Effect.fnUntraced(function* (
   plan: AppPlan,
   event: LandofileEventName,
@@ -139,6 +148,7 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     }),
   );
   const resolved: EventStepPlan[] = [];
+  const unavailable: UnavailableTeardownStep[] = [];
   for (const entry of compiled) {
     if (entry.status !== "active") {
       resolved.push(entry);
@@ -149,7 +159,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       context.services !== undefined &&
       authoredStepKind(entry.step) === "cmd" &&
       !context.services.includes(service);
-    const inspect = entry.source === "host" || scopedGuard;
+    const teardownGuard =
+      entry.source !== "host" &&
+      isTeardownPreEvent(event) &&
+      containerCmdStepService(entry.step, primary) !== undefined;
+    const inspect = entry.source === "host" || scopedGuard || teardownGuard;
     if (service === undefined || service === ":host" || !inspect) {
       resolved.push(entry);
       continue;
@@ -170,6 +184,10 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
         );
         continue;
       }
+      if (teardownGuard) {
+        unavailable.push({ event, index: entry.sourceIndex, service, status });
+        continue;
+      }
       const reason =
         status === "absent" ? `service ${service} is not running` : `service ${service} is ${status}`;
       resolved.push({ ...entry, status: "skipped", skipReason: reason });
@@ -177,8 +195,43 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     }
     resolved.push(entry);
   }
-  return resolved;
+  return { steps: resolved, unavailable };
 });
+
+const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
+  const redaction = yield* Effect.serviceOption(RedactionService);
+  const planValues = yield* registerPlanRedaction(plan);
+  return Option.isSome(redaction)
+    ? yield* redaction.value.forProfile("secrets", {
+        sourceEnv: process.env,
+        redactionTokens: planValues.substring,
+        wholeTokenValues: planValues.wholeToken,
+      })
+    : { redactString: () => "Provider inspection failed." };
+});
+
+/**
+ * The project steps of a teardown-side `pre-*` event that would be skipped because their
+ * service is down, so a data-removing caller can decide before anything runs.
+ */
+export const unavailableTeardownSteps = Effect.fn("AppOperation.unavailableTeardownSteps")(function* (
+  plan: AppPlan,
+  event: LandofileEventName,
+): Effect.fn.Return<ReadonlyArray<UnavailableTeardownStep>, EventRuntimeError> {
+  if (!isTeardownPreEvent(event)) return [];
+  const redactor = yield* inspectRedactorFor(plan);
+  return (yield* resolveCompiledSteps(plan, event, { redactor })).unavailable;
+});
+
+const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<UnavailableTeardownStep>) =>
+  publishCommandWarnings(
+    steps.map(({ event, index, service, status }) => ({
+      code: "LANDO_EVENT_STEP_SKIPPED" as const,
+      message: `Skipped events.${event}[${index}]: service ${service} is not running${status === "absent" ? "" : ` (${status})`}.`,
+      remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
+      context: { app: String(plan.id), event, index: String(index), service, status },
+    })),
+  );
 
 export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   plan: AppPlan,
@@ -194,17 +247,12 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   const signal = options.signal ?? (yield* EventInvocationSignal);
   const redactionOption = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
-  const inspectRedactor = Option.isSome(redactionOption)
-    ? yield* redactionOption.value.forProfile("secrets", {
-        sourceEnv: process.env,
-        redactionTokens: planValues.substring,
-        wholeTokenValues: planValues.wholeToken,
-      })
-    : { redactString: () => "Provider inspection failed." };
-  const compiled = yield* resolveCompiledSteps(plan, event, {
-    redactor: inspectRedactor,
+  const resolution = yield* resolveCompiledSteps(plan, event, {
+    redactor: yield* inspectRedactorFor(plan),
     ...(Array.isArray(payload?.services) ? { services: payload.services } : {}),
   });
+  yield* publishUnavailableTeardownSteps(plan, resolution.unavailable);
+  const compiled = resolution.steps;
   const skippedByHostGuard = compiled.some(
     (entry) => entry.source === "host" && entry.skipReason === `${LANDO_HOST_EVENT_ENV}=1`,
   );

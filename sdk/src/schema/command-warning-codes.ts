@@ -272,6 +272,19 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_EVENT_STEP_SKIPPED: {
+    summary:
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running.",
+    remediation: "Start the service before the command when the step must run, or run the step on the host.",
+    context: {
+      app: "App identifier.",
+      event: "Lifecycle event name.",
+      index: "Zero-based step index in the Landofile event.",
+      service: "Service the step targets.",
+      status: "Observed service state, such as absent or exited.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_EXEC_SHELL_MISSING: {
     summary: "Lando skipped umask compensation because /bin/sh could not run as the selected exec user.",
     remediation:

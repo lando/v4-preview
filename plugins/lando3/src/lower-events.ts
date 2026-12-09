@@ -20,6 +20,35 @@ const LIFECYCLE = new Set(
   ]),
 );
 
+// Lando 3 started a stopped service to run an event command. Lando 4 event steps never start one.
+const STOPPED_SERVICE_EVENTS = new Set(["pre-start", "post-stop", "post-destroy"]);
+const TEARDOWN_PRE_EVENTS = new Set(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"]);
+
+const reportStoppedService = (
+  event: string,
+  service: string,
+  path: ReadonlyArray<string | number>,
+  report: Report,
+) => {
+  if (STOPPED_SERVICE_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 does not, and runs ${event} while ${service} is not running, so the step fails.`,
+      event === "pre-start"
+        ? `Move the command to services.${service}.build.app or post-start, or set service: ":host" if it does not need the container.`
+        : `Move the command to ${event === "post-stop" ? "pre-stop" : "pre-destroy"}, or set service: ":host" if it does not need the container.`,
+    );
+  } else if (TEARDOWN_PRE_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 skips the step with a warning when ${service} is not running.`,
+      `Start the app before ${event.slice(4)} when this step must run, or set service: ":host" if it does not need the container.`,
+    );
+  }
+};
+
 export interface EventLoweringInput {
   readonly services: unknown;
   /** The first legacy claim, even if the service could not be converted. */
@@ -118,6 +147,7 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
           );
         }
         lowered.push({ cmd, service });
+        if (lifecycle) reportStoppedService(event, service, stepPath, report);
         return;
       }
       const cmd = lowerText(step, stepPath, report);
@@ -143,6 +173,7 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
+      if (lifecycle) reportStoppedService(event, appDefault, stepPath, report);
     });
     if (lowered.length > 0) events[event] = lowered;
   }

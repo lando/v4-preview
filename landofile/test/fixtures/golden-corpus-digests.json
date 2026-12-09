@@ -714,6 +714,14 @@
       "digest": "463575fafc436d835d47cf49ddd68532d0d761598f9df741a61297e839176505"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-pre-start-container",
+      "digest": "d287c66215bd9cd8313e659b3518e22f4746b60a36271d1b71b79a62f0e852f9"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-stopped-service",
+      "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
+    },
+    {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
       "digest": "4d4a6072168455d04799ecb027de410d565489e59cbb512b70335c57b021e4b9"
     },

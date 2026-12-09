@@ -45,6 +45,7 @@ import { runHostToolingWith } from "../services/host-tooling-engine.ts";
 import { withShellRedactionTokens } from "../services/shell-runner.ts";
 import { compileToolingLauncher } from "../tooling/launchers.ts";
 import type { ToolingShellBindings } from "../tooling/task-shape.ts";
+import { idleContainerState } from "./event-step-availability.ts";
 import { publishNodePackageManagerWarning } from "./node-package-manager-warning.ts";
 import type { AdmittedToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
@@ -277,13 +278,6 @@ export type PrepareContainerStep<E> = (
   provider: RuntimeProviderShape,
   step: ContainerStep,
 ) => Effect.Effect<ContainerStepPreparation, E>;
-
-/** Exec details from a provider that refused because the container is idle. Other failures keep their own remediation. */
-const idleContainerState = (details: unknown): boolean => {
-  if (typeof details !== "object" || details === null || !("containerState" in details)) return false;
-  const state = details.containerState;
-  return state === "absent" || state === "created" || state === "exited" || state === "dead";
-};
 
 export interface ExecuteToolingInput<E = never> {
   readonly provider?: import("@lando/sdk/services").RuntimeProvider["Service"];

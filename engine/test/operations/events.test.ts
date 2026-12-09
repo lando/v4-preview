@@ -5,6 +5,7 @@ import {
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
   ProviderInternalError,
+  ServiceExecError,
   ServiceNotFoundError,
   ToolingCommandLookupError,
   ToolingCompileError,
@@ -1551,5 +1552,174 @@ describe("scoped start events", () => {
       "Skipped config.yml hostEvents.post-start[0]: service worker is exited.",
     );
     expect(result.invocations).toHaveLength(0);
+  });
+});
+
+describe("events that run while a service may be down", () => {
+  const service = (name: string) => ({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: ProviderId.make("test"),
+    image: "alpine:3",
+    mounts: [],
+    environment: {},
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata: eventPlan().metadata,
+    extensions: {},
+  });
+  const appWith = (
+    landofileEvents: NonNullable<Parameters<typeof compileEffectiveEvents>[0]["landofile"]["events"]>,
+  ) =>
+    withEventsPlan(
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("web"),
+        services: { web: service("web"), worker: service("worker") },
+      },
+      compileEffectiveEvents({
+        landofile: { events: landofileEvents },
+        hostEvents: {},
+        services: { web: {}, worker: {} },
+        primary: "web",
+      }),
+    );
+  const registry = (plan: AppPlan, statuses: Readonly<Record<string, "running" | "exited">>) =>
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([ProviderId.make("test")]),
+        select: () =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+              Effect.succeed({
+                app: plan.id,
+                service: target.service,
+                providerId: ProviderId.make("test"),
+                publications: { status: "unknown" as const },
+                status: statuses[String(target.service)] ?? ("running" as const),
+              }),
+          }),
+      }),
+    );
+  const idleRefusal = (invocation: ToolingInvocation) =>
+    new ServiceExecError({
+      providerId: ProviderId.make("test"),
+      operation: "exec",
+      service: invocation.service ?? "web",
+      message: `Service ${invocation.service ?? "web"} is not running.`,
+      details: { containerState: "exited" },
+      remediation: "Run `lando start`, then retry.",
+    });
+
+  test.each(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const)(
+    "%s skips a container step whose service is down with a warning and runs the others",
+    async (event) => {
+      // Given
+      const plan = appWith({
+        [event]: [
+          { cmd: "backup", service: "worker" },
+          { cmd: "echo web", service: "web" },
+        ],
+      });
+      const invocations: ToolingInvocation[] = [];
+      // When
+      const warnings = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event);
+          return yield* events.query("message.warn");
+        }).pipe(
+          Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, { worker: "exited" }))),
+        ),
+      );
+      // Then
+      expect(warnings).toMatchObject([
+        {
+          code: "LANDO_EVENT_STEP_SKIPPED",
+          body: `Skipped events.${event}[0]: service worker is not running (exited).`,
+          remediation:
+            'Run `lando start -s worker` first when this step must run, or set service: ":host" on it.',
+          context: { app: String(plan.id), event, index: "0", service: "worker", status: "exited" },
+        },
+      ]);
+      expect(invocations.map((invocation) => invocation.service)).toEqual(["web"]);
+    },
+  );
+
+  test("pre-stop runs a container step whose service is running", async () => {
+    const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker" }] });
+    const invocations: ToolingInvocation[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "pre-stop").pipe(
+        Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, {}))),
+      ),
+    );
+    expect(invocations.map((invocation) => invocation.service)).toEqual(["worker"]);
+  });
+
+  test("post-start does not inspect or skip a step whose service is down", async () => {
+    const plan = appWith({ "post-start": [{ cmd: "warm", service: "worker" }] });
+    const invocations: ToolingInvocation[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, { worker: "exited" }))),
+      ),
+    );
+    expect(invocations.map((invocation) => invocation.service)).toEqual(["worker"]);
+  });
+
+  test.each([
+    ["an explicit", { cmd: "composer install", service: "web" }],
+    ["a bare", "composer install"],
+  ] as const)(
+    "%s pre-start container step refused as not running names where the step belongs, not lando start",
+    async (_, step) => {
+      const plan = appWith({ "pre-start": [step] });
+      const result = await Effect.runPromise(
+        runAppEvent(plan, "pre-start").pipe(
+          Effect.provideService(
+            ToolingEngine,
+            ToolingEngine.of({ id: "test", run: (invocation) => Effect.fail(idleRefusal(invocation)) }),
+          ),
+          Effect.provide(eventRuntime([])),
+          Effect.flip,
+        ),
+      );
+      expect(result).toBeInstanceOf(LandofileEventStepFailedError);
+      expect(result.remediation).toBe(
+        'Fix pre-start step 1, then rerun the lifecycle command. Move the command to services.web.build.app to run it once in each new container, or to post-start to run it on every start, or set service: ":host" to run it on the host.',
+      );
+    },
+  );
+
+  test.each([
+    ["an explicit", { cmd: "cleanup", service: "web" }],
+    ["a bare", "cleanup"],
+  ] as const)("%s post-stop container step warns with where the step belongs", async (_, step) => {
+    const plan = appWith({ "post-stop": [step] });
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runPostAppEvent(plan, "post-stop");
+        return yield* events.query("message.warn");
+      }).pipe(
+        Effect.provideService(
+          ToolingEngine,
+          ToolingEngine.of({ id: "test", run: (invocation) => Effect.fail(idleRefusal(invocation)) }),
+        ),
+        Effect.provide(eventRuntime([])),
+      ),
+    );
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_EVENT_STEP_FAILED",
+        remediation:
+          'Fix post-stop step 1, then rerun the lifecycle command. Move the command to pre-stop, or set service: ":host" to run it on the host.',
+      },
+    ]);
   });
 });
