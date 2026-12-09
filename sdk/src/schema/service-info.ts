@@ -8,6 +8,7 @@ import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
 import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
 import { ServiceRoute } from "./service-route.ts";
 
@@ -220,6 +221,7 @@ export const ServiceInfo = Schema.Struct({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
   }),
+  createConfig: Schema.optionalKey(ServiceCreateConfig),
 });
 export type ServiceInfo = typeof ServiceInfo.Type;
 

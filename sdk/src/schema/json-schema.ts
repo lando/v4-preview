@@ -557,6 +557,12 @@ import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./
 import { ScratchForkExcludes, ScratchForkPattern } from "./scratch-fork-excludes.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import {
+  ProviderServiceCreateConfig,
+  ServiceCreateConfig,
+  ServiceCreateDescription,
+  ServiceCreateInvalid,
+} from "./service-create-config.ts";
+import {
   ServiceDataVersion,
   ServiceDataVersionFinding,
   ServiceDataVersionRecord,
@@ -1000,6 +1006,10 @@ const basePublicSchemaRegistry = schemaRegistry({
   ProviderExtensionConfig,
   HostPlatform,
   ServiceInfo,
+  ServiceCreateConfig,
+  ServiceCreateDescription,
+  ServiceCreateInvalid,
+  ProviderServiceCreateConfig,
   ServiceContainerChange,
   ServiceInfoLogSource,
   ServiceShutdownObservation,
@@ -1398,6 +1408,10 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   ServiceContainerChange:
     "What apply did to one service container, with the replacement reason and any anonymous volumes lost.",
   StartedService: "Service startup result with scoped connection evidence.",
+  ServiceCreateConfig: "Opt-in info view of the container create request the next start would send.",
+  ServiceCreateDescription: "Provider-derived container create request facts for one desired service.",
+  ServiceCreateInvalid: "Why a desired service's container create request cannot be lowered.",
+  ProviderServiceCreateConfig: "A provider's create request description or lowering refusal for one service.",
   PluginDoctorReport: "Public Lando schema contract for plugin-contributed doctor results.",
   PreparedFileSyncTarget: "Public Lando schema contract for a prepared file-sync target.",
   FileSyncInfo: "Planned and recorded applied project-file policy, separate from runtime health.",

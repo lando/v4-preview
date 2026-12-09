@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, type MountPlan, PortablePath } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { CONTAINER_HELPER_COMMANDS, containerHelperDelivery } from "../src/container-helper.ts";
 import { prepareContainerHelperMounts } from "../src/container-helper-mount.ts";
 import { commonContainerLabels } from "../src/plan.ts";
@@ -44,11 +44,11 @@ test("new helper digests share one stable command source and create identity", a
     });
     expect(b.mounts.find((candidate) => candidate.target === target)).toEqual(mount);
   }
-  expect(commonContainerLabels(first, a)["dev.lando.create-config"]).toBe(
-    commonContainerLabels(next, b)["dev.lando.create-config"],
+  expect(Result.getOrThrow(commonContainerLabels(first, a))["dev.lando.create-config"]).toBe(
+    Result.getOrThrow(commonContainerLabels(next, b))["dev.lando.create-config"],
   );
-  expect(commonContainerLabels(first, a)["dev.lando.create-config"]).not.toBe(
-    commonContainerLabels(plan, service)["dev.lando.create-config"],
+  expect(Result.getOrThrow(commonContainerLabels(first, a))["dev.lando.create-config"]).not.toBe(
+    Result.getOrThrow(commonContainerLabels(plan, service))["dev.lando.create-config"],
   );
   expect(plan.services[service.name]?.mounts).toEqual(service.mounts);
 });

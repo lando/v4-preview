@@ -600,6 +600,114 @@ The human view labels each retained mount by its role, so a persisted home reads
 
 A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
 
+## See the container Lando will create
+
+`lando info --create-config` adds a `createConfig` block to each service: the container create request the next `lando start` would send for it, read from your current Landofile. Use it to check what a Landofile change will do before you start, or to see exactly how Lando runs your command.
+
+Take this service, which sets a command, a stop signal, a native healthcheck, a port published on IPv6 loopback, and two environment variables:
+
+```yaml fixture="app-lifecycle-create-config/.lando.yml"
+name: app-lifecycle-create-config
+services:
+  web:
+    type: node:22
+    command: node server.mjs
+    stop_signal: SIGINT
+    stop_grace_period: 5s
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1001ms
+    ports:
+      - target: 3000
+        host_ip: "0:0:0:0:0:0:0:1"
+    environment:
+      GREETING: hello
+      API_TOKEN: ${secret:CC_API_TOKEN}
+```
+
+From the app directory on your host, run:
+
+```bash
+lando info --create-config --format=json
+```
+
+The app doesn't need to be running. Read `services[].createConfig`. For `web` it reports:
+
+- `entrypointSource: "supervised"`. Lando starts your command through its `lando-service-run` supervisor, and `entrypoint` shows the supervisor's arguments: the stop signal as a number (`2` for `SIGINT`), the grace period in seconds, then `--`. Because the Landofile sets no entrypoint, `supervision.wraps` is `image`, and Lando appends the image's own entrypoint after `--` when it creates the container. `command` is your command as the container receives it: `["sh", "-c", "node server.mjs"]`.
+- `stop` is `SIGINT` with a 5 second grace period, `enforcedBy: "lando-service-run"`. See [Stop a service cleanly](../services/stop-cleanly.mdx).
+- `healthcheck.interval` is `{ "seconds": 1.001, "nanoseconds": 1001000000 }`. Container engines count healthcheck durations in nanoseconds, so you see both. The probe's command text is never shown.
+- `ports` lists `{ "bindAddress": "::1", "containerPort": 3000, "hostPort": "assigned-at-start" }`. Lando writes the expanded address in its canonical form, and the engine picks the host port when the container starts.
+- `environment` lists `GREETING` as `literal` and `API_TOKEN` as `secret`, beside the `LANDO_*` variables Lando sets. Names only: Lando never prints a value here, and it doesn't read a secret store to build this view.
+
+Some facts exist only when `lando start` creates the container: the image's own entrypoint or user, resolved secret values, the supervisor's helper bind, ports the engine assigns, private copies of file mounts, and, on the Windows machine Lando manages, the machine-specific network names. `completedAtStart` names the ones that apply instead of guessing them. Labels appear as the names you set plus a count of the labels Lando adds. A label you set under a name Lando uses itself carries Lando's value, so it counts as Lando's. Mounts follow the same rules as `services[].mounts`, without the mounts Lando adds for its own integrations; a file mount Lando copies at start shows `delivery: "staged-copy"`.
+
+`createConfig.status` is one of:
+
+| `status` | Meaning |
+| --- | --- |
+| `described` | What the next `lando start` would create. `source` is always `desired`: Lando reads your current Landofile and never re-derives the request from the state it last applied. |
+| `invalid` | The service has a value no container create request can hold. `field`, `reason`, and `remediation` say what to fix; `lando start` refuses the app before it changes anything. |
+| `unavailable` | Lando can't describe the request. `reason` is `removed-from-landofile`, `landofile-unavailable` (the Landofile doesn't plan), or `provider-unsupported`. |
+
+Plain `lando info` doesn't build this view. With `--create-config`, info still makes only its usual container inspections: no image reads, secret lookups, or writes. In the human view, each service gains compact rows (`entrypoint`, `command`, `healthcheck`, `stop`, and so on) after its other details. MCP clients pass the same option to the `app:info` tool as `flags: { "create-config": true }`.
+
+  <Scenario id="create-config" render>
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config" />
+      <Run command="lando info --create-config --format=json" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | [.status, .source, .entrypointSource, .supervision.wraps, .entrypoint[3], .entrypoint[5], .entrypoint[-1], (.command | join(" "))] | join(" | ")'`} expect={{ stdout: { regex: "^\\s*described \\| desired \\| supervised \\| image \\| 2 \\| 5 \\| -- \\| sh -c node server[.]mjs\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.stop | "\\(.signal) \\(.gracePeriodSeconds) \\(.enforcedBy)"'`} expect={{ stdout: { regex: "^\\s*SIGINT 5 lando-service-run\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.healthcheck | "\\(.source) \\(.interval.seconds) \\(.interval.nanoseconds)"'`} expect={{ stdout: { regex: "^\\s*plan 1[.]001 1001000000\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.ports[0] | "\\(.bindAddress) \\(.containerPort) \\(.hostPort)"'`} expect={{ stdout: { regex: "^\\s*::1 3000 assigned-at-start\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[0].createConfig.environment[] | select(.name == "GREETING" or .name == "API_TOKEN") | "\\(.name)=\\(.kind)"] | join(",")'`} expect={{ stdout: { regex: "^\\s*API_TOKEN=secret,GREETING=literal\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.completedAtStart | join(",")'`} expect={{ stdout: { regex: "^\\s*image-entrypoint,environment-values,helper-bind,assigned-host-ports\\s*$" } }} />
+    </Step>
+    <Hidden reason="Values never reach the view, and plain info does not build it">
+      <Step name="values-and-default">
+        <Verify command="lando info --create-config --format=json" expect={{ stdout: { not: { regex: "hello" } } }} />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "stop\\tSIGINT, 5s grace [(]enforced by lando-service-run[)]" } }} />
+        <Verify command={`lando info --jq '[.result.services[] | has("createConfig")] | any'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="create-config-invalid" render={false} reason="A value the engine API cannot take is reported as an invalid create request">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-invalid" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | "\\(.status) \\(.source) \\(.field)"'`} expect={{ stdout: { regex: "^\\s*invalid desired logging\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.reason'`} expect={{ stdout: { regex: "passthrough" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-redaction" render={false} reason="A registered secret value in command argv is redacted in JSON and text output">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-secret" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.environment[] | select(.name == "API_TOKEN") | "\\(.name)=\\(.kind)"'`} env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { regex: "^\\s*API_TOKEN=secret\\s*$" } }} />
+      <Verify command="lando info --create-config --format=json" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { regex: "\"command\":\\s*\\[\"sh\",\\s*\"-c\",\\s*\"node server[.]mjs (?!cc-registered)" } }} />
+      <Verify command="lando info --create-config --format=json" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { not: { regex: "cc-registered-value-4821" } } }} />
+      <Verify command="lando info --create-config" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { not: { regex: "cc-registered-value-4821" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-label-collision" render={false} reason="A label the Landofile sets under a name Lando sets counts as Lando's">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-labels" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.labels.user | join(",")'`} expect={{ stdout: { regex: "^\\s*com[.]example[.]team\\s*$" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-real-provider" layer="e2e" timeout={300000} render={false} reason="The real provider describes the request with its own engine dialect">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | "\\(.status) \\(.source) \\(.entrypointSource) \\(.stop.signal) \\(.stop.enforcedBy) \\(.healthcheck.interval.nanoseconds) \\(.ports[0].bindAddress) \\(.ports[0].hostPort)"'`} expect={{ stdout: { regex: "^\\s*described desired supervised SIGINT lando-service-run 1001000000 ::1 assigned-at-start\\s*$" } }} />
+      <Verify command="lando info --create-config --format=json" expect={{ stdout: { not: { regex: "hello" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 ## Give one service fresh storage
 
 Run `lando storage:reset -s db` to replace `db`'s resettable volumes and start it on fresh storage.

@@ -27,7 +27,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { TestFileSyncEngine } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Fiber, Option, Schema, Scope } from "effect";
+import { Cause, DateTime, Effect, Exit, Fiber, Option, Result, Schema, Scope } from "effect";
 import { readJournal, readPendingAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { resolveFileSyncMountPlan } from "../../src/operations/file-sync-plan.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -242,7 +242,7 @@ describe("file-sync mount realization before provider apply", () => {
     const bind = service.mounts[0];
     expect(bind?.type).toBe("bind");
     if (bind?.type === "bind") expect(bind.realization).toBe("passthrough");
-    expect(containerHostConfigFragment(realized, service).Binds).toContain(
+    expect(Result.getOrThrow(containerHostConfigFragment(realized, service)).Binds).toContain(
       "/host/lando/global/proxy-traefik/dynamic:/etc/traefik/dynamic",
     );
   });

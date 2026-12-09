@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { AbsolutePath, type AppPlan, PortablePath, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { withGpgAgentOverlay } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { layer as sanitizerLayer } from "../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
 import { withSshAgentOverlay } from "../../src/subsystems/ssh-agent/overlay.ts";
@@ -167,7 +167,7 @@ for (const kind of ["ssh", "gpg"] as const) {
     );
     const persisted = sanitized.services[eligible.name];
     if (persisted === undefined) throw new TypeError("Missing persisted fixture service");
-    const labels = marked ? commonContainerLabels(applied, selected) : {};
+    const labels = marked ? Result.getOrThrow(commonContainerLabels(applied, selected)) : {};
     const mounts = { status: "present" as const, mounts: [...observed, ...userMounts] };
     // When
     const { row, calls } = await runInfo(persisted, mounts, labels);

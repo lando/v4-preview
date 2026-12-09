@@ -37,6 +37,7 @@ import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.
 import { hostProxyEligibleServices } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { collectObservedConnections, collectPlanObservations } from "./connection-collector.ts";
 import { isSameInfoAppliedStateFailure, observeInfoAppliedState } from "./info-applied-state.ts";
+import { type InfoCreateConfigSource, projectCreateConfig } from "./info-create-config.ts";
 import { projectFileSyncInfo } from "./info-file-sync.ts";
 import { infoLogSources } from "./info-log-sources.ts";
 import { projectServiceObservation } from "./info-probes.ts";
@@ -135,6 +136,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     readonly requested?: InfoAppOptions["services"];
     readonly kind?: "user" | "global";
     readonly resolvedApplied?: AppPlan | null;
+    readonly createConfig?: InfoCreateConfigSource;
   } = {},
 ): Effect.fn.Return<InfoAppResult, InfoAppError, RuntimeProviderRegistry> {
   const registry = yield* RuntimeProviderRegistry;
@@ -145,6 +147,13 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
   );
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(provider, options.kind ?? "user", [applied]);
+  const createConfig = options.createConfig;
+  const describingProvider =
+    createConfig === undefined ||
+    createConfig.desired === null ||
+    createConfig.desired.provider === plan.provider
+      ? provider
+      : yield* registry.select(createConfig.desired);
   const observingProvider: RuntimeProviderShape =
     appliedStateIssue === undefined
       ? provider
@@ -226,6 +235,9 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),
       ...(stop === undefined ? {} : { stop }),
+      ...(createConfig === undefined
+        ? {}
+        : { createConfig: projectCreateConfig(createConfig, describingProvider, row.name) }),
     });
   });
 
@@ -325,6 +337,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     removedFromLandofile,
     requested: options?.services,
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
+    ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });
   if (options?.deep !== true) return result;
   const agentEnv = yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env);

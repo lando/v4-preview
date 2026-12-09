@@ -11,7 +11,7 @@ import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, Effect, Exit, Fiber } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
@@ -35,7 +35,7 @@ import {
 const fingerprint = (plan: AppPlan, name = "web") => {
   const target = plan.services[ServiceName.make(name)];
   if (target === undefined) throw new Error(`missing service ${name}`);
-  return commonContainerLabels(plan, target)[CREATE_CONFIG_LABEL];
+  return Result.getOrThrow(commonContainerLabels(plan, target))[CREATE_CONFIG_LABEL];
 };
 
 test("certificate cleanup surfaces failure to publish its removal warning as a cleanup defect", async () => {

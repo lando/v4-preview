@@ -19,6 +19,7 @@ import {
   plainRoutePatternRows,
   unambiguousHostHttpUrls,
 } from "./connection-summary";
+import { createConfigFields } from "./info-create-config-render.ts";
 import { fileSyncSection, plainFileSyncLines } from "./info-file-sync-render.ts";
 import { probeFields } from "./info-probes-render.ts";
 import { stopFields } from "./info-stop-render.ts";
@@ -144,6 +145,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
         ...homeFields(service),
         ...(service.logSources === undefined ? [] : logSourceFields(service.logSources)),
         ...(service.creds === undefined ? [] : [{ label: "creds", value: credsText(service.creds) }]),
+        ...createConfigFields(service),
       ],
       ...(remedy === undefined ? {} : { remedy }),
     };
@@ -276,6 +278,9 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     const probes = [...probeFields(service), ...stopFields(service)].map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
+    const createRows = createConfigFields(service).map(
+      (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
+    );
     const urlRows = service.url === undefined ? [] : [`${service.service}\turl\t${service.url}`];
     return [
       base,
@@ -287,6 +292,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
       ...homeRows,
       ...logRows,
       ...credsRows,
+      ...createRows,
     ];
   });
   return [`app\t${result.app}`, "service\tstate\tHost\tApp Network", ...rows, ...extra].join("\n");

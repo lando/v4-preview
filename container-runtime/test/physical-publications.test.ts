@@ -8,14 +8,10 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 import { createConfigFingerprint } from "../src/create-fingerprint.ts";
-import {
-  containerHostConfigFragment,
-  containerPortBindings,
-  fingerprintInspectPublishPorts,
-  fingerprintPlannedPublishPorts,
-} from "../src/plan.ts";
+import { fingerprintInspectPublishPorts, fingerprintPlannedPublishPorts } from "../src/plan.ts";
+import { containerHostConfigFragment, containerPortBindings } from "../src/service-create-request.ts";
 import {
   inspectHostPortForEndpoint,
   probeUnpinnedServicePublishPorts,
@@ -67,7 +63,7 @@ test("emits one API binding when aliases describe one physical publication", () 
   // Given equivalent aliases with implicit and explicit default bind addresses.
   const desired = { ...service, endpoints: [publication, alias] };
   // When
-  const config = containerHostConfigFragment(plan, desired);
+  const config = Result.getOrThrow(containerHostConfigFragment(plan, desired));
   // Then
   expect(config).toHaveProperty("PortBindings", { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: "18080" }] });
 });
@@ -80,9 +76,9 @@ test("keeps physical fingerprints stable when facets or application metadata cha
     publication,
   ];
   // When
-  const actual = createConfigFingerprint(plan, { ...service, endpoints }, {});
+  const actual = Result.getOrThrow(createConfigFingerprint(plan, { ...service, endpoints }, {}));
   // Then
-  expect(actual).toBe(createConfigFingerprint(plan, service, {}));
+  expect(actual).toBe(Result.getOrThrow(createConfigFingerprint(plan, service, {})));
   expect(fingerprintPlannedPublishPorts([publication, alias])).toBe(
     fingerprintPlannedPublishPorts([publication]),
   );
@@ -158,11 +154,13 @@ test("treats equivalent IPv6 spellings as one physical publication (#3059)", () 
   // Given aliases that bind the same address spelled two ways.
   const desired = { ...service, endpoints: [expandedLoopback, { ...compressedLoopback, name: "alias" }] };
   // When
-  const config = containerHostConfigFragment(plan, desired);
+  const config = Result.getOrThrow(containerHostConfigFragment(plan, desired));
   // Then
   expect(config).toHaveProperty("PortBindings", { "8080/tcp": [{ HostIp: "::1", HostPort: "18080" }] });
-  expect(createConfigFingerprint(plan, { ...service, endpoints: [expandedLoopback] }, {})).toBe(
-    createConfigFingerprint(plan, { ...service, endpoints: [compressedLoopback] }, {}),
+  expect(
+    Result.getOrThrow(createConfigFingerprint(plan, { ...service, endpoints: [expandedLoopback] }, {})),
+  ).toBe(
+    Result.getOrThrow(createConfigFingerprint(plan, { ...service, endpoints: [compressedLoopback] }, {})),
   );
 });
 

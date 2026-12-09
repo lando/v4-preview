@@ -14,6 +14,7 @@ export const infoOptionsFromInput = (input: unknown): NonNullable<Parameters<typ
   const services = serviceNamesFlag(flags);
   return {
     ...(flags.deep === true ? { deep: true } : {}),
+    ...(flags["create-config"] === true ? { createConfig: true } : {}),
     ...(services.length === 0 ? {} : { services }),
   };
 };
@@ -30,6 +31,11 @@ export const infoSpec: LandoCommandSpec<InfoAppResult> = {
   flags: {
     deep: Flags.boolean({
       description: "Include the host agent-context env names actually forwarded.",
+      default: false,
+    }),
+    "create-config": Flags.boolean({
+      description:
+        "Describe the container the next `lando start` would create for each service, without values.",
       default: false,
     }),
     service: Flags.string({

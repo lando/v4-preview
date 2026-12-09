@@ -8,9 +8,9 @@ import {
   isCoreServiceEnvKey,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
+import { Result } from "effect";
 import { serviceSupervisionIdentity } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
-import { ContainerPlanError } from "./container-plan-error.ts";
 import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
 import {
   AGENT_SESSION_LABEL,
@@ -24,6 +24,7 @@ import { physicalListenerPorts, physicalPublications } from "./physical-publicat
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const CREATE_CONFIG_LABEL = "dev.lando.create-config";
@@ -100,138 +101,156 @@ export const createConfigFingerprint = (
   plan: AppPlan,
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
-): string => {
-  const supervision = serviceSupervisionIdentity(service);
-  // Canonical intent, not one dialect's request body, so every provider fingerprints the same knobs.
-  // A supervised service's stop tuple below owns the two stop knobs, so their authored spelling
-  // cannot cause drift; an unsupervised service keeps the preserved-knob identity it always had.
-  const knobs = composeKnobIdentity(
-    service,
-    (message, details) => {
-      throw new ContainerPlanError(message, details);
-    },
-    supervision === undefined ? [] : ["stop_signal", "stop_grace_period"],
-  );
-  const integrationLabels = containerIntegrationLabels(service.environment, {}, service.extensions);
-  const sshAgentActive = integrationLabels[SSH_AGENT_OVERLAY_LABEL] === "true";
-  const gpgAgentActive = integrationLabels[GPG_AGENT_OVERLAY_LABEL] === "true";
-  const sessionMountTargets = new Set<string>();
-  if (sshAgentActive) {
-    sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.ssh);
-  }
-  if (gpgAgentActive) {
-    sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.gpg);
-    sessionMountTargets.add("/run/lando/gpg-agent-keys");
-  }
-  if (integrationLabels[HOST_PROXY_CONTRACT_LABEL] !== undefined) {
-    for (const target of HOST_PROXY_MOUNT_TARGETS) sessionMountTargets.add(target);
-  }
-  const projection = {
-    artifactProvenance: createArtifactIdentity(service),
-    artifact: artifactIdentity(service.artifact),
-    command: normalizeCommand(service.command),
-    entrypoint: normalizeEntrypoint(service.entrypoint),
-    // Supervision changes the create request's entrypoint and stop contract;
-    // the inspected image entrypoint and helper digest stay out of identity.
-    supervision,
-    init: service.init,
-    user: service.user === "" ? undefined : service.user,
-    // The mapping is part of what was created; a plan that gains, loses, or
-    // changes it must not be mistaken for the same container.
-    projectUser:
-      service.projectUser === undefined
-        ? undefined
-        : {
-            name: service.projectUser.name,
-            uid: service.projectUser.uid,
-            gid: service.projectUser.gid,
-            mapping: serviceProjectUserMapping(service),
-          },
-    workingDirectory: service.workingDirectory,
-    // Values a container reads from a project dotenv file change what it runs
-    // even though they never enter its environment. The seed is a one-time copy
-    // and cannot change a running container, so it stays out.
-    dotenv:
-      service.dotenv === undefined ? undefined : { file: service.dotenv.file, values: service.dotenv.values },
-    environment: Object.fromEntries(
-      Object.entries(service.environment).filter(
-        ([key, value]) =>
-          key !== "LANDO_HOST_IP" &&
-          !(isCoreServiceEnvKey(key) && key.startsWith("LANDO_HOST_PROXY_")) &&
-          !(agentEnvironment[key] === value && (key === "SSH_AUTH_SOCK" ? sshAgentActive : gpgAgentActive)),
+): Result.Result<string, ServiceLoweringError> =>
+  Result.gen(function* () {
+    const supervision = yield* serviceSupervisionIdentity(service);
+    // Canonical intent, not one dialect's request body, so every provider fingerprints the same knobs.
+    // A supervised service's stop tuple below owns the two stop knobs, so their authored spelling
+    // cannot cause drift; an unsupervised service keeps the preserved-knob identity it always had.
+    const knobs = yield* composeKnobIdentity(
+      service,
+      supervision === undefined ? [] : ["stop_signal", "stop_grace_period"],
+    );
+    const integrationLabels = containerIntegrationLabels(service.environment, {}, service.extensions);
+    const sshAgentActive = integrationLabels[SSH_AGENT_OVERLAY_LABEL] === "true";
+    const gpgAgentActive = integrationLabels[GPG_AGENT_OVERLAY_LABEL] === "true";
+    const sessionMountTargets = new Set<string>();
+    if (sshAgentActive) {
+      sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.ssh);
+    }
+    if (gpgAgentActive) {
+      sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.gpg);
+      sessionMountTargets.add("/run/lando/gpg-agent-keys");
+    }
+    if (integrationLabels[HOST_PROXY_CONTRACT_LABEL] !== undefined) {
+      for (const target of HOST_PROXY_MOUNT_TARGETS) sessionMountTargets.add(target);
+    }
+    const projection = {
+      artifactProvenance: createArtifactIdentity(service),
+      artifact: artifactIdentity(service.artifact),
+      command: normalizeCommand(service.command),
+      entrypoint: normalizeEntrypoint(service.entrypoint),
+      // Supervision changes the create request's entrypoint and stop contract;
+      // the inspected image entrypoint and helper digest stay out of identity.
+      supervision,
+      init: service.init,
+      user: service.user === "" ? undefined : service.user,
+      // The mapping is part of what was created; a plan that gains, loses, or
+      // changes it must not be mistaken for the same container.
+      projectUser:
+        service.projectUser === undefined
+          ? undefined
+          : {
+              name: service.projectUser.name,
+              uid: service.projectUser.uid,
+              gid: service.projectUser.gid,
+              mapping: serviceProjectUserMapping(service),
+            },
+      workingDirectory: service.workingDirectory,
+      // Values a container reads from a project dotenv file change what it runs
+      // even though they never enter its environment. The seed is a one-time copy
+      // and cannot change a running container, so it stays out.
+      dotenv:
+        service.dotenv === undefined
+          ? undefined
+          : { file: service.dotenv.file, values: service.dotenv.values },
+      environment: Object.fromEntries(
+        Object.entries(service.environment).filter(
+          ([key, value]) =>
+            key !== "LANDO_HOST_IP" &&
+            !(isCoreServiceEnvKey(key) && key.startsWith("LANDO_HOST_PROXY_")) &&
+            !(agentEnvironment[key] === value && (key === "SSH_AUTH_SOCK" ? sshAgentActive : gpgAgentActive)),
+        ),
       ),
-    ),
-    mounts: service.mounts
-      .filter((mount) => !sessionMountTargets.has(mount.target))
-      .map((mount) => {
-        const common = { type: mount.type, target: mount.target, readOnly: mount.readOnly };
-        switch (mount.type) {
-          case "bind": {
-            const fileIdentity = fileModeMountIdentity(mount);
-            return {
-              ...common,
-              source:
-                mount.realization === "accelerated"
-                  ? acceleratedMountVolume(plan, service, mount)
-                  : (fileIdentity?.source ?? mount.source),
-              fileMode: mount.fileMode,
-              ...(mount.sourceIdentity === undefined ? {} : { sourceIdentity: mount.sourceIdentity }),
-              contentDigest: fileIdentity?.digest,
-              realization: mount.realization,
-              createHostPath:
-                mount.realization === "passthrough" && mount.createHostPath === false ? false : undefined,
-            };
-          }
-          case "volume":
-            return { ...common, store: mount.store, subpath: mount.subpath };
-          case "tmpfs":
-            return { ...common, options: mount.options };
-          case "inline":
-            return { ...common, mode: mount.mode, contentDigest: inlineMountDigest(mount) };
-          default:
-            return mount satisfies never;
-        }
-      }),
-    labels: Object.fromEntries(
-      Object.entries(labels).filter(
-        ([key]) =>
-          key !== CREATE_CONFIG_LABEL &&
-          key !== AGENT_SESSION_LABEL &&
-          key !== HOST_PROXY_CONTRACT_LABEL &&
-          key !== SSH_AGENT_OVERLAY_LABEL &&
-          key !== GPG_AGENT_OVERLAY_LABEL,
+      mounts: yield* Result.all(
+        service.mounts
+          .filter((mount) => !sessionMountTargets.has(mount.target))
+          .map((mount) =>
+            Result.gen(function* () {
+              const common = { type: mount.type, target: mount.target, readOnly: mount.readOnly };
+              switch (mount.type) {
+                case "bind": {
+                  const fileIdentity = yield* fileModeMountIdentity(service, mount);
+                  return {
+                    ...common,
+                    source:
+                      mount.realization === "accelerated"
+                        ? yield* acceleratedMountVolume(plan, service, mount)
+                        : (fileIdentity?.source ?? mount.source),
+                    fileMode: mount.fileMode,
+                    ...(mount.sourceIdentity === undefined ? {} : { sourceIdentity: mount.sourceIdentity }),
+                    contentDigest: fileIdentity?.digest,
+                    realization: mount.realization,
+                    createHostPath:
+                      mount.realization === "passthrough" && mount.createHostPath === false
+                        ? false
+                        : undefined,
+                  };
+                }
+                case "volume":
+                  return { ...common, store: mount.store, subpath: mount.subpath };
+                case "tmpfs":
+                  return { ...common, options: mount.options };
+                case "inline":
+                  return { ...common, mode: mount.mode, contentDigest: inlineMountDigest(mount) };
+                default:
+                  return mount satisfies never;
+              }
+            }),
+          ),
       ),
-    ),
-    healthcheck: containerHealthcheck(service.healthcheck, plan, service),
-    readiness:
-      service.readiness === undefined
-        ? undefined
-        : {
-            ...service.readiness,
-            target:
-              service.readiness.target === undefined
-                ? undefined
-                : {
-                    port: service.readiness.target.port,
-                    transport: service.readiness.target.transport,
-                  },
-            command:
-              service.readiness.executionTarget === "host"
-                ? service.readiness.command
-                : compileServiceProbe(service.readiness, plan, service),
-            ...(service.readiness.executionTarget === "host"
-              ? { hostRoot: scratchHostExecutionRoot(plan) }
-              : {}),
-          },
-    exposedPorts: physicalListenerPorts(service.endpoints),
-    publications: physicalPublications(service.endpoints).sort((a, b) =>
-      canonicalJson(a).localeCompare(canonicalJson(b)),
-    ),
-    hostAliases: service.hostAliases,
-    networks: Object.fromEntries(
-      landoServiceNetworkAttachments(plan, service).map(({ name, aliases }) => [name, aliases]),
-    ),
-    knobs,
-  };
-  return `v4:${sha256Hex(canonicalJson(projection))}`;
-};
+      labels: Object.fromEntries(
+        Object.entries(labels).filter(
+          ([key]) =>
+            key !== CREATE_CONFIG_LABEL &&
+            key !== AGENT_SESSION_LABEL &&
+            key !== HOST_PROXY_CONTRACT_LABEL &&
+            key !== SSH_AGENT_OVERLAY_LABEL &&
+            key !== GPG_AGENT_OVERLAY_LABEL,
+        ),
+      ),
+      healthcheck: yield* containerHealthcheck(service.healthcheck, plan, service),
+      readiness:
+        service.readiness === undefined
+          ? undefined
+          : {
+              ...service.readiness,
+              target:
+                service.readiness.target === undefined
+                  ? undefined
+                  : {
+                      port: service.readiness.target.port,
+                      transport: service.readiness.target.transport,
+                    },
+              command:
+                service.readiness.executionTarget === "host"
+                  ? service.readiness.command
+                  : yield* compileServiceProbe(service.readiness, plan, service).pipe(
+                      Result.mapError(
+                        (issue) =>
+                          new ServiceLoweringError({
+                            service: service.name,
+                            fragment: "healthcheck",
+                            field: `readiness.${issue.field}`,
+                            message: `The readiness probe cannot run in the container: ${issue.message}`,
+                            remediation:
+                              "Correct the service's readiness probe, or disable it with readiness: false.",
+                          }),
+                      ),
+                    ),
+              ...(service.readiness.executionTarget === "host"
+                ? { hostRoot: scratchHostExecutionRoot(plan) }
+                : {}),
+            },
+      exposedPorts: physicalListenerPorts(service.endpoints),
+      publications: physicalPublications(service.endpoints).sort((a, b) =>
+        canonicalJson(a).localeCompare(canonicalJson(b)),
+      ),
+      hostAliases: service.hostAliases,
+      networks: Object.fromEntries(
+        landoServiceNetworkAttachments(plan, service).map(({ name, aliases }) => [name, aliases]),
+      ),
+      knobs,
+    };
+    return `v4:${sha256Hex(canonicalJson(projection))}`;
+  });

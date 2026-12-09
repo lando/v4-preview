@@ -772,6 +772,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/podman/inspect-stop.ts",
       "core/src/cli/commands/info-render.ts",
       "engine/src/operations/info.ts",
+      "engine/src/operations/info-create-config.ts",
+      "core/src/cli/commands/info-create-config-render.ts",
+      "container-runtime/src/service-create-description.ts",
     ],
   },
 ];
