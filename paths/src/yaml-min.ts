@@ -1,5 +1,5 @@
 import {
-  CONFIG_YAML_POLICY,
+  PLAIN_YAML_POLICY,
   type YamlPosition,
   type YamlProblem,
   YamlReadError,
@@ -7,6 +7,7 @@ import {
   readYamlDocument,
   yamlDocumentValue,
 } from "@lando/sdk/yaml";
+import { retainConfigReferences } from "./config-yaml-reference.ts";
 export class MinimalYamlError extends Error {
   readonly line: number | undefined;
   readonly column: number | undefined;
@@ -87,7 +88,10 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
         detail: `: malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}.`,
       });
     case "block-scalar":
-      return error("Block scalars are not supported in config.yml", "Write the value as one quoted string.");
+      return error(
+        "Block scalar indentation indicators are not supported",
+        "Remove the indentation digit from the block scalar header.",
+      );
     case "duplicate-key":
       return new DuplicateYamlKeyError(problem.key, problem.first, problem.at);
     case "scalar":
@@ -103,10 +107,20 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
         "Reduce block and flow nesting or raise the configured maximum depth.",
       );
     case "flow-mapping":
+      return error("Inline objects are not supported", "Write an indented block mapping instead.");
     case "anchor":
+      return problem.form === "second"
+        ? error("A YAML value can have only one anchor", "Remove the extra anchor.")
+        : error("Duplicate YAML anchor", "Give each anchor a unique name.");
     case "alias":
+      return error(
+        problem.form === "unknown" ? "Unknown YAML alias" : "Recursive YAML alias",
+        "Define the anchor before use and avoid recursive aliases.",
+      );
     case "alias-limit":
+      return error("YAML alias expansion limit exceeded", "Reduce repeated or nested aliases.");
     case "merge":
+      return error("Invalid YAML merge source", "Merge a mapping or a sequence of mappings.");
     case "tag":
       throw new TypeError(`Unexpected ${problem.code} problem under the config.yml policy`);
   }
@@ -114,7 +128,10 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
 
 export const parseMinimalYaml = (text: string): Record<string, unknown> => {
   try {
-    return yamlDocumentValue(readYamlDocument(text, CONFIG_YAML_POLICY));
+    const document = readYamlDocument(text, PLAIN_YAML_POLICY);
+    const tree = yamlDocumentValue(document);
+    retainConfigReferences(tree, document);
+    return tree;
   } catch (cause) {
     if (!(cause instanceof YamlReadError)) throw cause;
     throw configError(cause.problem);

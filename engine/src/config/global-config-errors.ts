@@ -1,4 +1,9 @@
-import { type ConfigLayer, type ConfigOrigin, rejectedEnvSettingIssue } from "@lando/paths/config-sources";
+import {
+  type ConfigLayer,
+  type ConfigOrigin,
+  configReferenceLocation,
+  rejectedEnvSettingIssue,
+} from "@lando/paths/config-sources";
 import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
@@ -16,13 +21,16 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
   let source: NonNullable<ValidationIssue["source"]>;
   let fix: string;
   switch (layer.layer) {
-    case "config-file":
+    case "config-file": {
+      const definition = configReferenceLocation(layer.tree, path);
       source = { layer: layer.layer, file: layer.file, path };
-      fix =
-        path[0] === "hostEvents"
+      fix = definition
+        ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
+        : path[0] === "hostEvents"
           ? "Edit hostEvents in config.yml directly or use `lando config edit`."
           : `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`;
       break;
+    }
     case "config-drop-in":
       source = { layer: layer.layer, file: layer.file, path };
       fix = `Edit ${layer.file}.`;
@@ -105,7 +113,7 @@ export const globalConfigIssuesError = (
               (issue) => issue.source?.layer === "config-file" && issue.path[0] !== "hostEvents",
             )
               ? [
-                  "Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.",
+                  "Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`.",
                 ]
               : []),
           ].join(" "),

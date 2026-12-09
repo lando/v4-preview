@@ -1,15 +1,13 @@
 export { emitYamlDocument } from "./document.ts";
 export { YamlEmitError } from "./error.ts";
 export {
-  CONFIG_YAML_POLICY,
   LANDOFILE_YAML_POLICY,
-  RECIPE_YAML_POLICY,
+  PLAIN_YAML_POLICY,
   type YamlAlias,
   type YamlBlockItem,
   type YamlDocument,
   type YamlEntry,
   type YamlItem,
-  type YamlJson,
   type YamlLine,
   type YamlMapping,
   type YamlNode,

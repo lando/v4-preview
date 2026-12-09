@@ -3,10 +3,9 @@ import {
   YamlReadError,
   type YamlReadLimits,
   type YamlSpan,
-  CONFIG_YAML_POLICY as config,
   LANDOFILE_YAML_POLICY as landofile,
+  PLAIN_YAML_POLICY as plain,
   readYamlDocument,
-  RECIPE_YAML_POLICY as recipe,
   yamlChild,
   yamlDocumentValue,
   yamlLine,
@@ -79,7 +78,8 @@ const problem = (text: string, limits?: YamlReadLimits) => {
   throw new Error("Expected read failure");
 };
 test.each([
-  ["a: True\n#\t", "tab", 2, 2],
+  ["a: True\n#\r", "line-break", 2, 2],
+  ["a:\n \tb: 0", "tab", 2, 2],
   ["x: [True,,b]", "flow", 1, 4],
   ["k:\n  malformed", "line", 2, 3],
   ["a: x\n  b: y", "indentation", 2, 3],
@@ -118,7 +118,7 @@ test("alias depth is independent of collection depth", () => {
     at: { line: 2, column: 7 },
   });
 });
-for (const [name, policy] of Object.entries({ landofile, config, recipe })) {
+for (const [name, policy] of Object.entries({ landofile, plain })) {
   test(`${name}: compact fields align with the first key and can nest next-line lists`, () => {
     const text = "items:\n  -   first:\n        nested:\n          [42]\n      second: yes";
     expect(yamlDocumentValue(readYamlDocument(text, policy))).toEqual({

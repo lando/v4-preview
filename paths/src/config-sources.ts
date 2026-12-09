@@ -3,12 +3,14 @@ import { join } from "node:path";
 import type { HostPlatform, ValidationIssue } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
 import type { ConfigOrigin } from "./config-view.ts";
+import { configReferenceLocation } from "./config-yaml-reference.ts";
 import { type RejectedEnvSetting, envOverlayWithVariables, rejectedEnvSettingAffects } from "./overlay.ts";
 import { normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
 import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 
 export type { ColdSetting, ConfigOrigin, MergedConfigSources } from "./config-view.ts";
 export { coldSettings, configRecord, mergeGlobalConfigSources } from "./config-view.ts";
+export { configReferenceLocation } from "./config-yaml-reference.ts";
 
 export const rejectedEnvSettingIssue = ({
   variable,
@@ -91,19 +93,22 @@ export class InvalidConfigRoot extends Error {
         break;
       }
       case "config-file":
-      case "config-drop-in":
+      case "config-drop-in": {
+        const definition = configReferenceLocation(layer.tree, path);
         this.issues = [
           {
             path,
             message,
             source: { layer: layer.layer, file: layer.file, path },
-            suggestion:
-              layer.layer === "config-file"
+            suggestion: definition
+              ? `Edit the YAML anchor or merge definition at line ${definition.line} of ${layer.file} directly.`
+              : layer.layer === "config-file"
                 ? `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`
                 : `Edit ${layer.file}.`,
           },
         ];
         break;
+      }
       case "host":
       case "default":
         this.issues = [

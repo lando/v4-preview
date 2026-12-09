@@ -347,7 +347,7 @@ describe("Compose rejection analysis", () => {
 
   test("native parsing preserves syntax failures in its error channel", () => {
     // Given
-    const content = "services:\t!reset";
+    const content = "services:\n\tweb: !reset";
 
     // When
     const error = Effect.runSync(Effect.flip(parseLandofile({ file: "/tabs.yml", content, cwd: "/" })));

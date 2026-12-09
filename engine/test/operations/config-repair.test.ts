@@ -69,6 +69,29 @@ test("rejects an invalid file candidate even when an env override masks it", asy
   expect(await readFile(join(root, "config.yml"), "utf8")).toBe("renderer: plain\n");
 });
 
+test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 80"])(
+  "reports the effective port supplied by %s and directs repair to its anchor",
+  async (member) => {
+    const file = join(root, "config.yml");
+    const document = `router:\n  httpsPort: &port nonsense\n${member}\n`;
+    await writeFile(file, document);
+    const { result } = await run({ subcommand: "validate" });
+    expect(result).toMatchObject({
+      failure: {
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["router", "httpPort"],
+            source: { layer: "config-file", file, path: ["router", "httpPort"] },
+            suggestion: expect.stringContaining("router.httpsPort at line 2"),
+          }),
+        ]),
+      },
+    });
+    await writeFile(file, document.replace("nonsense", "8443"));
+    expect(Result.isSuccess((await run({ subcommand: "validate" })).result)).toBe(true);
+  },
+);
+
 test.each(["env", "config-drop-in", "host"] as const)(
   "validate reports sourced %s issues",
   async (source) => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { override, reset } from "@lando/sdk/landofile";
 import { YAML_DIFFERENCES, type YamlDifference } from "./dialect.ts";
 import {
   type Expected,
@@ -6,7 +7,6 @@ import {
   type Reader,
   err,
   errAfter,
-  errLine,
   ok,
   read,
   readYaml,
@@ -28,28 +28,7 @@ interface DialectCase {
   /** Set when the shared accepted value is a recorded gap from YAML 1.2. */
   readonly differsFromYaml?: YamlDifference;
   readonly landofile?: ReaderExpectation;
-  readonly config?: ReaderExpectation;
-  readonly recipe?: ReaderExpectation;
 }
-
-const NO_BLOCK_SCALARS = {
-  config: { expect: err("|"), reason: "config.yml has no block scalars." },
-  recipe: { expect: err("|"), reason: "recipe.yml has no block scalars." },
-} as const;
-
-const CONFIG_JSON = "config.yml reads a value that starts with [ or { as JSON.";
-const configJsonError = { config: { expect: err("["), reason: CONFIG_JSON } } as const;
-
-const RECIPE_BARE_KEYS = "recipe.yml keys are bare identifiers, never quoted.";
-
-const tabsRefusedOn = (line: number) =>
-  ({
-    landofile: {
-      expect: errLine(line),
-      reason: "The Landofile refuses every tab character, even inside quotes.",
-    },
-    recipe: { expect: errLine(line), reason: "recipe.yml refuses every tab character, even inside quotes." },
-  }) as const;
 
 const landofileQuoteStart = {
   landofile: {
@@ -94,7 +73,7 @@ const CASES: ReadonlyArray<DialectCase> = [
       { name: `${name} as a sequence item`, input: `x:\n  - ${spelling}`, expect: errAfter("- ") },
     ],
   ),
-  { name: "a YAML-typed flow item", input: "x: [a, True]", expect: err("True"), ...configJsonError },
+  { name: "a YAML-typed flow item", input: "x: [a, True]", expect: err("True") },
   { name: "mixed-case tRuE", input: "x: tRuE", expect: ok({ x: "tRuE" }) },
   { name: "yes", input: "x: yes", expect: ok({ x: "yes" }) },
   { name: "signed hex", input: "x: -0x1F", expect: ok({ x: "-0x1F" }), differsFromYaml: "bunSignedRadix" },
@@ -119,7 +98,7 @@ const CASES: ReadonlyArray<DialectCase> = [
     input: `x: "${ESCAPES}"`,
     expect: ok({ x: '\0\x07\b\t\n\v\f\r\x1b "/\\\u0085\u00a0\u2028\u2029AB😀😀' }),
   },
-  { name: "an escaped tab", input: 'x: "a\\\tb"', expect: ok({ x: "a\tb" }), ...tabsRefusedOn(1) },
+  { name: "an escaped tab", input: 'x: "a\\\tb"', expect: ok({ x: "a\tb" }) },
   { name: "an unknown escape", input: String.raw`x: "a\q"`, expect: err("\\q") },
   { name: "a truncated hex escape", input: String.raw`x: "\x4"`, expect: err("\\x4") },
   { name: "an unpaired surrogate", input: String.raw`x: "\uD800"`, expect: err("\\uD800") },
@@ -159,25 +138,21 @@ const CASES: ReadonlyArray<DialectCase> = [
     name: "a double-quoted key",
     input: '"a b": 1',
     expect: ok({ "a b": 1 }),
-    recipe: { expect: err('"a b"'), reason: RECIPE_BARE_KEYS },
   },
   {
     name: "a single-quoted key",
     input: "'it''s': 1",
     expect: ok({ "it's": 1 }),
-    recipe: { expect: err("'it''s'"), reason: RECIPE_BARE_KEYS },
   },
   {
     name: "an escape in a key",
     input: String.raw`"\x41": 1`,
     expect: ok({ A: 1 }),
-    recipe: { expect: err('"'), reason: RECIPE_BARE_KEYS },
   },
   {
     name: "an unknown escape in a key",
     input: String.raw`"\q": 1`,
     expect: err("\\q"),
-    recipe: { expect: err('"'), reason: RECIPE_BARE_KEYS },
   },
 
   // Colons.
@@ -205,72 +180,57 @@ const CASES: ReadonlyArray<DialectCase> = [
   {
     name: "an anchor and its alias",
     input: "a: &port 8080\nb: *port",
-    expect: errAfter("a: "),
-    landofile: {
-      expect: ok({ a: 8080, b: 8080 }),
-      reason: "Only the Landofile reads YAML anchors and aliases.",
-    },
+    expect: ok({ a: 8080, b: 8080 }),
   },
   {
     name: "an anchor on an empty value",
     input: "a: &empty",
-    expect: errAfter("a: "),
-    landofile: {
-      expect: ok({ a: {} }),
-      reason: "Only the Landofile reads YAML anchors and aliases.",
-      differsFromYaml: "emptyValue",
-    },
+    expect: ok({ a: {} }),
+    differsFromYaml: "emptyValue",
   },
 
   // Flow sequences.
-  { name: "plain flow items", input: "x: [a, b]", expect: ok({ x: ["a", "b"] }), ...configJsonError },
+  { name: "plain flow items", input: "x: [a, b]", expect: ok({ x: ["a", "b"] }) },
   { name: "JSON flow items", input: 'x: ["a", 1, true, null]', expect: ok({ x: ["a", 1, true, null] }) },
   {
     name: "an unpaired surrogate escape in a JSON flow item",
     input: String.raw`x: ["\uD800"]`,
     expect: err("\\uD800"),
-    config: { expect: ok({ x: ["\uD800"] }), reason: CONFIG_JSON, differsFromYaml: "jsonSurrogate" },
   },
   {
     name: "a JSON flow mapping",
     input: 'x: {"a": 1}',
     expect: err("{"),
-    config: { expect: ok({ x: { a: 1 } }), reason: CONFIG_JSON },
   },
   {
     name: "an empty flow mapping",
     input: "x: {}",
     expect: ok({ x: {} }),
-    recipe: { expect: err("{"), reason: "recipe.yml has no flow mappings, not even {}." },
   },
   {
     name: "a colon without a space in flow items",
     input: "x: [a:b, 8080:80]",
     expect: ok({ x: ["a:b", "8080:80"] }),
-    ...configJsonError,
   },
-  { name: "a trailing comma", input: "x: [a, ]", expect: ok({ x: ["a"] }), ...configJsonError },
+  { name: "a trailing comma", input: "x: [a, ]", expect: ok({ x: ["a"] }) },
   {
     name: "typed-looking flow items",
     input: "x: [1e3, 0x1F]",
     expect: err("1e3"),
-    ...configJsonError,
   },
   {
     name: "an opening brace inside a flow item",
     input: "x: [a, b{c]",
     expect: err("{c"),
-    ...configJsonError,
   },
-  { name: "a closing brace inside a flow item", input: "x: [a}b]", expect: err("}b"), ...configJsonError },
-  { name: "an opening bracket inside a flow item", input: "x: [a[b]", expect: err("[b"), ...configJsonError },
+  { name: "a closing brace inside a flow item", input: "x: [a}b]", expect: err("}b") },
+  { name: "an opening bracket inside a flow item", input: "x: [a[b]", expect: err("[b") },
   {
     name: "a flow mapping inside a flow sequence",
     input: "x: [a: b]",
     expect: err(": b"),
-    ...configJsonError,
   },
-  { name: "a comment inside a flow sequence", input: "x: [a #b]", expect: err("["), ...configJsonError },
+  { name: "a comment inside a flow sequence", input: "x: [a #b]", expect: err("[") },
   { name: "a block sequence nested on one line", input: "x:\n  - - y", expect: err("- y") },
 
   // Block scalars.
@@ -278,20 +238,16 @@ const CASES: ReadonlyArray<DialectCase> = [
     name: "a literal block scalar",
     input: "x: |\n  a\n  b\n",
     expect: ok({ x: "a\nb\n" }),
-    ...NO_BLOCK_SCALARS,
   },
   {
     name: "a stripped folded block scalar",
     input: "x: >-\n  a\n  b\n",
     expect: ok({ x: "a b" }),
-    config: { expect: err(">"), reason: "config.yml has no block scalars." },
-    recipe: { expect: err(">"), reason: "recipe.yml has no block scalars." },
   },
   {
     name: "a kept literal block scalar",
     input: "x: |+\n  a\n\n",
     expect: ok({ x: "a\n\n" }),
-    ...NO_BLOCK_SCALARS,
   },
   { name: "a block scalar indentation indicator", input: "x: |2\n   a\n", expect: err("|2") },
 
@@ -312,13 +268,11 @@ const CASES: ReadonlyArray<DialectCase> = [
     name: "a plain key repeating a quoted key",
     input: '"x": 1\nx: 2',
     expect: err("x: 2"),
-    recipe: { expect: err('"x"'), reason: RECIPE_BARE_KEYS },
   },
   {
     name: "a quoted key repeating a plain key",
     input: "x: 1\n'x': 2",
     expect: err("'x'"),
-    recipe: { expect: err("'x'"), reason: `${RECIPE_BARE_KEYS} It refuses the quoted key itself.` },
   },
 
   // Comments.
@@ -346,7 +300,6 @@ const CASES: ReadonlyArray<DialectCase> = [
     name: "a block scalar with CRLF line endings",
     input: "x: |\r\n  a\r\n  b\r\n",
     expect: ok({ x: "a\nb\n" }),
-    ...NO_BLOCK_SCALARS,
   },
   { name: "a UTF-8 BOM", input: "\uFEFFx: 1", expect: ok({ x: 1 }) },
   { name: "an error after a UTF-8 BOM", input: '\uFEFFx: "\\q"', expect: err("\\q") },
@@ -370,12 +323,8 @@ const CASES: ReadonlyArray<DialectCase> = [
   {
     name: "an unquoted npm scope key",
     input: "@scope/name: 1",
-    expect: err("@"),
-    landofile: {
-      expect: ok({ "@scope/name": 1 }),
-      reason: "The Landofile reads package-map keys such as @angular/cli unquoted.",
-      differsFromYaml: "scopedKey",
-    },
+    expect: ok({ "@scope/name": 1 }),
+    differsFromYaml: "scopedKey",
   },
   { name: "a key with a leading zero", input: "007: a", expect: err("007") },
   { name: "a capitalized boolean key", input: "True: a", expect: err("True") },
@@ -386,7 +335,6 @@ const CASES: ReadonlyArray<DialectCase> = [
     name: "a quoted key with a leading zero",
     input: '"007": a',
     expect: ok({ "007": "a" }),
-    recipe: { expect: err('"007"'), reason: RECIPE_BARE_KEYS },
   },
   { name: "a boolean-looking key", input: "true: a", expect: ok({ true: "a" }) },
   { name: "a decimal key", input: "80: a", expect: ok({ 80: "a" }) },
@@ -413,27 +361,58 @@ const CASES: ReadonlyArray<DialectCase> = [
   },
 
   // Tabs.
-  { name: "a tab after a colon", input: "x:\ta", expect: ok({ x: "a" }), ...tabsRefusedOn(1) },
+  { name: "a tab after a colon", input: "x:\ta", expect: ok({ x: "a" }) },
   {
     name: "a tab in indentation",
     input: "a:\n\tb: 1",
     expect: err("\t"),
-    ...tabsRefusedOn(2),
   },
-  { name: "a tab before a comment", input: "a: 1\n\t# note", expect: ok({ a: 1 }), ...tabsRefusedOn(2) },
+  { name: "a tab before a comment", input: "a: 1\n\t# note", expect: ok({ a: 1 }) },
+  {
+    name: "a literal tab in a quoted key and value",
+    input: `"a\tb": 'c\td'`,
+    expect: ok({ "a\tb": "c\td" }),
+  },
+  {
+    name: "a tab-separated list item with a quoted hash",
+    input: 'x:\n  -\t"a # b"\t# note',
+    expect: ok({ x: ["a # b"] }),
+  },
+  {
+    name: "a tab after explicit key and value markers",
+    input: `?\t${"k".repeat(1025)}\n:\tv`,
+    expect: ok({ ["k".repeat(1025)]: "v" }),
+  },
+  {
+    name: "a folded line containing only an indented tab",
+    input: "x: >\n  a\n  \t\n  b\n",
+    expect: ok({ x: "a\n\t\nb\n" }),
+  },
+  { name: "a tab-only row before the scalar's indent", input: "x: |\n  a\n\t\n  b\n", expect: err("\t") },
 ];
 
 const expectationFor = (
   dialectCase: DialectCase,
   reader: Reader,
 ): { readonly expect: Expected; readonly differsFromYaml: YamlDifference | undefined } => {
-  const own = dialectCase[reader];
+  const own = reader === "landofile" ? dialectCase.landofile : undefined;
   return own === undefined
     ? { expect: dialectCase.expect, differsFromYaml: dialectCase.differsFromYaml }
     : { expect: own.expect, differsFromYaml: own.differsFromYaml };
 };
 
 describe("restricted YAML readers", () => {
+  test("only Landofiles interpret layer merge tags", () => {
+    const input = "a: !override 3\nb: !reset";
+    expect(read.landofile(input)).toEqual({ ok: { a: override(3), b: reset() } });
+    for (const tag of ["!override 3", "!reset"]) {
+      const source = `x: ${tag}`;
+      const rejected = resolveExpected(err(tag), source);
+      expect(read.config(source)).toEqual(rejected);
+      expect(read.recipe(source)).toEqual(rejected);
+    }
+  });
+
   test.each(
     CASES.flatMap((dialectCase) => READERS.map((reader) => [dialectCase.name, reader, dialectCase] as const)),
   )("%s: %s", (_name, reader, dialectCase) => {
@@ -458,10 +437,7 @@ describe("restricted YAML readers", () => {
 
   test("every recorded YAML difference is cited by a case", () => {
     const cited = new Set(
-      CASES.flatMap((dialectCase) => [
-        dialectCase.differsFromYaml,
-        ...READERS.map((reader) => dialectCase[reader]?.differsFromYaml),
-      ]),
+      CASES.flatMap((dialectCase) => [dialectCase.differsFromYaml, dialectCase.landofile?.differsFromYaml]),
     );
     expect(
       Object.keys(YAML_DIFFERENCES).filter((difference) => !cited.has(difference as YamlDifference)),

@@ -7,7 +7,6 @@ import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
 import {
   type LocatedEntry,
   explicitRefusal,
-  flowList,
   listItemsUnder,
   locateYamlEdit,
   nextLineComment,
@@ -102,11 +101,10 @@ export const spliceYamlEdit = (
       return unsupported("uncertain-syntax", "Expected a list to append to.", segments);
     const item: unknown = list.at(-1);
     const node = entry.member.value;
-    if (flowList(node)) {
+    if (node.kind === "sequence" && node.style === "flow") {
       const emitted = fragment("value", item, 0, ending);
       if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
-      const inline =
-        node.kind === "json" ? JSON.stringify(item) : emitted.success.slice("value:".length).trimStart();
+      const inline = emitted.success.slice("value:".length).trimStart();
       const inner = source.slice(node.start + 1, node.end - 1).trimEnd();
       if (inner.trim() !== "" && (item === null || typeof item !== "object") && !inline.includes(ending)) {
         const hasTrailingComma = inner.endsWith(",");

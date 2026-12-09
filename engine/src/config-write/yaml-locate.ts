@@ -60,7 +60,6 @@ const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
         ? headerEnd(doc, node.payload)
         : node.tagSpan.end;
     case "alias":
-    case "json":
       return node.end;
     default:
       return node satisfies never;
@@ -126,9 +125,6 @@ type LocatedEdit = {
     ))
 );
 
-export const flowList = (node: YamlNode): boolean =>
-  (node.kind === "sequence" && node.style === "flow") || (node.kind === "json" && Array.isArray(node.value));
-
 export const locateYamlEdit = (
   doc: YamlDocument,
   segments: ValidationIssuePath,
@@ -191,7 +187,7 @@ export const locateYamlEdit = (
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
     if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent });
-    const flowMapping = node.kind === "json" || (node.kind === "mapping" && node.style === "flow");
+    const flowMapping = node.kind === "mapping" && node.style === "flow";
     const nextKey = segments[i + 1];
     // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
     if (flowMapping && doc.text.slice(node.start, node.end) === "{}" && typeof nextKey === "string") {

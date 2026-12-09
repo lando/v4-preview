@@ -3,7 +3,7 @@ import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import { CONFIG_YAML_POLICY, LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
+import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
@@ -14,7 +14,7 @@ export interface DocumentSyntax<E, R> {
   readonly parse: (text: string) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, E, R>;
 }
 
-export const configYamlSyntax = { policy: CONFIG_YAML_POLICY, parse: parseMinimalYaml };
+export const configYamlSyntax = { policy: PLAIN_YAML_POLICY, parse: parseMinimalYaml };
 export const landofileSyntax = (file: string, cwd = dirname(file)) => ({
   policy: LANDOFILE_YAML_POLICY,
   parse: (content: string) => parseLandofile({ file, cwd, content }),

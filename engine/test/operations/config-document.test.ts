@@ -37,7 +37,7 @@ test.each([false, true])(
   "set skips serialization and writes when authored trees match (dryRun=%s)",
   async (dryRun) => {
     // Given formatting that must remain untouched, including nested collection values.
-    const source = '# keep\nname: "app"\nport: 80\noptions: {"a": [1, 2], "b": true}\n';
+    const source = '# keep\nname: "app"\nport: 80\noptions:\n  "a": [1, 2]\n  "b": true\n';
     const { io, writes, parsed } = fixture(source);
     // When an equivalent authored tree has a different mapping-key order.
     const result = await Effect.runPromise(

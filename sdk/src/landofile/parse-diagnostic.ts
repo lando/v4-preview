@@ -52,7 +52,10 @@ const fromProblem = (
         "Reduce block and flow nesting or raise the configured maximum depth.",
       );
     case "tab":
-      return parseError(file, `Tabs are not supported in Landofiles at line ${line}`, line);
+      return located(
+        `Tabs are not allowed in YAML indentation at line ${line}, column ${column}`,
+        "Indent with spaces.",
+      );
     case "line-break":
       return located(
         `Unsupported line break character ${p.character} at line ${line}, column ${column}`,

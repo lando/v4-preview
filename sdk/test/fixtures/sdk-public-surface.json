@@ -2610,9 +2610,8 @@
       "persistVerifiedStream"
     ],
     "./yaml": [
-      "CONFIG_YAML_POLICY",
       "LANDOFILE_YAML_POLICY",
-      "RECIPE_YAML_POLICY",
+      "PLAIN_YAML_POLICY",
       "YamlEmitError",
       "YamlReadError",
       "YamlScalarSyntaxError",
