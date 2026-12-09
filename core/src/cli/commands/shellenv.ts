@@ -131,7 +131,7 @@ export const shellenvBinDir = (
   userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
-  const paths = makeLandoPaths({ userDataRoot });
+  const paths = makeLandoPaths({ userDataRoot, sources: { user: false, env: false } });
   const file = paths.installRecordFile;
   try {
     const recordStat = lstatSync(file, { throwIfNoEntry: false });

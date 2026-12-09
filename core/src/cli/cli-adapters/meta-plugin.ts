@@ -72,8 +72,14 @@ export const runMetaMcp = async (
     "meta:mcp",
     "plugins",
     makeLandoRuntime(
-      cliRuntimeOptions({ bootstrap: "plugins", plugins: { policy: "discovery" } }, context.env),
+      cliRuntimeOptions(
+        { bootstrap: "plugins", plugins: { policy: "discovery" } },
+        context.env,
+        context.coldConfig,
+      ),
     ),
+    undefined,
+    context,
   ) as Layer.Layer<
     ConfigService | RedactionService | BuiltInCommandCatalog,
     ConfigError | LandoRuntimeBootstrapError
@@ -100,7 +106,7 @@ export const runMetaMcp = async (
       flags: input.flags,
       cwd: context.cwd,
     },
-    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context.env),
+    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context),
   });
 };
 

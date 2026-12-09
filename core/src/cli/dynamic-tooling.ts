@@ -115,10 +115,14 @@ export const runDynamicTooling = async (
           }),
         ),
         makeLandoRuntime(
-          cliRuntimeOptions({
-            bootstrap: "app",
-            plugins: { policy: "discovery" },
-          }),
+          cliRuntimeOptions(
+            {
+              bootstrap: "app",
+              plugins: { policy: "discovery" },
+            },
+            context?.env,
+            context?.coldConfig,
+          ),
         ),
         renderRunToolingResult,
         {
@@ -195,8 +199,20 @@ const runDynamicBunShellTooling = async (
       return runCompiledCommand(
         effect,
         readsRouteFacts
-          ? makeLandoRuntime(cliRuntimeOptions({ bootstrap: "app", plugins: { policy: "discovery" } }))
-          : makeLandoRuntime(cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } })),
+          ? makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "app", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            )
+          : makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "minimal", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            ),
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,

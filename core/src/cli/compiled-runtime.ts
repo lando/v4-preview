@@ -29,7 +29,9 @@ import { activeTrace } from "./trace-selection";
 type CompiledRuntimeFactory = (bootstrap: BootstrapLevel) => ReturnType<typeof makeLandoRuntime>;
 
 const makeCompiledRuntime = (bootstrap: BootstrapLevel, context?: CliInvocationContext) =>
-  makeLandoRuntime(cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env));
+  makeLandoRuntime(
+    cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env, context?.coldConfig),
+  );
 
 export {
   type CompiledCommandInput,
@@ -78,7 +80,12 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
       }),
     );
   }
-  const effectiveBootstrap = resolveEffectiveCliBootstrap(commandId, declaredBootstrap, context?.env);
+  const effectiveBootstrap = resolveEffectiveCliBootstrap(
+    commandId,
+    declaredBootstrap,
+    context?.env,
+    context?.coldConfig,
+  );
   return effectiveBootstrap === declaredBootstrap ? runtime : runtimeForBootstrap(effectiveBootstrap);
 };
 
@@ -183,7 +190,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     formatError: (
       failure: import("@lando/sdk/command-result").ProjectedFailure,
       redactor: import("@lando/sdk/secrets").Redactor,
-    ) => commandErrorMessage(failure, commandId, redactor, options.context?.env, options.usage === true),
+    ) => commandErrorMessage(failure, commandId, redactor, options.context, options.usage === true),
     formatErrorAlreadyRedacted: true,
     ...(options.tracer === undefined ? {} : { tracer: options.tracer }),
   };

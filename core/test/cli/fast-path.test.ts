@@ -262,6 +262,27 @@ describe("exhaustive level-none fast paths", () => {
     }
   });
 
+  test("dispatch reads each global config file once from entry through config get (#3225)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-cli-config-"));
+    try {
+      await mkdir(join(root, "config.d"));
+      await writeFile(join(root, "config.yml"), "color: always\n");
+      await writeFile(join(root, "config.d", "team.yml"), "color: never\n");
+      const preload = join(dirname(canaryProbe), "count-config-reads.cjs");
+      const result = await runCommand(
+        [process.execPath, "--preload", preload, binaryEntry, "config", "get", "color"],
+        {
+          LANDO_USER_CONF_ROOT: root,
+        },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toBe("never");
+      expect(JSON.parse(result.stderr)).toEqual([1, 1]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("outside an app, the global alias policy decides the alias tokens the fast path intercepts", async () => {
     const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
     const run = (argv: readonly string[]) =>

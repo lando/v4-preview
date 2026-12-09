@@ -21,8 +21,10 @@ export type ColdSetting =
   | { readonly _tag: "unreadable"; readonly file: string };
 
 /** An acquisition shares one merge; each reader decides how to handle uncertainty and invalid values. */
-export const coldSettings = (layers: readonly ConfigLayer[]): ((path: readonly string[]) => ColdSetting) => {
-  const merged = mergeGlobalConfigSources(layers);
+export const coldSettings = (
+  layers: readonly ConfigLayer[],
+  merged = mergeGlobalConfigSources(layers),
+): ((path: readonly string[]) => ColdSetting) => {
   const precedence = [...layers].reverse();
   const discoveryRootFixed = layers.some((layer) => layer.layer === "default");
   return (path: readonly string[]): ColdSetting => {

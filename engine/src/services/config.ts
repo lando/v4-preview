@@ -1,4 +1,5 @@
 import {
+  type ColdConfigSnapshot,
   makeLandoPathsFromRoots,
   normalizeHostPlatform,
   resolveHostHome,
@@ -15,7 +16,10 @@ import { withConfigRootResolution } from "../config/roots.ts";
 
 export class GlobalConfigSources extends Context.Service<
   GlobalConfigSources,
-  ConfigDecoderInputs & { readonly snapshot?: typeof GlobalConfigSnapshot.Service }
+  ConfigDecoderInputs & {
+    readonly snapshot?: typeof GlobalConfigSnapshot.Service;
+    readonly coldConfig?: ColdConfigSnapshot;
+  }
 >()("@lando/engine/GlobalConfigSources") {}
 export class GlobalConfigSnapshot extends Context.Service<
   GlobalConfigSnapshot,
@@ -62,7 +66,7 @@ export const layerFromSources = Layer.effectContext(
     const captured = yield* GlobalConfigSources;
     if (captured.snapshot !== undefined) return snapshotContext(captured.snapshot);
     const sources = yield* Effect.try({
-      try: () => ConfigSources.readGlobalConfigSources(captured),
+      try: () => captured.coldConfig?.layers ?? ConfigSources.readGlobalConfigSources(captured),
       catch: (cause) =>
         cause instanceof ConfigError
           ? cause

@@ -2,6 +2,7 @@ import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/w
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
+import { captureColdConfig } from "@lando/paths";
 import { ToolingInputError } from "@lando/sdk/errors";
 import { Effect, Layer } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
@@ -200,7 +201,8 @@ const runCompiledCli = async (
   }
 
   setActiveTrace(undefined);
-  const configGlobals = invocation.configGlobals ?? (await readConfigCliGlobals(context.env));
+  const configGlobals =
+    invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
   const catalog = createPluginCommandCatalog({
     signal,
@@ -410,7 +412,7 @@ const runCompiledCli = async (
         return;
       }
       await emitDiagnosticLine(
-        commandErrorMessage({ error, additionalErrors: [] }, entry.spec.id, undefined, context.env),
+        commandErrorMessage({ error, additionalErrors: [] }, entry.spec.id, undefined, context),
         context,
       );
       context.setExitCode(1);
@@ -606,13 +608,16 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   };
   let context = supplied;
   try {
+    const entryConfig = options.hostProxy === undefined ? supplied.coldConfig : undefined;
+    const coldConfig = entryConfig ?? captureColdConfig({ env: supplied.env });
+    context = { ...supplied, env: coldConfig.env, coldConfig };
     if (options.hostProxy !== undefined) {
-      context = { ...supplied, cwd: await hostProxyCallCwd(options.hostProxy) };
+      context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
     await runDiscoveryOperation(
       options.discovery ?? {
         cwd: context.cwd,
-        resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
+        resolver: makeAppDiscoveryResolver(undefined, undefined, coldConfig),
       },
       () =>
         runCompiledCli(options.argv, {

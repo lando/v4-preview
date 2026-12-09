@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
-import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
+import { type ColdConfigSnapshot, captureColdConfig, updateHandoffDir } from "@lando/paths";
 
 import { isHelpColorMode } from "../src/cli/help-style";
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
@@ -43,9 +43,9 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
 };
 const isCompiledEntry = Bun.isStandaloneExecutable;
 
-const deferredReceiptRoots = () => {
+const deferredReceiptRoots = (config: ColdConfigSnapshot) => {
   try {
-    const roots = resolveLandoRoots({}, ["userDataRoot"]);
+    const roots = config.roots(["userDataRoot"]);
     return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
   } catch (error) {
     if (isRootRefusal(error)) return undefined; // Leave receipts alone until config is repaired.
@@ -70,7 +70,11 @@ const main = async (): Promise<void> => {
     });
     return;
   }
-  const sudoInvocation = sudoInvocationMessage(systemSudoInvocationHost(() => sudoGuardRoots(process.env)));
+  let captured: ColdConfigSnapshot | undefined;
+  const config = () => (captured ??= captureColdConfig());
+  const sudoInvocation = sudoInvocationMessage(
+    systemSudoInvocationHost(() => sudoGuardRoots(config().env, config())),
+  );
   if (sudoInvocation !== undefined) {
     await writeLine("stderr", sudoInvocation);
     process.exit(1);
@@ -94,15 +98,16 @@ const main = async (): Promise<void> => {
     return;
   }
   await runWithProcessSignalReraise(async (state) => {
-    const receiptRoots = deferredReceiptRoots();
+    const coldConfig = config();
+    const receiptRoots = deferredReceiptRoots(coldConfig);
     if (receiptRoots !== undefined) {
       const { surfaceDeferredUpdateReceipts } = await import("../src/cli/update-receipts.ts");
-      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots)) return;
+      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots, coldConfig)) return;
     }
     // Freeze host entry once: cold diagnostic gate, discovery, and runCli share this snapshot.
     // Full CliInvocation (IO) is assembled only on the dispatcher path so cold paths stay Effect-free.
     const capturedCwd = process.cwd();
-    const capturedEnv: Readonly<Record<string, string | undefined>> = { ...process.env };
+    const capturedEnv = coldConfig.env;
     // Only single-token forms can be remapped by commandAliases; multi-token
     // registered paths such as `recipes list` stay on the cold path in-app.
     const appSensitiveAlias =
@@ -111,7 +116,7 @@ const main = async (): Promise<void> => {
         landoControlRole(argv[0] ?? "") === "help");
     const discovery = {
       cwd: capturedCwd,
-      resolver: makeAppDiscoveryResolver(undefined, undefined, { env: capturedEnv }),
+      resolver: makeAppDiscoveryResolver(undefined, undefined, coldConfig),
     };
     const hasAppContext = async (): Promise<boolean> => {
       try {
@@ -126,7 +131,7 @@ const main = async (): Promise<void> => {
     // read; canonical ids and control flags never consult it.
     const configGlobals =
       appSensitiveAlias && !appAliasContext
-        ? await (await import("../src/cli/config-cli-globals")).readConfigCliGlobals(capturedEnv)
+        ? await (await import("../src/cli/config-cli-globals")).readConfigCliGlobals(capturedEnv, coldConfig)
         : undefined;
     const globalAliases = configGlobals?.commandAliases;
     const aliasRunsBuiltIn = async (alias: string, commandId: string): Promise<boolean> => {
@@ -158,7 +163,13 @@ const main = async (): Promise<void> => {
     ) {
       const { defaultShellenvShell, renderShellenv } = await import("../src/cli/commands/shellenv");
       try {
-        await writeLine("stdout", renderShellenv(defaultShellenvShell()));
+        await writeLine(
+          "stdout",
+          renderShellenv(
+            defaultShellenvShell(process.platform, capturedEnv),
+            coldConfig.roots(["userDataRoot"]).userDataRoot,
+          ),
+        );
         return;
       } catch (error) {
         if (!isRootRefusal(error)) throw error;
@@ -208,7 +219,7 @@ const main = async (): Promise<void> => {
       const { runCli } = await import("@lando/core/cli");
       const { processInvocationContext } = await import("../src/runtime/invocation-context");
       if (state.received() !== undefined) return;
-      const context = { ...processInvocationContext(), cwd: capturedCwd, env: capturedEnv };
+      const context = { ...processInvocationContext(), cwd: capturedCwd, env: capturedEnv, coldConfig };
       await runCli({
         argv,
         rootUrl: import.meta.url,

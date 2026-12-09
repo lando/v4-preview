@@ -109,7 +109,8 @@ export const createPluginCommandCatalog = ({
     const env = context?.env ?? process.env;
     let roots: ReturnType<typeof resolveLandoRoots>;
     try {
-      roots = resolveLandoRoots({ env }, ["userConfRoot", "userCacheRoot", "userDataRoot"]);
+      const required = ["userConfRoot", "userCacheRoot", "userDataRoot"] as const;
+      roots = context?.coldConfig?.roots(required) ?? resolveLandoRoots({ env }, required);
     } catch (error) {
       if (
         error instanceof InvalidConfigFile ||

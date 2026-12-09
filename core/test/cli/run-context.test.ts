@@ -5,6 +5,33 @@ import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { runCli } from "../../src/cli/index.ts";
 
+test("the next runCli sees edited config when the caller reuses the same context", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-cli-config-context-"));
+  try {
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    const context = {
+      cwd: root,
+      env: {
+        LANDO_USER_CONF_ROOT: root,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      },
+      io,
+      setExitCode: (code: number) => statuses.push(code),
+    };
+    for (const color of ["always", "never"]) {
+      await writeFile(join(root, "config.yml"), `color: ${color}\n`);
+      await runCli({ argv: ["config", "get", "color"], rootUrl: "", context });
+    }
+    expect(statuses).toEqual([0, 0]);
+    expect(io.stdout().trim().split(/\s+/)).toEqual(["always", "never"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("runCli confines IO, status, cwd, environment, and provider state to its invocation context (#2113)", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-cli-context-"));
   try {

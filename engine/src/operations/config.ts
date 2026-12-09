@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { configEditRecoveryDir, resolveConfigDiscovery, resolveLandoRoots } from "@lando/paths";
-import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { configEditRecoveryDir, resolveLandoRoots } from "@lando/paths";
+import { type ConfigLayer, InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -17,7 +17,12 @@ import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
 import { configFileError } from "../config/config-file-error.ts";
-import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
+import {
+  configDiscoveryFile,
+  configSourceStack,
+  decodeConfigStack,
+  validateConfigCandidate,
+} from "../config/config-repair.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
 import { configYamlSyntax } from "../config-write/document.ts";
 import { getAtPath } from "../config-write/dot-path";
@@ -150,11 +155,15 @@ const configWriteError = (path: string, cause: unknown): ConfigError =>
 
 const resolveConfigWritePath = (options: ConfigOptions): string => options.configPath ?? "";
 
-const readConfigText = (path: string): Effect.Effect<string, ConfigError> =>
-  Effect.try({
-    try: () => (existsSync(path) ? readFileSync(path, "utf8") : ""),
+const readRawConfig = (path: string, layers?: readonly ConfigLayer[]) => {
+  const layer = layers?.find((entry) => entry.layer === "config-file" && entry.file === path);
+  if (layer?.layer === "config-file")
+    return layer.error ? Effect.fail(configFileError(layer.error)) : Effect.succeed(layer.tree);
+  return Effect.try({
+    try: () => configYamlSyntax.parse(existsSync(path) ? readFileSync(path, "utf8") : ""),
     catch: (cause) => configReadError(path, cause),
   });
+};
 
 const parseConfigText = (path: string) => (text: string) =>
   Effect.try({ try: () => configYamlSyntax.parse(text), catch: (cause) => configReadError(path, cause) });
@@ -335,7 +344,7 @@ const metaConfigValidate = Effect.fnUntraced(function* (
   GlobalConfigSources
 > {
   const path = resolveConfigWritePath(options);
-  const stack = yield* configSourceStack(path);
+  const stack = yield* configSourceStack(path, "invocation");
   const decoded = yield* decodeConfigStack(stack, "error");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
   return {
@@ -430,16 +439,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const options = {
     ...inputOptions,
     configPath:
-      inputOptions.configPath ??
-      (yield* withConfigRootResolution(
-        () =>
-          resolveConfigDiscovery({
-            ...inputs.rootOverrides,
-            env: inputs.env,
-            host: inputs.host,
-            sources: inputs.sources,
-          }).configFile,
-      )),
+      inputOptions.configPath ?? (yield* withConfigRootResolution(() => configDiscoveryFile(inputs))),
   };
   const subcommand = options.subcommand ?? "view";
   if (subcommand === "telemetry") {
@@ -469,7 +469,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
         subcommand: "telemetry",
       };
     }
-    const stack = yield* configSourceStack(options.configPath);
+    const stack = yield* configSourceStack(options.configPath, "invocation");
     const decoded = yield* decodeConfigStack(stack, "warn");
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
     yield* publishCommandWarnings(decoded.success.warnings);
@@ -501,7 +501,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const key = options.key ?? options.path;
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
-      ? readConfigText(options.configPath).pipe(Effect.flatMap(parseConfigText(options.configPath)))
+      ? readRawConfig(options.configPath, inputs.coldConfig?.layers)
       : Effect.succeed({});
     const value =
       key === undefined
@@ -519,7 +519,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
       format: options.format ?? "table",
     };
   }
-  const stack = yield* configSourceStack(options.configPath);
+  const stack = yield* configSourceStack(options.configPath, "invocation");
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
   yield* publishCommandWarnings(decoded.success.warnings);

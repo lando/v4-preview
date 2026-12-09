@@ -106,7 +106,7 @@ export interface LandoGenerationRuntime {
 
 export const makeLandoGenerationRuntime = (
   options: LandoRuntimeOptions,
-  invocation: CliInvocationContext = processInvocationContext(),
+  { coldConfig: _entryConfig, ...invocation }: CliInvocationContext = processInvocationContext(),
 ): Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError> =>
   Result.map(prepareRuntime({ ...options, bootstrap: "app" }, undefined, invocation), (prepared) => ({
     host: makeGenerationHostBootstrapLayer(prepared.inputs, interactionServiceFor(prepared.options)),
@@ -297,6 +297,11 @@ export const prepareRuntime = (
           env: decoded.success.configSources?.env ?? true,
         },
         rootOverrides: rootOverridesFromConfig(decoded.success.config),
+        ...(invocation.coldConfig &&
+        decoded.success.config === undefined &&
+        decoded.success.configSources === undefined
+          ? { ...invocation.coldConfig.inputs, coldConfig: invocation.coldConfig }
+          : {}),
         ...(snapshot === undefined ? {} : { ...snapshot.inputs, snapshot }),
       },
     },

@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 
 export const resolvePluginToolingCacheRoot = Effect.fnUntraced(function* (cacheRoot: string | undefined) {
-  return cacheRoot ?? resolveLandoRoots({ env: (yield* CliInvocation).env }).userCacheRoot;
+  const { env, coldConfig } = yield* CliInvocation;
+  return cacheRoot ?? (coldConfig?.roots() ?? resolveLandoRoots({ env })).userCacheRoot;
 });
 
 export const resolvePluginsRoot = Effect.fnUntraced(function* (
@@ -22,5 +23,7 @@ export const resolvePluginsRoot = Effect.fnUntraced(function* (
       }),
     );
   }
-  return options.pluginsRoot ?? makeLandoPaths({ userDataRoot }).pluginsDir;
+  return (
+    options.pluginsRoot ?? makeLandoPaths({ userDataRoot, sources: { user: false, env: false } }).pluginsDir
+  );
 });

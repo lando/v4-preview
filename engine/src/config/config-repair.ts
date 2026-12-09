@@ -19,15 +19,26 @@ export const decodeConfigStack = Effect.fnUntraced(function* (
   });
 });
 
-export const configSourceStack = Effect.fnUntraced(function* (file?: string) {
-  const inputs = yield* GlobalConfigSources;
-  return yield* withConfigRootResolution(() => {
-    const path = resolveConfigDiscovery({
+export const configDiscoveryFile = (inputs: typeof GlobalConfigSources.Service) =>
+  (
+    inputs.coldConfig?.discovery() ??
+    resolveConfigDiscovery({
       ...inputs.rootOverrides,
       env: inputs.env,
       host: inputs.host,
       sources: inputs.sources,
-    }).configFile;
+    })
+  ).configFile;
+
+export const configSourceStack = Effect.fnUntraced(function* (
+  file?: string,
+  acquisition: "fresh" | "invocation" = "fresh",
+) {
+  const inputs = yield* GlobalConfigSources;
+  return yield* withConfigRootResolution(() => {
+    const path = configDiscoveryFile(inputs);
+    if (acquisition === "invocation" && inputs.coldConfig && (file === undefined || file === path))
+      return inputs.coldConfig.layers;
     return readGlobalConfigSources(
       file === undefined || file === path
         ? inputs
