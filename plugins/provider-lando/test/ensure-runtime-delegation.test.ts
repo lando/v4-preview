@@ -27,7 +27,7 @@ const host = (input: { readonly eligible: boolean; readonly placement: string })
   };
   return {
     uid: () => 1000,
-    isExecutable: (path) => input.eligible && ["/usr/bin/systemd-run", "/usr/bin/env"].includes(path),
+    isExecutable: (path) => input.eligible && ["/usr/bin/systemd-run", "/bin/sh"].includes(path),
     exists: (path) => path in files,
     readText: (path) => files[path],
     ownerUid: (path) => (path === `/sys/fs/cgroup${input.placement}` && path.includes("user@") ? 1000 : 0),

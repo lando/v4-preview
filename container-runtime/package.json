@@ -104,6 +104,7 @@
     "./podman/managed-status": "./src/podman/managed-status.ts",
     "./podman/managed-status-io": "./src/podman/managed-status-io.ts",
     "./podman/runtime-shutdown": "./src/podman/runtime-shutdown.ts",
+    "./podman/socket-url": "./src/podman/socket-url.ts",
     "./podman/container-events": "./src/podman/container-events.ts",
     "./podman/version-floor": "./src/podman/version-floor.ts",
     "./provider-assembly": "./src/provider-assembly.ts",
