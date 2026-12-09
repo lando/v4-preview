@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { captureColdConfig, makeLandoPaths } from "@lando/paths";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -18,7 +18,11 @@ const rootsForTest = () => {
   return { ...roots, [Symbol.dispose]: () => rmSync(roots.root, { recursive: true, force: true }) };
 };
 
-const runUninstall = (options: Parameters<typeof uninstall>[0], paths: () => readonly string[]) => {
+const runUninstall = (
+  options: Parameters<typeof uninstall>[0],
+  paths: () => readonly string[],
+  coldConfig?: Parameters<typeof uninstall>[1],
+) => {
   const maintainer: HostMaintenanceContribution = {
     id: "test-maintainer",
     uninstall: {
@@ -28,7 +32,7 @@ const runUninstall = (options: Parameters<typeof uninstall>[0], paths: () => rea
     },
   };
   return Effect.runPromise(
-    uninstall(options).pipe(
+    uninstall(options, coldConfig).pipe(
       Effect.provide(PrivateFileAccessService.layer),
       Effect.provideService(HostMaintenanceRegistry, {
         maintainers: [{ ...maintainer, pluginId: "@lando/test" }],
@@ -429,4 +433,29 @@ test("keep-data retires the install without consulting protected paths", async (
   expect(existsSync(protectedDir)).toBe(true);
   expect(existsSync(binary)).toBe(false);
   expect(existsSync(record)).toBe(false);
+});
+
+test("explicit uninstall roots win over the invocation's config snapshot", async () => {
+  using roots = rootsForTest();
+  using snapshotRoots = rootsForTest();
+  const coldConfig = captureColdConfig({
+    env: {
+      LANDO_USER_DATA_ROOT: snapshotRoots.userDataRoot,
+      LANDO_USER_CACHE_ROOT: snapshotRoots.userCacheRoot,
+      LANDO_USER_CONF_ROOT: snapshotRoots.userConfRoot,
+    },
+  });
+
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, { purge: true, dryRun: true }),
+    () => [],
+    coldConfig,
+  );
+
+  expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
+    target: roots.userDataRoot,
+  });
+  expect(result.steps.find((step) => step.id === "user-cache-root")).toMatchObject({
+    target: roots.userCacheRoot,
+  });
 });
