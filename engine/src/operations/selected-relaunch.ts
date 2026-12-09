@@ -1,6 +1,14 @@
 import { FileSyncStartError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import type { AppPlan, AppRef, FileSyncSessionSpec, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppRef,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BuildPrepareStamp,
+  type FileSyncSessionSpec,
+  type ProviderId,
+  type ServiceName,
+} from "@lando/sdk/schema";
 import type { EventServiceShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
@@ -9,7 +17,7 @@ import {
   type RuntimeProviderShape,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
@@ -30,7 +38,7 @@ import { scanAppUrls } from "./scan-app-urls.ts";
 import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
-import type { StartManagedScope } from "./start-file-sync.ts";
+import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { ownedContainers } from "./stop-selection.ts";
@@ -191,6 +199,14 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
             const environment = yield* openDatabaseCredentialSession(runtimePlan);
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
+            // A build.prepare job writes through its service's sync volume during apply, so the
+            // session must be running and settled before the job can run.
+            if (
+              Object.values(runtimePlan.services).some((service) =>
+                Schema.is(BuildPrepareStamp)(service.extensions[BUILD_PREPARE_EXTENSION_KEY]),
+              )
+            )
+              yield* startFileSyncSessions(runtimePlan, events);
             yield* bringDownSelectedServices({
               app: target.app,
               services: services.map(({ name }) => name),

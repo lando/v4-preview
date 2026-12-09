@@ -12,6 +12,8 @@ import {
   type ProviderCapabilities,
   ServiceName,
   type ServicePlan,
+  clonedServiceParent,
+  fileSyncOwner,
   landoServiceContainerName,
   serviceAppMount,
   validationIssue,
@@ -93,13 +95,6 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
     const steps = entry.buildPrepare ?? [];
     const consumer = services.get(entry.name);
     if (steps.length === 0 || consumer === undefined) continue;
-    if (consumer.mounts.some((mount) => mount.type === "bind" && mount.realization === "accelerated")) {
-      return yield* refuse(
-        [entry.name, "build", "prepare"],
-        `Service ${entry.name} runs build.prepare steps, but its app mount is accelerated by file sync, so the steps could not write to the files the service sees.`,
-        `Set services.${entry.name}.appMount.accelerate to false, or move the steps to services.${entry.name}.build.app.`,
-      );
-    }
     const identities = steps.map((step) => selectCommandIdentity({ stepUser: step.user, service: consumer }));
     const users = new Set(identities.map((identity) => identity.user ?? consumer.user ?? ""));
     if (users.size > 1) {
@@ -145,7 +140,13 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
       ...(consumer.projectUser === undefined ? {} : { projectUser: consumer.projectUser }),
       ...(workingDirectory === undefined ? {} : { workingDirectory }),
       ...(consumer.dotenv === undefined ? {} : { dotenv: consumer.dotenv }),
-      mounts: consumer.mounts,
+      // An accelerated bind shares the service's own sync volume and session, so the
+      // job writes the files the service will see and its writes sync to the host.
+      mounts: consumer.mounts.map((mount) =>
+        mount.type === "bind" && mount.realization === "accelerated"
+          ? { ...mount, syncOwner: fileSyncOwner(entry.name, mount) }
+          : mount,
+      ),
       endpoints: [],
       routes: [],
       // Only the generated jobs that fill the service's dependency environments: a
@@ -197,3 +198,17 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
   }
   return updated;
 });
+
+/** A prepare job mounts the project exactly as its service does, so it records the service's file-sync policy. */
+export const withBuildPrepareJobPolicies = <Policy>(
+  policies: Readonly<Record<string, Policy>>,
+  prepared: ReadonlyMap<string, ServicePlan>,
+): Record<string, Policy> => {
+  const recorded = { ...policies };
+  for (const service of prepared.values()) {
+    const parent = clonedServiceParent(service);
+    const policy = parent === undefined ? undefined : policies[parent];
+    if (policy !== undefined) recorded[service.name] = policy;
+  }
+  return recorded;
+};

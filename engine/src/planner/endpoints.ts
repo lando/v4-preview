@@ -42,7 +42,7 @@ import { endpointValidationError, normalizeEndpointFacts } from "../services/end
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { isAuthoredBuildStep } from "./authored-build-step.ts";
-import { createBuildPrepareJobs } from "./build-prepare.ts";
+import { createBuildPrepareJobs, withBuildPrepareJobPolicies } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
@@ -592,7 +592,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     fileSync,
     fileSyncPolicy: recordFileSyncPolicy({
       selected: selectedEngine,
-      services: servicePolicies,
+      services: withBuildPrepareJobPolicies(servicePolicies, prepared),
       ordinaryReason: input.ordinaryFileSyncReason,
     }),
     routes: prioritizeRoutes(routeAccumulator.routes),

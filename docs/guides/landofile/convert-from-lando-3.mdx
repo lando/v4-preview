@@ -191,7 +191,7 @@ Two differences from Lando 3 get a `needs-review` note on services with `build` 
 - A `build_as_root` hook runs in the image build, so it can't read your project. Move one that does, for example a script under `/app`, to `build.app` with `user: root`.
 - A `build` hook runs in a one-off job container, so only what it writes to your project or to the service's volumes stays. `composer install` and `npm ci` write to the project and keep working. Move a hook that installs into the container's own filesystem to `build.artifact`. See [Run steps before the service starts](../services/build-steps.mdx#run-steps-before-the-service-starts).
 
-Where file sync accelerates the service's app mount, Lando refuses `build.prepare` steps, so set `appMount.accelerate: false` on that service or move the steps to `build.app`.
+Converted `build` hooks run the same way where file sync accelerates the service's app mount: the job writes to the service's synced copy of your project, and those writes reach your project before `lando start` finishes.
 
 ### Service versions
 

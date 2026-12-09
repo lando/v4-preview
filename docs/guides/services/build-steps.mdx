@@ -113,7 +113,9 @@ All the steps in one `build.prepare` list run as one user, because they share on
 | `lando destroy`, then `lando start` | Run again |
 | `lando rebuild` | Run again, always |
 
-Lando refuses `build.prepare` on a service whose app mount file sync accelerates, because the job would write to files the service does not see. Set `appMount.accelerate: false` on that service, or use `build.app`. Scratch and global apps do not run `build.prepare` steps. They start normally and return a `LANDO_BUILD_PREPARE_NOT_RUN` warning for each service that declares them. For a global app, move those steps to `build.app`. A scratch fork reads your app's Landofile, so leave them in `build.prepare` there: they still run when you start the app itself.
+`build.prepare` works the same when file sync accelerates the service's app mount, as it does by default with the managed `lando` provider on Windows. The job mounts the service's own synced copy of your project, so it reads what the service will read, and the service sees the job's writes when it starts. Lando syncs your project into that copy before the job runs and waits for the job's writes to reach your project before `lando start` reports success. See [Accelerate app mounts with Mutagen](../setup/file-sync-mutagen.mdx).
+
+Scratch and global apps do not run `build.prepare` steps. They start normally and return a `LANDO_BUILD_PREPARE_NOT_RUN` warning for each service that declares them. For a global app, move those steps to `build.app`. A scratch fork reads your app's Landofile, so leave them in `build.prepare` there: they still run when you start the app itself.
 
 ## Step forms
 
@@ -265,6 +267,8 @@ lando app:cache:refresh
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"prepare\":\\s*\\[\\s*\"node build[.]mjs\"" } }} />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app-prepare\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"fileSync\":\\s*\\{\\s*\"planned\":\\s*\\{\\s*\"mode\":\\s*\"ordinary\",\\s*\"reason\":\\s*\"native-provider\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app-prepare\",\\s*\"mode\":\\s*\"ordinary\",\\s*\"reason\":\\s*\"native-provider\"" } }} />
     </Step>
     <Step name="cleanup-prepare-plan">
       <Cleanup />

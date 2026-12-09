@@ -28,7 +28,9 @@ import {
   type ServiceConfig,
   ServiceName,
   ServicePlan,
+  fileSyncVolumeName,
   formatValidationIssuePath,
+  plannedFileSyncSessions,
 } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import {
@@ -44,11 +46,13 @@ import {
   makeTestRuntimeProviderRegistry,
   planWithCapabilities,
 } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, Predicate, References, Schema, Tracer } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Predicate, References, Result, Schema, Tracer } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
+import { normalizeFileSyncBundle } from "../../src/operations/file-sync-bundle.ts";
 import { infoForPlan } from "../../src/operations/info.ts";
+import { projectFileSyncPolicy } from "../../src/operations/info-file-sync.ts";
 import { selectInfoPlan } from "../../src/operations/service-selection.ts";
 import { BUILD_PREPARE_NOT_RUN_EXTENSION_KEY } from "../../src/planner/build-prepare.ts";
 import { resolvePinnedArtifactTag } from "../../src/planner/service-types.ts";
@@ -1471,26 +1475,39 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("build.prepare refuses a service whose app mount file sync accelerates", async () => {
+  test("a build.prepare job on an accelerated app mount shares the service's own sync session", async () => {
     await withTempCwd(async () => {
-      await expect(
-        plan(
-          Schema.decodeUnknownSync(LandofileShape)({
-            name: "prepare-steps",
-            runtime: 4,
-            services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
-          }),
-          slowBindMountCapabilities,
-        ),
-      ).rejects.toMatchObject({
-        _tag: "LandofileValidationError",
-        issues: [
-          expect.objectContaining({
-            path: ["services", "web", "build", "prepare"],
-            suggestion: expect.stringContaining("appMount.accelerate"),
-          }),
-        ],
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "prepare-steps",
+        runtime: 4,
+        services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
       });
+
+      // When
+      const appPlan = await plan(landofile, slowBindMountCapabilities);
+
+      // Then
+      const web = appPlan.services[ServiceName.make("web")];
+      const job = appPlan.services[ServiceName.make("web-prepare")];
+      if (web === undefined || job === undefined) throw new Error("Expected web and its prepare job");
+      const webMount = serviceAppMount(web);
+      if (webMount === undefined) throw new Error("Expected web's app mount");
+      expect(webMount).toMatchObject({ realization: "accelerated", mountKey: "app-mount" });
+      expect(webMount.syncOwner).toBeUndefined();
+      expect(serviceAppMount(job)).toEqual({ ...webMount, syncOwner: "web" });
+      expect(appPlan.fileSync.map(({ session }) => `${session.service}/${session.mountKey}`)).toEqual([
+        "web/app-mount",
+      ]);
+      expect(
+        plannedFileSyncSessions(appPlan)?.map(({ service, volumeName }) => [service, volumeName]),
+      ).toEqual([["web", fileSyncVolumeName("prepare-steps", "web", "app-mount")]]);
+      expect(Result.isSuccess(normalizeFileSyncBundle(appPlan))).toBe(true);
+      const info = projectFileSyncPolicy(appPlan);
+      const [webInfo, jobInfo] = info.services;
+      if (webInfo === undefined) throw new Error("Expected web's file-sync info");
+      expect(info.reason).toBe("sole-engine");
+      expect(jobInfo).toEqual({ ...webInfo, service: "web-prepare" });
     });
   });
 

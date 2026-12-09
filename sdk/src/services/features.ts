@@ -45,7 +45,7 @@ import type { ServiceTypeHostFacts } from "./plugins.ts";
  * through a file-sync engine is decided later by core's finalization stage.
  */
 export type ServiceMountIntent =
-  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "origin">
+  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "syncOwner" | "origin">
   | Omit<TmpfsMountPlan, "origin">
   | Omit<InlineMountPlan, "origin">;
 

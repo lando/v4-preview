@@ -54,6 +54,10 @@ export const BindMountPlan = Schema.Struct({
   mountKey: Schema.optionalKey(Schema.String).annotate({
     description: "File-sync correlation key, present exactly when the mount is accelerated.",
   }),
+  syncOwner: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Service whose file-sync session and volume realize this accelerated bind; absent means this service's own.",
+  }),
   origin: originField,
   relativeTo: Schema.optionalKey(Schema.Literal("app")).annotate({
     description: "app when the source was resolved from the app root, so isolation can rebase or drop it.",
@@ -243,6 +247,10 @@ export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): r
 export const fileSyncVolumeName = (appName: string, serviceName: string, mountKey: string): string =>
   `${appName}-${serviceName}-${mountKey}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
 
+/** The service whose file-sync session realizes an accelerated bind: its `syncOwner`, else the mounting service. */
+export const fileSyncOwner = (serviceName: string, bind: Pick<BindMountPlan, "syncOwner">): string =>
+  bind.syncOwner ?? serviceName;
+
 /** One accelerated bind's expected file-sync session, derived from the plan alone. */
 export interface PlannedFileSyncSession {
   readonly service: string;
@@ -256,7 +264,10 @@ export interface PlannedFileSyncSession {
 /**
  * The single derivation of the sessions an app's accelerated binds need. The
  * planner builds `AppPlan.fileSync` from it and verifiers compare against it.
- * A bind marked accelerated without a `mountKey` yields `undefined`.
+ * A bind that names a `syncOwner` shares that service's session and adds none.
+ * A bind marked accelerated without a `mountKey`, or whose owner is in the
+ * plan without an accelerated bind of the same key and source, yields
+ * `undefined`. A selection may leave the owner out.
  */
 export const plannedFileSyncSessions = (plan: {
   readonly name: string;
@@ -267,6 +278,20 @@ export const plannedFileSyncSessions = (plan: {
     for (const mount of service.mounts) {
       if (mount.type !== "bind" || mount.realization !== "accelerated") continue;
       if (mount.mountKey === undefined) return undefined;
+      if (mount.syncOwner !== undefined) {
+        const owner = plan.services[mount.syncOwner];
+        if (owner === undefined) continue;
+        const owned = owner.mounts.some(
+          (candidate) =>
+            candidate.type === "bind" &&
+            candidate.realization === "accelerated" &&
+            candidate.syncOwner === undefined &&
+            candidate.mountKey === mount.mountKey &&
+            candidate.source === mount.source,
+        );
+        if (!owned) return undefined;
+        continue;
+      }
       sessions.push({
         service: serviceName,
         mountKey: mount.mountKey,
