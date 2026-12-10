@@ -294,24 +294,60 @@ expect(Exit.isFailure(failed) && Cause.pretty(failed.cause)).toContain(
   "app feature mutations are idempotent (no divergent writes)",
 );`}
       displayCode={`import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
+import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { runAppFeatureContract } from "@lando/sdk/test";
-import { scheduler } from "../src/scheduler.ts";
+
+const services = [
+  { serviceName: "web", serviceType: "php" },
+  { serviceName: "worker", serviceType: "php" },
+];
+
+// Clones a scheduler for each service the SCHEDULE_TARGET variable names.
+const fromConfig: AppFeatureDefinition = {
+  id: "example.from-config",
+  priority: 100,
+  selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) =>
+        ctx.addClonedService({
+          from: service.service.serviceName,
+          name: service.service.serviceName + "-scheduler",
+          command: ["crond", "-f"],
+        }),
+      ),
+    ),
+};
 
 test("a fromConfig selector picks only the service named in the environment", async () => {
   const recorded: string[] = [];
   await Effect.runPromise(
     runAppFeatureContract({
-      feature: scheduler,
-      services: [
-        { serviceName: "web", serviceType: "php" },
-        { serviceName: "worker", serviceType: "php" },
-      ],
+      feature: fromConfig,
+      services,
       env: { SCHEDULE_TARGET: "web" },
       onRecordedClones: (clones) => recorded.push(...clones.map((clone) => clone.from)),
     }),
   );
   expect(recorded).toEqual(["web"]);
+});
+
+test("two different commands for one service are a conflict", async () => {
+  const divergent: AppFeatureDefinition = {
+    id: "example.divergent-command",
+    priority: 100,
+    selectors: { types: ["php"] },
+    apply: (ctx) =>
+      Effect.sync(() =>
+        ctx.forEachSelected((service) => {
+          service.setCommand(["crond", "-f"]);
+          service.setCommand(["sleep", "infinity"]);
+        }),
+      ),
+  };
+  const exit = await Effect.runPromiseExit(runAppFeatureContract({ feature: divergent, services }));
+  expect(Exit.isFailure(exit)).toBe(true);
 });`}
     />
   </Step>
