@@ -11,6 +11,7 @@ import {
   type LandofileEvents,
   ProviderId,
   ServiceName,
+  type ToolingInvocationInput,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import {
@@ -88,6 +89,7 @@ const harness = (input: {
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
   const executed: string[] = [];
+  const targets: string[] = [];
   const frames: StreamFrameSinkFrame[] = [];
   const selections: string[] = [];
   const redaction = makeRedactionService();
@@ -100,7 +102,10 @@ const harness = (input: {
     root: AbsolutePath.make(process.cwd()),
     provider: service.provider,
     primaryService: service.name,
-    services: { [service.name]: service },
+    services: {
+      [service.name]: service,
+      [ServiceName.make("worker")]: { ...service, name: ServiceName.make("worker") },
+    },
     routes: [],
     fileSync: [],
     stores: [],
@@ -159,12 +164,13 @@ const harness = (input: {
               }).pipe(Effect.provide(resolverLayer)),
             );
             const { exitCode, stdout: output } = yield* selected.exec(
-              { app: plan.id, service: service.name, plan },
+              { app: plan.id, service: ServiceName.make(invocation.service ?? service.name), plan },
               {
                 command: invocation.commands[0] ?? [invocation.tool],
                 env,
               },
             );
+            targets.push(invocation.service ?? service.name);
             // A live sink receives provider output directly, so the result carries none of it.
             const sink = yield* Effect.serviceOption(StreamFrameSink);
             if (Option.isSome(sink) && output.length > 0) {
@@ -258,11 +264,17 @@ const harness = (input: {
   return {
     redaction,
     executed,
+    targets,
     frames,
     selections,
     plan,
-    run: (name: string) =>
-      Effect.runPromise(runTooling({ name }).pipe(Effect.provide(Layer.merge(layer, sink)), Effect.result)),
+    run: (name: string, input?: ToolingInvocationInput) =>
+      Effect.runPromise(
+        runTooling({ name, ...(input === undefined ? {} : { input }) }).pipe(
+          Effect.provide(Layer.merge(layer, sink)),
+          Effect.result,
+        ),
+      ),
     runWithSignal: (name: string, signal: AbortSignal) =>
       Effect.runPromiseExit(
         runTooling({ name, signal }).pipe(Effect.provide(Layer.mergeAll(layer, sink, canonical))),
@@ -460,6 +472,84 @@ test("brackets a top-level tooling run with its pre and post task events", async
   // Then the pre bracket, both authored steps, and the post bracket run in that order
   expect(result._tag).toBe("Success");
   expect(h.executed).toEqual(["echo before", "echo body-one", "echo body-two", "echo after"]);
+});
+
+test("bare task brackets follow the invocation's flag-selected service", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo body" },
+    },
+    events: {
+      "pre-build": [{ cmd: "echo before" }, { cmd: "echo explicit", service: "web" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  const result = await h.run("build", { _tag: "RawArgv", argv: ["--target", "worker"] });
+  expect(result._tag).toBe("Success");
+  expect(h.targets).toEqual(["worker", "web", "worker", "worker"]);
+});
+
+test.each([
+  [
+    "fixed task service",
+    { service: "worker", cmds: [{ service: "web", cmd: "echo body" }] },
+    ["worker", "web", "worker"],
+  ],
+  ["omitted task service", { cmds: [{ service: "worker", cmd: "echo body" }] }, ["web", "worker", "web"]],
+  ["host task service", { service: ":host", cmd: "echo body" }, ["web", "web"]],
+] as const)("bare task brackets honor the %s", async (_label, task, targets) => {
+  const h = harness({
+    tooling: { build: task },
+    events: {
+      "pre-build": [{ cmd: "echo before" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.targets).toEqual([...targets]);
+});
+
+test("bare task brackets keep the primary service when an optional selector flag is omitted", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":target", flags: { target: {} }, cmds: [{ service: "worker", cmd: "echo body" }] },
+    },
+    events: {
+      "pre-build": [{ cmd: "echo before" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.targets).toEqual(["web", "worker", "web"]);
+});
+
+test("inline event tasks ignore an omitted selector flag their steps never use", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: "web", cmd: "echo outer" },
+      child: { service: ":target", flags: { target: {} }, cmds: [{ service: "web", cmd: "echo child" }] },
+    },
+    events: { "pre-build": [{ task: "child" }] },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.executed).toEqual(["echo child", "echo outer"]);
+});
+
+test("canonical commands reached from events bracket the flag-selected service", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":host", cmd: "echo outer" },
+      child: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo child" },
+    },
+    events: {
+      "pre-build": [{ command: "app:child", flags: { target: "worker" } }],
+      "pre-child": [{ cmd: "echo before" }],
+      "post-child": [{ cmd: "echo after" }],
+    },
+  });
+  const result = await h.runWithSignal("build", new AbortController().signal);
+  expect(result._tag).toBe("Success");
+  expect(h.targets).toEqual(["worker", "worker", "worker"]);
 });
 
 test("resolves brackets for the canonical app-prefixed task name", async () => {

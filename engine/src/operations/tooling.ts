@@ -233,29 +233,27 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 
   const events = yield* Effect.serviceOption(EventService);
   const usesContainer = requiresProvider(compiled.normalized);
-  const prepareContainerStep = usesContainer
-    ? yield* prepareToolingContainerStep(
-        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
-        {
-          tool: options.name,
-          key: toolingLookupKey,
-          authored: authoredTaskNames.has(toolingLookupKey),
-          shape: client.task,
-        },
-        {
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-          ...(options.confirmParkedStart === undefined
-            ? {}
-            : { confirmParkedStart: options.confirmParkedStart }),
-        },
-      )
-    : undefined;
+  // Bracket steps can target a container even when the body runs on the host.
+  const prepareContainerStep = yield* prepareToolingContainerStep(
+    { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+    {
+      tool: options.name,
+      key: toolingLookupKey,
+      authored: authoredTaskNames.has(toolingLookupKey),
+      shape: client.task,
+    },
+    {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.confirmParkedStart === undefined ? {} : { confirmParkedStart: options.confirmParkedStart }),
+    },
+  );
   const result = yield* withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
         plan,
         tool: options.name,
         lookupKey: toolingLookupKey,
+        bracketService: compiled.bracketService,
         invocations,
         requiresProvider: usesContainer,
         ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),

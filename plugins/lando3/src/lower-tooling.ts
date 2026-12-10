@@ -15,7 +15,7 @@ import { type Report, lowerText } from "./lowering-report.ts";
 
 /** What the events lowerer needs to know about one converted task. */
 export interface LoweredTask {
-  /** Service a bare event command inherits: the fixed service, or the dynamic flag default. */
+  /** Task-level service selector, not a flag's default value. */
   readonly service: string | undefined;
 }
 
@@ -196,10 +196,7 @@ const lowerTask = (
     const target = lowerService(entry.service, [...path, "service"]);
     if (target === undefined) return undefined;
     task.service = target;
-    if (entry.service.startsWith(":")) {
-      const option = options[entry.service.slice(1)];
-      if (hasPlainObjectPrototype(option) && typeof option.default === "string") service = option.default;
-    } else service = entry.service;
+    service = target;
   } else if (entry.service !== undefined) {
     report(
       "unsupported",
