@@ -1824,6 +1824,43 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test("refuses a required follow log source for existing containers too", async () => {
+    await withTempCwd(async () => {
+      // Given a provider that cannot follow log files and a service type whose log source is required
+      const serviceType = followLogSourceServiceType(true);
+      const document = Schema.decodeUnknownSync(LandofileShape)({
+        name: "logs-app",
+        runtime: 4,
+        services: { worker: { type: serviceType.id, image: "alpine:3.22", home: false } },
+      });
+      // When the app is planned for containers that already exist
+      const exit = await Effect.runPromiseExit(
+        Effect.flatMap(AppPlanner, (appPlanner) =>
+          planWithCapabilities(
+            literalTestLandofile(document),
+            { ...providerLandoCapabilities, serviceLogSources: false },
+            {
+              purpose: "existing",
+            },
+          ).pipe(Effect.provideService(AppPlanner, appPlanner)),
+        ).pipe(
+          Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+          Effect.provide(Layer.succeed(PluginRegistry, registryWithServiceType(serviceType))),
+        ),
+      );
+      // Then the log-source refusal stands, because a plan field depends on it
+      const failure = expectSomeFailure(exit);
+      expect(failure).toBeInstanceOf(CapabilityError);
+      if (failure instanceof CapabilityError)
+        expect(failure).toMatchObject({
+          _tag: "CapabilityError",
+          service: "worker",
+          feature: "required follow log source worker-file",
+          capability: "serviceLogSources",
+        });
+    });
+  });
+
   test("records unavailable non-required follow log sources without mutating resolved sources", async () => {
     await withTempCwd(async () => {
       const serviceType = followLogSourceServiceType(false);

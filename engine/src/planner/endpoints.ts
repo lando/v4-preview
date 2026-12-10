@@ -56,12 +56,7 @@ import {
   projectUserTmpfsMounts,
   resolveProjectUser,
 } from "./project-user.ts";
-import {
-  mountResourceIntent,
-  publicationCapabilityError,
-  requiredLogSourceCapabilityError,
-  serviceResourceCapabilityErrors,
-} from "./resource-capabilities.ts";
+import { requiredLogSourceCapabilityError } from "./resource-capabilities.ts";
 import { stampGeneratedBackendTls } from "./route-certificate-defaults.ts";
 import { withRouteHostnameEnv } from "./route-hostname-env.ts";
 import { makeRouteAccumulator, prioritizeRoutes } from "./route-identity.ts";
@@ -429,18 +424,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: withArtifact }),
       );
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
-      artifactBuild: withArtifact.artifact?.kind === "build" || ownershipStep !== undefined,
-      ...(withArtifact.pullPolicy === undefined ? {} : { pullPolicy: withArtifact.pullPolicy }),
-    }))
-      yield* Effect.fail(error);
-
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
-      ...mountResourceIntent(withArtifact.mounts),
-    }))
-      yield* Effect.fail(error);
     const servicePlanWithHome = realizeServiceMounts(
       finalizeDataVersion(withArtifact, entry.dataVersionProcess),
       input.providerCapabilities,
@@ -531,12 +514,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       routerEnabled: input.routerEnabled,
       keys: entry.routeHostnameEnv ?? [],
     });
-
-    const publicationError = publicationCapabilityError(input.provider, input.providerCapabilities, {
-      name,
-      published: routedServicePlan.endpoints.some((endpoint) => endpoint.kind === "published"),
-    });
-    if (publicationError !== undefined) yield* Effect.fail(publicationError);
 
     serviceHostnames[name] = hostnames;
     environments.consumers.set(name, routedServicePlan);
