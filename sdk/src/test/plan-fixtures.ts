@@ -1,8 +1,17 @@
 import { DateTime, Result, Schema } from "effect";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, ServicePlan } from "../schema/index.ts";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  CurrentExecutableAppPlan,
+  ProviderId,
+  ServiceName,
+  ServicePlan,
+} from "../schema/index.ts";
 
 const checkServicePlan = Schema.decodeUnknownResult(Schema.toType(ServicePlan));
 const checkAppPlan = Schema.decodeUnknownResult(Schema.toType(AppPlan));
+const checkExecutableAppPlan = Schema.decodeUnknownResult(Schema.toType(CurrentExecutableAppPlan));
 
 const validFixture = <A>(fixture: string, result: Result.Result<A, Schema.SchemaError>): A => {
   if (Result.isFailure(result)) throw new Error(`Invalid ${fixture} fixture: ${result.failure.message}`);
@@ -14,6 +23,17 @@ const fixtureMetadata = () => ({
   source: "@lando/sdk/test",
   runtime: 4 as const,
 });
+
+/**
+ * Overrides replace whole fields. Pass `primaryService: undefined` for a plan
+ * with no elected primary service.
+ */
+export type AppPlanFixtureOverrides<Plan extends AppPlan = AppPlan> = Omit<
+  Partial<Plan>,
+  "primaryService"
+> & {
+  readonly primaryService?: ServiceName | undefined;
+};
 
 /**
  * Create an inert service fixture. Overrides replace whole fields; no artifact,
@@ -37,31 +57,53 @@ export const makeServicePlanFixture = (overrides: Partial<ServicePlan> = {}): Se
   return validFixture("service plan", checkServicePlan(plan));
 };
 
-/**
- * Create an inert synthetic app plan for pure tests. Overrides replace whole
- * fields. A custom services map replaces the default web service; the caller
- * may elect a different primary service explicitly. No execution marker is
- * supplied by default.
- */
-export const makeAppPlanFixture = (overrides: Partial<AppPlan> = {}): AppPlan => {
-  const provider = overrides.provider ?? ProviderId.make("test");
+const appPlanFields = (fixture: string, overrides: AppPlanFixtureOverrides) => {
+  const { primaryService, ...rest } = overrides;
+  const provider = rest.provider ?? ProviderId.make("test");
   const web = ServiceName.make("web");
-  const services = overrides.services ?? { [web]: makeServicePlanFixture({ provider }) };
-  const plan = {
+  const services = rest.services ?? { [web]: makeServicePlanFixture({ provider }) };
+  for (const [key, service] of Object.entries(services))
+    if (service.name !== key)
+      throw new Error(`Invalid ${fixture} fixture: services key "${key}" holds service "${service.name}"`);
+  const electsWeb = !Object.hasOwn(overrides, "primaryService") && Object.hasOwn(services, web);
+  const primary = electsWeb ? web : primaryService;
+  return {
     id: AppId.make("myapp"),
     name: "My App",
     slug: "myapp",
     root: AbsolutePath.make("/tmp/lando-sdk-fixture-myapp"),
     provider,
-    services,
-    ...(Object.hasOwn(services, web) ? { primaryService: web } : {}),
     routes: [],
     stores: [],
     fileSync: [],
     events: {},
     metadata: fixtureMetadata(),
     extensions: {},
-    ...overrides,
+    ...rest,
+    services,
+    ...(primary === undefined ? {} : { primaryService: primary }),
   };
-  return validFixture("app plan", checkAppPlan(plan));
 };
+
+/**
+ * Create an inert synthetic app plan for pure tests. The default plan has one
+ * `web` service, elected primary. A custom `services` map replaces it and keeps
+ * `web` as primary only when the map has a `web` service. No execution marker is
+ * supplied by default.
+ */
+export const makeAppPlanFixture = (overrides: AppPlanFixtureOverrides = {}): AppPlan =>
+  validFixture("app plan", checkAppPlan(appPlanFields("app plan", overrides)));
+
+/**
+ * Create a synthetic plan that is eligible for creation: the same defaults as
+ * {@link makeAppPlanFixture} plus the current `valueModel` marker. It still
+ * carries no image or command, so services that a provider will start need an
+ * `artifact` and `command` override.
+ */
+export const makeExecutableAppPlanFixture = (
+  overrides: AppPlanFixtureOverrides<CurrentExecutableAppPlan> = {},
+): CurrentExecutableAppPlan =>
+  validFixture(
+    "executable app plan",
+    checkExecutableAppPlan({ ...appPlanFields("executable app plan", overrides), valueModel: 1 }),
+  );

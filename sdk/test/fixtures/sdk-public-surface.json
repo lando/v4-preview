@@ -2554,6 +2554,7 @@
       "makeConfigTranslatorContractSuite",
       "makeDatasetContractSuite",
       "makeDoctorCheckContractSuite",
+      "makeExecutableAppPlanFixture",
       "makeFileSyncAppLifecycleContractSuite",
       "makeHttpClientContractSuite",
       "makeInteractionContractRenderer",
