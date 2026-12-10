@@ -1,4 +1,5 @@
 import { appFeatureServiceView, makeAppFeatureMutationLedger } from "../app-features/index.ts";
+import { canonicalJson } from "../digest/index.ts";
 import type { AppFeatureMutationConflictError } from "../errors/index.ts";
 import type { DatabaseConnection, ServiceConfig } from "../schema/index.ts";
 import type {
@@ -70,11 +71,12 @@ export const appFeatureServiceViews = (
 
 type AppFeatureMutatorName = Exclude<keyof AppFeatureServiceMutators, "service">;
 
-/** One mutator call `apply` made, in order, with the arguments it passed. */
+/** One mutator call `apply` made, in order, with its arguments snapshotted at call time. */
 interface RecordedAppFeatureMutation {
   readonly serviceName: string;
   readonly mutator: AppFeatureMutatorName;
-  readonly args: ReadonlyArray<unknown>;
+  /** Canonical JSON of the arguments as passed, so a reused mutable value cannot drift the comparison. */
+  readonly args: string;
 }
 
 /**
@@ -99,7 +101,7 @@ export const makeRecordingAppFeatureContext = (input: {
     readonly args: ReadonlyArray<unknown>;
     readonly write?: { readonly field: string; readonly key?: string; readonly value: unknown };
   }): void => {
-    log.push({ serviceName: call.service.serviceName, mutator: call.mutator, args: call.args });
+    log.push({ serviceName: call.service.serviceName, mutator: call.mutator, args: canonicalJson(call.args) });
     if (call.write === undefined) return;
     const write = {
       feature: input.harness.feature.id,

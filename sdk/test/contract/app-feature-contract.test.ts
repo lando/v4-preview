@@ -640,4 +640,50 @@ describe("runAppFeatureContract shared mutation ledger", () => {
     // Then
     expect(result._tag).toBe("Success");
   });
+
+  test("rejects mutator arguments shared and mutated between passes", async () => {
+    // Given one argv array the feature rewrites after each pass records it
+    const argv = ["serve"];
+    const feature: AppFeatureDefinition = {
+      id: "shared-argv",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachSelected((service) => service.setCommand(argv));
+          argv[0] = argv[0] === "serve" ? "sleep" : "serve";
+        }),
+    };
+
+    // When / Then
+    await expectAppFeatureFailure({ feature, services }, "app feature service mutations are replay-safe");
+  });
+
+  test("checks the replay pass for divergent writes", async () => {
+    // Given a feature that writes one command first and a conflicting pair on replay
+    let invocations = 0;
+    const feature: AppFeatureDefinition = {
+      id: "replay-conflict",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          invocations += 1;
+          if (invocations === 1) {
+            ctx.forEachSelected((service) => service.setCommand(["serve"]));
+            return;
+          }
+          ctx.forEachSelected((service) => {
+            service.setCommand(["serve", "one"]);
+            service.setCommand(["serve", "two"]);
+          });
+        }),
+    };
+
+    // When / Then
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature mutations are idempotent (no divergent writes)",
+    );
+  });
 });

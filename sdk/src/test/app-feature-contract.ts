@@ -143,6 +143,11 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     Exit.isFailure(replayExit) ? Cause.pretty(replayExit.cause) : undefined,
   );
   yield* requireAppFeature(
+    replay.conflicts.length === 0,
+    "app feature mutations are idempotent (no divergent writes)",
+    replay.conflicts,
+  );
+  yield* requireAppFeature(
     canonicalJson(first.clones) === canonicalJson(replay.clones),
     "app feature clone requests are replay-safe",
     { first: first.clones, second: replay.clones },
