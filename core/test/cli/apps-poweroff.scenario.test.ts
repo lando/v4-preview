@@ -14,31 +14,24 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { DateTime, Effect, Layer } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { poweroff, renderPoweroffResult } from "../../src/cli/commands/poweroff.ts";
 import { makePoweroffFixture } from "./poweroff-support";
 
 const providerId = ProviderId.make("lando");
 let dataRoot: string;
 
-const planAt = (root: string): AppPlan => ({
-  id: AppId.make("user-app"),
-  name: "user-app",
-  slug: "user-app",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("user-app"),
+    name: "user-app",
+    slug: "user-app",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const serviceAt = (root: string): ServiceRuntimeInfo => ({
   app: AppId.make("user-app"),

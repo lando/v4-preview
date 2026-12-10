@@ -61,7 +61,13 @@ import { HostProxyWorkerRecord, probeWorker } from "@lando/engine/subsystems/hos
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import type { FileSyncEngineShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import * as TestLandofileLayers from "../_support/landofile-layer.ts";
@@ -116,86 +122,87 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  ...(name === "database"
-    ? {
-        connection: {
-          family: "postgres" as const,
-          port: 5432,
-          creds: { user: "lando", database: "postgres", password: "start-database-canary" },
-        },
-      }
-    : {}),
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts: [],
-  endpoints:
-    name === "web"
-      ? [
-          {
-            kind: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { hostPort: 3000 },
-          },
-        ]
-      : [
-          {
-            kind: "published",
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    ...(name === "database"
+      ? {
+          connection: {
+            family: "postgres" as const,
             port: 5432,
-            protocol: "tcp",
-            name: "database",
-            publication: { hostPort: 5432 },
+            creds: { user: "lando", database: "postgres", password: "start-database-canary" },
           },
-        ],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+        }
+      : {}),
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    environment: {},
+    mounts: [],
+    endpoints:
+      name === "web"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { hostPort: 3000 },
+            },
+          ]
+        : [
+            {
+              kind: "published",
+              port: 5432,
+              protocol: "tcp",
+              name: "database",
+              publication: { hostPort: 5432 },
+            },
+          ],
+    routes: [],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 
-const hostProxyEnabledWeb: ServicePlan = {
+const hostProxyEnabledWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   type: "lando",
   extensions: {
     ...web.extensions,
     "@lando/core/service-features": { featureIds: ["lando.host-proxy"] },
   },
-};
+});
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-start-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-start"),
   name: "test-start",
   slug: "test-start",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-const routedPlan: AppPlan = {
+const routedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: { ...web, endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "http" }] },
+    [web.name]: makeServicePlanFixture({
+      ...web,
+      endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "http" }],
+    }),
   },
   routes: [
     {
@@ -207,9 +214,10 @@ const routedPlan: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
-const fileSyncWeb: ServicePlan = {
+const fileSyncWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   mounts: [
     {
@@ -224,9 +232,9 @@ const fileSyncWeb: ServicePlan = {
       mountKey: "app-mount",
     },
   ],
-};
+});
 
-const fileSyncWebWithExtra: ServicePlan = {
+const fileSyncWebWithExtra: ServicePlan = makeServicePlanFixture({
   ...fileSyncWeb,
   mounts: [
     ...fileSyncWeb.mounts,
@@ -244,7 +252,7 @@ const fileSyncWebWithExtra: ServicePlan = {
       mountKey: "mount-1",
     },
   ],
-};
+});
 
 const containerHelperRoots: string[] = [];
 let previousContainerHelperDir: string | undefined;
@@ -883,7 +891,7 @@ const globalPlan = (serviceIds: ReadonlyArray<string>): AppPlan => {
       return [service.name, service];
     }),
   );
-  return {
+  return makeAppPlanFixture({
     ...plan,
     id: AppId.make("global"),
     name: "global",
@@ -893,7 +901,8 @@ const globalPlan = (serviceIds: ReadonlyArray<string>): AppPlan => {
     routes: [],
     stores: [],
     fileSync: [],
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const makeAutoStartLayer = async (options: {
@@ -1858,13 +1867,13 @@ describe("lando start", () => {
 
   test("creates host-proxy session for default planned type:lando services", async () => {
     await withHostProxyArtifact(async () => {
-      const defaultLandoWeb: ServicePlan = {
+      const defaultLandoWeb: ServicePlan = makeServicePlanFixture({
         ...hostProxyEnabledWeb,
         extensions: {
           ...hostProxyEnabledWeb.extensions,
           "@lando/core/service-features": { featureIds: ["lando.host-proxy", "lando.env"] },
         },
-      };
+      });
       const eligiblePlan = {
         ...plan,
         services: { ...plan.services, [web.name]: defaultLandoWeb },
@@ -2320,7 +2329,11 @@ describe("lando start", () => {
     await withGlobalRoots(async () => {
       const moduleRoot = await realpath(await mkdtemp(join(process.cwd(), ".lando-start-global-module-")));
       try {
-        const userPlan: AppPlan = { ...plan, requires: { globalServices: ["traefik"] } };
+        const userPlan: AppPlan = makeAppPlanFixture({
+          ...plan,
+          requires: { globalServices: ["traefik"] },
+          primaryService: plan.primaryService,
+        });
         const harness = await makeAutoStartLayer({
           userPlan,
           globalServiceIds: [],
@@ -2398,7 +2411,7 @@ describe("lando start", () => {
   );
 
   test("creates and flushes a file-sync session before provider apply", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWeb },
       fileSync: [
@@ -2419,7 +2432,8 @@ describe("lando start", () => {
           },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const createdSessions: Array<{ readonly mountKey: string; readonly index: number }> = [];
     const order: string[] = [];
     let counter = 0;
@@ -2560,7 +2574,7 @@ describe("lando start", () => {
   });
 
   test("reuses an existing file-sync session on repeat app:start", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWeb },
       fileSync: [
@@ -2581,7 +2595,8 @@ describe("lando start", () => {
           },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const existingSpec = planWithFileSync.fileSync[0]?.session;
     if (existingSpec === undefined) throw new Error("Missing planned file-sync session");
     const existingRef = FileSyncSessionRef.make("session-web-app-mount");
@@ -2723,7 +2738,7 @@ describe("lando start", () => {
   });
 
   test("runs file-sync setup before creating the first accelerated session on app:start", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWeb },
       fileSync: [
@@ -2744,7 +2759,8 @@ describe("lando start", () => {
           },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let setupComplete = false;
     let availabilityChecks = 0;
@@ -2885,7 +2901,7 @@ describe("lando start", () => {
   });
 
   test("fails closed before provider apply when the file-sync adapter becomes unavailable", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWeb },
       fileSync: [
@@ -2906,7 +2922,8 @@ describe("lando start", () => {
           },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const createCalls: Array<string> = [];
     const destroyCalls: Array<string> = [];
     let availabilityChecks = 0;
@@ -3048,7 +3065,7 @@ describe("lando start", () => {
   });
 
   test("preserves prepared targets when deferred file-sync setup fails before apply", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWeb },
       fileSync: [
@@ -3069,7 +3086,8 @@ describe("lando start", () => {
           },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const createCalls: Array<string> = [];
     const destroyCalls: Array<string> = [];
     let availabilityChecks = 0;
@@ -3251,14 +3269,11 @@ describe("lando start", () => {
     const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
     process.env.LANDO_CONTAINER_HELPER_DIR = await fakeContainerHelperDir();
     process.env.LANDO_USER_DATA_ROOT = join(root, "data");
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [web.name]: {
-          ...hostProxyEnabledWeb,
-          mounts: fileSyncWebWithExtra.mounts,
-        },
+        [web.name]: makeServicePlanFixture({ ...hostProxyEnabledWeb, mounts: fileSyncWebWithExtra.mounts }),
       },
       fileSync: ["app-mount", "mount-1"].map((mountKey) => ({
         engineId: "mutagen",
@@ -3276,7 +3291,8 @@ describe("lando start", () => {
           excludes: [".git"],
         },
       })),
-    };
+      primaryService: plan.primaryService,
+    });
     const failure = new FileSyncStartError({
       engineId: "mutagen",
       message: "sync failed",
@@ -3438,7 +3454,7 @@ describe("lando start", () => {
   });
 
   test("retains resumed valid file-sync sessions when a later session fails", async () => {
-    const planWithFileSync: AppPlan = {
+    const planWithFileSync: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { ...plan.services, [web.name]: fileSyncWebWithExtra },
       fileSync: ["app-mount", "mount-1"].map((mountKey) => ({
@@ -3457,7 +3473,8 @@ describe("lando start", () => {
           excludes: [".git"],
         },
       })),
-    };
+      primaryService: plan.primaryService,
+    });
     const existingSpec = planWithFileSync.fileSync[0]?.session;
     if (existingSpec === undefined) throw new Error("Missing planned file-sync session");
     const existingRef = FileSyncSessionRef.make("session-web-app-mount");

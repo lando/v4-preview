@@ -21,8 +21,8 @@ import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provi
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const SECRET_VALUE = "supersecret-log-canary-9f3a";
@@ -64,24 +64,13 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "logs-redaction.test",
-  runtime: 4 as const,
-};
-
-const database: ServicePlan = {
+const database: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("database"),
   type: "postgres",
   provider: providerId,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   logSources: [
     Schema.decodeUnknownSync(LogSource)({
       id: "slow-query",
@@ -90,23 +79,17 @@ const database: ServicePlan = {
       strategy: "follow",
     }),
   ],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-logs-redaction"),
   name: "test-logs-redaction",
   slug: "test-logs-redaction",
   root: AbsolutePath.make("/tmp/test-logs-redaction"),
   provider: providerId,
   services: { [database.name]: database },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeLayer = (
   rawLines: string | readonly string[],

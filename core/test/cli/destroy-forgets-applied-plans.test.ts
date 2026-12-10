@@ -13,54 +13,35 @@ import {
   type AppPlan,
   GlobalConfig,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { ConfigService, PathsService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Exit, Layer, Schema } from "effect";
+import { Effect, Exit, Layer, Schema } from "effect";
 import { listServices } from "../../src/cli/commands/list.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("us586-verify-lando");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "destroy-forgets-applied-plans.test",
-  runtime: 4 as const,
-};
-
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "nginx",
   provider: providerId,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "http" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "us586-verify-lando",
   slug: "us586-verify-lando",
   root: AbsolutePath.make("/tmp/us586-verify-lando"),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const missingPodmanApi = {
   info: Effect.void,

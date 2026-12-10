@@ -40,8 +40,13 @@ import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
 import { logsSpec } from "../../src/cli/command-specs/app/logs.ts";
 import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps/scratch/logs.ts";
 import { globalLogsSpec } from "../../src/cli/command-specs/meta/global/logs.ts";
@@ -66,54 +71,38 @@ const capabilities: ProviderCapabilities = {
   composeSpec: "portable",
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "logs.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts: [],
-  endpoints:
-    name === "web"
-      ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
-      : [
-          {
-            kind: "published",
-            port: 5432,
-            protocol: "tcp",
-            name: "database",
-            publication: { hostPort: 5432 },
-          },
-        ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    endpoints:
+      name === "web"
+        ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
+        : [
+            {
+              kind: "published",
+              port: 5432,
+              protocol: "tcp",
+              name: "database",
+              publication: { hostPort: 5432 },
+            },
+          ],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-logs"),
   name: "test-logs",
   slug: "test-logs",
   root: AbsolutePath.make("/tmp/test-logs"),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-logs-scenario-")));
@@ -367,11 +356,12 @@ describe("lando logs", () => {
         strategy: "follow",
       }),
     ];
-    const webWithSources: ServicePlan = { ...web, logSources: webLogSources };
-    const planWithSources: AppPlan = {
+    const webWithSources: ServicePlan = makeServicePlanFixture({ ...web, logSources: webLogSources });
+    const planWithSources: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [webWithSources.name]: webWithSources, [database.name]: database },
-    };
+      primaryService: plan.primaryService,
+    });
     const harness = makeLogsLayer({ appPlan: planWithSources });
 
     await Effect.runPromise(
@@ -394,11 +384,15 @@ describe("lando logs", () => {
       stream: "stderr",
       strategy: "redirect",
     });
-    const webWithSources: ServicePlan = { ...web, logSources: [followSource, redirectSource] };
-    const planWithSources: AppPlan = {
+    const webWithSources: ServicePlan = makeServicePlanFixture({
+      ...web,
+      logSources: [followSource, redirectSource],
+    });
+    const planWithSources: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [webWithSources.name]: webWithSources, [database.name]: database },
-    };
+      primaryService: plan.primaryService,
+    });
     const harness = makeLogsLayer({ appPlan: planWithSources, serviceLogSources: false });
 
     await Effect.runPromise(
@@ -419,11 +413,15 @@ describe("lando logs", () => {
   });
 
   const withWebSources = (sources: ServicePlan["logSources"]): AppPlan => {
-    const webWithSources: ServicePlan = { ...web, ...(sources === undefined ? {} : { logSources: sources }) };
-    return {
+    const webWithSources: ServicePlan = makeServicePlanFixture({
+      ...web,
+      ...(sources === undefined ? {} : { logSources: sources }),
+    });
+    return makeAppPlanFixture({
       ...plan,
       services: { [webWithSources.name]: webWithSources, [database.name]: database },
-    };
+      primaryService: plan.primaryService,
+    });
   };
 
   test("--source restricts resolved sources to one declared source and sets LogOptions.source", async () => {
@@ -1075,11 +1073,12 @@ describe("lando logs", () => {
     });
   });
 
-  const cache: ServicePlan = { ...database, name: ServiceName.make("cache") };
-  const threeServicePlan: AppPlan = {
+  const cache: ServicePlan = makeServicePlanFixture({ ...database, name: ServiceName.make("cache") });
+  const threeServicePlan: AppPlan = makeAppPlanFixture({
     ...plan,
     services: { [web.name]: web, [database.name]: database, [cache.name]: cache },
-  };
+    primaryService: plan.primaryService,
+  });
 
   /** Runs the logs spec through the CLI boundary and returns the IO it wrote to. */
   const runLogsSpec = async (

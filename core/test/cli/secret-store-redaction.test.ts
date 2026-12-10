@@ -11,8 +11,9 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
+  AbsolutePath,
+  AppId,
   CommandResultEnvelope,
-  CurrentExecutableAppPlan,
   PluginManifest,
   ProviderId,
   ServiceName,
@@ -28,7 +29,12 @@ import {
   SecretStore,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { EmptyResultSchema } from "../../src/cli/spec/command-base.ts";
@@ -118,36 +124,21 @@ test.each([
       Layer.provide(Layer.mergeAll(base.layer, paths, RoutedSecretStore.SecretStoreRegistry.layer([plugin]))),
     );
     const redaction = RedactionService.layer.pipe(Layer.provide(store));
-    const metadata = { resolvedAt: "2026-06-01T00:00:00Z", source: "cli-test", runtime: 4 };
-    const plan = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
-      valueModel: 1,
-      id: "cli-secrets",
+    const plan = makeExecutableAppPlanFixture({
+      id: AppId.make("cli-secrets"),
       name: "cli-secrets",
       slug: "cli-secrets",
-      root: process.cwd(),
-      provider: provider.id,
-      primaryService: "web",
+      root: AbsolutePath.make(process.cwd()),
+      provider: ProviderId.make(provider.id),
       services: {
-        web: {
-          name: "web",
+        [ServiceName.make("web")]: makeServicePlanFixture({
           type: "test",
-          provider: provider.id,
+          provider: ProviderId.make(provider.id),
           environment: { DISPLAY_VALUE: { _tag: "SecretRef", reference } },
-          mounts: [],
           // Keep a secret in the projected result even though a provider cannot carry free-form state text.
           endpoints: [{ kind: "internal", protocol: "tcp", port: 8080, name: value }],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
     });
     const runtime = Layer.mergeAll(
       base.layer,

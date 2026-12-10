@@ -19,8 +19,8 @@ import {
   StreamFrameSink,
   type StreamFrameSinkFrame,
 } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Context, DateTime, Effect, Layer, Stream } from "effect";
-
 import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
 import { attachExecHostIo } from "../../src/cli/exec-host-io.ts";
 
@@ -28,40 +28,28 @@ const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x80, 0xfe, 
 const providerId = ProviderId.make("test");
 const serviceName = ServiceName.make("appserver");
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
     source: "exec-binary-pipe.test",
     runtime: 4,
   },
-  extensions: {},
-};
+});
 const web = ServiceName.make("web");
 
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("exec-binary-pipe"),
   name: "exec-binary-pipe",
   slug: "exec-binary-pipe",
   root: AbsolutePath.make("/tmp/exec-binary-pipe"),
   provider: providerId,
   primaryService: serviceName,
-  services: { [web]: { ...service, name: web }, [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
+  services: { [web]: makeServicePlanFixture({ ...service, name: web }), [serviceName]: service },
   metadata: service.metadata,
-  extensions: {},
-};
+});
 
 const concat = (chunks: ReadonlyArray<string | Uint8Array>): Uint8Array => {
   const encoded = chunks.map((chunk) =>

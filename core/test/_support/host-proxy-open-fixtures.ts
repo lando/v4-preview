@@ -14,8 +14,14 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 
 export const route = (
   over: Pick<RoutePlan, "hostname" | "scheme"> & { readonly service: string },
@@ -27,38 +33,26 @@ export const route = (
 });
 
 export const makePlan = (routes: RoutePlan[], serviceNames: string[]): AppPlan => {
-  const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "host-proxy-open", runtime: 4 as const };
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("myapp"),
     name: "myapp",
     slug: "myapp",
     root: AbsolutePath.make("/srv/apps/myapp"),
     provider: ProviderId.make("test"),
-    ...(serviceNames[0] === undefined ? {} : { primaryService: ServiceName.make(serviceNames[0]) }),
+    primaryService: serviceNames[0] === undefined ? undefined : ServiceName.make(serviceNames[0]),
     services: Object.fromEntries(
       serviceNames.map((name) => [
         name,
-        {
+        makeServicePlanFixture({
           name: ServiceName.make(name),
           provider: ProviderId.make("test"),
           type: "generic",
-          environment: {},
-          mounts: [],
-          routes: [],
           endpoints: [{ kind: "internal", protocol: "http", port: 80, name: "http", primary: true }],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+        }),
       ]),
     ),
     routes,
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 export const silentEventLayer = () =>
