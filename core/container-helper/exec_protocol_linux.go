@@ -43,8 +43,8 @@ func execFrameSignalValue(payload []byte) (byte, bool) {
 	}
 }
 
-// execFrameResizeValue decodes a RESIZE payload the parser already validated:
-// uint16 big-endian columns then rows, each at least 1.
+// execFrameResizeValue decodes a RESIZE payload: uint16 big-endian columns then
+// rows, each at least 1.
 func execFrameResizeValue(payload []byte) (cols, rows uint16) {
 	return binary.BigEndian.Uint16(payload[0:2]), binary.BigEndian.Uint16(payload[2:4])
 }

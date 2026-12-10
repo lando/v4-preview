@@ -110,7 +110,6 @@ const awaitExecStopped = (
   exec: SupervisedExec,
   execId: string,
   policy: { readonly maxAttempts: number; readonly delay: Duration.Duration },
-  requireStartEvidence: boolean,
 ): Effect.Effect<void, ProviderError> => {
   let observed: Exit.Exit<ExecObservation, ProviderError> = Exit.succeed({
     running: true,
@@ -118,7 +117,7 @@ const awaitExecStopped = (
     exitCode: undefined,
   });
   const stopped = (state: ExecObservation): boolean =>
-    !state.running && (!requireStartEvidence || state.pid !== undefined || (state.exitCode ?? 0) > 0);
+    !state.running && (state.pid !== undefined || (state.exitCode ?? 0) > 0);
   return runProbe(
     {
       id: "exec-disconnect-join",
@@ -176,7 +175,7 @@ export const cancelWedgedExec = (
       if (!state.running && state.pid === undefined) return;
     }
     yield* signalSupervisor(session);
-    yield* awaitExecStopped(session, execId, JOIN, true);
+    yield* awaitExecStopped(session, execId, JOIN);
   }).pipe(
     Effect.interruptible,
     Effect.timeout(CANCEL_BUDGET),

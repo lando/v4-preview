@@ -51,8 +51,6 @@ export interface ExecOptions {
   readonly onExecStarted?: () => void;
   /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
   readonly outputCancelled?: () => boolean;
-  /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
-  readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
 }
 
 interface ExecSession {
@@ -366,7 +364,6 @@ export const execStream = (
           session.containerId ?? containerName(plan, service),
           execId,
         );
-        let controlOutputAt: Ref.Ref<number> | undefined;
         const completionAbort = new AbortController();
         const hasStdin = command.stdin === "inherit" || command.stdinStream !== undefined;
         let responseHeadArrived = false;
@@ -393,41 +390,28 @@ export const execStream = (
           },
         }).pipe(
           Stream.tap((chunk) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               diagnostics.evidence.attachBytes += chunk.byteLength;
-              if (options.validateAttach !== undefined && controlOutputAt !== undefined)
-                yield* Ref.set(controlOutputAt, yield* Clock.currentTimeMillis);
-              return yield* Effect.try({
-                try: () => options.validateAttach?.feed(chunk),
-                catch: (cause) =>
-                  execFailure(session, {
-                    message: "Container exec control attachment was invalid.",
-                    details: { stage: "control-attach" },
-                    cause,
-                  }),
-              });
             }),
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
-          options.validateAttach !== undefined
-            ? Stream.drain
-            : Stream.flatMap((chunk) =>
-                Stream.fromIterable(
-                  decoder.feed(chunk).flatMap((frame) => {
-                    const previous = pendingDiagnostic;
-                    pendingDiagnostic = undefined;
-                    const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
-                    const text = textDecoder.decode(frame.payload);
-                    // Delay only the daemon's exact attach-copy frame until completion is proven.
-                    if (hasStdin && frame.stream === "stderr" && PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)) {
-                      diagnostics.evidence.stdinCopyError = true;
-                      pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
-                      return previous === undefined ? [] : [previous];
-                    }
-                    return previous === undefined ? [output] : [previous, output];
-                  }),
-                ),
-              ),
+          Stream.flatMap((chunk) =>
+            Stream.fromIterable(
+              decoder.feed(chunk).flatMap((frame) => {
+                const previous = pendingDiagnostic;
+                pendingDiagnostic = undefined;
+                const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
+                const text = textDecoder.decode(frame.payload);
+                // Delay only the daemon's exact attach-copy frame until completion is proven.
+                if (hasStdin && frame.stream === "stderr" && PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)) {
+                  diagnostics.evidence.stdinCopyError = true;
+                  pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
+                  return previous === undefined ? [] : [previous];
+                }
+                return previous === undefined ? [output] : [previous, output];
+              }),
+            ),
+          ),
           Stream.concat(
             Stream.suspend(() => {
               const pending = pendingDiagnostic;
@@ -470,7 +454,6 @@ export const execStream = (
           Effect.gen(function* () {
             const completedExitCode = yield* Ref.make<number | undefined>(undefined);
             const lastOutputAt = yield* Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.make(now)));
-            controlOutputAt = lastOutputAt;
             const attached =
               session.api.execAttachNeedsInspectCompletion === true
                 ? start.pipe(
@@ -505,27 +488,15 @@ export const execStream = (
             return attached.pipe(
               Stream.concat(
                 Stream.fromEffect(
-                  Effect.try({
-                    try: () => options.validateAttach?.end(),
-                    catch: (cause) =>
-                      execFailure(session, {
-                        message: "Container exec control attachment ended without a complete receipt.",
-                        details: { stage: "control-attach-end" },
-                        cause,
-                      }),
-                  }).pipe(
-                    Effect.andThen(
-                      Effect.suspend(() => {
-                        if (command.signal?.aborted === true) return Effect.interrupt;
-                        if (options.outputCancelled?.() === true) return Effect.void;
-                        return decoder.finish.pipe(
-                          mapFailures((cause) =>
-                            execFailure(session, { message: cause.message, details: cause.details, cause }),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
+                  Effect.suspend(() => {
+                    if (command.signal?.aborted === true) return Effect.interrupt;
+                    if (options.outputCancelled?.() === true) return Effect.void;
+                    return decoder.finish.pipe(
+                      mapFailures((cause) =>
+                        execFailure(session, { message: cause.message, details: cause.details, cause }),
+                      ),
+                    );
+                  }),
                 ).pipe(Stream.drain),
               ),
               Stream.concat(

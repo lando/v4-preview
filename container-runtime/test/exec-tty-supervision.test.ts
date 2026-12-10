@@ -111,6 +111,17 @@ const fixture = (options: FixtureOptions = {}) => {
   const name = serviceContainerName(options.plan ?? plan, String(service));
   const requests: EngineHttpRequest[] = [];
   const frames: Frame[] = [];
+  // Resolvers waiting for the payload to read a given number of frames, so nobody polls a clock.
+  const frameWaiters: Array<() => void> = [];
+  const pushFrame = (frame: Frame): void => {
+    frames.push(frame);
+    for (const resume of frameWaiters.splice(0)) resume();
+  };
+  const framesAtLeast = (count: number): Promise<void> =>
+    new Promise((resolve) => {
+      const check = () => (frames.length >= count ? resolve() : frameWaiters.push(check));
+      check();
+    });
   const controls: ReadonlyArray<string>[] = [];
   const execs = new Map<string, { readonly kind: "payload" | "control"; readonly signal?: string }>();
   const payloadStarted = Promise.withResolvers<void>();
@@ -203,7 +214,7 @@ const fixture = (options: FixtureOptions = {}) => {
             yield* Effect.promise(async () => {
               for await (const chunk of stdin) {
                 const frame = decodeFrame(chunk);
-                frames.push(frame);
+                pushFrame(frame);
                 if (frame.type === 2) {
                   signalled = true;
                   payloadFinished.resolve();
@@ -251,6 +262,7 @@ const fixture = (options: FixtureOptions = {}) => {
     api,
     requests,
     frames,
+    framesAtLeast,
     controls,
     payloadStarted: payloadStarted.promise,
     options: {
@@ -289,13 +301,13 @@ const createBodyOf = (f: ReturnType<typeof fixture>): Record<string, unknown> =>
   return create.body as Record<string, unknown>;
 };
 
-const waitFor = async (predicate: () => boolean, what: string): Promise<void> => {
-  const deadline = performance.now() + 2_000;
-  while (!predicate()) {
-    if (performance.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await Bun.sleep(5);
-  }
-};
+const awaitFrames = (f: ReturnType<typeof fixture>, count: number): Promise<void> =>
+  Effect.runPromise(
+    Effect.timeout(
+      Effect.promise(() => f.framesAtLeast(count)),
+      "2 seconds",
+    ),
+  );
 
 test("a TTY command is one piped exec with its initial size in the supervisor argv", async () => {
   const f = fixture({ exitOnEof: true });
@@ -364,16 +376,16 @@ test("keyboard bytes, resize events, and detach share one serialized frame chann
       ),
     ),
   );
-  await waitFor(() => f.frames.length >= 1, "the keyboard DATA frame");
+  await awaitFrames(f, 1);
   expect(f.frames.map((frame) => frame.type)).toEqual([0]);
   resize.resolve();
-  await waitFor(() => f.frames.length >= 2, "the RESIZE frame");
+  await awaitFrames(f, 2);
   expect(f.frames.map((frame) => frame.type)).toEqual([0, 3]);
   const resized = f.frames[1];
   if (resized === undefined) throw new TypeError("Expected a RESIZE frame");
   expect(resizePayload(resized)).toEqual([121, 43]);
   keyboard.resolve();
-  await waitFor(() => f.frames.length >= 3, "the EOF frame");
+  await awaitFrames(f, 3);
   expect(f.frames.map((frame) => frame.type)).toEqual([0, 3, 1]);
   await running;
 });

@@ -5,7 +5,7 @@ import { DateTime, Effect, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { exec, execStream } from "../src/podman/exec.ts";
+import { exec } from "../src/podman/exec.ts";
 import { exec as transportExec } from "../src/podman/exec-transport.ts";
 import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
@@ -128,19 +128,11 @@ const supervisorOptions = (api: EngineHttpApi, id: string) => ({
 });
 const ttyExec: ExecPath = (api, id) =>
   Effect.runPromise(Effect.flip(exec(plan, target, { ...payload, tty: true }, supervisorOptions(api, id))));
-const ttyExecStream: ExecPath = (api, id) =>
-  Effect.runPromise(
-    Effect.flip(
-      Effect.scoped(
-        Stream.runCollect(execStream(plan, target, { ...payload, tty: true }, supervisorOptions(api, id))),
-      ),
-    ),
-  );
 
 const paths = [
   { path: "raw exec", run: rawExec, supervises: false },
-  { path: "tty exec", run: ttyExec, supervises: true },
-  { path: "tty execStream", run: ttyExecStream, supervises: true },
+  // `exec` collects the supervised stream, so one row covers both provider entry points.
+  { path: "supervised exec", run: ttyExec, supervises: true },
 ] as const;
 
 const matrix = engines.flatMap((engine) => paths.map((path) => ({ ...engine, ...path })));

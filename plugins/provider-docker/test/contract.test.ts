@@ -360,13 +360,6 @@ const makeFakeApi = () => {
           }
           return { status: 200, body: JSON.stringify({ ExitCode: execs.get(execId) }) };
         }
-        if (
-          request.path.startsWith("/exec/") &&
-          request.path.includes("/resize?") &&
-          request.method === "POST"
-        ) {
-          return { status: 200, body: "" };
-        }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
           if (name !== null && name.length > 0) {

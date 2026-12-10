@@ -40,8 +40,8 @@ type execSupervisor struct {
 	code         int
 }
 
-// newExecSupervisor wraps a launched payload. onCancel, when set, abandons the
-// helper's own channels to the payload; the terminal mode has none.
+// newExecSupervisor wraps a launched payload. onCancel abandons the helper's
+// own channels to the payload when cancellation begins.
 func newExecSupervisor(process *os.Process, scan func() ([]int, error), onCancel func()) *execSupervisor {
 	return &execSupervisor{
 		process:   process,
@@ -57,9 +57,7 @@ func (s *execSupervisor) beginCancel(sig syscall.Signal) {
 		return
 	}
 	s.cancelling, s.cancelAt, s.cancelSignal = true, time.Now(), sig
-	if s.onCancel != nil {
-		s.onCancel()
-	}
+	s.onCancel()
 }
 
 func (s *execSupervisor) reap() (done bool) {

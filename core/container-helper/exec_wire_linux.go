@@ -25,7 +25,6 @@ func execNonceValid(nonce string) bool {
 	return err == nil && len(decoded) == 16 && strings.ToLower(nonce) == nonce
 }
 
-// parseExecSupervisorArgs accepts only that grammar, in that order.
 func parseExecSupervisorArgs(args []string) (execSupervisorArgs, bool) {
 	if len(args) < 2 || args[0] != "--nonce" || !execNonceValid(args[1]) {
 		return execSupervisorArgs{}, false

@@ -45,7 +45,6 @@ func TestExecRunTTYNaturalExitDrainsWritingSlaveHolder(t *testing.T) {
 	}
 }
 
-
 func TestExecRunTTYStdoutBackpressureDoesNotBlockCancellation(t *testing.T) {
 	root := t.TempDir()
 	payloadPath, ready := filepath.Join(root, "payload"), filepath.Join(root, "ready")
