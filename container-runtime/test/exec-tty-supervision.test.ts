@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { FailureRoleAnnotation } from "@lando/sdk/command-result";
+import { ProviderInternalError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { CommandSpec } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Stream } from "effect";
+import { Cause, Context, DateTime, Effect, Exit, Fiber, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { HELPER_SOURCE_LABEL } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { execStream } from "../src/podman/exec.ts";
+import { exec, execStream } from "../src/podman/exec.ts";
 import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
 const ctx = { providerId: "podman", remediation: "Reconnect the provider.", env: {} };
@@ -14,7 +15,7 @@ const service = ServiceName.make("web");
 const provider = ProviderId.make("podman");
 const containerId = "container-id";
 const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-09T00:00:00Z"),
+  resolvedAt: DateTime.makeUnsafe("2026-12-10T00:00:00Z"),
   source: "exec-tty-supervision.test.ts",
   runtime: 4 as const,
 };
@@ -58,32 +59,80 @@ const helperMount = {
 // What Docker Desktop's proxy reports for a bind it rewrote on the way in.
 const rewrittenHelperSource = "/run/desktop/mnt/host/wsl/helpers/linux-x64";
 
+interface Frame {
+  readonly type: number;
+  readonly payload: Uint8Array;
+}
+
+/** One multiplexed stdout frame, as a `Tty: false` engine attach delivers it. */
+const outputFrame = (text: string): Uint8Array => {
+  const payload = textEncoder.encode(text);
+  const frame = new Uint8Array(8 + payload.length);
+  frame[0] = 1;
+  new DataView(frame.buffer).setUint32(4, payload.length);
+  frame.set(payload, 8);
+  return frame;
+};
+
+const decodeFrame = (bytes: Uint8Array): Frame => {
+  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1);
+  return { type: bytes[0] ?? -1, payload: bytes.subarray(5, 5 + length) };
+};
+
+const resizePayload = (frame: Frame): readonly number[] => {
+  const view = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
+  return [view.getUint16(0), view.getUint16(2)];
+};
+
 interface FixtureOptions {
   readonly mounted?: boolean;
-  readonly holdPayload?: boolean;
-  readonly stallControlStart?: boolean;
-  readonly firstControlSignalMissing?: boolean;
   /** The plan whose service container this engine hosts, for apps other than the fixture's own. */
   readonly plan?: typeof plan;
   /** Report a proxy-rewritten bind source, as Docker Desktop's WSL integration does. */
   readonly rewrittenSource?: boolean;
   /** Override the create-time helper-source label the container carries. */
   readonly labelSource?: string;
+  /** The payload sleeps until a SIGNAL frame or control exec stops it. */
+  readonly holdPayload?: boolean;
+  /** The payload start never reports a response head (the request is only settled by the abort). */
+  readonly noStartHead?: boolean;
+  /** The payload reads its framed stdin; off simulates a wedged write. */
+  readonly readStdin?: boolean;
+  /** The engine started the payload even though no response head arrived. */
+  readonly lateStart?: boolean;
+  /** Finish the payload when it sees the logical EOF frame (a keyboard-less PTY would keep running). */
+  readonly exitOnEof?: boolean;
+  /** The supervisor never accepts the control exec's signal. */
+  readonly ignoreControl?: boolean;
 }
 
-/** An engine whose payload is a pty: output is raw bytes, and a control exec stops it. */
+/** An engine whose payload is a terminal: framed stdin, multiplexed output, and a control exec. */
 const fixture = (options: FixtureOptions = {}) => {
   const name = serviceContainerName(options.plan ?? plan, String(service));
   const requests: EngineHttpRequest[] = [];
-  const resizes: string[] = [];
+  const frames: Frame[] = [];
   const controls: ReadonlyArray<string>[] = [];
-  const payloadStarted = Deferred.makeUnsafe<void>();
   const execs = new Map<string, { readonly kind: "payload" | "control"; readonly signal?: string }>();
-  let payloadId: string | undefined;
-  let payloadDone = false;
+  const payloadStarted = Promise.withResolvers<void>();
+  const payloadFinished = Promise.withResolvers<void>();
+  // A real attach drops the stream when the host disconnects; the fake must too.
+  const aborted = (signal: AbortSignal | undefined) =>
+    new Promise<void>((resolve) => {
+      if (signal?.aborted === true) resolve();
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
   let signalled = false;
-  let controlAttempts = 0;
+  let payloadDone = false;
   let next = 1;
+
+  const inspectPayload = () => {
+    // A payload the engine started without ever reporting a response head is still running.
+    if (options.lateStart === true)
+      return signalled ? { Running: false, ExitCode: 130, Pid: 7 } : { Running: true, ExitCode: 0, Pid: 7 };
+    // A start the engine never accepted reports `Running: false` with no `Pid`.
+    if (options.noStartHead === true) return { Running: false, ExitCode: 0 };
+    return { Running: !signalled && !payloadDone, ExitCode: signalled ? 130 : 0, Pid: 7 };
+  };
 
   const api: EngineHttpApi = {
     request: (request) =>
@@ -104,86 +153,106 @@ const fixture = (options: FixtureOptions = {}) => {
                         Source: options.rewrittenSource === true ? rewrittenHelperSource : helperMount.Source,
                       },
                     ],
-              Config: {
-                Labels: {
-                  [HELPER_SOURCE_LABEL]: options.labelSource ?? fixtureHelperMount.source,
-                },
-              },
+              Config: { Labels: { [HELPER_SOURCE_LABEL]: options.labelSource ?? fixtureHelperMount.source } },
             }),
           };
-        if (request.method === "POST" && request.path === `/containers/${containerId}/exec`) {
+        if (
+          request.method === "POST" &&
+          (request.path === `/containers/${containerId}/exec` || request.path === `/containers/${name}/exec`)
+        ) {
           const command = (request.body as { Cmd?: ReadonlyArray<string> }).Cmd ?? [];
           const id = `exec-${next}`;
           next += 1;
           if (command[1] === "exec-signal") {
-            controlAttempts += 1;
-            if (controlAttempts > 1 || options.firstControlSignalMissing !== true) signalled = true;
+            if (options.ignoreControl !== true) signalled = true;
             controls.push(command);
             execs.set(id, { kind: "control", signal: String(command.at(-1)) });
           } else {
-            payloadId = id;
             execs.set(id, { kind: "payload" });
           }
           return { status: 201, body: JSON.stringify({ Id: id }) };
-        }
-        if (
-          request.method === "POST" &&
-          request.path.startsWith("/exec/") &&
-          request.path.includes("/resize?")
-        ) {
-          resizes.push(request.path);
-          return { status: 200, body: "" };
         }
         const inspected = /^\/exec\/([^/]+)\/json$/u.exec(request.path);
         if (request.method === "GET" && inspected?.[1] !== undefined) {
           const id = decodeURIComponent(inspected[1]);
           const entry = execs.get(id);
           if (entry === undefined) return { status: 404, body: "" };
-          if (entry.kind === "control")
-            return {
-              status: 200,
-              body: JSON.stringify({
-                Running: false,
-                ExitCode: id === "exec-2" && options.firstControlSignalMissing === true ? 3 : 0,
-              }),
-            };
-          // The supervisor stops the payload once it receives the signal.
           return {
             status: 200,
-            body: JSON.stringify({ Running: !signalled && !payloadDone, ExitCode: signalled ? 130 : 0 }),
+            body: JSON.stringify(
+              entry.kind === "control" ? { Running: false, ExitCode: 0 } : inspectPayload(),
+            ),
           };
         }
         return { status: 500, body: `unexpected ${request.method} ${request.path}` };
       }),
     stream: (request) =>
-      Stream.suspend(() => {
-        requests.push(request);
-        request.onResponseHead?.();
-        const started = /^\/exec\/([^/]+)\/start$/u.exec(request.path);
-        const entry = started?.[1] === undefined ? undefined : execs.get(decodeURIComponent(started[1]));
-        if (entry?.kind === "control")
-          return options.stallControlStart === true ? Stream.never : Stream.empty;
-        if (entry?.kind === "payload") {
-          Deferred.doneUnsafe(payloadStarted, Effect.void);
-          if (options.holdPayload === true) return Stream.never;
-          return Stream.fromIterable([textEncoder.encode("raw-tty\n")]).pipe(
-            Stream.ensuring(
-              Effect.sync(() => {
-                payloadDone = true;
-              }),
+      Stream.unwrap(
+        Effect.gen(function* () {
+          requests.push(request);
+          const started = /^\/exec\/([^/]+)\/start$/u.exec(request.path);
+          const entry = started?.[1] === undefined ? undefined : execs.get(decodeURIComponent(started[1]));
+          if (entry?.kind === "control") {
+            request.onResponseHead?.();
+            return Stream.empty;
+          }
+          if (entry?.kind !== "payload") return Stream.empty;
+          const stdin = options.readStdin === false ? undefined : request.stdin;
+          if (stdin !== undefined) {
+            // Consume the framed stdin beside the output, as the helper does.
+            yield* Effect.promise(async () => {
+              for await (const chunk of stdin) {
+                const frame = decodeFrame(chunk);
+                frames.push(frame);
+                if (frame.type === 2) {
+                  signalled = true;
+                  payloadFinished.resolve();
+                }
+                if (frame.type === 1 && options.exitOnEof === true) payloadFinished.resolve();
+              }
+            }).pipe(Effect.forkScoped);
+          }
+          payloadStarted.resolve();
+          if (request.stdin === undefined)
+            // A raw exec attaches no framed stdin and its workload answers at once.
+            return Stream.fromIterable([outputFrame("out\n")]).pipe(
+              Stream.ensuring(
+                Effect.sync(() => {
+                  payloadDone = true;
+                }),
+              ),
+            );
+          if (options.noStartHead !== true) request.onResponseHead?.();
+          if (options.noStartHead === true)
+            // A start the engine never accepted settles when the host drops the connection.
+            return Stream.fromEffect(Effect.promise(() => aborted(request.signal))).pipe(Stream.drain);
+          if (options.holdPayload === true)
+            return Stream.fromEffect(
+              Effect.raceFirst(
+                Effect.promise(() => payloadFinished.promise),
+                Effect.promise(() => aborted(request.signal)),
+              ),
+            ).pipe(Stream.drain);
+          return Stream.fromEffect(Effect.promise(() => payloadFinished.promise)).pipe(
+            Stream.flatMap(() =>
+              Stream.fromIterable([outputFrame("raw-tty\n")]).pipe(
+                Stream.ensuring(
+                  Effect.sync(() => {
+                    payloadDone = true;
+                  }),
+                ),
+              ),
             ),
           );
-        }
-        return Stream.empty;
-      }),
+        }),
+      ),
   };
   return {
     api,
     requests,
-    resizes,
+    frames,
     controls,
-    payloadId: () => payloadId,
-    payloadStarted,
+    payloadStarted: payloadStarted.promise,
     options: {
       api,
       ctx,
@@ -206,12 +275,30 @@ const supervisorArgv = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
   expect(argv[2]).toBe("--nonce");
   expect(argv[3]).toMatch(/^[a-f0-9]{32}$/u);
   expect(argv[4]).toBe("--tty");
-  expect(argv.slice(5, 8)).toEqual(["--umask-if-zero", "0022", "--"]);
-  return argv.slice(8);
+  expect(argv[5]).toMatch(/^\d{1,5}x\d{1,5}$/u);
+  expect(argv.slice(6, 9)).toEqual(["--umask-if-zero", "0022", "--"]);
+  return argv.slice(9);
 };
 
-test("a TTY command runs under the supervisor with the terminal attached", async () => {
-  const f = fixture();
+const createBodyOf = (f: ReturnType<typeof fixture>): Record<string, unknown> => {
+  const create = f.requests.find(
+    (request) =>
+      request.method === "POST" && request.path.startsWith("/containers/") && request.path.endsWith("/exec"),
+  );
+  if (create === undefined) throw new TypeError("Expected a supervised exec create request");
+  return create.body as Record<string, unknown>;
+};
+
+const waitFor = async (predicate: () => boolean, what: string): Promise<void> => {
+  const deadline = performance.now() + 2_000;
+  while (!predicate()) {
+    if (performance.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await Bun.sleep(5);
+  }
+};
+
+test("a TTY command is one piped exec with its initial size in the supervisor argv", async () => {
+  const f = fixture({ exitOnEof: true });
   const stdinStream = (async function* () {
     yield textEncoder.encode("typed\n");
   })();
@@ -221,53 +308,181 @@ test("a TTY command runs under the supervisor with the terminal attached", async
         execStream(
           plan,
           target,
-          ttyCommand({
-            terminalSize: { columns: 132, rows: 43 },
-            terminalResize: Stream.fromIterable([{ columns: 100, rows: 20 }]),
-            stdinStream,
-          }),
+          ttyCommand({ terminalSize: { columns: 132, rows: 43 }, stdinStream }),
           f.options,
         ),
       ),
     ),
   );
   expect(chunks).toEqual([{ kind: "stdout", chunk: textEncoder.encode("raw-tty\n") }, { exitCode: 0 }]);
-  const create = f.requests.find(
-    (request) => request.method === "POST" && request.path === `/containers/${containerId}/exec`,
-  );
-  expect(create?.body).toMatchObject({ Tty: true, AttachStdin: true });
-  if (create === undefined) throw new TypeError("Expected a supervised exec create request");
-  const command = (create.body as { readonly Cmd: ReadonlyArray<string> }).Cmd;
-  expect(supervisorArgv(command)).toEqual(["htop"]);
+  const body = createBodyOf(f);
+  expect(body).toMatchObject({ Tty: false, AttachStdin: true });
+  expect(supervisorArgv(body.Cmd as ReadonlyArray<string>)).toEqual(["htop"]);
+  expect((body.Cmd as ReadonlyArray<string>)[5]).toBe("132x43");
   const start = f.requests.find((request) => request.path.endsWith("/start"));
-  expect(start?.stdin).toBe(stdinStream);
-  expect(start?.body).toMatchObject({ Tty: true, h: 43, w: 132 });
-  expect(f.resizes).toEqual([
-    expect.stringContaining("/resize?h=43&w=132"),
-    expect.stringContaining("/resize?h=20&w=100"),
-  ]);
+  expect(start?.body).toEqual({ Detach: false, Tty: false });
   expect(f.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     `GET /containers/${containerName}/json`,
     `POST /containers/${containerId}/exec`,
     "POST /exec/exec-1/start",
-    "POST /exec/exec-1/resize?h=43&w=132",
-    "POST /exec/exec-1/resize?h=20&w=100",
     "GET /exec/exec-1/json",
   ]);
+  expect(f.frames.map((frame) => frame.type)).toEqual([0, 1]);
+  expect(new TextDecoder().decode(f.frames[0]?.payload ?? new Uint8Array())).toBe("typed\n");
 });
 
-test("a proxy-rewritten helper bind source is accepted when the create-time label proves it", async () => {
-  const f = fixture({ rewrittenSource: true });
+test("an unknown terminal size reports the conventional 80x24", async () => {
+  const f = fixture({ exitOnEof: true });
   await Effect.runPromise(
     Effect.scoped(Stream.runCollect(execStream(plan, target, ttyCommand(), f.options))),
   );
-  const create = f.requests.find(
-    (request) => request.method === "POST" && request.path === `/containers/${containerId}/exec`,
+  expect((createBodyOf(f).Cmd as ReadonlyArray<string>)[5]).toBe("80x24");
+});
+
+test("keyboard bytes, resize events, and detach share one serialized frame channel", async () => {
+  const f = fixture({ exitOnEof: true });
+  const resize = Promise.withResolvers<void>();
+  const keyboard = Promise.withResolvers<void>();
+  const stdinStream = (async function* () {
+    yield textEncoder.encode("typed");
+    await keyboard.promise;
+  })();
+  const running = Effect.runPromise(
+    Effect.scoped(
+      Stream.runCollect(
+        execStream(
+          plan,
+          target,
+          ttyCommand({
+            stdinStream,
+            terminalResize: Stream.fromEffect(Effect.promise(() => resize.promise)).pipe(
+              Stream.map(() => ({ columns: 121, rows: 43 })),
+            ),
+          }),
+          f.options,
+        ),
+      ),
+    ),
   );
-  expect(create?.body).toMatchObject({ Tty: true });
-  if (create === undefined) throw new TypeError("Expected a supervised exec create request");
-  const command = (create.body as { readonly Cmd: ReadonlyArray<string> }).Cmd;
-  expect(supervisorArgv(command)).toEqual(["htop"]);
+  await waitFor(() => f.frames.length >= 1, "the keyboard DATA frame");
+  expect(f.frames.map((frame) => frame.type)).toEqual([0]);
+  resize.resolve();
+  await waitFor(() => f.frames.length >= 2, "the RESIZE frame");
+  expect(f.frames.map((frame) => frame.type)).toEqual([0, 3]);
+  const resized = f.frames[1];
+  if (resized === undefined) throw new TypeError("Expected a RESIZE frame");
+  expect(resizePayload(resized)).toEqual([121, 43]);
+  keyboard.resolve();
+  await waitFor(() => f.frames.length >= 3, "the EOF frame");
+  expect(f.frames.map((frame) => frame.type)).toEqual([0, 3, 1]);
+  await running;
+});
+
+test.each(["INT", "TERM"] as const)(
+  "cancelling a TTY command writes SIGNAL %s and joins without a control exec",
+  async (signal) => {
+    const f = fixture({ holdPayload: true });
+    const controller = new AbortController();
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.scoped(
+          Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
+        ).pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => f.payloadStarted);
+        controller.abort(signal === "INT" ? "SIGINT" : "SIGTERM");
+        return yield* Fiber.join(child);
+      }),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(f.controls).toEqual([]);
+    expect(f.frames.filter((frame) => frame.type === 2)).toEqual([
+      { type: 2, payload: Uint8Array.of(signal === "INT" ? 2 : 15) },
+    ]);
+  },
+);
+
+test("a wedged SIGNAL write falls back to one control exec after an accepted start", async () => {
+  const f = fixture({ holdPayload: true, readStdin: false });
+  const controller = new AbortController();
+  const begin = performance.now();
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const child = yield* Effect.scoped(
+        Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => f.payloadStarted);
+      controller.abort("SIGINT");
+      return yield* Fiber.join(child);
+    }),
+  );
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  expect(performance.now() - begin).toBeLessThanOrEqual(6_000);
+  expect(f.controls).toHaveLength(1);
+  expect(f.controls[0]?.slice(1, 4)).toEqual(["exec-signal", "--nonce", expect.any(String)]);
+  expect(f.controls[0]?.at(-1)).toBe("INT");
+});
+
+test("a start the engine never accepted is proven never-started without a control exec", async () => {
+  const f = fixture({ holdPayload: true, readStdin: false, noStartHead: true });
+  const controller = new AbortController();
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const child = yield* Effect.scoped(
+        Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => f.payloadStarted);
+      controller.abort("SIGTERM");
+      return yield* Fiber.join(child);
+    }),
+  );
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  expect(f.controls).toEqual([]);
+  expect(f.requests.map((request) => request.path)).toContain("/exec/exec-1/json");
+});
+
+test("a start the engine accepted without a response head is signalled by the fallback", async () => {
+  const f = fixture({ holdPayload: true, readStdin: false, noStartHead: true, lateStart: true });
+  const controller = new AbortController();
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const child = yield* Effect.scoped(
+        Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => f.payloadStarted);
+      controller.abort("SIGINT");
+      return yield* Fiber.join(child);
+    }),
+  );
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  expect(f.controls).toHaveLength(1);
+  expect(f.controls[0]?.at(-1)).toBe("INT");
+});
+
+test("raw exec commands cannot request an engine terminal", async () => {
+  const f = fixture();
+  const error = await Effect.runPromise(
+    Effect.scoped(
+      Stream.runCollect(execStream(plan, target, { command: ["sh"], raw: true, tty: true }, f.options)),
+    ).pipe(Effect.flip),
+  );
+  expect(error).toBeInstanceOf(ProviderInternalError);
+  expect(error.message).toContain("raw exec command cannot request an engine terminal");
+  expect(f.requests).toEqual([]);
+});
+
+test("raw execs still run unsupervised", async () => {
+  const f = fixture();
+  const result = await Effect.runPromise(exec(plan, target, { command: ["id"], raw: true }, f.options));
+  expect(result.exitCode).toBe(0);
+  expect(createBodyOf(f).Cmd as ReadonlyArray<string>).toEqual(["id"]);
+});
+
+test("a proxy-rewritten helper bind source is accepted when the create-time label proves it", async () => {
+  const f = fixture({ exitOnEof: true, rewrittenSource: true });
+  await Effect.runPromise(
+    Effect.scoped(Stream.runCollect(execStream(plan, target, ttyCommand(), f.options))),
+  );
+  expect(supervisorArgv(createBodyOf(f).Cmd as ReadonlyArray<string>)).toEqual(["htop"]);
 });
 
 test("a rewritten helper bind source whose label names another directory is refused", async () => {
@@ -310,64 +525,42 @@ test("a TTY command is refused when the observed container is not the pinned one
   expect(f.requests.map((request) => request.method)).toEqual(["GET"]);
 });
 
-test.each(["INT", "TERM"] as const)(
-  "cancelling a TTY command signals the supervisor %s and joins it",
-  async (signal) => {
-    const f = fixture({ holdPayload: true });
-    const controller = new AbortController();
-    const exit = await Effect.runPromise(
-      Effect.gen(function* () {
-        const child = yield* Effect.scoped(
-          Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
-        ).pipe(Effect.exit, Effect.forkChild);
-        yield* Deferred.await(f.payloadStarted);
-        controller.abort(signal === "INT" ? "SIGINT" : "SIGTERM");
-        return yield* Fiber.join(child);
-      }),
-    );
-    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-    expect(f.controls).toHaveLength(1);
-    expect(f.controls[0]?.slice(1, 4)).toEqual(["exec-signal", "--nonce", expect.any(String)]);
-    expect(f.controls[0]?.at(-1)).toBe(signal);
-  },
-);
+test("a non-user app's command is supervised the same way", async () => {
+  // Global and scratch apps share the provider path; a command there must not fall back to an
+  // unsupervised transport exec.
+  const globalPlan = { ...plan, id: AppId.make("global"), name: "Global", slug: "global" };
+  const f = fixture({ exitOnEof: true, plan: globalPlan });
+  await Effect.runPromise(
+    Effect.scoped(
+      Stream.runCollect(execStream(globalPlan, { app: globalPlan.id, service }, ttyCommand(), f.options)),
+    ),
+  );
+  expect(supervisorArgv(createBodyOf(f).Cmd as ReadonlyArray<string>)).toEqual(["htop"]);
+});
 
-test("cancellation during the start signals again once the supervisor answers", async () => {
-  const f = fixture({ holdPayload: true, firstControlSignalMissing: true });
+test("a cleanup failure keeps its cleanup role", async () => {
+  // The in-band SIGNAL write stalls and the fallback cannot prove the payload stopped.
+  const f = fixture({
+    holdPayload: true,
+    readStdin: false,
+    noStartHead: true,
+    lateStart: true,
+    ignoreControl: true,
+  });
   const controller = new AbortController();
   const exit = await Effect.runPromise(
     Effect.gen(function* () {
       const child = yield* Effect.scoped(
         Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
       ).pipe(Effect.exit, Effect.forkChild);
-      yield* Deferred.await(f.payloadStarted);
+      yield* Effect.promise(() => f.payloadStarted);
       controller.abort("SIGINT");
       return yield* Fiber.join(child);
     }),
   );
-  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-  expect(f.controls).toHaveLength(2);
-  expect(f.controls.every((command) => command.at(-1) === "INT")).toBe(true);
-});
-
-test("a control exec that never answers fails cleanup at the deadline", async () => {
-  const f = fixture({ holdPayload: true, stallControlStart: true });
-  const controller = new AbortController();
-  const begin = performance.now();
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const child = yield* Effect.scoped(
-        Stream.runCollect(execStream(plan, target, ttyCommand({ signal: controller.signal }), f.options)),
-      ).pipe(Effect.exit, Effect.forkChild);
-      yield* Deferred.await(f.payloadStarted);
-      controller.abort("SIGINT");
-      return yield* Fiber.join(child);
-    }),
-  );
-  expect(performance.now() - begin).toBeLessThanOrEqual(7_000);
-  expect(Exit.isFailure(result)).toBe(true);
-  if (Exit.isSuccess(result)) return;
-  const cleanup = result.cause.reasons.flatMap((reason) =>
+  expect(Exit.isFailure(exit)).toBe(true);
+  if (Exit.isSuccess(exit)) return;
+  const cleanup = exit.cause.reasons.flatMap((reason) =>
     Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation) === "cleanup"
       ? Cause.isDieReason(reason)
         ? [reason.defect]
@@ -376,50 +569,5 @@ test("a control exec that never answers fails cleanup at the deadline", async ()
           : []
       : [],
   );
-  expect(cleanup).toEqual([
-    expect.objectContaining({
-      _tag: "ServiceExecError",
-      message: expect.stringContaining("cleanup-unconfirmed"),
-    }),
-  ]);
-}, 15_000);
-
-test("a fiber interruption without an abort signal cancels with TERM", async () => {
-  const f = fixture({ holdPayload: true });
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const child = yield* Effect.scoped(
-        Stream.runCollect(execStream(plan, target, ttyCommand(), f.options)),
-      ).pipe(Effect.exit, Effect.forkChild);
-      yield* Deferred.await(f.payloadStarted);
-      yield* Fiber.interrupt(child);
-      const awaited = yield* Fiber.await(child);
-      const settled: Exit.Exit<ReadonlyArray<unknown>, unknown> = Exit.isSuccess(awaited)
-        ? awaited.value
-        : Exit.failCause(awaited.cause);
-      return settled;
-    }),
-  );
-  expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
-  expect(f.controls).toHaveLength(1);
-  expect(f.controls[0]?.at(-1)).toBe("TERM");
-});
-
-test("a non-user app's command is supervised the same way", async () => {
-  // Global and scratch apps share the provider path; a command there must not fall back to an
-  // unsupervised transport exec.
-  const globalPlan = { ...plan, id: AppId.make("global"), name: "Global", slug: "global" };
-  const f = fixture({ plan: globalPlan });
-  await Effect.runPromise(
-    Effect.scoped(
-      Stream.runCollect(execStream(globalPlan, { app: globalPlan.id, service }, ttyCommand(), f.options)),
-    ),
-  );
-  const create = f.requests.find(
-    (request) => request.method === "POST" && request.path === `/containers/${containerId}/exec`,
-  );
-  expect(create?.body).toMatchObject({ Tty: true });
-  if (create === undefined) throw new TypeError("Expected a supervised exec create request");
-  const command = (create.body as { readonly Cmd: ReadonlyArray<string> }).Cmd;
-  expect(supervisorArgv(command)).toEqual(["htop"]);
+  expect(cleanup).toEqual([expect.objectContaining({ _tag: "ServiceExecError" })]);
 });

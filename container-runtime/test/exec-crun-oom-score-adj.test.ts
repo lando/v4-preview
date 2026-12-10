@@ -181,12 +181,6 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
     expect(stderr).toEqual([CRUN_DENIAL]);
   });
 
-  test("recognizes the denial on a TTY exec", async () => {
-    const { api } = execApi({ output: [new TextEncoder().encode(CRUN_DENIAL)], exitCode: 126 });
-
-    expectCrunDenial(await runFailure(api, { command: ["sh"], tty: true }));
-  });
-
   test("recognizes the denial when the attach socket resets under stdin", async () => {
     const { api } = execApi({ output: [attachFrame(2, CRUN_DENIAL)], exitCode: 126, resetAfterOutput: true });
     const stdinStream = {

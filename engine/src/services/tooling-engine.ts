@@ -73,26 +73,6 @@ const resolveService = (
   return Effect.succeed(primary);
 };
 
-const idleStdin = (): AsyncIterable<Uint8Array> => ({
-  [Symbol.asyncIterator]: () => {
-    let stopped = false;
-    let waiting: ((result: IteratorResult<Uint8Array>) => void) | undefined;
-    return {
-      next: () => {
-        if (stopped) return Promise.resolve({ done: true as const, value: undefined });
-        return new Promise<IteratorResult<Uint8Array>>((resolve) => {
-          waiting = resolve;
-        });
-      },
-      return: async () => {
-        stopped = true;
-        waiting?.({ done: true, value: undefined });
-        return { done: true as const, value: undefined };
-      },
-    };
-  },
-});
-
 const execSpec = (input: {
   readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly command: ReadonlyArray<string>;
@@ -130,9 +110,9 @@ const execSpec = (input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(env === undefined || Object.keys(env).length === 0 ? {} : { env }),
     ...(input.tty ? { tty: true } : {}),
-    ...(input.stdinStream !== undefined || input.tty
-      ? { stdin: "inherit", stdinStream: input.stdinStream ?? idleStdin() }
-      : {}),
+    // A supervised exec always attaches its framed stdin; with no keyboard the host sends EOF,
+    // which detaches the terminal's input without closing the payload's pty.
+    ...(input.stdinStream !== undefined ? { stdin: "inherit", stdinStream: input.stdinStream } : {}),
     ...(input.terminalResize === undefined ? {} : { terminalResize: input.terminalResize }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     ...(input.tty && input.hostTerminal?.columns !== undefined && input.hostTerminal.rows !== undefined

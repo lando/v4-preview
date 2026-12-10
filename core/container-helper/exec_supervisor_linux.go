@@ -96,27 +96,27 @@ func (s *execSupervisor) signalRound(now time.Time) {
 	}
 }
 
-// settle reaps what it can and returns the helper's exit status once the
-// payload is joined. Natural payload completion returns its real status
-// immediately and leaves intentionally backgrounded descendants running;
+// settle reaps what it can and reports whether the payload is joined and the
+// helper may finish; exitCode then reports the status to use. Natural payload
+// completion leaves intentionally backgrounded descendants running;
 // cancellation joins the whole owned tree first.
-func (s *execSupervisor) settle() (int, bool) {
+func (s *execSupervisor) settle() bool {
 	if s.reap() {
 		s.process.Release()
-		return s.exitCode(), true
+		return true
 	}
 	if s.mainReaped && !s.cancelling {
 		s.process.Release()
-		return s.code, true
+		return true
 	}
 	if s.cancelling {
 		s.signalRound(time.Now())
 		if s.reap() {
 			s.process.Release()
-			return s.exitCode(), true
+			return true
 		}
 	}
-	return 0, false
+	return false
 }
 
 func (s *execSupervisor) exitCode() int {

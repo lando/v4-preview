@@ -8,14 +8,15 @@ import { Effect, Schema } from "effect";
 import { binary, resolveRoutePodmanTarget, routeProviderEnv } from "./route-cli-live-support.ts";
 
 /**
- * A TTY `lando exec` on a real terminal, cancelled from the keyboard or by a signal to the CLI.
+ * A terminal `lando exec` on a real terminal, cancelled from the keyboard, by a signal to the CLI,
+ * or by killing the CLI outright.
  *
- * With no `-i`, Lando does not attach the keyboard, so the host terminal stays canonical and the
- * kernel turns Ctrl-C into SIGINT for the CLI. The payload still owns the container pty. A
- * supervised TTY exec runs `<helper> exec-run --nonce … --tty`, so cancellation can find and join
- * the payload's whole tree, including a `setsid` descendant that left its process group. The same
- * interaction without `--tty` supervision leaves the command running as an orphan, which is what
- * these assertions catch.
+ * Every supervised exec is one piped engine exec with the helper's framed stdin: a terminal payload
+ * is named with `--tty <cols>x<rows>` and keyboard/resize bytes travel as DATA/RESIZE frames. So a
+ * host death (raw control-channel EOF) must make the helper hang up its pty and join the payload's
+ * whole tree, including a `setsid` descendant that left its process group. `--no-interactive` keeps
+ * the keyboard detached so the host terminal stays canonical and the kernel turns Ctrl-C into SIGINT
+ * for the CLI; with the keyboard attached the byte reaches the container pty instead.
  */
 const target = resolveRoutePodmanTarget();
 const ptySupported = await (async (): Promise<boolean> => {
@@ -46,7 +47,11 @@ const prerequisite =
 const SERVICE_SLEEP = 391;
 const PAYLOAD_SLEEP = 397;
 const ESCAPED_SLEEP = 987;
-const payload = `setsid sleep ${ESCAPED_SLEEP} & echo PAYLOAD_READY; sleep ${PAYLOAD_SLEEP}`;
+const JOIN_BUDGET_MS = 8_000;
+// A pty payload with an escaped descendant: the host-death path must join both.
+const treePayload = `setsid sleep ${ESCAPED_SLEEP} & echo PAYLOAD_READY; sleep ${PAYLOAD_SLEEP}`;
+// A lone foreground shell, so a keyboard Ctrl-C has to reach the pty's foreground process.
+const keyboardPayload = "echo KEYBOARD_READY; while :; do sleep 1; done";
 
 const Processes = Schema.fromJsonString(
   Schema.Struct({ Processes: Schema.Array(Schema.Array(Schema.String)) }),
@@ -158,10 +163,17 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
     }
   }, 180_000);
 
-  const cancel = async (signal: "SIGINT" | "SIGTERM") => {
+  interface Spawned {
+    readonly proc: ReturnType<typeof Bun.spawn>;
+    readonly output: () => string;
+    readonly terminal: NonNullable<ReturnType<typeof Bun.spawn>["terminal"]>;
+  }
+
+  /** One terminal `lando exec` with a live pty; the caller decides how to stop it. */
+  const spawnExec = (options: { argv: readonly string[]; ready: string }): Spawned => {
     let output = "";
     const decoder = new TextDecoder();
-    const proc = Bun.spawn([binary, "exec", "web", "--", "sh", "-c", payload], {
+    const proc = Bun.spawn([binary, "exec", ...options.argv], {
       cwd: root.current,
       env: { ...cliEnv, TERM: "xterm-256color" },
       terminal: {
@@ -177,66 +189,143 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
     });
     const terminal = proc.terminal;
     if (terminal === undefined) throw new TypeError("Bun.spawn attached no terminal to the CLI.");
-    try {
-      const deadline = performance.now() + 60_000;
-      while (!output.includes("PAYLOAD_READY")) {
-        if (proc.exitCode !== null || proc.signalCode !== null)
-          throw new Error(`CLI exited before readiness: ${output}`);
-        if (performance.now() > deadline) throw new Error(`Payload never became ready: ${output}`);
-        await Bun.sleep(25);
-      }
-      // The terminal is canonical without -i, so the payload owns the container pty and an
-      // in-container supervisor owns the tree. A bypass would show the payload alone here.
-      const observed = await commands();
-      const supervised = observed.filter((line) => line.includes("exec-run") && line.includes("--tty"));
-      expect(supervised, JSON.stringify(observed)).toHaveLength(1);
-      const nonce = /--nonce ([0-9a-f]{32})/u.exec(supervised[0] ?? "")?.[1];
-      if (nonce === undefined) throw new Error(`No supervisor nonce in ${supervised[0]}`);
-      const started = performance.now();
-      // Ctrl-C is a keyboard byte the kernel turns into SIGINT for the foreground CLI, exactly as a
-      // person's terminal does; only raw mode (`-i`) would forward it into the container instead.
-      if (signal === "SIGINT") terminal.write("\u0003");
-      else proc.kill("SIGTERM");
-      const exitCode = await proc.exited;
-      const elapsed = performance.now() - started;
-      expect(elapsed).toBeLessThan(8_000); // Longer means the CLI returned before the tree was joined.
-      expect(exitCode === (signal === "SIGINT" ? 130 : 143) || proc.signalCode === signal).toBe(true);
-      expect(output).toContain("CommandInterruptedError");
-      const gone = async () => {
-        const seen = await commands();
-        return seen.filter(
-          (line) =>
-            line.includes(`--nonce ${nonce}`) ||
-            line.includes(`sleep ${PAYLOAD_SLEEP}`) ||
-            line.includes(`sleep ${ESCAPED_SLEEP}`),
-        );
-      };
-      const deadlineAfter = performance.now() + 2_000;
-      let orphaned = await gone();
-      while (orphaned.length > 0 && performance.now() < deadlineAfter) {
-        await Bun.sleep(50);
-        orphaned = await gone();
-      }
-      expect(orphaned).toEqual([]);
-      expect(await commands()).toContainEqual(expect.stringContaining(`sleep ${SERVICE_SLEEP}`));
-      console.log(
-        "TTY_EXEC_CANCELLATION_PROOF",
-        JSON.stringify({ signal, container, exitCode, signalCode: proc.signalCode, elapsed, nonce, output }),
-      );
-    } finally {
-      // A failed assertion must not leave the CLI attached to a live payload.
-      if (proc.exitCode === null && proc.signalCode === null) {
-        proc.kill("SIGKILL");
-        await proc.exited;
-      }
+    return { proc, output: () => output, terminal };
+  };
+
+  const waitForReady = async (spawned: Spawned, ready: string): Promise<void> => {
+    const deadline = performance.now() + 60_000;
+    while (!spawned.output().includes(ready)) {
+      if (spawned.proc.exitCode !== null || spawned.proc.signalCode !== null)
+        throw new Error(`CLI exited before readiness: ${spawned.output()}`);
+      if (performance.now() > deadline) throw new Error(`Payload never became ready: ${spawned.output()}`);
+      await Bun.sleep(25);
     }
   };
 
-  test("Ctrl+C at a terminal exits 130 and joins the payload and its escaped descendant", async () => {
-    await cancel("SIGINT");
-  }, 180_000);
+  /** The single supervisor for this exec and its nonce, from the container's own process list. */
+  const supervisorNonce = async (): Promise<string> => {
+    const supervised = (await commands()).filter(
+      (line) => line.includes("exec-run") && line.includes("--tty") && line.includes("--nonce"),
+    );
+    expect(supervised, JSON.stringify(await commands())).toHaveLength(1);
+    const nonce = /--nonce ([0-9a-f]{32})/u.exec(supervised[0] ?? "")?.[1];
+    if (nonce === undefined) throw new Error(`No supervisor nonce in ${supervised[0]}`);
+    return nonce;
+  };
 
-  test("SIGTERM to the CLI exits 143 and joins the payload and its escaped descendant", async () => {
-    await cancel("SIGTERM");
+  /** Wait until nothing matching this run is left, within the join budget. */
+  const expectGone = async (nonce: string, extra: readonly string[]): Promise<void> => {
+    const matches = (line: string) =>
+      line.includes(`--nonce ${nonce}`) || extra.some((fragment) => line.includes(fragment));
+    const deadline = performance.now() + JOIN_BUDGET_MS;
+    let orphaned = (await commands()).filter(matches);
+    while (orphaned.length > 0 && performance.now() < deadline) {
+      await Bun.sleep(50);
+      orphaned = (await commands()).filter(matches);
+    }
+    expect(orphaned).toEqual([]);
+  };
+
+  const finish = async (spawned: Spawned): Promise<void> => {
+    if (spawned.proc.exitCode === null && spawned.proc.signalCode === null) {
+      spawned.proc.kill("SIGKILL");
+      await spawned.proc.exited;
+    }
+  };
+
+  test.each(["SIGINT", "SIGTERM"] as const)(
+    "a host %s while the keyboard is detached joins the payload and its escaped descendant",
+    async (signal) => {
+      const spawned = spawnExec({
+        argv: ["--no-interactive", "web", "--", "sh", "-c", treePayload],
+        ready: "PAYLOAD_READY",
+      });
+      try {
+        await waitForReady(spawned, "PAYLOAD_READY");
+        const nonce = await supervisorNonce();
+        const started = performance.now();
+        if (signal === "SIGINT") spawned.terminal.write("\u0003");
+        else spawned.proc.kill("SIGTERM");
+        const exitCode = await spawned.proc.exited;
+        expect(performance.now() - started).toBeLessThan(JOIN_BUDGET_MS);
+        expect(exitCode === (signal === "SIGINT" ? 130 : 143) || spawned.proc.signalCode === signal).toBe(
+          true,
+        );
+        await expectGone(nonce, [`sleep ${PAYLOAD_SLEEP}`, `sleep ${ESCAPED_SLEEP}`]);
+        expect(await commands()).toContainEqual(expect.stringContaining(`sleep ${SERVICE_SLEEP}`));
+        console.log(
+          "TTY_EXEC_CANCELLATION_PROOF",
+          JSON.stringify({
+            case: `host-${signal}`,
+            container,
+            exitCode,
+            signalCode: spawned.proc.signalCode,
+            nonce,
+          }),
+        );
+      } finally {
+        await finish(spawned);
+      }
+    },
+    180_000,
+  );
+
+  test.each(["-i", undefined] as const)(
+    "kill -9 of the CLI (%s keyboard) hangs up the payload and its escaped descendant",
+    async (keyboard) => {
+      const spawned = spawnExec({
+        argv: [
+          ...(keyboard === undefined ? ["--no-interactive"] : [keyboard]),
+          "web",
+          "--",
+          "sh",
+          "-c",
+          treePayload,
+        ],
+        ready: "PAYLOAD_READY",
+      });
+      try {
+        await waitForReady(spawned, "PAYLOAD_READY");
+        const nonce = await supervisorNonce();
+        spawned.proc.kill("SIGKILL");
+        await spawned.proc.exited;
+        // The helper sees raw control-channel EOF and treats it as a terminal hangup.
+        await expectGone(nonce, [`sleep ${PAYLOAD_SLEEP}`, `sleep ${ESCAPED_SLEEP}`]);
+        expect(await commands()).toContainEqual(expect.stringContaining(`sleep ${SERVICE_SLEEP}`));
+        console.log(
+          "TTY_EXEC_CANCELLATION_PROOF",
+          JSON.stringify({ case: `kill-9-${keyboard ?? "no-keyboard"}`, container, nonce }),
+        );
+      } finally {
+        await finish(spawned);
+      }
+    },
+    180_000,
+  );
+
+  test("a keyboard Ctrl-C reaches the container pty and the CLI exits with the payload's status", async () => {
+    const spawned = spawnExec({ argv: ["web", "--", "sh", "-c", keyboardPayload], ready: "KEYBOARD_READY" });
+    try {
+      await waitForReady(spawned, "KEYBOARD_READY");
+      const nonce = await supervisorNonce();
+      spawned.terminal.write("\u0003");
+      const exitCode = await spawned.proc.exited;
+      // The payload owns the pty's line discipline and dies of SIGINT, as in any terminal.
+      expect(exitCode === 130 || spawned.proc.signalCode === "SIGINT").toBe(true);
+      await expectGone(nonce, ["while :"]);
+      expect(await commands()).toContainEqual(expect.stringContaining(`sleep ${SERVICE_SLEEP}`));
+      console.log(
+        "TTY_EXEC_CANCELLATION_PROOF",
+        JSON.stringify({
+          case: "keyboard-int",
+          container,
+          exitCode,
+          signalCode: spawned.proc.signalCode,
+          nonce,
+        }),
+      );
+    } finally {
+      await finish(spawned);
+    }
   }, 180_000);
 });

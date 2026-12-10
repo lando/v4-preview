@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -34,11 +35,42 @@ func TestExecRunProcess(t *testing.T) {
 	os.Exit(125)
 }
 
+// execTestBuffer is a mutex-guarded buffer: the fixture's copier goroutine
+// writes while the test reads a failure message.
+type execTestBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *execTestBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *execTestBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *execTestBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Bytes()
+}
+
+func (b *execTestBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
 type execRunFixture struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser
 	done           chan error
-	stdout, stderr *bytes.Buffer
+	stdout, stderr *execTestBuffer
 }
 
 func execRunStart(t *testing.T, argv ...string) *execRunFixture {
@@ -62,7 +94,7 @@ func execRunStartArgs(t *testing.T, helperArgs ...string) *execRunFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
+	out, stderr := new(execTestBuffer), new(execTestBuffer)
 	cmd.Stdout, cmd.Stderr = out, stderr
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -73,9 +105,14 @@ func execRunStartArgs(t *testing.T, helperArgs ...string) *execRunFixture {
 		_ = stdin.Close()
 		select {
 		case <-f.done:
+			return
 		case <-time.After(7 * time.Second):
-			_ = cmd.Process.Kill()
-			<-f.done
+		}
+		_ = cmd.Process.Kill()
+		select {
+		case <-f.done:
+		case <-time.After(3 * time.Second):
+			// A descendant still holds the output pipes; do not hang the suite.
 		}
 	})
 	return f
@@ -103,7 +140,7 @@ func execRunWait(t *testing.T, f *execRunFixture, timeout time.Duration) *os.Pro
 		}
 		t.Fatalf("wait: %v", err)
 	case <-time.After(timeout):
-		t.Fatal("exec-run did not exit")
+		t.Fatalf("exec-run did not exit; stderr=%q", f.stderr.String())
 	}
 	return nil
 }
@@ -336,6 +373,29 @@ func TestExecRunResolvesThroughARelativePathEntry(t *testing.T) {
 	}
 }
 
+func TestExecRunResolvesPATHInOrderPastANonExecutableMatch(t *testing.T) {
+	blocked, usable := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(blocked, "ordered-payload"), []byte("exit 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(usable, "ordered-payload"), []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", blocked+string(os.PathListSeparator)+usable)
+	f := execRunStart(t, "ordered-payload")
+	if st := execRunWait(t, f, 5*time.Second); st.ExitCode() != 7 {
+		t.Fatalf("exit=%d stderr=%q", st.ExitCode(), f.stderr.String())
+	}
+}
+
+func TestExecRunRejectsResizeFrame(t *testing.T) {
+	f := execRunStart(t, "/bin/sh", "-c", "while :; do sleep 1; done")
+	execRunWrite(t, f, execEncodeFrame(execFrameEOF, nil), execEncodeFrame(execFrameResize, []byte{0, 80, 0, 24}))
+	if st := execRunWait(t, f, 6*time.Second); st.ExitCode() != 128+int(syscall.SIGTERM) {
+		t.Fatalf("exit=%d, want a protocol-error cancel", st.ExitCode())
+	}
+}
+
 func TestExecRunDataBackpressureDoesNotBlockSignal(t *testing.T) {
 	// Child never reads stdin, so DATA writes block on the pipe. A later SIGNAL
 	// must still be observed and terminate the tree (see run-loop comment).
@@ -374,8 +434,10 @@ func TestExecRunDispatchArgv(t *testing.T) {
 		{"exec-run"},
 		{"exec-run", "no-dashdash", "true"},
 		{"exec-run", "--", "true"},
-		{"exec-run", "--tty", "--nonce", execTestNonce, "--", "true"},
-		{"exec-run", "--nonce", execTestNonce, "--tty", "true"},
+		{"exec-run", "--tty", "80x24", "--nonce", execTestNonce, "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "0x24", "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "80x24", "true"},
 	} {
 		if code := dispatch("helper", helperArgs, helperIO{stdout: &out, stderr: &stderr}); code != 64 {
 			t.Fatalf("%q code=%d", helperArgs, code)

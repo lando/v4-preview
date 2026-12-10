@@ -7,6 +7,7 @@ import { containerHelperDelivery } from "./container-helper.ts";
 import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
+import { terminalSizeArgument } from "./exec-control.ts";
 import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
@@ -120,20 +121,20 @@ export const inspectSupervisedTarget = (
   });
 
 /**
- * The payload argv the in-container supervisor runs. A TTY payload keeps the engine pty on fds
- * 0/1/2, so the supervisor only has to start it as the terminal's foreground group and join it.
+ * The payload argv the in-container supervisor runs. A terminal payload is named with its initial
+ * size here; every later resize travels as a frame on the framed stdin channel.
  */
 export const supervisedCommand = (
   helper: string,
   nonce: string,
   argv: ReadonlyArray<string>,
-  tty: boolean,
+  terminal: { readonly columns?: number; readonly rows?: number } | undefined,
 ): ReadonlyArray<string> => [
   helper,
   "exec-run",
   "--nonce",
   nonce,
-  ...(tty ? ["--tty"] : []),
+  ...(terminal === undefined ? [] : ["--tty", terminalSizeArgument(terminal)]),
   EXEC_UMASK_IF_ZERO_FLAG,
   EXEC_UMASK_COMPENSATION,
   "--",

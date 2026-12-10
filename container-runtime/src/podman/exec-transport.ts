@@ -141,7 +141,8 @@ const createExec = Effect.fnUntraced(function* (
       AttachStderr: true,
       AttachStdin: command.stdin === "inherit" || command.stdinStream !== undefined,
       Cmd: command.command,
-      Tty: command.tty === true,
+      // Supervision owns terminal intent; the engine exec is always a piped, attached exec.
+      Tty: false,
       ...(target.user === undefined ? {} : { User: target.user }),
       ...(command.cwd === undefined ? {} : { WorkingDir: command.cwd }),
       ...(command.env === undefined
@@ -317,26 +318,6 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
   completionAbort.abort();
 });
 
-const resizeExec = Effect.fnUntraced(function* (
-  session: ExecSession,
-  execId: string,
-  size: { readonly columns: number; readonly rows: number },
-): Effect.fn.Return<void, ExecError> {
-  const params = new URLSearchParams({ h: String(size.rows), w: String(size.columns) });
-  const response = yield* request(session, {
-    method: "POST",
-    path: `/exec/${encodeURIComponent(execId)}/resize?${params.toString()}` as `/${string}`,
-  });
-  if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      execFailure(session, {
-        message: `provider-${session.ctx.providerId} failed to resize an exec session.`,
-        details: httpResponseDetails(response),
-      }),
-    );
-  }
-});
-
 export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effect<void> =>
   signal === undefined
     ? Effect.never
@@ -387,7 +368,6 @@ export const execStream = (
         );
         let controlOutputAt: Ref.Ref<number> | undefined;
         const completionAbort = new AbortController();
-        const resizeEvents = command.terminalResize ?? Stream.empty;
         const hasStdin = command.stdin === "inherit" || command.stdinStream !== undefined;
         let responseHeadArrived = false;
         let recoveredExitCode: number | undefined;
@@ -404,18 +384,7 @@ export const execStream = (
               ? completionAbort.signal
               : AbortSignal.any([command.signal, completionAbort.signal]),
           ...(command.stdinStream === undefined ? {} : { stdin: command.stdinStream }),
-          body: {
-            Detach: false,
-            Tty: command.tty === true,
-            // Size the PTY before the command runs: Podman reads h/w, Docker reads ConsoleSize.
-            ...(command.tty === true && command.terminalSize !== undefined
-              ? {
-                  h: command.terminalSize.rows,
-                  w: command.terminalSize.columns,
-                  ConsoleSize: [command.terminalSize.rows, command.terminalSize.columns],
-                }
-              : {}),
-          },
+          body: { Detach: false, Tty: false },
           onResponseHead: (status) => {
             diagnostics.evidence.httpStatus = status;
             responseHeadArrived = true;
@@ -440,31 +409,25 @@ export const execStream = (
             }),
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
-          command.tty === true
-            ? Stream.map((chunk): ExecChunk => diagnostics.decoded({ kind: "stdout", chunk }))
-            : options.validateAttach !== undefined
-              ? Stream.drain
-              : Stream.flatMap((chunk) =>
-                  Stream.fromIterable(
-                    decoder.feed(chunk).flatMap((frame) => {
-                      const previous = pendingDiagnostic;
-                      pendingDiagnostic = undefined;
-                      const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
-                      const text = textDecoder.decode(frame.payload);
-                      // Delay only the daemon's exact attach-copy frame until completion is proven.
-                      if (
-                        hasStdin &&
-                        frame.stream === "stderr" &&
-                        PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
-                      ) {
-                        diagnostics.evidence.stdinCopyError = true;
-                        pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
-                        return previous === undefined ? [] : [previous];
-                      }
-                      return previous === undefined ? [output] : [previous, output];
-                    }),
-                  ),
+          options.validateAttach !== undefined
+            ? Stream.drain
+            : Stream.flatMap((chunk) =>
+                Stream.fromIterable(
+                  decoder.feed(chunk).flatMap((frame) => {
+                    const previous = pendingDiagnostic;
+                    pendingDiagnostic = undefined;
+                    const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
+                    const text = textDecoder.decode(frame.payload);
+                    // Delay only the daemon's exact attach-copy frame until completion is proven.
+                    if (hasStdin && frame.stream === "stderr" && PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)) {
+                      diagnostics.evidence.stdinCopyError = true;
+                      pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
+                      return previous === undefined ? [] : [previous];
+                    }
+                    return previous === undefined ? [output] : [previous, output];
+                  }),
                 ),
+              ),
           Stream.concat(
             Stream.suspend(() => {
               const pending = pendingDiagnostic;
@@ -508,17 +471,6 @@ export const execStream = (
             const completedExitCode = yield* Ref.make<number | undefined>(undefined);
             const lastOutputAt = yield* Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.make(now)));
             controlOutputAt = lastOutputAt;
-            yield* Effect.gen(function* () {
-              // Re-send the size for daemons that ignore it in the start body. Podman
-              // accepts resize only after /start returns its response head.
-              yield* Effect.promise(() => responseStarted);
-              if (command.terminalSize !== undefined) {
-                yield* resizeExec(session, execId, command.terminalSize).pipe(
-                  Effect.catch(() => Effect.void),
-                );
-              }
-              yield* Stream.runForEach(resizeEvents, (size) => resizeExec(session, execId, size));
-            }).pipe(Effect.forkScoped);
             const attached =
               session.api.execAttachNeedsInspectCompletion === true
                 ? start.pipe(

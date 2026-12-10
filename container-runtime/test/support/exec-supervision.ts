@@ -123,7 +123,6 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
     });
   const names = new Map<string, string>();
   const mains = new Set<string>();
-  const supervisedTty = new Set<string>();
   Object.assign(api, {
     request: (input: EngineHttpRequest) =>
       Effect.gen(function* () {
@@ -146,10 +145,7 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
             },
           });
           const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(Container))(response.body);
-          if (decoded.Id !== undefined) {
-            mains.add(decoded.Id);
-            if (body.value.Cmd.includes("--tty")) supervisedTty.add(decoded.Id);
-          }
+          if (decoded.Id !== undefined) mains.add(decoded.Id);
           return response;
         }
         const response = yield* request(input);
@@ -182,13 +178,7 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
         input.onResponseHead?.();
         return Stream.empty;
       }
-      // A TTY payload's stdin is the engine pty itself, never the helper's control frames.
-      if (
-        id === undefined ||
-        !mains.has(decodeURIComponent(id)) ||
-        supervisedTty.has(decodeURIComponent(id)) ||
-        input.stdin === undefined
-      )
+      if (id === undefined || !mains.has(decodeURIComponent(id)) || input.stdin === undefined)
         return stream(input);
       const control = input.stdin;
       const stdin: AsyncIterable<Uint8Array> = {
@@ -197,6 +187,9 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
             switch (frame[0]) {
               case 0:
                 yield frame.subarray(5);
+                break;
+              // A terminal resize has no workload-visible stdin: the real helper applies it to its pty.
+              case 3:
                 break;
               case 1:
               case 2:

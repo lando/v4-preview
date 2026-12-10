@@ -7,12 +7,14 @@ import (
 
 // Framed stdin control protocol for exec-run:
 //   1 byte type + 4 bytes big-endian uint32 length + payload.
-// DATA forwards child stdin; logical EOF closes child stdin only; SIGNAL
-// requests owned-tree cancellation. Raw control EOF is host disconnect.
+// DATA forwards payload input; logical EOF detaches a terminal's keyboard and
+// closes a pipe's stdin; SIGNAL requests owned-tree cancellation; RESIZE sets
+// a terminal's window size. Raw control EOF is host disconnect.
 const (
 	execFrameData       byte = 0
 	execFrameEOF        byte = 1
 	execFrameSignal     byte = 2
+	execFrameResize     byte = 3
 	execFrameMaxData         = 65536
 	execSignalInterrupt      = 2
 	execSignalTerminate      = 15
@@ -39,6 +41,12 @@ func execFrameSignalValue(payload []byte) (byte, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// execFrameResizeValue decodes a RESIZE payload the parser already validated:
+// uint16 big-endian columns then rows, each at least 1.
+func execFrameResizeValue(payload []byte) (cols, rows uint16) {
+	return binary.BigEndian.Uint16(payload[0:2]), binary.BigEndian.Uint16(payload[2:4])
 }
 
 func execEncodeFrame(typ byte, payload []byte) []byte {
@@ -93,6 +101,13 @@ func (p *execFrameParser) Next() (execFrame, error) {
 		}
 	case execFrameSignal:
 		if _, ok := execFrameSignalValue(payload); !ok {
+			return execFrame{}, errExecFrameInvalid
+		}
+	case execFrameResize:
+		if n != 4 {
+			return execFrame{}, errExecFrameInvalid
+		}
+		if cols, rows := execFrameResizeValue(payload); cols < 1 || rows < 1 {
 			return execFrame{}, errExecFrameInvalid
 		}
 	default:
