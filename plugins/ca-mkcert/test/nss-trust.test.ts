@@ -385,6 +385,100 @@ describe("NSS database discovery", () => {
     ]);
   });
 
+  test("Firefox reads uncheckpointed WAL Profile Groups with uppercase columns and rejects symlink escapes", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "lando-nss-escape-"));
+    try {
+      await writeCert9(outside);
+      // WAL-mode SQLite kept open by a simulated running Firefox, uppercase DDL columns.
+      await writeFirefoxRoot(firefoxDir(), [{ name: "main", path: "p0.main", storeId: "wal-group" }]);
+      const groupsDir = join(firefoxDir(), "Profile Groups");
+      await mkdir(groupsDir, { recursive: true });
+      const walPath = join(groupsDir, "wal-group.sqlite");
+      await writeCert9(join(firefoxDir(), "p1.wal"));
+      const writer = new Database(walPath);
+      try {
+        writer.run("PRAGMA journal_mode = WAL");
+        writer.run(
+          'CREATE TABLE "Profiles" (ID INTEGER PRIMARY KEY, PATH TEXT NOT NULL, NAME TEXT NOT NULL)',
+        );
+        writer.run('INSERT INTO "Profiles" (PATH, NAME) VALUES (?1, ?2)', ["p1.wal", "WAL Profile"]);
+        writer.run('INSERT INTO "Profiles" (PATH, NAME) VALUES (?1, ?2)', [outside, "Escaped"]);
+
+        // Symlinked .sqlite pointing outside HOME is rejected.
+        const outsideDb = join(outside, "evil.sqlite");
+        const ext = new Database(outsideDb);
+        ext.run('CREATE TABLE "Profiles" (id INTEGER PRIMARY KEY, path TEXT, name TEXT)');
+        ext.run('INSERT INTO "Profiles" (path, name) VALUES (?1, ?2)', ["p2.evil", "Evil"]);
+        ext.close();
+        await writeCert9(join(firefoxDir(), "p2.evil"));
+        await symlink(outsideDb, join(groupsDir, "linked.sqlite"));
+
+        // Profile dir whose cert9.db is a symlink outside HOME or a directory is rejected.
+        const badCertDir = join(firefoxDir(), "p3.symcert");
+        await mkdir(badCertDir, { recursive: true });
+        await symlink(join(outside, "cert9.db"), join(badCertDir, "cert9.db"));
+        const dirCert = join(firefoxDir(), "p4.dircert");
+        await mkdir(join(dirCert, "cert9.db"), { recursive: true });
+
+        await writeFile(
+          join(firefoxDir(), "profiles.ini"),
+          [
+            "[Profile0]",
+            "Name=main",
+            "IsRelative=1",
+            "Path=p0.main",
+            "StoreID=wal-group",
+            "[Profile1]",
+            "Name=symcert",
+            "IsRelative=1",
+            "Path=p3.symcert",
+            "StoreID=linked",
+            "[Profile2]",
+            "Name=dircert",
+            "IsRelative=1",
+            "Path=p4.dircert",
+          ].join("\n"),
+        );
+
+        // Symlinked profiles.ini pointing outside HOME is ignored.
+        await writeFile(join(outside, "profiles.ini"), "[Profile0]\nName=x\nIsRelative=1\nPath=p0.main\n");
+        await mkdir(xdgFirefoxDir(), { recursive: true });
+        await symlink(join(outside, "profiles.ini"), join(xdgFirefoxDir(), "profiles.ini"));
+
+        expect(await names({ HOME: home })).toEqual([
+          { name: "Firefox (main)", dir: join(firefoxDir(), "p0.main") },
+          { name: "Firefox (WAL Profile)", dir: join(firefoxDir(), "p1.wal") },
+        ]);
+      } finally {
+        writer.close();
+      }
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects Snap and Flatpak sandbox roots that widen via symlink to HOME or another directory", async () => {
+    await writeFirefoxRoot(firefoxDir(), [{ name: "native", path: "n.default" }]);
+    await mkdir(join(home, "snap", "firefox"), { recursive: true });
+    await linkDir(home, join(home, "snap", "firefox", "common"));
+
+    const otherDir = join(home, "other-chromium");
+    await writeCert9(join(otherDir, "current", ".pki", "nssdb"));
+    await linkDir(otherDir, join(home, "snap", "chromium"));
+
+    const escaped = await mkdtemp(join(tmpdir(), "lando-nss-snap-escape-"));
+    try {
+      await writeCert9(join(escaped, ".pki", "nssdb"));
+      await mkdir(join(home, ".var", "app", "com.google.Chrome"), { recursive: true });
+      await linkDir(join(escaped, ".pki"), join(home, ".var", "app", "com.google.Chrome", ".pki"));
+      expect(await names({ HOME: home })).toEqual([
+        { name: "Firefox (native)", dir: join(firefoxDir(), "n.default") },
+      ]);
+    } finally {
+      await rm(escaped, { recursive: true, force: true });
+    }
+  });
+
   test("discovers Snap and Flatpak Firefox and Chromium/Chrome databases confined to their sandboxes", async () => {
     // Snap Chromium with current -> <rev> symlink and legacy/XDG fallback
     const snapRev = join(home, "snap", "chromium", "3100");
@@ -429,6 +523,20 @@ describe("NSS database discovery", () => {
         { name: "Firefox (default-release, Flatpak)", dir: join(fpFfLegacy, "f1.default-release") },
         { name: "Firefox (default-release, Flatpak config)", dir: join(fpFfXdg, "f2.default-release") },
       ]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("falls back to XDG Chromium when ~/.pki/nssdb points outside native scope", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "lando-nss-chromium-outside-"));
+    const xdg = join(home, ".local", "share", "pki", "nssdb");
+    try {
+      await writeCert9(outside);
+      await mkdir(join(home, ".pki"), { recursive: true });
+      await linkDir(outside, legacyChromium());
+      await writeCert9(xdg);
+      expect(await names({ HOME: home })).toEqual([{ name: "Chrome and Chromium", dir: xdg }]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

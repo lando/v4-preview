@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -123,6 +124,9 @@ describe("local CA uninstall step", () => {
     expect(step.detail).not.toContain("\n");
   });
 
+  const linkDir = (target: string, link: string): Promise<void> =>
+    symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+
   const realHomeAccess = (home: string): Pick<LocalCaHostAccess, "exists" | "listDirs"> => ({
     exists: (path) =>
       (path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`)) && existsSync(path),
@@ -207,7 +211,7 @@ describe("local CA uninstall step", () => {
       `[Profile0]\nName=default\nIsRelative=0\nPath=${mozillaProfile}/\n`,
     );
     await mkdir(join(home, ".config", "mozilla"), { recursive: true });
-    await symlink(mozillaRoot, xdgRoot, process.platform === "win32" ? "junction" : "dir");
+    await linkDir(mozillaRoot, xdgRoot);
 
     const access = realHomeAccess(home);
     const linked = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
@@ -222,28 +226,92 @@ describe("local CA uninstall step", () => {
     await mkdir(snapProfile, { recursive: true });
     await writeFile(join(snapProfile, "cert9.db"), "");
     await rm(xdgRoot);
-    await symlink(snapRoot, xdgRoot, process.platform === "win32" ? "junction" : "dir");
+    await linkDir(snapRoot, xdgRoot);
     const snapped = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(snapped.detail?.match(/certutil -D/gu)).toHaveLength(2);
     expect(snapped.detail).not.toContain(".config/mozilla/firefox");
     expect(snapped.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");
   });
 
-  test("linux scans XDG Firefox profiles when HOME is a symlink and XDG_CONFIG_HOME uses the real path", async () => {
+  test.skipIf(process.platform === "win32")(
+    "linux scans XDG Firefox profiles when HOME is a symlink and XDG_CONFIG_HOME uses the real path",
+    async () => {
+      await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+      const realHome = join(dir, "var-home");
+      const homeLink = join(dir, "home-link");
+      const xdgProfile = join(realHome, ".config", "mozilla", "firefox", "xyz.default");
+      await mkdir(xdgProfile, { recursive: true });
+      await writeFile(join(xdgProfile, "cert9.db"), "");
+      await linkDir(realHome, homeLink);
+      const step = await plan("linux", {
+        env: { CAROOT: caroot, HOME: homeLink, XDG_CONFIG_HOME: join(realHome, ".config"), PATH: "" },
+        ...realHomeAccess(realHome),
+      });
+      expect(step.detail).toContain(
+        `\`certutil -D -d ${quote(`sql:${posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
+      );
+    },
+  );
+
+  test("linux uninstall scopes symlinks on native and sandbox roots and includes Profile Groups profiles", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
-    const realHome = join(dir, "var-home");
-    const homeLink = join(dir, "home-link");
-    const xdgProfile = join(realHome, ".config", "mozilla", "firefox", "xyz.default");
-    await mkdir(xdgProfile, { recursive: true });
-    await writeFile(join(xdgProfile, "cert9.db"), "");
-    await symlink(realHome, homeLink, process.platform === "win32" ? "junction" : "dir");
+    const home = join(dir, "home");
+
+    // ~/.mozilla/firefox symlinked to Snap Firefox -> emitted once under Snap path, not ~/.mozilla.
+    const snapRoot = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+    const snapProfile = join(snapRoot, "s.default");
+    await mkdir(snapProfile, { recursive: true });
+    await writeFile(join(snapProfile, "cert9.db"), "");
+    await mkdir(join(home, ".mozilla"), { recursive: true });
+    await linkDir(snapRoot, join(home, ".mozilla", "firefox"));
+
+    // Widened sandbox root (~/snap/chromium -> ~/other) is rejected.
+    const otherChromium = join(home, "other-chromium", "current", ".pki", "nssdb");
+    await mkdir(otherChromium, { recursive: true });
+    await writeFile(join(otherChromium, "cert9.db"), "");
+    await linkDir(join(home, "other-chromium"), join(home, "snap", "chromium"));
+
+    // Firefox Profile Groups nested profile under XDG root is included via discoverNssDatabases.
+    const xdgRoot = join(home, ".config", "mozilla", "firefox");
+    const nestedProfile = join(xdgRoot, "Profiles", "nested.work");
+    await mkdir(nestedProfile, { recursive: true });
+    await writeFile(join(nestedProfile, "cert9.db"), "");
+    await writeFile(join(xdgRoot, "profiles.ini"), "[Profile0]\nName=seed\nStoreID=g1\n");
+    const groupsDir = join(xdgRoot, "Profile Groups");
+    await mkdir(groupsDir, { recursive: true });
+    const db = new Database(join(groupsDir, "g1.sqlite"));
+    db.run('CREATE TABLE "Profiles" (id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL)');
+    db.run('INSERT INTO "Profiles" (path, name) VALUES (?1, ?2)', ["Profiles/nested.work", "Work"]);
+    db.close();
+
     const step = await plan("linux", {
-      env: { CAROOT: caroot, HOME: homeLink, XDG_CONFIG_HOME: join(realHome, ".config"), PATH: "" },
-      ...realHomeAccess(realHome),
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      ...realHomeAccess(home),
     });
-    expect(step.detail).toContain(
-      `\`certutil -D -d ${quote(`sql:${posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
-    );
+    expect(step.detail?.match(/certutil -D/gu)).toHaveLength(2);
+    expect(step.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");
+    expect(step.detail).not.toContain(`${posix.join(home, ".mozilla", "firefox")}/`);
+    expect(step.detail).not.toContain("snap/chromium");
+    expect(step.detail).toContain("Profiles/nested.work");
+  });
+
+  test("linux uninstall keeps sudo when ~/.pki/nssdb symlinks to /etc/pki/nssdb", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = join(dir, "home");
+    const etcDir = join(dir, "etc-target");
+    await mkdir(etcDir, { recursive: true });
+    await writeFile(join(etcDir, "cert9.db"), "");
+    await mkdir(join(home, ".pki"), { recursive: true });
+    await linkDir(etcDir, join(home, ".pki", "nssdb"));
+
+    const homeAccess = realHomeAccess(home);
+    const step = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      exists: (path) => path === "/etc/pki/nssdb/cert9.db" || homeAccess.exists(path),
+      listDirs: homeAccess.listDirs,
+    });
+    expect(step.detail).not.toContain(".pki/nssdb");
+    expect(step.detail).toContain(`\`sudo certutil -D -d sql:/etc/pki/nssdb -n '${NICKNAME}'\``);
   });
 
   test("linux names Snap and Flatpak Firefox and Chromium/Chrome databases", async () => {

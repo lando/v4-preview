@@ -7,9 +7,10 @@
  * and stay inside its own home or sandbox boundary; the system-wide `/etc/pki/nssdb` and legacy
  * `cert8.db` (DBM) databases are out of scope.
  */
-import { Database } from "bun:sqlite";
+import { Database, constants } from "bun:sqlite";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path, { basename, isAbsolute, join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import type { HostEnv } from "./homebrew-trust.ts";
 
@@ -30,8 +31,57 @@ export interface LinuxUninstallNssTargets {
 }
 
 type PathApi = Pick<typeof posix, "isAbsolute" | "join" | "sep">;
+type PathSegments = ReadonlyArray<string>;
 
 const SAFE_STORE_ID = /^[A-Za-z0-9._-]+$/u;
+const SQLITE_READONLY_FLAGS = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW;
+
+const SANDBOXED_CHROMIUM = [
+  {
+    sandbox: ["snap", "chromium"],
+    candidates: [
+      ["current", ".pki", "nssdb"],
+      ["current", ".local", "share", "pki", "nssdb"],
+    ],
+    name: "Chromium (Snap)",
+    browser: "Chromium",
+  },
+  {
+    sandbox: [".var", "app", "org.chromium.Chromium"],
+    candidates: [
+      [".pki", "nssdb"],
+      ["data", "pki", "nssdb"],
+    ],
+    name: "Chromium (Flatpak)",
+    browser: "Chromium",
+  },
+  {
+    sandbox: [".var", "app", "com.google.Chrome"],
+    candidates: [
+      [".pki", "nssdb"],
+      ["data", "pki", "nssdb"],
+    ],
+    name: "Google Chrome (Flatpak)",
+    browser: "Google Chrome",
+  },
+] as const;
+
+const SANDBOXED_FIREFOX = [
+  {
+    sandbox: ["snap", "firefox", "common"],
+    legacy: [".mozilla", "firefox"],
+    xdg: [".config", "mozilla", "firefox"],
+    label: "Snap",
+    xdgCollisionLabel: "Snap ~/.config",
+  },
+  {
+    sandbox: [".var", "app", "org.mozilla.firefox"],
+    legacy: [".mozilla", "firefox"],
+    xdg: ["config", "mozilla", "firefox"],
+    label: "Flatpak",
+    xdgCollisionLabel: "Flatpak config",
+  },
+] as const;
 
 const isFile = (filePath: string): Promise<boolean> =>
   stat(filePath).then(
@@ -75,16 +125,16 @@ const inSandboxScope = (
 };
 
 interface ProfileEntry {
-  readonly name?: string;
-  readonly path?: string;
-  readonly isRelative?: boolean;
-  readonly storeId?: string;
+  name?: string;
+  path?: string;
+  isRelative?: boolean;
+  storeId?: string;
 }
 
 /** The `[Profile*]` sections of a Firefox `profiles.ini`. */
-export const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
-  const profiles: Array<{ name?: string; path?: string; isRelative?: boolean; storeId?: string }> = [];
-  let current: { name?: string; path?: string; isRelative?: boolean; storeId?: string } | undefined;
+const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
+  const profiles: ProfileEntry[] = [];
+  let current: ProfileEntry | undefined;
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
     const section = /^\[(.+)\]$/u.exec(line);
@@ -106,11 +156,52 @@ export const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
   return profiles;
 };
 
-const firstCert9Dir = async (candidates: ReadonlyArray<string>): Promise<string | undefined> => {
-  for (const dir of candidates) {
-    if (await isFile(join(dir, "cert9.db"))) return dir;
+const resolveCert9Dir = async (
+  dir: string,
+  allowed: (real: string) => boolean,
+): Promise<string | undefined> => {
+  const [realDir, realCert9] = await Promise.all([
+    realpath(dir).catch(() => undefined),
+    realpath(join(dir, "cert9.db")).catch(() => undefined),
+  ]);
+  if (
+    realDir === undefined ||
+    realCert9 === undefined ||
+    !allowed(realDir) ||
+    !allowed(realCert9) ||
+    !(await isFile(realCert9))
+  ) {
+    return undefined;
   }
-  return undefined;
+  return realDir;
+};
+
+const firstCert9Dir = async (
+  candidates: ReadonlyArray<string>,
+  allowed: (real: string) => boolean,
+): Promise<{ readonly dir: string; readonly realDir: string } | undefined> => {
+  const resolved = await Promise.all(candidates.map((dir) => resolveCert9Dir(dir, allowed)));
+  const index = resolved.findIndex((realDir) => realDir !== undefined);
+  if (index < 0) return undefined;
+  const dir = candidates[index];
+  const realDir = resolved[index];
+  return dir !== undefined && realDir !== undefined ? { dir, realDir } : undefined;
+};
+
+const queryProfileGroupRows = (
+  target: string,
+  flags: number,
+): ReadonlyArray<{ path?: unknown; name?: unknown }> => {
+  const db = new Database(target, flags);
+  try {
+    db.run("PRAGMA busy_timeout = 1000");
+    return db.query('SELECT "path" AS path, "name" AS name FROM "Profiles"').all() as ReadonlyArray<{
+      path?: unknown;
+      name?: unknown;
+    }>;
+  } finally {
+    db.close();
+  }
 };
 
 /**
@@ -124,30 +215,27 @@ const profileGroupEntries = async (
 ): Promise<ReadonlyArray<{ name: string; dir: string }>> => {
   const found: Array<{ name: string; dir: string }> = [];
   for (const storeId of storeIds) {
-    if (storeId === "." || storeId === ".." || !SAFE_STORE_ID.test(storeId)) continue;
-    const dbPath = join(root, "Profile Groups", `${storeId}.sqlite`);
-    const realDb = await realpath(dbPath).catch(() => undefined);
+    if (!SAFE_STORE_ID.test(storeId)) continue;
+    const realDb = await realpath(join(root, "Profile Groups", `${storeId}.sqlite`)).catch(() => undefined);
     if (realDb === undefined || !allowed(realDb) || !(await isFile(realDb))) continue;
     let rows: ReadonlyArray<{ path?: unknown; name?: unknown }>;
     try {
-      const db = new Database(realDb, { readonly: true });
-      try {
-        rows = db.query('SELECT "path", "name" FROM "Profiles"').all() as ReadonlyArray<{
-          path?: unknown;
-          name?: unknown;
-        }>;
-      } finally {
-        db.close();
-      }
+      rows = queryProfileGroupRows(realDb, SQLITE_READONLY_FLAGS);
     } catch {
-      continue;
+      // Read-only directories without a WAL file can still be opened immutably without creating -shm.
+      if (await isFile(`${realDb}-wal`)) continue;
+      try {
+        rows = queryProfileGroupRows(
+          `${pathToFileURL(realDb).href}?immutable=1`,
+          SQLITE_READONLY_FLAGS | constants.SQLITE_OPEN_URI,
+        );
+      } catch {
+        continue;
+      }
     }
     for (const row of rows) {
       if (typeof row.path !== "string" || row.path.length === 0) continue;
-      const rawDir = isAbsolute(row.path) ? row.path : join(root, row.path);
-      if (!isAbsolute(rawDir)) continue;
-      const dir = join(rawDir, ".");
-      if (!(await isFile(join(dir, "cert9.db")))) continue;
+      const dir = join(isAbsolute(row.path) ? row.path : join(root, row.path), ".");
       const trimmedName = typeof row.name === "string" ? row.name.trim() : "";
       found.push({ name: trimmedName.length > 0 ? trimmedName : basename(dir), dir });
     }
@@ -159,7 +247,9 @@ const firefoxDatabasesFromRoot = async (
   root: string,
   allowed: (real: string) => boolean,
 ): Promise<ReadonlyArray<{ name: string; dir: string }>> => {
-  const ini = await readFile(join(root, "profiles.ini"), "utf8").catch(() => undefined);
+  const realIni = await realpath(join(root, "profiles.ini")).catch(() => undefined);
+  if (realIni === undefined || !allowed(realIni) || !(await isFile(realIni))) return [];
+  const ini = await readFile(realIni, "utf8").catch(() => undefined);
   if (ini === undefined) return [];
   const found: Array<{ name: string; dir: string }> = [];
   const storeIds = new Set<string>();
@@ -171,7 +261,6 @@ const firefoxDatabasesFromRoot = async (
     const rawDir = isRelative ? join(root, profilePath) : profilePath;
     if (!isAbsolute(rawDir)) continue;
     const dir = join(rawDir, ".");
-    if (!(await isFile(join(dir, "cert9.db")))) continue;
     const profileName = entry.name !== undefined && entry.name.length > 0 ? entry.name : basename(dir);
     found.push({ name: profileName, dir });
   }
@@ -191,39 +280,47 @@ const firefoxXdgLabel = async (home: string, xdgConfig: string): Promise<string>
   return realXdg !== undefined && realXdg === realDefault ? "~/.config" : xdgConfig;
 };
 
-const collectFirefoxPair = async (input: {
+interface ProbedFirefoxPair {
+  readonly allowed: (real: string) => boolean;
+  readonly legacy: ReadonlyArray<{ name: string; dir: string }>;
+  readonly xdg: ReadonlyArray<{ name: string; dir: string }>;
+  readonly baseLabel: (name: string) => string;
+  readonly xdgCollisionLabel: (name: string) => Promise<string> | string;
+}
+
+const probeFirefoxPair = async (input: {
   readonly legacyRoot: string;
   readonly xdgRoot: string;
   readonly allowed: (real: string) => boolean;
   readonly baseLabel: (name: string) => string;
-  readonly xdgCollisionLabel: (name: string) => Promise<string>;
-  readonly accept: (dir: string, allowed: (real: string) => boolean) => Promise<boolean>;
-  readonly out: NssDatabase[];
-}): Promise<void> => {
-  const legacyNames = new Set<string>();
-  for (const { name, dir } of await firefoxDatabasesFromRoot(input.legacyRoot, input.allowed)) {
-    if (!(await input.accept(dir, input.allowed))) continue;
-    legacyNames.add(name);
-    input.out.push({ name: input.baseLabel(name), browser: "Firefox", dir });
-  }
-  for (const { name, dir } of await firefoxDatabasesFromRoot(input.xdgRoot, input.allowed)) {
-    if (!(await input.accept(dir, input.allowed))) continue;
-    const rowName = legacyNames.has(name) ? await input.xdgCollisionLabel(name) : input.baseLabel(name);
-    input.out.push({ name: rowName, browser: "Firefox", dir });
-  }
+  readonly xdgCollisionLabel: (name: string) => Promise<string> | string;
+}): Promise<ProbedFirefoxPair> => {
+  const [legacy, xdg] = await Promise.all([
+    firefoxDatabasesFromRoot(input.legacyRoot, input.allowed),
+    firefoxDatabasesFromRoot(input.xdgRoot, input.allowed),
+  ]);
+  return {
+    allowed: input.allowed,
+    legacy,
+    xdg,
+    baseLabel: input.baseLabel,
+    xdgCollisionLabel: input.xdgCollisionLabel,
+  };
 };
 
 /**
- * Resolve a sandboxed browser base directory under `realHome`. Returns `undefined` when absent or
- * symlinked outside `realHome` / into `/etc`.
+ * Resolve a sandboxed browser base directory under `realHome`. Rejects symlinks that widen the
+ * sandbox root outside its expected canonical path under `realHome`.
  */
 const resolveSandbox = async (
-  sandboxDir: string,
+  home: string,
+  sandboxSegments: PathSegments,
   realHome: string,
 ): Promise<((real: string) => boolean) | undefined> => {
-  const realSandbox = await realpath(sandboxDir).catch(() => undefined);
-  if (realSandbox === undefined || !inSandboxScope(realSandbox, realSandbox, realHome)) return undefined;
-  return (real: string) => inSandboxScope(real, realSandbox, realHome);
+  const expectedSandbox = join(realHome, ...sandboxSegments);
+  const realSandbox = await realpath(join(home, ...sandboxSegments)).catch(() => undefined);
+  if (realSandbox === undefined || !inSandboxScope(realSandbox, expectedSandbox, realHome)) return undefined;
+  return (real: string) => inSandboxScope(real, expectedSandbox, realHome);
 };
 
 const scopedNativePosix = async (
@@ -242,19 +339,25 @@ const scopedNativePosix = async (
 
 const scopedSandboxPosix = async (
   candidate: string,
-  sandboxDir: string,
+  sandboxSegments: PathSegments,
+  home: string,
   realHome: string | undefined,
 ): Promise<string | undefined> => {
+  const posixSandbox = posix.join(home, ...sandboxSegments);
   if (realHome !== undefined) {
+    const expectedSandbox = join(realHome, ...sandboxSegments);
     const [realSandbox, realCandidate] = await Promise.all([
-      realpath(sandboxDir).catch(() => undefined),
+      realpath(posixSandbox).catch(() => undefined),
       realpath(candidate).catch(() => undefined),
     ]);
-    if (realSandbox !== undefined && realCandidate !== undefined) {
-      return inSandboxScope(realCandidate, realSandbox, realHome) ? candidate : undefined;
+    if (realSandbox !== undefined && !inSandboxScope(realSandbox, expectedSandbox, realHome)) {
+      return undefined;
+    }
+    if (realCandidate !== undefined) {
+      return inSandboxScope(realCandidate, expectedSandbox, realHome) ? candidate : undefined;
     }
   }
-  return candidate;
+  return inSandboxScope(candidate, posixSandbox, home, posix) ? candidate : undefined;
 };
 
 /**
@@ -270,67 +373,37 @@ export const linuxUninstallNssTargets = async (
   const xdgData = resolveXdgDir(env.XDG_DATA_HOME, posix.join(home, ".local", "share"), posix);
   const xdgConfig = resolveXdgDir(env.XDG_CONFIG_HOME, posix.join(home, ".config"), posix);
 
-  const snapChromium = posix.join(home, "snap", "chromium");
-  const flatpakChromium = posix.join(home, ".var", "app", "org.chromium.Chromium");
-  const flatpakChrome = posix.join(home, ".var", "app", "com.google.Chrome");
-  const snapFirefox = posix.join(home, "snap", "firefox", "common");
-  const flatpakFirefox = posix.join(home, ".var", "app", "org.mozilla.firefox");
-
-  const [
-    xdgChromium,
-    snapChromiumLegacy,
-    snapChromiumXdg,
-    flatpakChromiumLegacy,
-    flatpakChromiumXdg,
-    flatpakChromeLegacy,
-    flatpakChromeXdg,
-    xdgFirefox,
-    snapFirefoxLegacy,
-    snapFirefoxXdg,
-    flatpakFirefoxLegacy,
-    flatpakFirefoxXdg,
-  ] = await Promise.all([
-    scopedNativePosix(posix.join(xdgData, "pki", "nssdb"), home, realHome),
-    scopedSandboxPosix(posix.join(snapChromium, "current", ".pki", "nssdb"), snapChromium, realHome),
-    scopedSandboxPosix(
-      posix.join(snapChromium, "current", ".local", "share", "pki", "nssdb"),
-      snapChromium,
-      realHome,
+  const [nativeDbs, sandboxDbs, nativeFirefox, sandboxFirefox] = await Promise.all([
+    Promise.all([
+      scopedNativePosix(posix.join(home, ".pki", "nssdb"), home, realHome),
+      scopedNativePosix(posix.join(xdgData, "pki", "nssdb"), home, realHome),
+    ]),
+    Promise.all(
+      SANDBOXED_CHROMIUM.flatMap((browser) =>
+        browser.candidates.map((rel) =>
+          scopedSandboxPosix(posix.join(home, ...browser.sandbox, ...rel), browser.sandbox, home, realHome),
+        ),
+      ),
     ),
-    scopedSandboxPosix(posix.join(flatpakChromium, ".pki", "nssdb"), flatpakChromium, realHome),
-    scopedSandboxPosix(posix.join(flatpakChromium, "data", "pki", "nssdb"), flatpakChromium, realHome),
-    scopedSandboxPosix(posix.join(flatpakChrome, ".pki", "nssdb"), flatpakChrome, realHome),
-    scopedSandboxPosix(posix.join(flatpakChrome, "data", "pki", "nssdb"), flatpakChrome, realHome),
-    scopedNativePosix(posix.join(xdgConfig, "mozilla", "firefox"), home, realHome),
-    scopedSandboxPosix(posix.join(snapFirefox, ".mozilla", "firefox"), snapFirefox, realHome),
-    scopedSandboxPosix(posix.join(snapFirefox, ".config", "mozilla", "firefox"), snapFirefox, realHome),
-    scopedSandboxPosix(posix.join(flatpakFirefox, ".mozilla", "firefox"), flatpakFirefox, realHome),
-    scopedSandboxPosix(posix.join(flatpakFirefox, "config", "mozilla", "firefox"), flatpakFirefox, realHome),
+    Promise.all([
+      scopedNativePosix(posix.join(home, ".mozilla", "firefox"), home, realHome),
+      scopedNativePosix(posix.join(xdgConfig, "mozilla", "firefox"), home, realHome),
+    ]),
+    Promise.all(
+      SANDBOXED_FIREFOX.flatMap((browser) =>
+        [browser.legacy, browser.xdg].map((rel) =>
+          scopedSandboxPosix(posix.join(home, ...browser.sandbox, ...rel), browser.sandbox, home, realHome),
+        ),
+      ),
+    ),
   ]);
 
-  const defined = (items: ReadonlyArray<string | undefined>): ReadonlyArray<string> =>
+  const keep = (items: ReadonlyArray<string | undefined>): ReadonlyArray<string> =>
     items.filter((item): item is string => item !== undefined);
 
   return {
-    databases: defined([
-      posix.join(home, ".pki", "nssdb"),
-      xdgChromium,
-      snapChromiumLegacy,
-      snapChromiumXdg,
-      flatpakChromiumLegacy,
-      flatpakChromiumXdg,
-      flatpakChromeLegacy,
-      flatpakChromeXdg,
-      "/etc/pki/nssdb",
-    ]),
-    firefoxRoots: defined([
-      posix.join(home, ".mozilla", "firefox"),
-      xdgFirefox,
-      snapFirefoxLegacy,
-      snapFirefoxXdg,
-      flatpakFirefoxLegacy,
-      flatpakFirefoxXdg,
-    ]),
+    databases: [...keep(nativeDbs), ...keep(sandboxDbs), "/etc/pki/nssdb"],
+    firefoxRoots: [...keep(nativeFirefox), ...keep(sandboxFirefox)],
   };
 };
 
@@ -347,107 +420,81 @@ export const discoverNssDatabases = async (
   const realHome = await realpath(home).catch(() => undefined);
   if (realHome === undefined) return [];
 
-  const seen = new Set<string>();
-  const accept = async (dir: string, allowed: (real: string) => boolean): Promise<boolean> => {
-    const real = await realpath(dir).catch(() => undefined);
-    if (real === undefined || !allowed(real) || seen.has(real)) return false;
-    seen.add(real);
-    return true;
-  };
   const nativeAllowed = (real: string) => inNativeScope(real, realHome);
-
-  const databases: NssDatabase[] = [];
-
-  // Native Chrome / Chromium (M146+ uses ~/.pki/nssdb when initialized, else $XDG_DATA_HOME/pki/nssdb).
   const xdgData = resolveXdgDir(env.XDG_DATA_HOME, join(home, ".local", "share"));
-  const nativeChromium = await firstCert9Dir([join(home, ".pki", "nssdb"), join(xdgData, "pki", "nssdb")]);
-  if (nativeChromium !== undefined && (await accept(nativeChromium, nativeAllowed))) {
-    databases.push({ name: "Chrome and Chromium", browser: "Chrome or Chromium", dir: nativeChromium });
-  }
-
-  // Sandboxed Chromium-family browsers (Snap Chromium, Flatpak Chromium, Flatpak Chrome).
-  const sandboxedChromium = [
-    {
-      sandbox: join(home, "snap", "chromium"),
-      candidates: [
-        join(home, "snap", "chromium", "current", ".pki", "nssdb"),
-        join(home, "snap", "chromium", "current", ".local", "share", "pki", "nssdb"),
-      ],
-      name: "Chromium (Snap)",
-      browser: "Chromium",
-    },
-    {
-      sandbox: join(home, ".var", "app", "org.chromium.Chromium"),
-      candidates: [
-        join(home, ".var", "app", "org.chromium.Chromium", ".pki", "nssdb"),
-        join(home, ".var", "app", "org.chromium.Chromium", "data", "pki", "nssdb"),
-      ],
-      name: "Chromium (Flatpak)",
-      browser: "Chromium",
-    },
-    {
-      sandbox: join(home, ".var", "app", "com.google.Chrome"),
-      candidates: [
-        join(home, ".var", "app", "com.google.Chrome", ".pki", "nssdb"),
-        join(home, ".var", "app", "com.google.Chrome", "data", "pki", "nssdb"),
-      ],
-      name: "Google Chrome (Flatpak)",
-      browser: "Google Chrome",
-    },
-  ];
-  for (const browser of sandboxedChromium) {
-    const allowed = await resolveSandbox(browser.sandbox, realHome);
-    if (allowed === undefined) continue;
-    const dir = await firstCert9Dir(browser.candidates);
-    if (dir !== undefined && (await accept(dir, allowed))) {
-      databases.push({ name: browser.name, browser: browser.browser, dir });
-    }
-  }
-
-  // Native Firefox (~/.mozilla/firefox and $XDG_CONFIG_HOME/mozilla/firefox).
   const xdgConfig = resolveXdgDir(env.XDG_CONFIG_HOME, join(home, ".config"));
   let xdgLabel: string | undefined;
-  await collectFirefoxPair({
-    legacyRoot: join(home, ".mozilla", "firefox"),
-    xdgRoot: join(xdgConfig, "mozilla", "firefox"),
-    allowed: nativeAllowed,
-    baseLabel: (name) => `Firefox (${name})`,
-    xdgCollisionLabel: async (name) => {
-      if (xdgLabel === undefined) xdgLabel = await firefoxXdgLabel(home, xdgConfig);
-      return `Firefox (${name}, ${xdgLabel})`;
-    },
-    accept,
-    out: databases,
-  });
 
-  // Snap Firefox (~/snap/firefox/common).
-  const snapFirefox = join(home, "snap", "firefox", "common");
-  const snapFirefoxAllowed = await resolveSandbox(snapFirefox, realHome);
-  if (snapFirefoxAllowed !== undefined) {
-    await collectFirefoxPair({
-      legacyRoot: join(snapFirefox, ".mozilla", "firefox"),
-      xdgRoot: join(snapFirefox, ".config", "mozilla", "firefox"),
-      allowed: snapFirefoxAllowed,
-      baseLabel: (name) => `Firefox (${name}, Snap)`,
-      xdgCollisionLabel: async (name) => `Firefox (${name}, Snap ~/.config)`,
-      accept,
-      out: databases,
-    });
+  const [nativeChromium, sandboxedChromium, nativeFirefox, sandboxedFirefox] = await Promise.all([
+    firstCert9Dir([join(home, ".pki", "nssdb"), join(xdgData, "pki", "nssdb")], nativeAllowed),
+    Promise.all(
+      SANDBOXED_CHROMIUM.map(async (browser) => {
+        const allowed = await resolveSandbox(home, browser.sandbox, realHome);
+        if (allowed === undefined) return undefined;
+        const found = await firstCert9Dir(
+          browser.candidates.map((rel) => join(home, ...browser.sandbox, ...rel)),
+          allowed,
+        );
+        return found === undefined ? undefined : { browser, ...found };
+      }),
+    ),
+    probeFirefoxPair({
+      legacyRoot: join(home, ".mozilla", "firefox"),
+      xdgRoot: join(xdgConfig, "mozilla", "firefox"),
+      allowed: nativeAllowed,
+      baseLabel: (name) => `Firefox (${name})`,
+      xdgCollisionLabel: async (name) => {
+        if (xdgLabel === undefined) xdgLabel = await firefoxXdgLabel(home, xdgConfig);
+        return `Firefox (${name}, ${xdgLabel})`;
+      },
+    }),
+    Promise.all(
+      SANDBOXED_FIREFOX.map(async (browser) => {
+        const allowed = await resolveSandbox(home, browser.sandbox, realHome);
+        if (allowed === undefined) return undefined;
+        return probeFirefoxPair({
+          legacyRoot: join(home, ...browser.sandbox, ...browser.legacy),
+          xdgRoot: join(home, ...browser.sandbox, ...browser.xdg),
+          allowed,
+          baseLabel: (name) => `Firefox (${name}, ${browser.label})`,
+          xdgCollisionLabel: (name) => `Firefox (${name}, ${browser.xdgCollisionLabel})`,
+        });
+      }),
+    ),
+  ]);
+
+  const seen = new Set<string>();
+  const acceptReal = (realDir: string): boolean => {
+    if (seen.has(realDir)) return false;
+    seen.add(realDir);
+    return true;
+  };
+  const accept = async (dir: string, allowed: (real: string) => boolean): Promise<boolean> => {
+    const realDir = await resolveCert9Dir(dir, allowed);
+    return realDir !== undefined && acceptReal(realDir);
+  };
+
+  const databases: NssDatabase[] = [];
+  if (nativeChromium !== undefined && acceptReal(nativeChromium.realDir)) {
+    databases.push({ name: "Chrome and Chromium", browser: "Chrome or Chromium", dir: nativeChromium.dir });
   }
-
-  // Flatpak Firefox (~/.var/app/org.mozilla.firefox).
-  const flatpakFirefox = join(home, ".var", "app", "org.mozilla.firefox");
-  const flatpakFirefoxAllowed = await resolveSandbox(flatpakFirefox, realHome);
-  if (flatpakFirefoxAllowed !== undefined) {
-    await collectFirefoxPair({
-      legacyRoot: join(flatpakFirefox, ".mozilla", "firefox"),
-      xdgRoot: join(flatpakFirefox, "config", "mozilla", "firefox"),
-      allowed: flatpakFirefoxAllowed,
-      baseLabel: (name) => `Firefox (${name}, Flatpak)`,
-      xdgCollisionLabel: async (name) => `Firefox (${name}, Flatpak config)`,
-      accept,
-      out: databases,
-    });
+  for (const found of sandboxedChromium) {
+    if (found === undefined || !acceptReal(found.realDir)) continue;
+    databases.push({ name: found.browser.name, browser: found.browser.browser, dir: found.dir });
+  }
+  for (const pair of [nativeFirefox, ...sandboxedFirefox]) {
+    if (pair === undefined) continue;
+    const legacyNames = new Set<string>();
+    for (const { name, dir } of pair.legacy) {
+      if (!(await accept(dir, pair.allowed))) continue;
+      legacyNames.add(name);
+      databases.push({ name: pair.baseLabel(name), browser: "Firefox", dir });
+    }
+    for (const { name, dir } of pair.xdg) {
+      if (!(await accept(dir, pair.allowed))) continue;
+      const rowName = legacyNames.has(name) ? await pair.xdgCollisionLabel(name) : pair.baseLabel(name);
+      databases.push({ name: rowName, browser: "Firefox", dir });
+    }
   }
 
   return databases;

@@ -102,10 +102,11 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
 };
 
 const dedupeNssDirs = async (dirs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+  const keys = await Promise.all(dirs.map((dir) => realpath(dir).catch(() => posix.join(dir, "."))));
   const seen = new Set<string>();
   const unique: string[] = [];
-  for (const dir of dirs) {
-    const key = await realpath(dir).catch(() => dir);
+  for (const [index, dir] of dirs.entries()) {
+    const key = keys[index] ?? dir;
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(dir);
@@ -168,7 +169,7 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     if (!(cause instanceof Error)) throw cause;
     return `${posix.join(caroot, ROOT_FILE)} is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. ${finish}`;
   }
-  // mkcert's own databases, plus Chromium's XDG database and absolute Firefox profiles setup writes.
+  // Directory scan covers missing/malformed profiles.ini and legacy paths; discoverNssDatabases adds nested/absolute profiles.
   const [scanned, written] = yield* Effect.promise(() =>
     Promise.all([
       nssDatabases(host),
