@@ -16,7 +16,7 @@ import {
   type StateStoreShape,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
+import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import {
@@ -32,6 +32,8 @@ import {
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
+import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
+import { makeCredentialClock } from "../../src/operations/database-convergence/credential-clock.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
@@ -561,25 +563,49 @@ test.each([false, true])(
           ...(acknowledged ? { verificationResponse: pending } : { writeResponse: pending }),
         };
         const exec = mssqlExec(state);
-        let delayed = 0;
+        const slow = yield* Deferred.make<void>();
+        const beforeWrite = yield* Deferred.make<void>();
+        const write = yield* Deferred.make<void>();
+        let calls = 0;
         const attempt = yield* Effect.forkChild(
           gated({
             execStream: (target, command) => {
-              if (delayed++ >= 2) return exec(target, command);
-              return Stream.unwrap(
-                Deferred.succeed(preflight, undefined).pipe(
-                  Effect.andThen(Effect.sleep("10 seconds")),
-                  Effect.as(exec(target, command)),
-                ),
-              );
+              // The first answer arrives only when the test moves the clock, and the write starts
+              // after another gap, so the family budget must be measured from the answer.
+              const index = calls++;
+              if (index === 0)
+                return Stream.unwrap(
+                  Deferred.succeed(preflight, undefined).pipe(
+                    Effect.andThen(Deferred.await(slow)),
+                    Effect.as(exec(target, command)),
+                  ),
+                );
+              if (index >= 2)
+                return Stream.unwrap(
+                  Deferred.succeed(beforeWrite, undefined).pipe(
+                    Effect.andThen(Deferred.await(write)),
+                    Effect.as(exec(target, command)),
+                  ),
+                );
+              return exec(target, command);
             },
           }),
         );
         yield* Deferred.await(preflight);
+        // The answer lands with the clock at 10 seconds: the family budget starts from there.
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.succeed(slow, undefined);
+        yield* Deferred.await(beforeWrite);
         yield* TestClock.adjust("20 seconds");
+        yield* Deferred.succeed(write, undefined);
         yield* Deferred.await(wrote);
-        yield* TestClock.adjust("12 seconds");
+        // 31 seconds after the answer the budget has not expired, even though 41 seconds have
+        // passed since the attempt opened.
+        yield* TestClock.adjust("11 seconds");
+        const pendingAfterAnswer = attempt.pollUnsafe() === undefined;
+        yield* TestClock.adjust("2 seconds");
         const { attempts } = yield* Fiber.join(attempt);
+        expect(pendingAfterAnswer).toBe(true);
         expect(state.databaseExists).toBe(true);
         expect(taggedErrorJson(attempts[0])).toMatchObject({
           _tag: "ServiceStartError",
@@ -593,6 +619,90 @@ test.each([false, true])(
     );
   },
 );
+
+test("a post-answer budget replaces a startup sleep that was set later", async () => {
+  const { gated } = activation("mssql");
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const tick = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+      const gate = yield* Deferred.make<void>();
+      const wrote = yield* Deferred.make<void>();
+      const pending = Stream.unwrap(Deferred.succeed(wrote, undefined).pipe(Effect.as(Stream.never)));
+      const exec = mssqlExec({ databaseExists: false, writeResponse: pending });
+      let answering = false;
+      let refusals = 0;
+      let calls = 0;
+      let atWrite = false;
+      const attempt = yield* Effect.forkChild(
+        gated({
+          execStream: (target, options) => {
+            if (!answering) {
+              refusals++;
+              return sqlcmdReply(sqlServerLoginTimeout);
+            }
+            // The proof and the catalog read answer at once; everything after them is the write
+            // path, which the test starts late enough that the client's own call bound outlives
+            // the credential budget.
+            if (calls++ < 2) return exec(target, options);
+            atWrite = true;
+            return Stream.unwrap(
+              Deferred.succeed(wrote, undefined).pipe(
+                Effect.andThen(Deferred.await(gate)),
+                Effect.as(exec(target, options)),
+              ),
+            );
+          },
+        }),
+      );
+      const advanceTo = Effect.fnUntraced(function* (target: number) {
+        for (let step = 0; step < 600; step++) {
+          if ((yield* Clock.currentTimeMillis) >= target) return;
+          yield* tick;
+          yield* TestClock.adjust("100 millis");
+        }
+      });
+      // Startup refusals run past the 32 s family budget while the 120 s ceiling is armed.
+      for (let step = 0; step < 600 && refusals < 140; step++) {
+        yield* tick;
+        yield* TestClock.adjust("250 millis");
+      }
+      expect(refusals).toBeGreaterThanOrEqual(140);
+      expect(yield* Clock.currentTimeMillis).toBeGreaterThan(32_000);
+      expect(attempt.pollUnsafe()).toBeUndefined();
+      // One real answer, then a write that starts 20 seconds later and never finishes.
+      answering = true;
+      for (let step = 0; step < 40 && !atWrite; step++) {
+        yield* tick;
+        yield* TestClock.adjust("250 millis");
+      }
+      if (!atWrite) throw new TypeError("The answer never reached the write");
+      const answeredAt = yield* Clock.currentTimeMillis;
+      yield* advanceTo(answeredAt + 20_000);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.await(wrote);
+      // The family budget starts at the answer, so 31 seconds later the attempt is still pending
+      // even though `expiry` had been sleeping until the far away startup ceiling.
+      yield* advanceTo(answeredAt + 31_000);
+      const pendingAfterAnswer = attempt.pollUnsafe() === undefined;
+      for (let step = 0; step < 100 && attempt.pollUnsafe() === undefined; step++) {
+        yield* tick;
+        yield* TestClock.adjust("100 millis");
+      }
+      if (attempt.pollUnsafe() === undefined) throw new TypeError("The attempt never expired");
+      const settledAt = yield* Clock.currentTimeMillis;
+      const { attempts } = yield* Fiber.join(attempt);
+      expect(pendingAfterAnswer).toBe(true);
+      expect(settledAt - answeredAt).toBeGreaterThanOrEqual(32_000);
+      expect(settledAt - answeredAt).toBeLessThan(33_000);
+      // The answer's own budget, not the startup ceiling the clock had been sleeping on.
+      expect(settledAt).toBeLessThan(120_000);
+      expect(taggedErrorJson(attempts[0])).toMatchObject({
+        _tag: "ServiceStartError",
+        details: { reason: "timeout-after-mutation", mutation: "possible" },
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
 
 test("converges after a transient preflight exec failure", async () => {
   const { run, warnings } = activation("mssql");
@@ -629,32 +739,39 @@ test.each([
     let refused = 0;
     const attempt = await Effect.runPromise(
       withServices(
-        boundCredentialAttempt({
-          providerId: provider.id,
-          budgetMs: credentialBudgetMs("mssql"),
-          work: (evidence) =>
-            Effect.gen(function* () {
-              // The read below is the first exec this attempt makes; only the evidence differs.
-              if (dispatched)
-                yield* evidence.run(
-                  Effect.succeed({ stdout: "", stderr: "", exitCode: 1, state: "unverified" }),
-                );
-              return yield* attemptActivationCredential({
-                plan: target,
-                service: db,
-                provider: {
-                  ...provider,
-                  execStream: (execTarget, options) => {
-                    if (refused++ === 0) return sqlcmdReply(sqlServerLoginTimeout);
-                    return exec(execTarget, options);
+        Effect.gen(function* () {
+          const clock = yield* makeCredentialClock({
+            budgetMs: credentialBudgetMs("mssql"),
+            startupBudgetMs: 120_000,
+          });
+          return yield* boundCredentialAttempt({
+            providerId: provider.id,
+            clock,
+            work: (evidence) =>
+              Effect.gen(function* () {
+                // The read below is the first exec this attempt makes; only the evidence differs.
+                if (dispatched)
+                  yield* evidence.run(
+                    Effect.succeed({ stdout: "", stderr: "", exitCode: 1, state: "unverified" }),
+                  );
+                return yield* attemptActivationCredential({
+                  plan: target,
+                  service: db,
+                  provider: {
+                    ...provider,
+                    execStream: (execTarget, options) => {
+                      if (refused++ === 0) return sqlcmdReply(sqlServerLoginTimeout);
+                      return exec(execTarget, options);
+                    },
                   },
-                },
-                desired,
-                session: resolvingSession,
-                adminSeedRoot: "/nonexistent",
-                mutationEvidence: evidence,
-              });
-            }),
+                  desired,
+                  session: resolvingSession,
+                  adminSeedRoot: "/nonexistent",
+                  mutationEvidence: evidence,
+                  clock,
+                });
+              }),
+          });
         }),
       ),
     );
@@ -689,17 +806,20 @@ const sqlServerLoginTimeout =
   "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired.\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : TCP Provider: Error code 0x2749.";
 const notReadyAdvice = "The database did not accept connections in time.";
 
-/** Drives the probe's retry delays under the test clock until the gated start settles. */
+/**
+ * Drives the probe's retry delays under the test clock until the gated start settles, and reports
+ * the virtual milliseconds it took, which is what the credential clocks measure.
+ */
 const settleUnderTestClock = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(effect);
     // Give host I/O such as stdin reads and cold module loads a real tick before each clock step.
-    for (let step = 0; step < 2_000 && fiber.pollUnsafe() === undefined; step++) {
+    for (let step = 0; step < 8_000 && fiber.pollUnsafe() === undefined; step++) {
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
-      yield* TestClock.adjust("50 millis");
+      yield* TestClock.adjust("100 millis");
     }
     if (fiber.pollUnsafe() === undefined) throw new TypeError("The gated start did not settle");
-    return yield* Fiber.join(fiber);
+    return { value: yield* Fiber.join(fiber), elapsedMs: yield* Clock.currentTimeMillis };
   }).pipe(Effect.provide(TestClock.layer()));
 
 test("retries a SQL Server login timeout in the checks apply repeats before its first write", async () => {
@@ -781,31 +901,33 @@ test("never retries after a credential write was dispatched", async () => {
   ]);
 });
 
-test("keeps retrying fast refusals until the retry window closes, not an attempt count", async () => {
+test("keeps retrying an unanswered database past one retry window until it answers", async () => {
   const { gated } = activation("postgres");
   let refusals = 0;
   const reply = (stdout: string, exitCode = 0) =>
     Stream.make({ kind: "stdout" as const, chunk: new TextEncoder().encode(stdout) }, { exitCode });
-  const { attempts } = await Effect.runPromise(
+  const { value, elapsedMs } = await Effect.runPromise(
     settleUnderTestClock(
       gated({
         execStream: (_target, options) => {
           if (options.command.some((arg) => arg.includes("lando-matched")))
-            return refusals++ < 20 ? reply("", 2) : reply("lando-matched\n");
+            return refusals++ < 40 ? reply("", 2) : reply("lando-matched\n");
           return reply("", 2);
         },
       }),
     ),
   );
 
-  expect(refusals).toBe(21);
-  expect(attempts).toEqual([undefined, undefined]);
+  expect(refusals).toBe(41);
+  // 41 attempts at the 250 ms pace outlast PostgreSQL's 8 s window, so nothing but the clock ended it.
+  expect(elapsedMs).toBeGreaterThan(8_000);
+  expect(value.attempts).toEqual([undefined, undefined]);
 });
 
 test("reports readiness advice when SQL Server never accepts a login in time", async () => {
   const { gated, warnings, db } = activation("mssql");
   let tries = 0;
-  const { attempts } = await Effect.runPromise(
+  const { value, elapsedMs } = await Effect.runPromise(
     settleUnderTestClock(
       gated({
         execStream: () => {
@@ -816,10 +938,13 @@ test("reports readiness advice when SQL Server never accepts a login in time", a
     ),
   );
 
+  // Nothing ever answered, so the readiness-supervisor bound ends the attempt, not a member count.
   expect(tries).toBeGreaterThan(60);
+  expect(elapsedMs).toBeGreaterThanOrEqual(120_000);
+  const attempts = value.attempts;
   expect(taggedErrorJson(attempts[0])).toMatchObject({
     _tag: "ServiceStartError",
-    details: { dependency: db.name, reason: "preflight", kind: "transient", mutation: "none" },
+    details: { dependency: db.name, reason: "timeout", mutation: "none" },
     remediation: expect.stringContaining(notReadyAdvice),
   });
   expect(attempts[0]?.remediation).not.toContain("authentication");
@@ -828,24 +953,53 @@ test("reports readiness advice when SQL Server never accepts a login in time", a
     {
       code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
       remediation: expect.stringContaining(notReadyAdvice),
-      context: { kind: "transient" },
+      context: { reason: "timeout", mutation: "none" },
     },
   ]);
 });
 
-test("still reports a wrong SQL Server password as an authentication failure", async () => {
-  const { gated, db } = activation("mssql");
-  const { attempts } = await Effect.runPromise(
+test("keeps retrying a SQL Server that only says it is still starting, past the old window", async () => {
+  const { gated } = activation("mssql");
+  const state = { databaseExists: false };
+  const exec = mssqlExec(state);
+  let refused = 0;
+  // Faster refusals than the family window allowed before, and more of them than its attempt cap.
+  const { value, elapsedMs } = await Effect.runPromise(
     settleUnderTestClock(
       gated({
-        execStream: () =>
-          sqlcmdReply(
-            "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..",
-          ),
+        execStream: (target, options) => {
+          if (refused >= 100) return exec(target, options);
+          refused++;
+          return sqlcmdReply(sqlServerLoginTimeout);
+        },
       }),
     ),
   );
 
+  expect(refused).toBe(100);
+  expect(elapsedMs).toBeGreaterThan(24_000);
+  expect(state.databaseExists).toBe(true);
+  expect(value.attempts).toEqual([undefined, undefined]);
+});
+
+test("still reports a wrong SQL Server password as an authentication failure", async () => {
+  const { gated, db } = activation("mssql");
+  const { value, elapsedMs } = await Effect.runPromise(
+    settleUnderTestClock(
+      gated({
+        execStream: (_target, options) => {
+          // One stream per client session: the refusal, plus the wrapper's own recovered verdict
+          // that says this is a real rejection rather than a boot still recovering.
+          const nonce = options.command[3] === "lando-mssql-client" ? options.command[4] : undefined;
+          const diagnostic =
+            "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..";
+          return sqlcmdReply(nonce === undefined ? diagnostic : `${diagnostic}\n${nonce}=1`);
+        },
+      }),
+    ),
+  );
+
+  const attempts = value.attempts;
   expect(taggedErrorJson(attempts[0])).toMatchObject({
     _tag: "ServiceStartError",
     details: { dependency: db.name, reason: "admin-password-required" },
@@ -853,6 +1007,9 @@ test("still reports a wrong SQL Server password as an authentication failure", a
   });
   expect(attempts[0]?.remediation).not.toContain(notReadyAdvice);
   expect(attempts[0]?.details).not.toHaveProperty("kind");
+  // The server answered, so the family window ends the retries well inside the activation budget.
+  expect(elapsedMs).toBeGreaterThan(8_000);
+  expect(elapsedMs).toBeLessThan(32_000);
 });
 
 test.each([
@@ -1087,6 +1244,90 @@ const resolvingSession = {
       ),
     ),
 };
+
+test("a cold database does not spend the shared activation budget of its sibling", async () => {
+  const fixture = activation("mssql");
+  const whole = withSecondDatabase(fixture);
+  const db2 = ServiceName.make("db2");
+  const storeOf = (service: ServiceName) =>
+    whole.services[service]?.mounts.find((mount) => mount.type === "volume")?.store ?? "unbound";
+  const identity = (store: string) => ({
+    nativeName: store,
+    ownerRoot: whole.root,
+    generation: "fixture-generation",
+    coordinationKey: `${store}-key`,
+    origin: "created" as const,
+  });
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const cold = yield* Deferred.make<void>();
+      const exec = mssqlExec({ databaseExists: true });
+      const provider: RuntimeProviderShape = {
+        ...fixture.provider,
+        inspect: (target) =>
+          fixture.provider.inspect(target).pipe(Effect.map((info) => ({ ...info, service: target.service }))),
+        locateVolume: (ref) =>
+          Effect.succeed({
+            nativeName: ref.store,
+            coordinationKey: `${ref.store}-key`,
+            identity: identity(ref.store),
+          }),
+        observeBoundVolume: (target) =>
+          Effect.sync(() => {
+            const store = storeOf(target.service);
+            return { ref: { app: whole.id, store }, identity: identity(store) };
+          }),
+        execStream: (target, options) => {
+          // The first cold server answers only when the test releases it, well past the budget.
+          const coldOnce = target.service === fixture.db.name;
+          if (!coldOnce) return exec(target, options);
+          return Stream.unwrap(
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(cold)),
+              Effect.as(exec(target, options)),
+            ),
+          );
+        },
+      };
+      const running = yield* Effect.forkChild(
+        fixture.withServices(
+          Effect.gen(function* () {
+            const worker = yield* makeActivationCredentialWorker({
+              plan: whole,
+              previousPlan: whole,
+              provider,
+              session: resolvingSession,
+            });
+            if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+            return yield* withPlanVolumeCoordination({
+              plan: whole,
+              provider,
+              stateStore: fixture.stateStore,
+              body: () =>
+                Effect.forEach([fixture.db.name, db2], (dependency) =>
+                  worker.continueHealthyDependency({
+                    consumer: ServiceName.make("client"),
+                    dependency,
+                    containerId: "native-db",
+                    createdVolumes: [],
+                  }),
+                ),
+            });
+          }),
+        ),
+      );
+      yield* Deferred.await(started);
+      // A cold server that takes 100 seconds, far past the 32 second shared budget.
+      yield* TestClock.adjust("100 seconds");
+      yield* Deferred.succeed(cold, undefined);
+      const attempts = yield* Fiber.join(running);
+      const elapsedMs = yield* Clock.currentTimeMillis;
+      expect(elapsedMs).toBeGreaterThanOrEqual(100_000);
+      expect(attempts).toEqual([undefined, undefined]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
 
 test("keeps an unselected catalog database pending when a selected start rebuilds a corrupt record", async () => {
   const fixture = activation("postgres");
