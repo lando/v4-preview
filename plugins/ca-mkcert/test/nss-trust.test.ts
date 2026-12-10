@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,11 +23,21 @@ afterEach(() => rm(home, { recursive: true, force: true }));
 const onPath = async (...names: ReadonlyArray<string>): Promise<string> => {
   const bin = join(home, "bin");
   await mkdir(bin, { recursive: true });
+  const ext = process.platform === "win32" ? ".cmd" : "";
   for (const name of names) {
-    await writeFile(join(bin, name), "#!/bin/sh\n");
-    await chmod(join(bin, name), 0o755);
+    const file = join(bin, `${name}${ext}`);
+    await writeFile(file, ext === ".cmd" ? "@echo off\r\n" : "#!/bin/sh\n");
+    if (ext === "") await chmod(file, 0o755);
   }
   return bin;
+};
+
+const linkDir = (target: string, link: string): Promise<void> =>
+  symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+
+const writeCert9 = async (dir: string): Promise<void> => {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "cert9.db"), "");
 };
 
 const legacyChromium = () => join(home, ".pki", "nssdb");
@@ -35,13 +46,19 @@ const xdgFirefoxDir = (configHome = join(home, ".config")) => join(configHome, "
 
 const writeFirefoxRoot = async (
   root: string,
-  profiles: ReadonlyArray<{ name: string; path: string }>,
+  profiles: ReadonlyArray<{
+    readonly name: string;
+    readonly path: string;
+    readonly isRelative?: boolean;
+    readonly storeId?: string;
+    readonly createDb?: boolean;
+  }>,
 ): Promise<void> => {
   await mkdir(root, { recursive: true });
   for (const profile of profiles) {
+    if (profile.createDb === false) continue;
     const dir = isAbsolute(profile.path) ? profile.path : join(root, profile.path);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "cert9.db"), "");
+    await writeCert9(dir);
   }
   await writeFile(
     join(root, "profiles.ini"),
@@ -49,32 +66,65 @@ const writeFirefoxRoot = async (
       .flatMap((profile, index) => [
         `[Profile${index}]`,
         `Name=${profile.name}`,
-        `IsRelative=${isAbsolute(profile.path) ? 0 : 1}`,
+        ...(profile.isRelative === undefined
+          ? [`IsRelative=${isAbsolute(profile.path) ? 0 : 1}`]
+          : [`IsRelative=${profile.isRelative ? 1 : 0}`]),
         `Path=${profile.path}`,
+        ...(profile.storeId === undefined ? [] : [`StoreID=${profile.storeId}`]),
       ])
       .join("\n"),
   );
+};
+
+const writeProfileGroup = async (
+  root: string,
+  storeId: string,
+  rows: ReadonlyArray<{ readonly path: string; readonly name: string; readonly createDb?: boolean }>,
+): Promise<string> => {
+  const groupsDir = join(root, "Profile Groups");
+  await mkdir(groupsDir, { recursive: true });
+  const dbPath = join(groupsDir, `${storeId}.sqlite`);
+  const db = new Database(dbPath);
+  try {
+    db.run(
+      'CREATE TABLE IF NOT EXISTS "Profiles" (id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL)',
+    );
+    const insert = db.query('INSERT INTO "Profiles" (path, name) VALUES (?1, ?2)');
+    for (const row of rows) {
+      if (row.createDb !== false) {
+        await writeCert9(isAbsolute(row.path) ? row.path : join(root, row.path));
+      }
+      insert.run(row.path, row.name);
+    }
+  } finally {
+    db.close();
+  }
+  return dbPath;
 };
 
 const names = async (env: Record<string, string>, platform = "linux") =>
   (await discoverNssDatabases(env, platform)).map(({ name, dir }) => ({ name, dir }));
 
 describe("NSS database discovery", () => {
-  test("Chromium uses the legacy database when it exists, else the XDG one", async () => {
+  test("Chromium uses the legacy cert9.db when it exists, else the XDG one, and ignores empty or cert8-only dirs", async () => {
     const xdg = join(home, "xdg");
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([]);
-    await mkdir(join(xdg, "pki", "nssdb"), { recursive: true });
+    // Empty or cert8-only legacy dir does not count and lets XDG cert9.db win.
+    await mkdir(legacyChromium(), { recursive: true });
+    await writeFile(join(legacyChromium(), "cert8.db"), "");
+    expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([]);
+    await writeCert9(join(xdg, "pki", "nssdb"));
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([
       { name: "Chrome and Chromium", dir: join(xdg, "pki", "nssdb") },
     ]);
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([
       { name: "Chrome and Chromium", dir: legacyChromium() },
     ]);
   });
 
   test("Chromium falls back to ~/.local/share when XDG_DATA_HOME is unset", async () => {
-    await mkdir(join(home, ".local", "share", "pki", "nssdb"), { recursive: true });
+    await writeCert9(join(home, ".local", "share", "pki", "nssdb"));
     expect(await names({ HOME: home })).toEqual([
       { name: "Chrome and Chromium", dir: join(home, ".local", "share", "pki", "nssdb") },
     ]);
@@ -134,7 +184,7 @@ describe("NSS database discovery", () => {
         await writeFile(join(dir, "cert9.db"), "");
       }
       await mkdir(firefoxDir(), { recursive: true });
-      await symlink(snapProfile, join(firefoxDir(), "linked.default"));
+      await linkDir(snapProfile, join(firefoxDir(), "linked.default"));
       await writeFile(
         join(firefoxDir(), "profiles.ini"),
         [
@@ -212,7 +262,7 @@ describe("NSS database discovery", () => {
     await writeFirefoxRoot(join(realHome, ".config", "mozilla", "firefox"), [
       { name: "default-release", path: "xyz.default-release" },
     ]);
-    await symlink(realHome, homeLink);
+    await linkDir(realHome, homeLink);
     expect(await names({ HOME: homeLink, XDG_CONFIG_HOME: join(realHome, ".config") })).toEqual([
       {
         name: "Firefox (default-release)",
@@ -241,7 +291,7 @@ describe("NSS database discovery", () => {
   test("Firefox deduplicates symlinked roots in either direction and per-profile symlinks", async () => {
     await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
     await mkdir(join(home, ".config", "mozilla"), { recursive: true });
-    await symlink(firefoxDir(), xdgFirefoxDir());
+    await linkDir(firefoxDir(), xdgFirefoxDir());
     expect(await names({ HOME: home })).toEqual([
       { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
     ]);
@@ -250,7 +300,7 @@ describe("NSS database discovery", () => {
     await rm(xdgFirefoxDir());
     await rm(firefoxDir(), { recursive: true, force: true });
     await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
-    await symlink(xdgFirefoxDir(), firefoxDir());
+    await linkDir(xdgFirefoxDir(), firefoxDir());
     expect(await names({ HOME: home })).toEqual([
       { name: "Firefox (default-release)", dir: join(firefoxDir(), "xyz.default-release") },
     ]);
@@ -258,7 +308,7 @@ describe("NSS database discovery", () => {
     // Per-profile symlink across distinct roots.
     await rm(firefoxDir());
     await mkdir(firefoxDir(), { recursive: true });
-    await symlink(join(xdgFirefoxDir(), "xyz.default-release"), join(firefoxDir(), "linked.default"));
+    await linkDir(join(xdgFirefoxDir(), "xyz.default-release"), join(firefoxDir(), "linked.default"));
     await writeFile(
       join(firefoxDir(), "profiles.ini"),
       "[Profile0]\nName=default-release\nIsRelative=1\nPath=linked.default\n",
@@ -268,34 +318,124 @@ describe("NSS database discovery", () => {
     ]);
   });
 
-  test("Firefox refuses XDG roots outside HOME or inside Snap or Flatpak sandboxes", async () => {
+  test("Firefox refuses native XDG roots outside HOME or inside Snap or Flatpak sandboxes", async () => {
     const outside = await mkdtemp(join(tmpdir(), "lando-nss-xdg-outside-"));
     try {
       await writeFirefoxRoot(xdgFirefoxDir(outside), [{ name: "outside", path: "o.default" }]);
       expect(await names({ HOME: home, XDG_CONFIG_HOME: outside })).toEqual([]);
 
-      const flatpakConfig = join(home, ".var", "app", "org.mozilla.firefox", "config");
-      await writeFirefoxRoot(xdgFirefoxDir(flatpakConfig), [{ name: "flatpak", path: "f.default" }]);
-      expect(await names({ HOME: home, XDG_CONFIG_HOME: flatpakConfig })).toEqual([]);
+      // Unrelated Flatpak app dir or Snap app dir is rejected as a native XDG_CONFIG_HOME.
+      const otherFlatpak = join(home, ".var", "app", "org.example.Other", "config");
+      await writeFirefoxRoot(xdgFirefoxDir(otherFlatpak), [{ name: "other", path: "f.default" }]);
+      expect(await names({ HOME: home, XDG_CONFIG_HOME: otherFlatpak })).toEqual([]);
 
-      const snapRoot = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
-      await writeFirefoxRoot(snapRoot, [{ name: "snap", path: "s.default" }]);
+      const otherSnap = join(home, "snap", "other-app", "common", ".mozilla", "firefox");
+      await writeFirefoxRoot(otherSnap, [{ name: "snap", path: "s.default" }]);
       await mkdir(join(home, ".config", "mozilla"), { recursive: true });
-      await symlink(snapRoot, xdgFirefoxDir());
+      await linkDir(otherSnap, xdgFirefoxDir());
       expect(await names({ HOME: home })).toEqual([]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
   });
 
-  test("Firefox normalizes absolute profile paths and falls back to the directory name when Name is empty", async () => {
+  test("Firefox normalizes absolute paths, handles omitted IsRelative, and falls back when Name is empty", async () => {
     const custom = join(home, "custom-profile");
-    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "", path: `${custom}/` }]);
-    expect(await names({ HOME: home })).toEqual([{ name: "Firefox (custom-profile)", dir: custom }]);
+    const rel = join(xdgFirefoxDir(), "omitted.default");
+    await writeCert9(custom);
+    await writeCert9(rel);
+    await mkdir(xdgFirefoxDir(), { recursive: true });
+    await writeFile(
+      join(xdgFirefoxDir(), "profiles.ini"),
+      `[Profile0]\nName=\nPath=${custom}/\n[Profile1]\nName=omitted\nPath=omitted.default\n`,
+    );
+    expect(await names({ HOME: home })).toEqual([
+      { name: "Firefox (custom-profile)", dir: custom },
+      { name: "Firefox (omitted)", dir: rel },
+    ]);
+  });
+
+  test("Firefox discovers selectable profiles from Profile Groups SQLite stores across both roots", async () => {
+    await writeFirefoxRoot(firefoxDir(), [
+      { name: "default-release", path: "abc.personal", storeId: "group-1" },
+    ]);
+    await writeProfileGroup(firefoxDir(), "group-1", [
+      { path: "abc.personal", name: "Personal" },
+      { path: "def.work", name: "Work" },
+    ]);
+    await writeFirefoxRoot(xdgFirefoxDir(), [
+      { name: "xdg-main", path: "missing.gone", storeId: "group-2", createDb: false },
+    ]);
+    await writeProfileGroup(xdgFirefoxDir(), "group-2", [
+      { path: "ghi.work", name: "Work" },
+      { path: "jkl.play", name: "" },
+    ]);
+    // Corrupt and traversal StoreIDs are safely ignored.
+    await mkdir(join(firefoxDir(), "Profile Groups"), { recursive: true });
+    await writeFile(join(firefoxDir(), "Profile Groups", "corrupt.sqlite"), "not sqlite");
+    await writeFile(
+      join(firefoxDir(), "profiles.ini"),
+      `${await Bun.file(join(firefoxDir(), "profiles.ini")).text()}\n[Profile1]\nStoreID=corrupt\n[Profile2]\nStoreID=../escape\n`,
+    );
+    expect(await names({ HOME: home })).toEqual([
+      { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.personal") },
+      { name: "Firefox (Work)", dir: join(firefoxDir(), "def.work") },
+      { name: "Firefox (Work, ~/.config)", dir: join(xdgFirefoxDir(), "ghi.work") },
+      { name: "Firefox (jkl.play)", dir: join(xdgFirefoxDir(), "jkl.play") },
+    ]);
+  });
+
+  test("discovers Snap and Flatpak Firefox and Chromium/Chrome databases confined to their sandboxes", async () => {
+    // Snap Chromium with current -> <rev> symlink and legacy/XDG fallback
+    const snapRev = join(home, "snap", "chromium", "3100");
+    await writeCert9(join(snapRev, ".local", "share", "pki", "nssdb"));
+    await linkDir(snapRev, join(home, "snap", "chromium", "current"));
+
+    // Flatpak Chromium (XDG data) and Google Chrome (legacy)
+    const fpChromium = join(home, ".var", "app", "org.chromium.Chromium", "data", "pki", "nssdb");
+    const fpChrome = join(home, ".var", "app", "com.google.Chrome", ".pki", "nssdb");
+    await writeCert9(fpChromium);
+    await writeCert9(fpChrome);
+
+    // Snap Firefox (both legacy and XDG colliding + Profile Groups)
+    const snapFfLegacy = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+    const snapFfXdg = join(home, "snap", "firefox", "common", ".config", "mozilla", "firefox");
+    await writeFirefoxRoot(snapFfLegacy, [{ name: "default", path: "s1.default", storeId: "snap-g" }]);
+    await writeProfileGroup(snapFfLegacy, "snap-g", [{ path: "s2.dev", name: "Dev" }]);
+    await writeFirefoxRoot(snapFfXdg, [{ name: "default", path: "s3.default" }]);
+
+    // Flatpak Firefox (both legacy and XDG colliding + sandbox-escape profile rejected)
+    const outside = await mkdtemp(join(tmpdir(), "lando-nss-fp-outside-"));
+    try {
+      const fpFfLegacy = join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox");
+      const fpFfXdg = join(home, ".var", "app", "org.mozilla.firefox", "config", "mozilla", "firefox");
+      await writeCert9(outside);
+      await writeFirefoxRoot(fpFfLegacy, [
+        { name: "default-release", path: "f1.default-release" },
+        { name: "escaped", path: outside, createDb: false },
+      ]);
+      await writeFirefoxRoot(fpFfXdg, [{ name: "default-release", path: "f2.default-release" }]);
+
+      expect(await names({ HOME: home })).toEqual([
+        {
+          name: "Chromium (Snap)",
+          dir: join(home, "snap", "chromium", "current", ".local", "share", "pki", "nssdb"),
+        },
+        { name: "Chromium (Flatpak)", dir: fpChromium },
+        { name: "Google Chrome (Flatpak)", dir: fpChrome },
+        { name: "Firefox (default, Snap)", dir: join(snapFfLegacy, "s1.default") },
+        { name: "Firefox (Dev, Snap)", dir: join(snapFfLegacy, "s2.dev") },
+        { name: "Firefox (default, Snap ~/.config)", dir: join(snapFfXdg, "s3.default") },
+        { name: "Firefox (default-release, Flatpak)", dir: join(fpFfLegacy, "f1.default-release") },
+        { name: "Firefox (default-release, Flatpak config)", dir: join(fpFfXdg, "f2.default-release") },
+      ]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   test("finds nothing without a home directory or off Linux", async () => {
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     expect(await names({})).toEqual([]);
     expect(await names({ HOME: home }, "darwin")).toEqual([]);
     expect(await names({ HOME: home }, "win32")).toEqual([]);
@@ -327,7 +467,7 @@ describe("NSS trust", () => {
   ])(
     "without certutil each database is unknown; with $managers the remediation names the package",
     async ({ managers, remediation }) => {
-      await mkdir(legacyChromium(), { recursive: true });
+      await writeCert9(legacyChromium());
       const certutil = makeFakeCertutil();
       const rows = await inspect(certutil, await onPath(...managers));
       expect(rows.map(({ status }) => status)).toEqual([
@@ -351,7 +491,7 @@ describe("NSS trust", () => {
         { nickname: "My Dev Root", trust: "CT,c,", pem: rootA },
       ],
     });
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     const rows = await inspect(certutil, await onPath("certutil"));
     expect(rows.map(({ status }) => status)).toEqual([
       { ...CHROMIUM, location: legacyChromium(), state: "trusted" },
@@ -362,7 +502,7 @@ describe("NSS trust", () => {
     const certutil = makeFakeCertutil({
       [legacyChromium()]: [{ nickname: "mkcert development CA 4096", trust: ",C,", pem: rootA }],
     });
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     const trust = nss(certutil, await onPath("certutil"));
     const before = await Effect.runPromise(trust.inspect(rootA));
     const after = await Effect.runPromise(trust.install(home, rootA, before));
@@ -389,7 +529,7 @@ describe("NSS trust", () => {
       join(firefoxDir(), "profiles.ini"),
       "[Profile0]\nName=default\nIsRelative=1\nPath=p.default\n",
     );
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     await writeFile(join(home, "rootCA.pem"), rootA);
     const certutil = makeFakeCertutil({
       [legacyChromium()]: [{ nickname: "Other Root", trust: "C,,", pem: rootB }],
@@ -405,7 +545,7 @@ describe("NSS trust", () => {
     // Then
     const writes = certutil.calls().slice(listingsBefore);
     expect(writes[0]).toEqual({
-      cmd: join(path, "certutil"),
+      cmd: join(path, process.platform === "win32" ? "certutil.cmd" : "certutil"),
       args: [
         "-A",
         "-d",
@@ -432,7 +572,7 @@ describe("NSS trust", () => {
   });
 
   test("a failed write leaves the database untrusted with certutil's error", async () => {
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     const certutil = makeFakeCertutil(
       { [legacyChromium()]: [] },
       { addError: "certutil: could not add certificate: SEC_ERROR_LOCKED_DATABASE" },
@@ -456,7 +596,7 @@ describe("NSS trust", () => {
 
   test("a database too large to search fully is unknown and never written", async () => {
     // Given: 21 TLS-trusted foreign roots listed before the local CA, one past the search cap
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     await writeFile(join(home, "rootCA.pem"), rootA);
     const certutil = makeFakeCertutil({
       [legacyChromium()]: [
@@ -490,7 +630,7 @@ describe("NSS trust", () => {
   });
 
   test("a database certutil cannot read is unknown", async () => {
-    await mkdir(legacyChromium(), { recursive: true });
+    await writeCert9(legacyChromium());
     const certutil = makeFakeCertutil({});
     const [row] = await inspect(certutil, await onPath("certutil"));
     expect(row?.status).toMatchObject({ state: "unknown", reason: "inspection-failed" });

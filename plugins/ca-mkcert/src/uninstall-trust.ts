@@ -30,7 +30,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { discoverNssDatabases, linuxXdgFirefoxRoot } from "./nss-databases.ts";
+import { discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -96,15 +96,8 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
       access.exists(posix.join(dir, "cert9.db")),
     );
   }
-  const xdgFirefox = await linuxXdgFirefoxRoot(home, access.env);
-  const candidates = [
-    posix.join(home, ".pki", "nssdb"),
-    posix.join(home, "snap", "chromium", "current", ".pki", "nssdb"),
-    "/etc/pki/nssdb",
-    ...profiles(posix.join(home, ".mozilla", "firefox")),
-    ...(xdgFirefox === undefined ? [] : profiles(xdgFirefox)),
-    ...profiles(posix.join(home, "snap", "firefox", "common", ".mozilla", "firefox")),
-  ];
+  const targets = await linuxUninstallNssTargets(home, access.env);
+  const candidates = [...targets.databases, ...targets.firefoxRoots.flatMap(profiles)];
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
 };
 

@@ -182,7 +182,7 @@ describe("local CA uninstall step", () => {
       expect(fallbackStep.detail).toContain(`\`certutil -D -d sql:${defaultProfile} -n '${NICKNAME}'\``);
     }
 
-    for (const badXdg of ["/etc/xdg", "/tmp/outside", `${home}/.var/app/org.mozilla.firefox/config`]) {
+    for (const badXdg of ["/etc/xdg", "/tmp/outside", `${home}/.var/app/org.example.Other/config`]) {
       const badRoot = `${badXdg}/mozilla/firefox`;
       const badStep = await plan("linux", {
         env: { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: badXdg, PATH: "" },
@@ -207,7 +207,7 @@ describe("local CA uninstall step", () => {
       `[Profile0]\nName=default\nIsRelative=0\nPath=${mozillaProfile}/\n`,
     );
     await mkdir(join(home, ".config", "mozilla"), { recursive: true });
-    await symlink(mozillaRoot, xdgRoot);
+    await symlink(mozillaRoot, xdgRoot, process.platform === "win32" ? "junction" : "dir");
 
     const access = realHomeAccess(home);
     const linked = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
@@ -222,7 +222,7 @@ describe("local CA uninstall step", () => {
     await mkdir(snapProfile, { recursive: true });
     await writeFile(join(snapProfile, "cert9.db"), "");
     await rm(xdgRoot);
-    await symlink(snapRoot, xdgRoot);
+    await symlink(snapRoot, xdgRoot, process.platform === "win32" ? "junction" : "dir");
     const snapped = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(snapped.detail?.match(/certutil -D/gu)).toHaveLength(2);
     expect(snapped.detail).not.toContain(".config/mozilla/firefox");
@@ -236,7 +236,7 @@ describe("local CA uninstall step", () => {
     const xdgProfile = join(realHome, ".config", "mozilla", "firefox", "xyz.default");
     await mkdir(xdgProfile, { recursive: true });
     await writeFile(join(xdgProfile, "cert9.db"), "");
-    await symlink(realHome, homeLink);
+    await symlink(realHome, homeLink, process.platform === "win32" ? "junction" : "dir");
     const step = await plan("linux", {
       env: { CAROOT: caroot, HOME: homeLink, XDG_CONFIG_HOME: join(realHome, ".config"), PATH: "" },
       ...realHomeAccess(realHome),
@@ -244,6 +244,47 @@ describe("local CA uninstall step", () => {
     expect(step.detail).toContain(
       `\`certutil -D -d ${quote(`sql:${posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
     );
+  });
+
+  test("linux names Snap and Flatpak Firefox and Chromium/Chrome databases", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = "/home/u";
+    const snapChromiumXdg = `${home}/snap/chromium/current/.local/share/pki/nssdb`;
+    const fpChromium = `${home}/.var/app/org.chromium.Chromium/data/pki/nssdb`;
+    const fpChrome = `${home}/.var/app/com.google.Chrome/.pki/nssdb`;
+    const snapFfXdgRoot = `${home}/snap/firefox/common/.config/mozilla/firefox`;
+    const fpFfLegacyRoot = `${home}/.var/app/org.mozilla.firefox/.mozilla/firefox`;
+    const fpFfXdgRoot = `${home}/.var/app/org.mozilla.firefox/config/mozilla/firefox`;
+    const present = new Set([
+      `${snapChromiumXdg}/cert9.db`,
+      `${fpChromium}/cert9.db`,
+      `${fpChrome}/cert9.db`,
+      `${snapFfXdgRoot}/s1.default/cert9.db`,
+      `${fpFfLegacyRoot}/f1.default/cert9.db`,
+      `${fpFfXdgRoot}/f2.default/cert9.db`,
+    ]);
+    const step = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      exists: (path) => present.has(path),
+      listDirs: (path) =>
+        path === snapFfXdgRoot
+          ? ["s1.default"]
+          : path === fpFfLegacyRoot
+            ? ["f1.default"]
+            : path === fpFfXdgRoot
+              ? ["f2.default"]
+              : [],
+    });
+    for (const db of [
+      snapChromiumXdg,
+      fpChromium,
+      fpChrome,
+      `${snapFfXdgRoot}/s1.default`,
+      `${fpFfLegacyRoot}/f1.default`,
+      `${fpFfXdgRoot}/f2.default`,
+    ]) {
+      expect(step.detail).toContain(`\`certutil -D -d sql:${db} -n '${NICKNAME}'\``);
+    }
   });
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
