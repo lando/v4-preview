@@ -8,7 +8,7 @@ tags: [docs, php, tooling, profiling, xhprof, xhgui, postgres]
 
 Install the XHProf extension in your PHP service, send each web request's profile to an XHGui service, and read the call graph in your browser.
 
-You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Run the host commands from a new app directory for this demo. In an existing app, merge the services, mount, and tooling into your Landofile rather than replacing it.
+You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Run the host commands from a new app directory for this demo. In an existing app, merge the services, `ini:` entry, and tooling into your Landofile rather than replacing it.
 
 Use this only for local development. Profiles can contain query parameters, selected server fields, and PHP environment values. This example uses demo database credentials and leaves XHGui's UI and upload endpoint unauthenticated. Don't expose it through a public tunnel or profile requests carrying real credentials or customer data.
 
@@ -16,7 +16,7 @@ Use this only for local development. Profiles can contain query parameters, sele
 
 Save this as `.lando.yml` in your app directory:
 
-```yaml
+```yaml fixture="xhprof-demo/.lando.yml"
 name: xhprof-demo
 primary: app
 services:
@@ -26,14 +26,16 @@ services:
       artifact:
         - "pecl install xhprof"
         - "docker-php-ext-enable xhprof"
-    mounts:
-      - source: "./xhprof.ini"
-        target: "/usr/local/etc/php/conf.d/zz-xhprof.ini"
-        readOnly: true
+    ini:
+      auto_prepend_file: /app/xhgui-header.php
   xhgui:
     type: compose
     image: ghcr.io/perftools/xhgui:0.25
     appMount: false
+    mounts:
+      - source: "./xhgui-php.ini"
+        target: "/etc/php83/conf.d/zz-xhgui.ini"
+        readOnly: true
     environment:
       XHGUI_SAVE_HANDLER: pdo
       XHGUI_PDO_DSN: "pgsql:host=profiles;dbname=xhgui"
@@ -58,20 +60,22 @@ tooling:
     wrapper: true
 ```
 
-- `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and the mount drops a PHP ini file into the image's `conf.d` directory.
-- `xhgui` runs the upstream XHGui image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for a Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL.
+- `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and `ini:` sets `auto_prepend_file` in Lando's managed PHP ini file.
+- `xhgui` runs the upstream XHGui `0.25` image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for a Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL. The read-only `xhgui-php.ini` mount removes Alpine PHP's `128M` memory cap so XHGui can decode large profiles without failing on import.
 - `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until the Postgres healthcheck passes.
-- `composer` runs Composer inside `app`. The PHP service ships Composer, so there is nothing else to install.
+- `composer` runs Composer inside `app`, with `wrapper: true` so flags like `--version` and `--help` reach Composer instead of Lando. The PHP service ships Composer, so there is nothing else to install.
 
-Save this as `xhprof.ini` next to the Landofile:
+Save this as `xhgui-php.ini` next to the Landofile:
 
-```ini fixture="xhprof-demo/xhprof.ini"
-auto_prepend_file = /app/xhgui-header.php
+```ini fixture="xhprof-demo/xhgui-php.ini"
+memory_limit = -1
 ```
+
+`-1` removes PHP's memory limit inside `xhgui`, not container or host memory limits; use this only for local profiling.
 
 Save this as `xhgui-header.php` next to the Landofile:
 
-```php
+```php fixture="xhprof-demo/xhgui-header.php"
 <?php
 $autoload = '/app/vendor/perftools/php-profiler/autoload.php';
 if (PHP_SAPI === 'cli' || !is_file($autoload)) {
@@ -82,7 +86,10 @@ require_once $autoload;
 try {
     $profiler = new \Xhgui\Profiler\Profiler([
         'save.handler' => \Xhgui\Profiler\Profiler::SAVER_UPLOAD,
-        'save.handler.upload' => ['url' => 'http://xhgui/run/import'],
+        'save.handler.upload' => [
+            'url' => 'http://xhgui/run/import',
+            'timeout' => 30,
+        ],
     ]);
     $profiler->start();
 } catch (\Throwable $e) {
@@ -90,7 +97,7 @@ try {
 }
 ```
 
-PHP runs this file before every script. It skips the CLI, so `lando composer` and other commands aren't profiled, and it does nothing until the profiler package is installed. Web requests upload their profile to `http://xhgui/run/import` when they finish; `xhgui` is the service key on the app network.
+PHP runs this file before every script. It skips the CLI, so `lando composer` and other commands aren't profiled, and it does nothing until the profiler package is installed. Web requests upload their profile to `http://xhgui/run/import` when they finish; `xhgui` is the service key on the app network, and `timeout => 30` overrides the profiler's 3-second default so large uploads don't time out.
 
 Save this as `index.php` so there is something worth measuring:
 
@@ -124,11 +131,11 @@ If no run appears, check that `xhprof` and `curl` are in `lando exec app -- php 
 
 The profiler suppresses upload exceptions during shutdown, so an empty app log doesn't prove that a profile was saved. Check `lando logs -s xhgui` and `lando logs -s profiles` for import or database errors. After correcting an error, reload the app page and look for a new run containing `fib`.
 
-## Large profiles disappear without an error
+## Verify large profile uploads
 
-A request that calls many distinct functions can produce a profile of several megabytes, and XHGui decodes the whole profile in memory. The XHGui `0.25` image accepts uploads up to 100M, but PHP's `memory_limit` is still the Alpine default of `128M`, so a large profile can run out of memory while XHGui decodes it. The profiler suppresses its upload exceptions during shutdown, so the app page loads normally without a saved run or an upload error in the app log.
+A request that calls many distinct functions can produce a profile of several megabytes, and XHGui decodes the whole profile in memory. The XHGui `0.25` image accepts uploads up to `100M` in nginx and PHP `post_max_size`, but its stock Alpine PHP `memory_limit` is `128M`, which is why the setup above mounts `xhgui-php.ini` (`memory_limit = -1`) and sets `timeout => 30`.
 
-To generate a large profile, save this as `big.php` next to the Landofile. It defines and calls `n` small functions. Start with `n=120000`; the serialized size depends on the profiler and extension versions, so this count doesn't guarantee a particular upload size:
+To test a large profile, save this as `big.php` next to the Landofile. It defines and calls `n` small functions. Start with `n=120000`; the serialized size depends on the profiler and extension versions, so this count doesn't guarantee a particular upload size:
 
 ```php fixture="xhprof-demo/big.php"
 <?php
@@ -141,89 +148,27 @@ for ($i = 0; $i < $n; $i++) {
 echo "called $n functions\n";
 ```
 
-Request it from inside `app`, then read the XHGui log:
+Check PHP-FPM's loaded configuration inside `xhgui`, trigger `big.php` from inside `app`, and read the XHGui log:
 
 ```sh
-lando exec app -- curl -s "http://localhost/big.php?n=120000"
-lando logs -s xhgui
-```
-
-Look for `Allowed memory size` and `exhausted` in an `ImportController.php` error, and a `500` for `POST /run/import`. If the log shows `client intended to send too large body` and a `413` instead, your image is older than `0.24`; see the next section. The curl command requests Apache inside `app`; it does not send the profile itself.
-
-To raise the memory limit, save this as `xhgui-php.ini` next to the Landofile:
-
-```ini fixture="xhprof-demo/xhgui-php.ini"
-memory_limit = -1
-```
-
-`-1` removes PHP's memory limit, not container or host memory limits; use this only for local profiling. Mount the file into the `xhgui` service:
-
-```yaml
-services:
-  xhgui:
-    type: compose
-    image: ghcr.io/perftools/xhgui:0.25
-    appMount: false
-    mounts:
-      - source: "./xhgui-php.ini"
-        target: "/etc/php83/conf.d/zz-xhgui.ini"
-        readOnly: true
-```
-
-Keep the rest of the `xhgui` service as it was. Relative mount sources resolve from the app root.
-
-The profiler gives each upload 3 seconds by default, so a large profile can also time out. Raise `timeout` in `xhgui-header.php`:
-
-```php
-        'save.handler.upload' => [
-            'url' => 'http://xhgui/run/import',
-            'timeout' => 30,
-        ],
-```
-
-Restart the whole app to apply the new mount and reload PHP-FPM. A bare `lando restart` applies changed mounts; a rebuild isn't required for a config file. Then check the configuration and repeat the request:
-
-```sh
-lando restart
 lando exec xhgui -- php-fpm -i
 lando exec app -- curl -s "http://localhost/big.php?n=120000"
 lando logs -s xhgui
 ```
 
-The image provides `php-fpm` as a symlink to `php-fpm83`; `php-fpm -i` prints text, not HTML. Check its parsed ini files for `/etc/php83/conf.d/zz-xhgui.ini` and its settings for `memory_limit => -1`. This inspects the configuration available to new processes, not the state of an already-running worker.
+The image provides `php-fpm` as a symlink to `php-fpm83`; `php-fpm -i` prints text, not HTML. Check its parsed ini files for `/etc/php83/conf.d/zz-xhgui.ini` and its settings for `memory_limit => -1`. This inspects the configuration available to new processes, not the state of an already-running worker. The curl command requests Apache inside `app`; it does not send the profile itself.
 
-After the request, check that the log shows a `200` for `POST /run/import`, then open the `xhgui` URL and check that a new run shows `/big.php?n=120000`. The saved run is the end-to-end check. If it is still missing, check XHGui and Postgres logs for errors; raising the memory limit does not fix every import failure.
+After the request, check that `lando logs -s xhgui` shows a `200` for `POST /run/import`, then open the `xhgui` URL and check that a new run shows `/big.php?n=120000`. The saved run is the end-to-end check.
 
-### Stay on an older image
+If a large profile doesn't appear, check `lando logs -s xhgui`:
 
-The `0.23` image sets nginx `client_max_body_size 5M`, so nginx rejects a profile above 5M with HTTP 413 before XHGui sees it. The log shows `client intended to send too large body`. Switching to `image: ghcr.io/perftools/xhgui:0.25` raises nginx's body limit and PHP's `post_max_size` to `100M` without a custom nginx config. To stay on `0.23`, copy the image's nginx site config to your app directory:
-
-```sh
-lando exec xhgui -- cat /etc/nginx/http.d/default.conf > xhgui-nginx.conf
-```
-
-In `xhgui-nginx.conf`, change `client_max_body_size 5M;` to `client_max_body_size 100M;`, then mount it next to the ini file:
-
-```yaml
-services:
-  xhgui:
-    type: compose
-    image: xhgui/xhgui:0.23
-    appMount: false
-    mounts:
-      - source: "./xhgui-nginx.conf"
-        target: "/etc/nginx/http.d/default.conf"
-        readOnly: true
-      - source: "./xhgui-php.ini"
-        target: "/etc/php83/conf.d/zz-xhgui.ini"
-        readOnly: true
-```
-
-Versions `0.23.0` and `0.23.1` used `/etc/php8` instead of `/etc/php83`; check with `lando exec xhgui -- php-fpm -i` before choosing the ini target. The `0.23` image also keeps PHP's `post_max_size = 8M`, so profiles above 8M still save while logging an oversized-POST PHP warning; add `post_max_size = 100M` to `xhgui-php.ini` to silence it. Run `lando restart`, then `lando exec xhgui -- nginx -T` and check that the site config sets `client_max_body_size 100M`. Repeat the request and look for the new run as above.
+- `Allowed memory size` and `exhausted` in `ImportController.php` with a `500` for `POST /run/import`: `xhgui-php.ini` wasn't applied. Verify the mount in `.lando.yml` and run `lando restart` (a bare restart applies changed mounts without a rebuild).
+- `client intended to send too large body` with a `413` for `POST /run/import`: your image is older than `0.24`, whose nginx config caps uploads at `5M`. Switch to `ghcr.io/perftools/xhgui:0.25` and run `lando restart`.
+- No import error in `xhgui`: check `lando logs -s profiles` for database errors, or raise `timeout` in `xhgui-header.php` if uploads take longer than 30 seconds.
 
 ## Check the Lando configuration
 
-These checks exercise the declared services and tooling, with the large-profile mount applied. They don't build XHProf or upload a profile; use the steps above for that:
+These checks exercise the declared services, `ini:` setting, mount, and tooling. They don't build XHProf or upload a profile; use the steps above for that:
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -241,6 +186,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"php:8.3\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pecl install xhprof" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"auto_prepend_file\":\\s*\"/app/xhgui-header\\.php\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"ghcr.io/perftools/xhgui:0.25\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/etc/php83/conf.d/zz-xhgui.ini" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"profiles\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
@@ -257,7 +203,7 @@ These checks exercise the declared services and tooling, with the large-profile 
     </Step>
   </Scenario>
 
-  <Scenario id="profile-and-import" layer="e2e" timeout={900000} render={false} reason="Profile real requests, prove the 128M memory failure and its fix on 0.25, then the 413 and its fix on 0.23">
+  <Scenario id="profile-and-import" layer="e2e" timeout={600000} render={false} reason="Profile real requests, prove stock 0.25 exhausts its 128M memory limit without the ini mount, and verify the mounted fix saves large profiles">
     <Step name="scaffold">
       <UseFixture name="xhprof-demo" />
     </Step>
@@ -265,6 +211,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Run command="lando app:config:unset services.xhgui.mounts" />
       <Run command="lando start" />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\bcurl\\b[\\s\\S]*\\bxhprof\\b" } }} />
+      <Verify command={`lando exec app -- php -r 'echo ini_get("auto_prepend_file"), PHP_EOL;'`} expect={{ stdout: { regex: "^/app/xhgui-header\\.php\\r?\\n?$" } }} />
       <Verify command="lando composer --version" expect={{ stdout: { regex: "Composer version" } }} />
       <Run command="lando composer require perftools/php-profiler:1.4.2" />
       <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
@@ -286,21 +233,6 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "big[.]php[?]n=120000" } }} />
       <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 200" } }} />
     </Step>
-    <Step name="older-image">
-      <Run command="lando app:config:set services.xhgui.image xhgui/xhgui:0.23" />
-      <Run command="lando restart" />
-      <Verify command="lando exec xhgui -- cat /etc/nginx/http.d/default.conf" expect={{ stdout: { regex: "client_max_body_size 5M;" } }} />
-      <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120001"`} />
-      <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php[?]n=120001" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "client intended to send too large body" } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 413" } }} />
-      <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-nginx.conf","target":"/etc/nginx/http.d/default.conf","readOnly":true},{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
-      <Run command="lando restart" />
-      <Verify command="lando exec xhgui -- nginx -T" expect={{ stdout: { regex: "client_max_body_size 100M;" } }} />
-      <Verify command="lando exec xhgui -- php-fpm -i" expect={{ stdout: { regex: "zz-xhgui[.]ini[\\s\\S]*memory_limit => -1" } }} />
-      <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120001"`} />
-      <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "big[.]php[?]n=120001" } }} />
-    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
@@ -321,6 +253,7 @@ Add `--volumes` only when you want to delete the app's named volumes, including 
 ## Next
 
 - [Debug PHP with Xdebug in PhpStorm](./xdebug-phpstorm.mdx) to step through the slow function
+- [Change PHP settings](../services/php-settings.mdx) for more `ini:` options
 - [Customize PHP](../services/php-customization.mdx) for other `build.artifact` and ini patterns
 - [Add a Compose service](../services/compose-passthrough.mdx) for the keys `type: compose` accepts
 - [Choose a catalog service's endpoints](../proxy/route-shorthand.mdx#choose-a-catalog-services-endpoints) for named endpoints and routes

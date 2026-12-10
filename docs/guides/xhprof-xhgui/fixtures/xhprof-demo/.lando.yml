@@ -7,10 +7,8 @@ services:
       artifact:
         - "pecl install xhprof"
         - "docker-php-ext-enable xhprof"
-    mounts:
-      - source: "./xhprof.ini"
-        target: "/usr/local/etc/php/conf.d/zz-xhprof.ini"
-        readOnly: true
+    ini:
+      auto_prepend_file: /app/xhgui-header.php
   xhgui:
     type: compose
     image: ghcr.io/perftools/xhgui:0.25
