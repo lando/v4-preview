@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   HostChangeId,
   type HostChangeReceipt,
@@ -18,6 +18,7 @@ import {
   LOCAL_CA_MAINTAINER_ID,
   type LocalCaHostAccess,
   makeLocalCaHostMaintainer,
+  quote,
 } from "../src/uninstall-trust.ts";
 
 // rootA's serial is 0x1000: mkcert names its entries after the decimal form.
@@ -125,12 +126,12 @@ describe("local CA uninstall step", () => {
   test("linux names both Firefox profile roots when one profiles.ini is missing or malformed", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = join(dir, "home");
-    const mozillaProfile = join(home, ".mozilla", "firefox", "abc.default");
-    const xdgProfile = join(home, ".config", "mozilla", "firefox", "xyz.default");
-    await mkdir(mozillaProfile, { recursive: true });
-    await mkdir(xdgProfile, { recursive: true });
-    await writeFile(join(mozillaProfile, "cert9.db"), "");
-    await writeFile(join(xdgProfile, "cert9.db"), "");
+    const mozillaProfile = posix.join(home, ".mozilla", "firefox", "abc.default");
+    const xdgProfile = posix.join(home, ".config", "mozilla", "firefox", "xyz.default");
+    await mkdir(join(home, ".mozilla", "firefox", "abc.default"), { recursive: true });
+    await mkdir(join(home, ".config", "mozilla", "firefox", "xyz.default"), { recursive: true });
+    await writeFile(join(home, ".mozilla", "firefox", "abc.default", "cert9.db"), "");
+    await writeFile(join(home, ".config", "mozilla", "firefox", "xyz.default", "cert9.db"), "");
     await writeFile(join(home, ".config", "mozilla", "firefox", "profiles.ini"), "not a profiles.ini");
     const step = await plan("linux", {
       env: { CAROOT: caroot, HOME: home, PATH: "" },
@@ -145,8 +146,83 @@ describe("local CA uninstall step", () => {
         }
       },
     });
-    expect(step.detail).toContain(`\`certutil -D -d sql:${mozillaProfile} -n '${NICKNAME}'\``);
-    expect(step.detail).toContain(`\`certutil -D -d sql:${xdgProfile} -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${mozillaProfile}`)} -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${xdgProfile}`)} -n '${NICKNAME}'\``);
+  });
+
+  test("linux uses custom in-scope XDG_CONFIG_HOME and skips out-of-scope XDG roots", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = "/home/u";
+    const inScopeRoot = `${home}/xdg-config/mozilla/firefox`;
+    const inScopeProfile = `${inScopeRoot}/xyz.default`;
+    const inScopeStep = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: `${home}/xdg-config/`, PATH: "" },
+      exists: (path) => path === `${inScopeProfile}/cert9.db`,
+      listDirs: (path) => (path === inScopeRoot ? ["xyz.default"] : []),
+    });
+    expect(inScopeStep.detail).toContain(`\`certutil -D -d sql:${inScopeProfile} -n '${NICKNAME}'\``);
+
+    for (const badXdg of ["/etc/xdg", "/tmp/outside", `${home}/.var/app/org.mozilla.firefox/config`]) {
+      const badRoot = `${badXdg}/mozilla/firefox`;
+      const badStep = await plan("linux", {
+        env: { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: badXdg, PATH: "" },
+        exists: (path) => path === `${badRoot}/bad.default/cert9.db`,
+        listDirs: (path) => (path === badRoot ? ["bad.default"] : []),
+      });
+      expect(badStep.detail).not.toContain(badXdg);
+      expect(badStep.detail).not.toContain("sudo certutil");
+    }
+  });
+
+  test("linux deduplicates symlinked Firefox roots and skips an XDG root linking outside scope", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = join(dir, "home");
+    const mozillaRoot = join(home, ".mozilla", "firefox");
+    const mozillaProfile = join(mozillaRoot, "abc.default");
+    const xdgRoot = join(home, ".config", "mozilla", "firefox");
+    await mkdir(mozillaProfile, { recursive: true });
+    await writeFile(join(mozillaProfile, "cert9.db"), "");
+    await writeFile(
+      join(mozillaRoot, "profiles.ini"),
+      `[Profile0]\nName=default\nIsRelative=0\nPath=${mozillaProfile}/\n`,
+    );
+    await mkdir(join(home, ".config", "mozilla"), { recursive: true });
+    await symlink(mozillaRoot, xdgRoot);
+
+    const listRealDirs = (path: string) => {
+      try {
+        return readdirSync(path, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name);
+      } catch {
+        return [];
+      }
+    };
+    const linked = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      exists: existsSync,
+      listDirs: listRealDirs,
+    });
+    expect(linked.detail?.match(/certutil -D/gu)).toHaveLength(1);
+    expect(linked.detail).toContain(
+      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".mozilla", "firefox", "abc.default")}`)} -n '${NICKNAME}'\``,
+    );
+
+    // XDG root linking to ~/snap emits only the Snap path once, not the XDG alias.
+    const snapRoot = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+    const snapProfile = join(snapRoot, "s.default");
+    await mkdir(snapProfile, { recursive: true });
+    await writeFile(join(snapProfile, "cert9.db"), "");
+    await rm(xdgRoot);
+    await symlink(snapRoot, xdgRoot);
+    const snapped = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      exists: existsSync,
+      listDirs: listRealDirs,
+    });
+    expect(snapped.detail?.match(/certutil -D/gu)).toHaveLength(2);
+    expect(snapped.detail).not.toContain(".config/mozilla/firefox");
+    expect(snapped.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");
   });
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
@@ -177,11 +253,16 @@ describe("local CA uninstall step", () => {
     );
   });
 
-  test("windows deletes from the user Root store by SHA-1", async () => {
+  test("windows deletes from the user Root store by SHA-1 and never lists Linux NSS databases", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
-    const step = await plan("win32", { env: { CAROOT: caroot } });
+    const step = await plan("win32", {
+      env: { CAROOT: caroot, HOME: "/home/u" },
+      exists: () => true,
+      listDirs: () => ["abc.default"],
+    });
     expect(step.detail).toContain(`\`certutil -user -delstore Root ${SHA1}\``);
     expect(step.detail).toContain(`\`certutil -delstore Root ${SHA1}\``);
+    expect(step.detail).not.toContain("certutil -D");
     expect(step.detail).not.toContain("sudo");
   });
 
