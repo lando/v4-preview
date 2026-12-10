@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
 import { serviceTypes } from "@lando/service-lando";
-import { formatCanarySummary, loadNewerUpstreamCycles } from "../../../scripts/stock-artifact-age-canary.ts";
+import {
+  formatCanarySummary,
+  formatCanaryWarnings,
+  loadNewerUpstreamCycles,
+} from "../../../scripts/stock-artifact-age-canary.ts";
 import { STOCK_DEFAULT_SERVICE_IMAGES } from "../../../scripts/stock-artifact-inventory.ts";
 import {
   STOCK_ARTIFACT_UPSTREAM_EXCLUSIONS,
   STOCK_ARTIFACT_UPSTREAM_PRODUCTS,
+  assessCatalogEol,
   collectStockArtifactUpstreamCycles,
   extractImageTagVersion,
-  resolveServiceCatalogVersions,
+  normalizeProductCycles,
+  resolveServiceCatalogPins,
   selectNewerUpstreamCycles,
   upstreamCycleApiUrl,
 } from "../../../scripts/stock-artifact-upstream-cycles.ts";
@@ -18,12 +24,14 @@ const noSleep = async () => undefined;
 const cycle = (
   value: string,
   options: {
+    readonly releaseLabel?: string | null;
     readonly releaseDate?: string | null;
     readonly eol?: boolean | string | null;
     readonly lts?: boolean | string | null;
   } = {},
 ) => ({
   cycle: value,
+  ...(options.releaseLabel === undefined ? {} : { releaseLabel: options.releaseLabel }),
   releaseDate: options.releaseDate === undefined ? "2026-01-01" : options.releaseDate,
   eol: options.eol === undefined ? false : options.eol,
   ...(options.lts === undefined ? {} : { lts: options.lts }),
@@ -31,15 +39,15 @@ const cycle = (
 
 test("maps stock services to endoflife.date slugs without dead entries or ServiceType fields", () => {
   const excluded = new Set<string>(STOCK_ARTIFACT_UPSTREAM_EXCLUSIONS);
-  const documentedUnmappedVersioned = new Set(["adminer", "mssql"]);
+  const documentedUnmappedVersioned = new Set(["adminer"]);
 
   for (const id of STOCK_ARTIFACT_UPSTREAM_EXCLUSIONS) {
     expect(id in STOCK_ARTIFACT_UPSTREAM_PRODUCTS).toBe(false);
   }
   for (const service of Object.keys(STOCK_ARTIFACT_UPSTREAM_PRODUCTS)) {
-    const versions = resolveServiceCatalogVersions(service, serviceTypes, STOCK_DEFAULT_SERVICE_IMAGES);
-    expect({ service, versions }).not.toEqual({ service, versions: undefined });
-    expect(selectNewerUpstreamCycles(versions ?? [], [], now)).toBeDefined();
+    const pins = resolveServiceCatalogPins(service, serviceTypes, STOCK_DEFAULT_SERVICE_IMAGES);
+    expect({ service, pins }).not.toEqual({ service, pins: undefined });
+    expect(selectNewerUpstreamCycles(pins ?? [], [], now)).toBeDefined();
   }
   for (const [id, service] of serviceTypes.entries()) {
     expect(service).not.toHaveProperty("endoflife");
@@ -59,10 +67,178 @@ test("extracts numeric versions from stock default image tags", () => {
   expect(extractImageTagVersion("httpd:2.4-alpine")).toBe("2.4");
   expect(extractImageTagVersion("traefik:v3.8")).toBe("3.8");
   expect(extractImageTagVersion("caddy:2-alpine")).toBe("2");
+  expect(extractImageTagVersion("getmeili/meilisearch:v1.11")).toBe("1.11");
   expect(extractImageTagVersion(`valkey/valkey:8@sha256:${"0".repeat(64)}`)).toBe("8");
   expect(extractImageTagVersion("localhost:5000/valkey")).toBeUndefined();
   expect(extractImageTagVersion("phpmyadmin:latest")).toBeUndefined();
   expect(extractImageTagVersion("example:8rc1")).toBeUndefined();
+});
+
+test("filters nginx to even-minor stable branches and maps SQL Server years from releaseLabel", () => {
+  const nginxCycles = normalizeProductCycles("nginx", [
+    cycle("1.31", { releaseDate: "2026-05-13" }),
+    cycle("1.30", { releaseDate: "2026-04-14" }),
+    cycle("1.29", { eol: "2026-05-13", releaseDate: "2025-06-24" }),
+  ]);
+  expect(selectNewerUpstreamCycles(["1.30"], nginxCycles, now)).toEqual({
+    catalogMax: "1.30",
+    newer: [],
+  });
+  const nginxWith132 = normalizeProductCycles("nginx", [
+    cycle("1.32", { releaseDate: "2026-11-01" }),
+    ...nginxCycles,
+  ]);
+  expect(selectNewerUpstreamCycles(["1.30"], nginxWith132, now)).toEqual({
+    catalogMax: "1.30",
+    newer: [{ cycle: "1.32", releaseDate: "2026-11-01" }],
+  });
+
+  const mssqlCycles = normalizeProductCycles("mssql", [
+    cycle("17.0", { releaseLabel: "2025", releaseDate: "2025-11-18", eol: "2036-01-06" }),
+    cycle("16.0", { releaseLabel: "2022 '__CODENAME__'", releaseDate: "2022-11-16", eol: "2033-01-11" }),
+    cycle("13.0-sp3", { releaseLabel: "2016 SP3", releaseDate: "2021-09-15", eol: "2026-07-14" }),
+    cycle("15.0", { releaseLabel: "2019 '__CODENAME__'", releaseDate: "2019-11-04", eol: "2030-01-08" }),
+  ]);
+  expect(selectNewerUpstreamCycles(["2019", "2022"], mssqlCycles, now)).toEqual({
+    catalogMax: "2022",
+    newer: [{ cycle: "2025", releaseDate: "2025-11-18" }],
+  });
+  expect(assessCatalogEol("mssql", ["2019", "2022"], mssqlCycles, now)).toEqual([]);
+});
+
+test("refines catalog keys with deeper pinned artifact tags for meilisearch and elasticsearch", () => {
+  const types = new Map([
+    ["meilisearch", { versions: ["1"], artifacts: { "1": "getmeili/meilisearch:v1.11" } }],
+    [
+      "elasticsearch",
+      {
+        versions: ["8"],
+        artifacts: { "8": "docker.elastic.co/elasticsearch/elasticsearch:8.19.25" },
+      },
+    ],
+  ]);
+  const meiliPins = resolveServiceCatalogPins("meilisearch", types);
+  expect(meiliPins).toEqual([{ catalog: "1", version: "1.11" }]);
+  const meiliCycles = [
+    cycle("1.59", { releaseDate: "2026-11-30", eol: false }),
+    cycle("1.11", { releaseDate: "2024-11-04", eol: "2024-12-23" }),
+  ];
+  expect(selectNewerUpstreamCycles(meiliPins ?? [], meiliCycles, now)).toEqual({
+    catalogMax: "1 (1.11)",
+    newer: [{ cycle: "1.59", releaseDate: "2026-11-30" }],
+  });
+  expect(assessCatalogEol("meilisearch", meiliPins ?? [], meiliCycles, now)).toEqual([
+    {
+      service: "meilisearch",
+      version: "1 (1.11)",
+      status: "eol",
+      eolDate: "2024-12-23",
+      allVersionsEol: true,
+    },
+  ]);
+
+  const esPins = resolveServiceCatalogPins("elasticsearch", types);
+  expect(esPins).toEqual([{ catalog: "8", version: "8.19.25" }]);
+  const esCycles = [
+    cycle("9.5", { releaseDate: "2026-08-04", eol: false }),
+    cycle("8.19", { releaseDate: "2025-07-29", eol: "2027-07-15" }),
+  ];
+  expect(selectNewerUpstreamCycles(esPins ?? [], esCycles, now)).toEqual({
+    catalogMax: "8 (8.19.25)",
+    newer: [{ cycle: "9.5", releaseDate: "2026-08-04" }],
+  });
+  expect(assessCatalogEol("elasticsearch", esPins ?? [], esCycles, now)).toEqual([]);
+});
+
+test("assesses EOL and approaching-EOL catalog versions accurately across major and minor pins", () => {
+  expect(
+    assessCatalogEol(
+      "php",
+      ["8.1", "8.2", "8.6"],
+      [
+        cycle("8.6", { eol: "2030-12-31" }),
+        cycle("8.2", { eol: "2026-12-31" }),
+        cycle("8.1", { eol: "2025-12-31" }),
+      ],
+      now,
+    ),
+  ).toEqual([
+    { service: "php", version: "8.1", status: "eol", eolDate: "2025-12-31", allVersionsEol: false },
+    {
+      service: "php",
+      version: "8.2",
+      status: "approaching",
+      eolDate: "2026-12-31",
+      daysUntilEol: 28,
+      allVersionsEol: false,
+    },
+  ]);
+
+  // Major pin "7" stays active when any matching 7.x minor is still supported.
+  expect(
+    assessCatalogEol(
+      "redis",
+      ["7"],
+      [cycle("7.4", { eol: "2029-12-01" }), cycle("7.0", { eol: "2024-07-29" })],
+      now,
+    ),
+  ).toEqual([]);
+
+  // Major pin "3" is EOL once every matching 3.x minor is EOL.
+  expect(
+    assessCatalogEol(
+      "rabbitmq",
+      ["3", "4"],
+      [cycle("4.4", { eol: "2027-07-31" }), cycle("3.13", { eol: "2024-09-30" })],
+      now,
+    ),
+  ).toEqual([
+    { service: "rabbitmq", version: "3", status: "eol", eolDate: "2024-09-30", allVersionsEol: false },
+  ]);
+
+  // Flags allVersionsEol when every cataloged version is EOL.
+  expect(
+    assessCatalogEol(
+      "dotnet",
+      ["8.0", "9.0"],
+      [
+        cycle("10", { eol: "2028-11-14" }),
+        cycle("9", { eol: "2026-11-10" }),
+        cycle("8", { eol: "2026-11-10" }),
+      ],
+      now,
+    ),
+  ).toEqual([
+    { service: "dotnet", version: "8.0", status: "eol", eolDate: "2026-11-10", allVersionsEol: true },
+    { service: "dotnet", version: "9.0", status: "eol", eolDate: "2026-11-10", allVersionsEol: true },
+  ]);
+
+  // Date-only EOL dates remain supported through that calendar day and expire at 00:00Z the next day.
+  expect(
+    assessCatalogEol(
+      "php",
+      ["8.2"],
+      [cycle("8.2", { eol: "2026-12-31" })],
+      Date.parse("2026-12-31T23:59:59Z"),
+    ),
+  ).toEqual([
+    {
+      service: "php",
+      version: "8.2",
+      status: "approaching",
+      eolDate: "2026-12-31",
+      daysUntilEol: 0,
+      allVersionsEol: false,
+    },
+  ]);
+  expect(
+    assessCatalogEol(
+      "php",
+      ["8.2"],
+      [cycle("8.2", { eol: "2026-12-31" })],
+      Date.parse("2027-01-01T00:00:00Z"),
+    ),
+  ).toEqual([{ service: "php", version: "8.2", status: "eol", eolDate: "2026-12-31", allVersionsEol: true }]);
 });
 
 test("compares MariaDB at catalog minor depth and prefers LTS over short-term cycles", () => {
@@ -236,7 +412,8 @@ test("resolves direct, versioned-prefix, and default-image services once per pro
       if (url === upstreamCycleApiUrl("go")) {
         return Response.json([
           cycle("1.27", { releaseDate: "2026-08-19" }),
-          cycle("1.26", { releaseDate: "2026-02-10" }),
+          cycle("1.23", { eol: "2025-08-12", releaseDate: "2024-08-13" }),
+          cycle("1.22", { eol: "2025-02-11", releaseDate: "2024-02-06" }),
         ]);
       }
       if (url === upstreamCycleApiUrl("valkey")) {
@@ -255,11 +432,16 @@ test("resolves direct, versioned-prefix, and default-image services once per pro
     ["go", "php", "postgresql", "traefik", "valkey"].map((product) => upstreamCycleApiUrl(product)),
   );
   expect(report.fetchError).toBeUndefined();
+  expect(report.checkedProducts).toBe(5);
   expect(report.findings).toEqual([
     { service: "go", catalogMax: "1.23", cycle: "1.27", releaseDate: "2026-08-19" },
     { service: "postgres", catalogMax: "18", cycle: "19", releaseDate: "2026-11-19" },
     { service: "traefik", catalogMax: "3.8", cycle: "3.9", releaseDate: "unknown" },
     { service: "valkey", catalogMax: "8", cycle: "9.2", releaseDate: "2026-11-19" },
+  ]);
+  expect(report.eolFindings).toEqual([
+    { service: "go", version: "1.22", status: "eol", eolDate: "2025-02-11", allVersionsEol: true },
+    { service: "go", version: "1.23", status: "eol", eolDate: "2025-08-12", allVersionsEol: true },
   ]);
 });
 
@@ -285,6 +467,8 @@ test("retries once on HTTP 429 or body read errors, rejects redirects, and enfor
   expect(sleeps).toEqual([2_000]);
   expect(retried).toEqual({
     findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
+    eolFindings: [],
+    checkedProducts: 1,
   });
 
   let streamAttempts = 0;
@@ -326,6 +510,8 @@ test("retries once on HTTP 429 or body read errors, rejects redirects, and enfor
   expect(invalidAttempts).toBe(1);
   expect(invalidJson).toEqual({
     findings: [],
+    eolFindings: [],
+    checkedProducts: 1,
     failedProducts: ["redis"],
     fetchError: "Failed to fetch redis: invalid payload",
   });
@@ -349,6 +535,8 @@ test("retries once on HTTP 429 or body read errors, rejects redirects, and enfor
   expect(advancingFetches).toBe(1);
   expect(exhausted).toEqual({
     findings: [],
+    eolFindings: [],
+    checkedProducts: 2,
     failedProducts: ["redis", "solr"],
     fetchError: "Failed to fetch redis: lookup budget exhausted; solr: lookup budget exhausted",
   });
@@ -383,39 +571,101 @@ test("a fetch failure is one warning payload, returns other findings, and load c
   });
   expect(caught).toEqual({
     findings: [],
+    eolFindings: [],
     fetchError: "clock unavailable",
   });
 });
 
-test("the canary summary lists newer upstream cycles and sanitizes table cells", () => {
+test("renders EOL, newer cycles, collapsible fresh images, and inert untrusted text", () => {
   const markdown = formatCanarySummary(
-    [{ tag: "redis:7", verdict: "fresh", rebuiltAtMs: now, source: "hub-last-updated" }],
+    [
+      { tag: "redis:7", verdict: "fresh", rebuiltAtMs: now, source: "hub-last-updated" },
+      { tag: "example:1", verdict: "unknown", detail: "bad @everyone | `$(boom)`" },
+    ],
     now,
     {
-      findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22|extra\nline" }],
+      checkedProducts: 2,
+      eolFindings: [
+        { service: "go", version: "1.23", status: "eol", eolDate: "2025-08-12", allVersionsEol: true },
+        {
+          service: "php",
+          version: "8.2",
+          status: "approaching",
+          eolDate: "2026-12-31",
+          daysUntilEol: 28,
+          allVersionsEol: false,
+        },
+      ],
+      findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22|@everyone" }],
     },
   );
-  expect(markdown).toContain("## Newer upstream cycles");
-  expect(markdown).toContain("| `redis` | `7` | `8.12` | 2026-11-22\\|extra line |");
-  expect(formatCanarySummary([], now)).toContain("## Newer upstream cycles\n\nNone.");
+  expect(markdown).toContain("## End-of-life and approaching EOL (2)");
+  expect(markdown).toContain("| `go` | `1.23` | EOL (entire catalog) | 2025-08-12 |");
+  expect(markdown).toContain("| `php` | `8.2` | Approaching EOL (28 days) | 2026-12-31 |");
+  expect(markdown).toContain("## Newer upstream cycles (1)");
+  expect(markdown).toContain("| `redis` | `7` | `8.12` | `2026-11-22\\|@everyone` |");
+  expect(markdown).toContain("`` bad @everyone \\| `$(boom)` ``");
+  expect(markdown).toContain("<summary>Show 1 fresh image references</summary>");
+  expect(formatCanarySummary([], now)).toContain("## Newer upstream cycles (0)\n\nNone.");
 });
 
-test("a total upstream fetch failure prints Not checked instead of None", () => {
-  const markdown = formatCanarySummary([], now, {
+test("aggregates warnings to one per category and summarizes long lists", () => {
+  const manyNewer = Array.from({ length: 15 }, (_, index) => ({
+    service: `svc-${index}`,
+    catalogMax: "1",
+    cycle: "2",
+    releaseDate: "2026-01-01",
+  }));
+  const warnings = formatCanaryWarnings(
+    [
+      { tag: "old:1", verdict: "stale", rebuiltAtMs: now - 100 * 86_400_000, source: "hub-last-updated" },
+      { tag: "broken:1", verdict: "unknown", detail: "HTTP 503" },
+    ],
+    {
+      eolFindings: [
+        { service: "go", version: "1.23", status: "eol", eolDate: "2025-08-12", allVersionsEol: true },
+        {
+          service: "php",
+          version: "8.2",
+          status: "approaching",
+          eolDate: "2026-12-31",
+          daysUntilEol: 21,
+          allVersionsEol: false,
+        },
+      ],
+      findings: manyNewer,
+      fetchError: "Failed to fetch redis: HTTP 503",
+    },
+  );
+  expect(warnings.map(({ title }) => title)).toEqual([
+    "EOL stock services",
+    "Approaching EOL stock services",
+    "Newer upstream cycles",
+    "Stale stock images",
+    "Unknown stock image ages",
+    "Upstream cycle lookup",
+  ]);
+  expect(warnings[2]?.message).toContain("and 3 more (see run summary)");
+});
+
+test("a total or partial upstream fetch failure prints Not checked instead of None", () => {
+  const total = formatCanarySummary([], now, {
     fetchError: "Failed to fetch redis: HTTP 503",
     failedProducts: ["redis"],
   });
-  expect(markdown).toContain("## Newer upstream cycles\n\nNot checked: Failed to fetch redis: HTTP 503");
-  expect(markdown).not.toContain("## Newer upstream cycles\n\nNone.");
-});
+  expect(total).toContain("## Newer upstream cycles\n\nNot checked: `Failed to fetch redis: HTTP 503`");
+  expect(total).toContain(
+    "## End-of-life and approaching EOL\n\nNot checked: `Failed to fetch redis: HTTP 503`",
+  );
+  expect(total).not.toContain("## Newer upstream cycles\n\nNone.");
 
-test("a partial upstream fetch failure lists findings and the failure reason", () => {
-  const markdown = formatCanarySummary([], now, {
+  const partial = formatCanarySummary([], now, {
     findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
+    eolFindings: [],
     fetchError: "Failed to fetch postgresql: HTTP 503",
     failedProducts: ["postgresql"],
   });
-  expect(markdown).toContain("| `redis` | `7` | `8.12` | 2026-11-22 |");
-  expect(markdown).toContain("Not checked: Failed to fetch postgresql: HTTP 503");
-  expect(markdown).not.toContain("## Newer upstream cycles\n\nNone.");
+  expect(partial).toContain("| `redis` | `7` | `8.12` | 2026-11-22 |");
+  expect(partial).toContain("Not checked: `Failed to fetch postgresql: HTTP 503`");
+  expect(partial).not.toContain("## Newer upstream cycles\n\nNone.");
 });

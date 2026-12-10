@@ -19,10 +19,11 @@ concurrency:
 jobs:
   report:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
+      issues: write
     steps:
       - uses: ${pinnedAction("actions/checkout")}
         with:
@@ -33,8 +34,11 @@ jobs:
         run: |
           bun run codegen:node-releases
           bun run codegen:tomcat-catalog
-      - name: Report stock service image ages
-        run: bun run scripts/stock-artifact-age-canary.ts
+      - name: Report stock service freshness and reconcile issue
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+        run: bun run scripts/stock-artifact-age-canary.ts --reconcile-issue
 `;
 
 if (import.meta.main) {
