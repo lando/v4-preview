@@ -10,6 +10,11 @@ export interface ClientRequest {
   readonly argv: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly stdin?: string;
+  /**
+   * Runs a shell helper or batch instead of one client session. Its exit status proves nothing
+   * about a login, so it never counts as a database answer.
+   */
+  readonly helper?: true;
 }
 
 export interface ClientResult {
