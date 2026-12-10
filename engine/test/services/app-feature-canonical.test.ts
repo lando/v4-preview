@@ -35,8 +35,7 @@ const environmentFeature = (
     definition: {
       id,
       priority: index,
-      apply: (ctx) =>
-        Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SHARED", value))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SHARED", value))),
     },
   };
 };
@@ -87,10 +86,7 @@ test("re-applying a structurally equal environment descriptor is not a conflict"
 
 test("divergent environment descriptors are a conflict", async () => {
   // Given two features writing different descriptor objects to one environment name
-  const features = [
-    environmentFeature(0, boundText("one")),
-    environmentFeature(1, boundText("two")),
-  ];
+  const features = [environmentFeature(0, boundText("one")), environmentFeature(1, boundText("two"))];
   // When
   const exit = await Effect.runPromiseExit(
     composeAppFeatures({ appRoot: "/app", services: [makeDraft()], features }),
