@@ -50,6 +50,6 @@ test("synthetic defaults survive the public plan codec round trip", () => {
 
 test("invalid app overrides fail schema validation", () => {
   expect(() => makeAppPlanFixture({ name: 42 as unknown as AppPlan["name"] })).toThrow(
-    "Invalid app plan fixture",
+    /Invalid app plan fixture: .*\bname\b/s,
   );
 });

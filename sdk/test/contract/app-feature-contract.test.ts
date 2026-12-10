@@ -151,8 +151,9 @@ describe("runAppFeatureContract", () => {
   });
 
   test.each([{}, { php: [] }] as const)(
-    "accepts an explicitly expected active no-op with empty declarations %j",
+    "accepts an expected active no-op with empty declarations %j",
     async (declarations) => {
+      // Given an active feature that selects php but has nothing to contribute
       const feature: AppFeatureDefinition = {
         id: "conditional",
         priority: 100,
@@ -161,22 +162,17 @@ describe("runAppFeatureContract", () => {
         declareEndpoints: () => Effect.succeed(declarations),
         apply: () => Effect.void,
       };
+      // When / Then
       expect(
-        await Effect.runPromiseExit(
-          runAppFeatureContract({
-            feature,
-            services,
-            expectActiveNoOp: true,
-          }),
-        ),
+        await Effect.runPromiseExit(runAppFeatureContract({ feature, services, outcome: "active-no-op" })),
       ).toMatchObject({ _tag: "Success" });
       await expectAppFeatureFailure(
         { feature, services },
         "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
       );
       await expectAppFeatureFailure(
-        { feature, services: [{ serviceName: "node", serviceType: "node" }], expectActiveNoOp: true },
-        "active no-op fixture has an activation match",
+        { feature, services: [{ serviceName: "node", serviceType: "node" }], outcome: "active-no-op" },
+        "app feature activation matches at least one seeded service",
       );
     },
   );
@@ -189,7 +185,7 @@ describe("runAppFeatureContract", () => {
       apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("X", "1"))),
     };
     await expectAppFeatureFailure(
-      { feature, services, expectActiveNoOp: true },
+      { feature, services, outcome: "active-no-op" },
       "active no-op feature makes no contributions",
     );
   });
@@ -203,7 +199,7 @@ describe("runAppFeatureContract", () => {
       apply: () => Effect.void,
     };
     await expectAppFeatureFailure(
-      { feature, services, expectActiveNoOp: true },
+      { feature, services, outcome: "active-no-op" },
       "active no-op feature makes no contributions",
     );
   });
@@ -217,7 +213,7 @@ describe("runAppFeatureContract", () => {
         Effect.sync(() => ctx.addClonedService({ from: "php", name: "php-companion", command: ["true"] })),
     };
     await expectAppFeatureFailure(
-      { feature, services, expectActiveNoOp: true },
+      { feature, services, outcome: "active-no-op" },
       "active no-op feature makes no contributions",
     );
   });
@@ -234,7 +230,7 @@ describe("runAppFeatureContract", () => {
         }),
     };
     await expectAppFeatureFailure(
-      { feature, services, expectActiveNoOp: true },
+      { feature, services, outcome: "active-no-op" },
       "active no-op feature makes no contributions",
     );
   });
@@ -357,10 +353,29 @@ describe("runAppFeatureContract", () => {
     };
 
     const result = await Effect.runPromiseExit(
-      runAppFeatureContract({ feature: inactive, services, expectNoActivation: true }),
+      runAppFeatureContract({ feature: inactive, services, outcome: "inactive" }),
     );
 
     expect(result._tag).toBe("Success");
+    await expectAppFeatureFailure(
+      { feature: inactive, services },
+      "app feature activation matches at least one seeded service",
+    );
+  });
+
+  test("rejects an expected inactive outcome when activation matches a seeded service", async () => {
+    // Given a feature with no trigger, which every seeded service activates
+    const feature: AppFeatureDefinition = {
+      id: "always-active",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: () => Effect.void,
+    };
+    // When / Then
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "inactive" },
+      "app feature activation matches no seeded service",
+    );
   });
 
   test("fails when inactive feature declares malformed global service requirements", async () => {
@@ -374,7 +389,7 @@ describe("runAppFeatureContract", () => {
     } as unknown as AppFeatureDefinition;
 
     await expectAppFeatureFailure(
-      { feature: inactive, services, expectNoActivation: true },
+      { feature: inactive, services, outcome: "inactive" },
       "app feature requires.globalServices entries are non-empty ids",
     );
   });

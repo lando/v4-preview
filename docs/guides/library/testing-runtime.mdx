@@ -173,9 +173,17 @@ runServiceCompositionContract replays service type resolution and requires stabl
 
 runServiceFeatureContract validates service feature requires entries, deterministic drafts and endpoint declarations, and storage, mount, and extension intents without realization decisions. Endpoint declarations run through `declareEndpoints` with immutable facts, not application mutators. Features may validate their final inherited configuration through `validateEffective` before declaration. Test field claims, typed issues, and both omitted and explicit empty endpoint lists; an endpoint override must not turn invalid feature input into a successful plan.
 
-`runAppFeatureContract` validates app feature global service requirements, deterministic endpoint declarations limited to selected services, and proves activation misses are no-op paths when `expectNoActivation` is set. An active fixture normally must contribute a mutation, clone, or endpoint. For a valid conditional configuration that selects services but intentionally contributes nothing, pass `expectActiveNoOp: true`. This checks that activation and selection still match and that neither application pass contributes anything. Use a separate contributing configuration to exercise the feature's positive path.
+`runAppFeatureContract` validates app feature global service requirements and deterministic endpoint declarations limited to selected services. Set `outcome` to state what the seeded services should make the feature do:
 
-For pure tests, import `makeAppPlanFixture` and `makeServicePlanFixture` from `@lando/sdk/test`. The app defaults to one primary `web` service, empty events and collections, and fixed metadata. Overrides replace whole fields rather than deep-merging; a custom service map replaces the default and may elect a different primary explicitly. These synthetic fixtures do not supply an executable-plan marker, image, or command by default and are not provider lifecycle fixtures. Prefer them where plan shape is incidental to a test. Keep explicit historical, schema, serialization, and provider-realization fixtures when the exact input shape is part of the assertion. Migration is intentionally incremental: the public plan schema still permits omitted events.
+| `outcome` | The contract requires |
+| --- | --- |
+| `contributes` (default) | Activation and selection match at least one seeded service, and the feature mutates a selected service, queues a clone, or declares an endpoint. |
+| `inactive` | Activation matches no seeded service, and `apply` with an empty selection changes nothing. |
+| `active-no-op` | Activation and selection match, but neither the endpoint declaration nor either `apply` pass contributes anything. |
+
+Use `active-no-op` for a valid configuration that has nothing to do, such as a scheduling feature on an app with no schedules, and cover the feature's positive path in a separate `contributes` run.
+
+For pure tests, import `makeAppPlanFixture` and `makeServicePlanFixture` from `@lando/sdk/test`. The app plan defaults to one primary `web` service, empty events and collections, and fixed metadata. Overrides replace whole fields rather than deep-merging. A custom `services` map replaces the default service, and the plan elects `web` as its primary only when that map has one, so pass `primaryService` to elect another. Both makers check the result against the plan schema and throw an error that names the invalid field. They carry no image, command, or executable-plan marker, so use them where the plan's shape is incidental to the test, not to drive a provider. Keep a hand-written plan when its exact shape is what the test asserts, such as a stored historical plan or a serialization case.
 
 runHttpClientContract accepts an optional timeout probe so HttpClient implementations prove timeoutMs aborts and reaps hung request or stream connections without leaking sockets.
 

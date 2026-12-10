@@ -1,5 +1,13 @@
-import { DateTime, Schema } from "effect";
+import { DateTime, Result, Schema } from "effect";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, ServicePlan } from "../schema/index.ts";
+
+const checkServicePlan = Schema.decodeUnknownResult(Schema.toType(ServicePlan));
+const checkAppPlan = Schema.decodeUnknownResult(Schema.toType(AppPlan));
+
+const validFixture = <A>(fixture: string, result: Result.Result<A, Schema.SchemaError>): A => {
+  if (Result.isFailure(result)) throw new Error(`Invalid ${fixture} fixture: ${result.failure.message}`);
+  return result.success;
+};
 
 const fixtureMetadata = () => ({
   resolvedAt: DateTime.makeUnsafe("2026-05-10T18:51:00Z"),
@@ -26,10 +34,7 @@ export const makeServicePlanFixture = (overrides: Partial<ServicePlan> = {}): Se
     extensions: {},
     ...overrides,
   };
-  // In particular, the three mutually exclusive credential shapes are still
-  // governed by the service schema, not a parallel fixture type.
-  if (!Schema.is(ServicePlan)(plan)) throw new Error("Invalid service plan fixture");
-  return plan;
+  return validFixture("service plan", checkServicePlan(plan));
 };
 
 /**
@@ -58,6 +63,5 @@ export const makeAppPlanFixture = (overrides: Partial<AppPlan> = {}): AppPlan =>
     extensions: {},
     ...overrides,
   };
-  if (!Schema.is(AppPlan)(plan)) throw new Error("Invalid app plan fixture");
-  return plan;
+  return validFixture("app plan", checkAppPlan(plan));
 };

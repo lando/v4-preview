@@ -545,13 +545,21 @@ export interface AppFeatureContractService {
   readonly connection?: DatabaseConnection;
 }
 
+/**
+ * What an app feature does with the seeded services:
+ * - `contributes`: activation and selection match, and apply mutates a selected draft, queues a
+ *   clone, or the feature declares an endpoint.
+ * - `inactive`: activation matches no seeded service, so planning never applies the feature.
+ * - `active-no-op`: activation and selection match, but the feature contributes nothing.
+ */
+export type AppFeatureContractOutcome = "contributes" | "inactive" | "active-no-op";
+
 /** Input the app-feature contract uses to execute a single app feature. */
 export interface AppFeatureContractHarness {
   readonly feature: AppFeatureDefinition;
   readonly services: ReadonlyArray<AppFeatureContractService>;
-  readonly expectNoActivation?: boolean;
-  /** Expect selection and activation, but no mutations, clones, or endpoint declarations. */
-  readonly expectActiveNoOp?: boolean;
+  /** Defaults to `contributes`. */
+  readonly outcome?: AppFeatureContractOutcome;
   readonly appName?: string;
   readonly appRoot?: string;
   readonly config?: Readonly<Record<string, unknown>>;
@@ -701,7 +709,8 @@ const makeRecordingAppFeatureContext = (
  * hook; its `apply` selects service drafts through the published selector
  * surface, mutates each selected draft idempotently (a divergent write is a
  * conflict), never inspects provider capabilities, and surfaces its
- * `requires.globalServices` declarations.
+ * `requires.globalServices` declarations. `outcome` states what the seeded
+ * services must make the feature do.
  */
 export const runAppFeatureContract = Effect.fnUntraced(function* (
   input: AppFeatureContractHarness,
@@ -726,17 +735,17 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     globalServices,
   );
 
-  const activatedServices = input.services.filter((service) => matchesActivation(feature, service));
-  const expectNoActivation =
-    input.expectNoActivation === true ||
-    (feature.activatedBy !== undefined && activatedServices.length === 0);
+  const outcome = input.outcome ?? "contributes";
+  const activatedServices = input.services
+    .filter((service) => matchesActivation(feature, service))
+    .map((service) => service.serviceName);
 
-  yield* requireAppFeature(
-    !(expectNoActivation && input.expectActiveNoOp === true),
-    "active no-op fixture has an activation match",
-  );
-
-  if (expectNoActivation) {
+  if (outcome === "inactive") {
+    yield* requireAppFeature(
+      activatedServices.length === 0,
+      "app feature activation matches no seeded service",
+      { activatedBy: feature.activatedBy, activatedServices },
+    );
     const { context, records, selectedNames, forbiddenReads, clones } = makeRecordingAppFeatureContext(
       input,
       { forceNoSelection: true },
@@ -764,7 +773,7 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
   }
 
   yield* requireAppFeature(
-    feature.activatedBy === undefined || activatedServices.length > 0,
+    activatedServices.length > 0,
     "app feature activation matches at least one seeded service",
     { activatedBy: feature.activatedBy },
   );
@@ -818,20 +827,20 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     { first: clones, second: replay.clones },
   );
 
-  const hasContribution = (run: ReturnType<typeof makeRecordingAppFeatureContext>): boolean =>
-    run.selectedNames.some((name) => run.records.get(name)?.mutated === true) ||
-    run.clones.length > 0 ||
-    Object.values(declarations).some((endpoints) => endpoints.length > 0);
+  // Declarations are already proven deterministic, so one result covers both apply passes.
+  const declaresEndpoint = Object.values(declarations).some((endpoints) => endpoints.length > 0);
+  const applyContributes = (run: ReturnType<typeof makeRecordingAppFeatureContext>): boolean =>
+    run.selectedNames.some((name) => run.records.get(name)?.mutated === true) || run.clones.length > 0;
 
-  if (input.expectActiveNoOp === true) {
+  if (outcome === "active-no-op") {
     yield* requireAppFeature(
-      !hasContribution(first) && !hasContribution(replay),
+      !declaresEndpoint && !applyContributes(first) && !applyContributes(replay),
       "active no-op feature makes no contributions",
-      { selectedNames, clones },
+      { selectedNames, declarations, clones, replayClones: replay.clones },
     );
   } else {
     yield* requireAppFeature(
-      hasContribution(first),
+      declaresEndpoint || applyContributes(first),
       "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
       { selectedNames, clones },
     );

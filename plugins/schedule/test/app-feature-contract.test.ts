@@ -45,7 +45,7 @@ describe("schedule catalog × app-feature contract suite", () => {
         runAppFeatureContract({
           feature: scheduleCompileFeature,
           services: [{ serviceName: "web", serviceType: "php" }],
-          expectActiveNoOp: true,
+          outcome: "active-no-op",
           onRecordedClones: (clones) => recorded.push(...clones),
         }),
       ),
