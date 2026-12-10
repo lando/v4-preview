@@ -4,17 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layer as dataMoverLayer } from "@lando/data-mover/service";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  type VolumeRef,
-  appIdentityKey,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, type VolumeRef, appIdentityKey } from "@lando/sdk/schema";
 import { RuntimeProvider, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 import { tarArchive } from "./tar-fixture.ts";
 
 const rootKeys = [
@@ -87,20 +84,14 @@ export const layer = dataMoverLayer.pipe(
     Layer.effect(
       RuntimeProviderRegistry,
       Effect.map(RuntimeProvider, (provider) => {
-        const plan = {
-          valueModel: 1,
+        const plan = makeExecutableAppPlanFixture({
           id: AppId.make("data-app"),
           name: "Data app",
           slug: "data-app",
           root: fixtureOwnerRoot,
           provider: ProviderId.make(provider.id),
           services: {},
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-          extensions: {},
-        } satisfies AppPlan;
+        });
         return makeTestRuntimeProviderRegistry({
           list: Effect.succeed([plan.provider]),
           select: () => Effect.succeed(provider),

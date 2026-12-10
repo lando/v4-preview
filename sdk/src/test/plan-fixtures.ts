@@ -36,10 +36,22 @@ export type AppPlanFixtureOverrides<Plan extends AppPlan = AppPlan> = Omit<
 };
 
 /**
+ * Overrides replace whole fields.
+ *
+ * Not `Partial<ServicePlan>`: {@link ServicePlan} is a three-way union, and partialing
+ * it distributes into per-member partials. Spreading a plan value while setting a field
+ * only one member admits (such as `connection`) then fails to typecheck, so this maps
+ * every field to the union of the members' types instead.
+ */
+export type ServicePlanFixtureOverrides = {
+  readonly [Field in keyof ServicePlan]?: ServicePlan[Field];
+};
+
+/**
  * Create an inert service fixture. Overrides replace whole fields; no artifact,
  * command, mounts, or other realization intent is supplied by default.
  */
-export const makeServicePlanFixture = (overrides: Partial<ServicePlan> = {}): ServicePlan => {
+export const makeServicePlanFixture = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan => {
   const plan = {
     name: ServiceName.make("web"),
     type: "fixture",
