@@ -30,12 +30,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import {
-  discoverNssDatabases,
-  isLinuxNssPathInScope,
-  isNssPathInScope,
-  linuxFirefoxProfileRoots,
-} from "./nss-databases.ts";
+import { discoverNssDatabases, linuxXdgFirefoxRoot } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -91,39 +86,28 @@ interface Host {
   readonly access: LocalCaHostAccess;
 }
 
-/** Whether an XDG Firefox root stays inside Lando's NSS scope lexically and after symlink resolution. */
-const xdgRootInScope = async (xdgRoot: string, home: string): Promise<boolean> => {
-  if (!isLinuxNssPathInScope(xdgRoot, home)) return false;
-  const [realHome, realRoot] = await Promise.all([
-    realpath(home).catch(() => undefined),
-    realpath(xdgRoot).catch(() => undefined),
-  ]);
-  return realHome === undefined || realRoot === undefined || isNssPathInScope(realRoot, realHome);
-};
-
 const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<string>> => {
   if (platform === "win32") return [];
   const home = access.env.HOME;
   if (home === undefined || home === "") return [];
   const profiles = (dir: string) => access.listDirs(dir).map((name) => posix.join(dir, name));
-  let candidates: ReadonlyArray<string>;
   if (platform === "darwin") {
-    candidates = profiles(posix.join(home, "Library", "Application Support", "Firefox", "Profiles"));
-  } else {
-    const [mozillaFirefox, xdgFirefox] = linuxFirefoxProfileRoots(home, access.env);
-    candidates = [
-      posix.join(home, ".pki", "nssdb"),
-      posix.join(home, "snap", "chromium", "current", ".pki", "nssdb"),
-      "/etc/pki/nssdb",
-      ...profiles(mozillaFirefox),
-      ...((await xdgRootInScope(xdgFirefox, home)) ? profiles(xdgFirefox) : []),
-      ...profiles(posix.join(home, "snap", "firefox", "common", ".mozilla", "firefox")),
-    ];
+    return profiles(posix.join(home, "Library", "Application Support", "Firefox", "Profiles")).filter((dir) =>
+      access.exists(posix.join(dir, "cert9.db")),
+    );
   }
+  const xdgFirefox = await linuxXdgFirefoxRoot(home, access.env);
+  const candidates = [
+    posix.join(home, ".pki", "nssdb"),
+    posix.join(home, "snap", "chromium", "current", ".pki", "nssdb"),
+    "/etc/pki/nssdb",
+    ...profiles(posix.join(home, ".mozilla", "firefox")),
+    ...(xdgFirefox === undefined ? [] : profiles(xdgFirefox)),
+    ...profiles(posix.join(home, "snap", "firefox", "common", ".mozilla", "firefox")),
+  ];
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
 };
 
-/** Deduplicate NSS database directories by real path when resolvable, else lexically. */
 const dedupeNssDirs = async (dirs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
   const seen = new Set<string>();
   const unique: string[] = [];
@@ -191,7 +175,7 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     if (!(cause instanceof Error)) throw cause;
     return `${posix.join(caroot, ROOT_FILE)} is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. ${finish}`;
   }
-  // mkcert's own databases, plus the ones Lando's setup writes (such as Chromium's and Firefox's XDG databases).
+  // mkcert's own databases, plus Chromium's XDG database and absolute Firefox profiles setup writes.
   const [scanned, written] = yield* Effect.promise(() =>
     Promise.all([
       nssDatabases(host),

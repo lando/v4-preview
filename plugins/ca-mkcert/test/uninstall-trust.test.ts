@@ -123,34 +123,43 @@ describe("local CA uninstall step", () => {
     expect(step.detail).not.toContain("\n");
   });
 
+  const realHomeAccess = (home: string): Pick<LocalCaHostAccess, "exists" | "listDirs"> => ({
+    exists: (path) =>
+      (path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`)) && existsSync(path),
+    listDirs: (path) => {
+      try {
+        return readdirSync(path, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name);
+      } catch {
+        return [];
+      }
+    },
+  });
+
   test("linux names both Firefox profile roots when one profiles.ini is missing or malformed", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = join(dir, "home");
-    const mozillaProfile = posix.join(home, ".mozilla", "firefox", "abc.default");
-    const xdgProfile = posix.join(home, ".config", "mozilla", "firefox", "xyz.default");
-    await mkdir(join(home, ".mozilla", "firefox", "abc.default"), { recursive: true });
-    await mkdir(join(home, ".config", "mozilla", "firefox", "xyz.default"), { recursive: true });
-    await writeFile(join(home, ".mozilla", "firefox", "abc.default", "cert9.db"), "");
-    await writeFile(join(home, ".config", "mozilla", "firefox", "xyz.default", "cert9.db"), "");
+    const mozillaDir = join(home, ".mozilla", "firefox", "abc.default");
+    const xdgDir = join(home, ".config", "mozilla", "firefox", "xyz.default");
+    await mkdir(mozillaDir, { recursive: true });
+    await mkdir(xdgDir, { recursive: true });
+    await writeFile(join(mozillaDir, "cert9.db"), "");
+    await writeFile(join(xdgDir, "cert9.db"), "");
     await writeFile(join(home, ".config", "mozilla", "firefox", "profiles.ini"), "not a profiles.ini");
     const step = await plan("linux", {
       env: { CAROOT: caroot, HOME: home, PATH: "" },
-      exists: existsSync,
-      listDirs: (path) => {
-        try {
-          return readdirSync(path, { withFileTypes: true })
-            .filter((entry) => entry.isDirectory())
-            .map((entry) => entry.name);
-        } catch {
-          return [];
-        }
-      },
+      ...realHomeAccess(home),
     });
-    expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${mozillaProfile}`)} -n '${NICKNAME}'\``);
-    expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${xdgProfile}`)} -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(
+      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".mozilla", "firefox", "abc.default")}`)} -n '${NICKNAME}'\``,
+    );
+    expect(step.detail).toContain(
+      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
+    );
   });
 
-  test("linux uses custom in-scope XDG_CONFIG_HOME and skips out-of-scope XDG roots", async () => {
+  test("linux uses custom in-scope XDG_CONFIG_HOME, falls back on non-posix values, and skips out-of-scope XDG roots", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = "/home/u";
     const inScopeRoot = `${home}/xdg-config/mozilla/firefox`;
@@ -161,6 +170,17 @@ describe("local CA uninstall step", () => {
       listDirs: (path) => (path === inScopeRoot ? ["xyz.default"] : []),
     });
     expect(inScopeStep.detail).toContain(`\`certutil -D -d sql:${inScopeProfile} -n '${NICKNAME}'\``);
+
+    const defaultRoot = `${home}/.config/mozilla/firefox`;
+    const defaultProfile = `${defaultRoot}/fallback.default`;
+    for (const ignored of ["", "relative", "\\xdg", "C:\\xdg"]) {
+      const fallbackStep = await plan("linux", {
+        env: { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: ignored, PATH: "" },
+        exists: (path) => path === `${defaultProfile}/cert9.db`,
+        listDirs: (path) => (path === defaultRoot ? ["fallback.default"] : []),
+      });
+      expect(fallbackStep.detail).toContain(`\`certutil -D -d sql:${defaultProfile} -n '${NICKNAME}'\``);
+    }
 
     for (const badXdg of ["/etc/xdg", "/tmp/outside", `${home}/.var/app/org.mozilla.firefox/config`]) {
       const badRoot = `${badXdg}/mozilla/firefox`;
@@ -189,20 +209,8 @@ describe("local CA uninstall step", () => {
     await mkdir(join(home, ".config", "mozilla"), { recursive: true });
     await symlink(mozillaRoot, xdgRoot);
 
-    const listRealDirs = (path: string) => {
-      try {
-        return readdirSync(path, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => entry.name);
-      } catch {
-        return [];
-      }
-    };
-    const linked = await plan("linux", {
-      env: { CAROOT: caroot, HOME: home, PATH: "" },
-      exists: existsSync,
-      listDirs: listRealDirs,
-    });
+    const access = realHomeAccess(home);
+    const linked = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(linked.detail?.match(/certutil -D/gu)).toHaveLength(1);
     expect(linked.detail).toContain(
       `\`certutil -D -d ${quote(`sql:${posix.join(home, ".mozilla", "firefox", "abc.default")}`)} -n '${NICKNAME}'\``,
@@ -215,11 +223,7 @@ describe("local CA uninstall step", () => {
     await writeFile(join(snapProfile, "cert9.db"), "");
     await rm(xdgRoot);
     await symlink(snapRoot, xdgRoot);
-    const snapped = await plan("linux", {
-      env: { CAROOT: caroot, HOME: home, PATH: "" },
-      exists: existsSync,
-      listDirs: listRealDirs,
-    });
+    const snapped = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(snapped.detail?.match(/certutil -D/gu)).toHaveLength(2);
     expect(snapped.detail).not.toContain(".config/mozilla/firefox");
     expect(snapped.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");

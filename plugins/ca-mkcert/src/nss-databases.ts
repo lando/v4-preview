@@ -6,11 +6,9 @@
  * `cert8.db` (DBM) databases, which current browsers no longer read.
  */
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, posix, sep } from "node:path";
+import path, { basename, isAbsolute, join, posix } from "node:path";
 
 import type { HostEnv } from "./homebrew-trust.ts";
-
-const hostPath = { isAbsolute, join } as const;
 
 export interface NssDatabase {
   /** Row name, e.g. `Chrome and Chromium` or `Firefox (default-release)`. */
@@ -79,37 +77,47 @@ export const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
   return profiles;
 };
 
-/** `~/.config` unless `XDG_CONFIG_HOME` is an absolute directory; a relative value is ignored. */
-const resolveXdgConfigHome = (
-  home: string,
-  env: HostEnv,
-  pathApi: Pick<typeof posix, "isAbsolute" | "join">,
-): string => {
+type PathApi = Pick<typeof posix, "isAbsolute" | "join" | "sep">;
+
+const resolveXdgConfigHome = (home: string, env: HostEnv, pathApi: PathApi = path): string => {
   const configured = env.XDG_CONFIG_HOME;
   return configured !== undefined && pathApi.isAbsolute(configured)
     ? pathApi.join(configured, ".")
     : pathApi.join(home, ".config");
 };
 
+const within = (candidate: string, dir: string, separator: string): boolean =>
+  candidate === dir || candidate.startsWith(dir.endsWith(separator) ? dir : `${dir}${separator}`);
+
 /**
- * Linux Firefox profile directories: `~/.mozilla/firefox`, then the XDG config tree Firefox 147+
- * uses when `~/.mozilla` is absent. Paths use posix separators, matching uninstall's other Linux
- * NSS candidates.
+ * Whether a database's directory stays inside the user's home, outside the Snap (`~/snap`) and
+ * Flatpak (`~/.var`) sandboxes, and not under `/etc`.
  */
-export const linuxFirefoxProfileRoots = (home: string, env: HostEnv): readonly [string, string] => {
-  const xdgConfig = resolveXdgConfigHome(home, env, posix);
-  return [posix.join(home, ".mozilla", "firefox"), posix.join(xdgConfig, "mozilla", "firefox")];
+const inScope = (candidate: string, home: string, pathApi: PathApi = path): boolean => {
+  const normalizedPath = pathApi.join(candidate, ".");
+  const normalizedHome = pathApi.join(home, ".");
+  return (
+    within(normalizedPath, normalizedHome, pathApi.sep) &&
+    !within(normalizedPath, pathApi.join(normalizedHome, "snap"), pathApi.sep) &&
+    !within(normalizedPath, pathApi.join(normalizedHome, ".var"), pathApi.sep) &&
+    !within(normalizedPath, "/etc", pathApi.sep)
+  );
 };
 
-type FirefoxRootKind = "mozilla" | "xdg";
-
-interface FirefoxFound extends NssDatabase {
-  readonly profileName: string;
-  readonly rootKind: FirefoxRootKind;
-  readonly xdgLabel: string;
-}
-
-const isFirefoxFound = (row: NssDatabase | FirefoxFound): row is FirefoxFound => "rootKind" in row;
+/**
+ * Linux Firefox's XDG profile directory (`${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox`) when it
+ * stays within Lando's NSS scope lexically and after symlink resolution; `undefined` otherwise.
+ * Paths use posix separators, matching uninstall's other Linux NSS candidates.
+ */
+export const linuxXdgFirefoxRoot = async (home: string, env: HostEnv): Promise<string | undefined> => {
+  const root = posix.join(resolveXdgConfigHome(home, env, posix), "mozilla", "firefox");
+  if (!inScope(root, home, posix)) return undefined;
+  const [realHome, realRoot] = await Promise.all([
+    realpath(home).catch(() => undefined),
+    realpath(root).catch(() => undefined),
+  ]);
+  return realHome === undefined || realRoot === undefined || inScope(realRoot, realHome) ? root : undefined;
+};
 
 const firefoxDatabasesFromRoot = async (
   root: string,
@@ -117,9 +125,9 @@ const firefoxDatabasesFromRoot = async (
   const ini = await readFile(join(root, "profiles.ini"), "utf8").catch(() => undefined);
   if (ini === undefined) return [];
   const found: Array<{ name: string; dir: string }> = [];
-  for (const { name, path, isRelative } of parseProfilesIni(ini)) {
-    if (path === undefined || path.length === 0) continue;
-    const rawDir = isRelative ? join(root, path) : path;
+  for (const { name, path: profilePath, isRelative } of parseProfilesIni(ini)) {
+    if (profilePath === undefined || profilePath.length === 0) continue;
+    const rawDir = isRelative ? join(root, profilePath) : profilePath;
     if (!isAbsolute(rawDir)) continue;
     const dir = join(rawDir, ".");
     if (!(await isFile(join(dir, "cert9.db")))) continue;
@@ -129,73 +137,15 @@ const firefoxDatabasesFromRoot = async (
   return found;
 };
 
-const firefoxDatabases = async (
-  home: string,
-  realHome: string,
-  env: HostEnv,
-): Promise<ReadonlyArray<FirefoxFound>> => {
+const firefoxXdgLabel = async (home: string, xdgConfig: string): Promise<string> => {
   const defaultConfig = join(home, ".config");
-  const xdgConfig = resolveXdgConfigHome(home, env, hostPath);
-  const [realXdgConfig, realDefaultConfig] =
-    xdgConfig === defaultConfig
-      ? [undefined, undefined]
-      : await Promise.all([
-          realpath(xdgConfig).catch(() => undefined),
-          realpath(defaultConfig).catch(() => join(realHome, ".config")),
-        ]);
-  const xdgLabel =
-    xdgConfig === defaultConfig || (realXdgConfig !== undefined && realXdgConfig === realDefaultConfig)
-      ? "~/.config"
-      : xdgConfig;
-  const roots = [
-    { kind: "mozilla" as const, root: join(home, ".mozilla", "firefox") },
-    { kind: "xdg" as const, root: join(xdgConfig, "mozilla", "firefox") },
-  ];
-  const databases: FirefoxFound[] = [];
-  for (const { kind, root } of roots) {
-    for (const { name, dir } of await firefoxDatabasesFromRoot(root)) {
-      databases.push({
-        name: `Firefox (${name})`,
-        browser: "Firefox",
-        dir,
-        profileName: name,
-        rootKind: kind,
-        xdgLabel,
-      });
-    }
-  }
-  return databases;
+  if (xdgConfig === defaultConfig) return "~/.config";
+  const [realXdg, realDefault] = await Promise.all([
+    realpath(xdgConfig).catch(() => undefined),
+    realpath(defaultConfig).catch(() => undefined),
+  ]);
+  return realXdg !== undefined && realXdg === realDefault ? "~/.config" : xdgConfig;
 };
-
-const within = (path: string, dir: string, separator: string): boolean =>
-  path === dir || path.startsWith(dir.endsWith(separator) ? dir : `${dir}${separator}`);
-
-const inScopeWith = (
-  path: string,
-  home: string,
-  joinPath: (...parts: string[]) => string,
-  separator: string,
-): boolean => {
-  const normalizedPath = joinPath(path, ".");
-  const normalizedHome = joinPath(home, ".");
-  return (
-    within(normalizedPath, normalizedHome, separator) &&
-    !within(normalizedPath, joinPath(normalizedHome, "snap"), separator) &&
-    !within(normalizedPath, joinPath(normalizedHome, ".var"), separator) &&
-    !within(normalizedPath, "/etc", separator)
-  );
-};
-
-/**
- * Whether a database's real directory is the user's own: inside the real home, outside the Snap
- * (`~/snap`) and Flatpak (`~/.var`) sandboxes, and not under `/etc`.
- */
-export const isNssPathInScope = (real: string, realHome: string): boolean =>
-  inScopeWith(real, realHome, join, sep);
-
-/** POSIX-path form of {@link isNssPathInScope}, for Linux path planning on any host OS. */
-export const isLinuxNssPathInScope = (path: string, home: string): boolean =>
-  inScopeWith(path, home, posix.join, "/");
 
 /**
  * Every in-scope browser database for the user whose home is `env.HOME`, each real directory once.
@@ -209,27 +159,36 @@ export const discoverNssDatabases = async (
   if (platform !== "linux" || home === undefined || !isAbsolute(home)) return [];
   const realHome = await realpath(home).catch(() => undefined);
   if (realHome === undefined) return [];
-  const chromium = await chromiumDatabase(home, env);
-  const found: ReadonlyArray<NssDatabase | FirefoxFound> = [
-    ...(chromium === undefined ? [] : [chromium]),
-    ...(await firefoxDatabases(home, realHome, env)),
-  ];
+
   const seen = new Set<string>();
-  const unique: Array<NssDatabase | FirefoxFound> = [];
-  for (const database of found) {
-    const real = await realpath(database.dir).catch(() => undefined);
-    if (real === undefined || !isNssPathInScope(real, realHome) || seen.has(real)) continue;
+  const accept = async (dir: string): Promise<boolean> => {
+    const real = await realpath(dir).catch(() => undefined);
+    if (real === undefined || !inScope(real, realHome) || seen.has(real)) return false;
     seen.add(real);
-    unique.push(database);
+    return true;
+  };
+
+  const databases: NssDatabase[] = [];
+  const chromium = await chromiumDatabase(home, env);
+  if (chromium !== undefined && (await accept(chromium.dir))) databases.push(chromium);
+
+  const mozillaNames = new Set<string>();
+  for (const { name, dir } of await firefoxDatabasesFromRoot(join(home, ".mozilla", "firefox"))) {
+    if (!(await accept(dir))) continue;
+    mozillaNames.add(name);
+    databases.push({ name: `Firefox (${name})`, browser: "Firefox", dir });
   }
-  const mozillaNames = new Set(
-    unique.flatMap((row) => (isFirefoxFound(row) && row.rootKind === "mozilla" ? [row.profileName] : [])),
-  );
-  return unique.map((row) => {
-    if (!isFirefoxFound(row)) return row;
-    const { profileName, rootKind, xdgLabel, ...database } = row;
-    return rootKind === "xdg" && mozillaNames.has(profileName)
-      ? { ...database, name: `Firefox (${profileName}, ${xdgLabel})` }
-      : database;
-  });
+
+  const xdgConfig = resolveXdgConfigHome(home, env);
+  let xdgLabel: string | undefined;
+  for (const { name, dir } of await firefoxDatabasesFromRoot(join(xdgConfig, "mozilla", "firefox"))) {
+    if (!(await accept(dir))) continue;
+    let rowName = `Firefox (${name})`;
+    if (mozillaNames.has(name)) {
+      if (xdgLabel === undefined) xdgLabel = await firefoxXdgLabel(home, xdgConfig);
+      rowName = `Firefox (${name}, ${xdgLabel})`;
+    }
+    databases.push({ name: rowName, browser: "Firefox", dir });
+  }
+  return databases;
 };

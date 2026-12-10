@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
-import { discoverNssDatabases, linuxFirefoxProfileRoots } from "../src/nss-databases.ts";
-import { INSTALL_NSS_CERTUTIL } from "../src/nss-tool-change.ts";
+import { discoverNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { markChanges } from "../src/trust-stores.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
@@ -36,11 +35,11 @@ const xdgFirefoxDir = (configHome = join(home, ".config")) => join(configHome, "
 
 const writeFirefoxRoot = async (
   root: string,
-  profiles: ReadonlyArray<{ name: string; path: string; dir?: string }>,
+  profiles: ReadonlyArray<{ name: string; path: string }>,
 ): Promise<void> => {
   await mkdir(root, { recursive: true });
   for (const profile of profiles) {
-    const dir = profile.dir ?? join(root, profile.path);
+    const dir = isAbsolute(profile.path) ? profile.path : join(root, profile.path);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "cert9.db"), "");
   }
@@ -50,8 +49,8 @@ const writeFirefoxRoot = async (
       .flatMap((profile, index) => [
         `[Profile${index}]`,
         `Name=${profile.name}`,
-        profile.dir === undefined ? "IsRelative=1" : "IsRelative=0",
-        `Path=${profile.dir ?? profile.path}`,
+        `IsRelative=${isAbsolute(profile.path) ? 0 : 1}`,
+        `Path=${profile.path}`,
       ])
       .join("\n"),
   );
@@ -156,34 +155,6 @@ describe("NSS database discovery", () => {
     }
   });
 
-  test("Linux Firefox profile roots use normalized posix paths and ignore non-posix values", () => {
-    expect(linuxFirefoxProfileRoots("/home/u", {})).toEqual([
-      "/home/u/.mozilla/firefox",
-      "/home/u/.config/mozilla/firefox",
-    ]);
-    expect(linuxFirefoxProfileRoots("/home/u", { XDG_CONFIG_HOME: "/xdg/" })).toEqual([
-      "/home/u/.mozilla/firefox",
-      "/xdg/mozilla/firefox",
-    ]);
-    expect(linuxFirefoxProfileRoots("/home/u", { XDG_CONFIG_HOME: "/home/u/a/../.config/" })).toEqual([
-      "/home/u/.mozilla/firefox",
-      "/home/u/.config/mozilla/firefox",
-    ]);
-    for (const ignored of ["", "relative", "\\xdg", "C:\\xdg"]) {
-      expect(linuxFirefoxProfileRoots("/home/u", { XDG_CONFIG_HOME: ignored })).toEqual([
-        "/home/u/.mozilla/firefox",
-        "/home/u/.config/mozilla/firefox",
-      ]);
-    }
-  });
-
-  test("Firefox finds profiles under the XDG config folder", async () => {
-    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
-    expect(await names({ HOME: home })).toEqual([
-      { name: "Firefox (default-release)", dir: join(xdgFirefoxDir(), "abc.default-release") },
-    ]);
-  });
-
   test("Firefox uses an absolute XDG_CONFIG_HOME for the second profile root", async () => {
     const xdgConfig = join(home, "xdg-config");
     await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "from-default", path: "default.profile" }]);
@@ -193,46 +164,41 @@ describe("NSS database discovery", () => {
     ]);
   });
 
-  test("Firefox ignores an empty or relative XDG_CONFIG_HOME and reads ~/.config instead", async () => {
+  test("Firefox reads ~/.config when XDG_CONFIG_HOME is unset, empty, or relative", async () => {
     const relative = "relative-xdg";
     await writeFirefoxRoot(join(home, relative, "mozilla", "firefox"), [
       { name: "from-relative", path: "relative.profile" },
     ]);
     await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "from-fallback", path: "fallback.profile" }]);
     const expected = [{ name: "Firefox (from-fallback)", dir: join(xdgFirefoxDir(), "fallback.profile") }];
-    expect(await names({ HOME: home, XDG_CONFIG_HOME: relative })).toEqual(expected);
-    expect(await names({ HOME: home, XDG_CONFIG_HOME: "" })).toEqual(expected);
-  });
-
-  test("Firefox suffixes only the XDG row when both roots still have the same profile name", async () => {
-    await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
-    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
-    const expected = [
-      { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
-      {
-        name: "Firefox (default-release, ~/.config)",
-        dir: join(xdgFirefoxDir(), "xyz.default-release"),
-      },
-    ];
     expect(await names({ HOME: home })).toEqual(expected);
-    // Trailing slashes or dot-segments pointing at ~/.config still collapse to ~/.config.
-    expect(await names({ HOME: home, XDG_CONFIG_HOME: `${join(home, ".config")}/` })).toEqual(expected);
-    expect(await names({ HOME: home, XDG_CONFIG_HOME: join(home, "sub", "..", ".config") })).toEqual(
-      expected,
-    );
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: "" })).toEqual(expected);
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: relative })).toEqual(expected);
   });
 
-  test("Firefox uses the normalized custom XDG_CONFIG_HOME path when colliding profiles live outside ~/.config", async () => {
+  test("Firefox suffixes only the colliding XDG row with ~/.config or the normalized custom XDG_CONFIG_HOME", async () => {
     const xdgConfig = join(home, "xdg-config");
     await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
     await writeFirefoxRoot(xdgFirefoxDir(xdgConfig), [
-      { name: "default-release", path: "xyz.default-release" },
+      { name: "default-release", path: "custom.default-release" },
     ]);
+    const defaultExpected = [
+      { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
+      { name: "Firefox (default-release, ~/.config)", dir: join(xdgFirefoxDir(), "xyz.default-release") },
+    ];
+    expect(await names({ HOME: home })).toEqual(defaultExpected);
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: `${join(home, ".config")}/` })).toEqual(
+      defaultExpected,
+    );
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: join(home, "sub", "..", ".config") })).toEqual(
+      defaultExpected,
+    );
     expect(await names({ HOME: home, XDG_CONFIG_HOME: `${xdgConfig}/` })).toEqual([
       { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
       {
         name: `Firefox (default-release, ${xdgConfig})`,
-        dir: join(xdgFirefoxDir(xdgConfig), "xyz.default-release"),
+        dir: join(xdgFirefoxDir(xdgConfig), "custom.default-release"),
       },
     ]);
   });
@@ -261,11 +227,9 @@ describe("NSS database discovery", () => {
 
   test("Firefox keeps the XDG row plain when names do not collide or the ~/.mozilla entry is out of scope", async () => {
     const snapProfile = join(home, "snap", "firefox", "common", ".mozilla", "firefox", "s.default");
-    await mkdir(snapProfile, { recursive: true });
-    await writeFile(join(snapProfile, "cert9.db"), "");
     await writeFirefoxRoot(firefoxDir(), [
       { name: "work", path: "work.profile" },
-      { name: "default-release", path: "snap-link", dir: snapProfile },
+      { name: "default-release", path: snapProfile },
     ]);
     await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
     expect(await names({ HOME: home })).toEqual([
@@ -326,13 +290,7 @@ describe("NSS database discovery", () => {
 
   test("Firefox normalizes absolute profile paths and falls back to the directory name when Name is empty", async () => {
     const custom = join(home, "custom-profile");
-    await mkdir(custom, { recursive: true });
-    await writeFile(join(custom, "cert9.db"), "");
-    await mkdir(xdgFirefoxDir(), { recursive: true });
-    await writeFile(
-      join(xdgFirefoxDir(), "profiles.ini"),
-      `[Profile0]\nName=\nIsRelative=0\nPath=${custom}/\n`,
-    );
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "", path: `${custom}/` }]);
     expect(await names({ HOME: home })).toEqual([{ name: "Firefox (custom-profile)", dir: custom }]);
   });
 
@@ -537,19 +495,6 @@ describe("NSS trust", () => {
     const [row] = await inspect(certutil, await onPath("certutil"));
     expect(row?.status).toMatchObject({ state: "unknown", reason: "inspection-failed" });
     expect(row?.status.detail).toContain("SEC_ERROR_BAD_DATABASE");
-  });
-
-  test("planToolInstall offers certutil when only an XDG Firefox profile exists", async () => {
-    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
-    const certutil = makeFakeCertutil();
-    const trust = makeNssTrust({
-      processRunner: certutil.service,
-      env: { HOME: home, PATH: await onPath("apt") },
-      platform: "linux",
-      exists: (path) => path === "/usr/bin/apt-get",
-    });
-    const proposals = await Effect.runPromise(trust.planToolInstall());
-    expect(proposals.map(({ change }) => change.id)).toEqual([INSTALL_NSS_CERTUTIL]);
   });
 
   test("install and markChanges trust colliding Firefox profiles in both roots independently", async () => {
