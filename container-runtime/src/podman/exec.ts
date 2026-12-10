@@ -85,7 +85,17 @@ export const execStream = (
             "A raw exec command cannot request an engine terminal; only supervised user commands carry terminal intent.",
           ),
         );
-      return withCrunExecDenial(target, options, transportExecStream(plan, target, command, options));
+      // A target pin binds dispatch to that native container: address the exec by id, so a container
+      // recreated since activation cannot receive the command and a missing one fails as absent
+      // instead of falling back to the service name.
+      return withCrunExecDenial(
+        target,
+        options,
+        transportExecStream(plan, target, command, {
+          ...options,
+          ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
+        }),
+      );
     }
     return withCrunExecDenial(target, options, supervisedExecStream(plan, target, command, options));
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));

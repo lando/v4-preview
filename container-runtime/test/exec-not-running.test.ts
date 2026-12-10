@@ -248,3 +248,83 @@ test.each(engines)(
     expect(fake.inspections()).toBe(0);
   },
 );
+
+describe("a pinned target binds dispatch to that native container", () => {
+  const attachFrame = (stream: 1 | 2, text: string): Uint8Array => {
+    const payload = new TextEncoder().encode(text);
+    const frame = new Uint8Array(8 + payload.length);
+    frame[0] = stream;
+    new DataView(frame.buffer).setUint32(4, payload.length);
+    frame.set(payload, 8);
+    return frame;
+  };
+  const pinned = { ...target, expectedContainerId: "pinned-id" } as const;
+
+  test.each(engines)(
+    "$engine: a raw exec creates its exec session on the pinned id, not the name",
+    async ({ engine }) => {
+      // Given an engine that only answers for the pinned container id
+      const creates: string[] = [];
+      const api: EngineHttpApi = {
+        request: (input) => {
+          if (
+            input.method === "POST" &&
+            input.path.startsWith("/containers/") &&
+            input.path.endsWith("/exec")
+          ) {
+            creates.push(input.path);
+            return Effect.succeed({ status: 201, body: JSON.stringify({ Id: "pinned-exec" }) });
+          }
+          if (input.method === "GET" && input.path === "/exec/pinned-exec/json")
+            return Effect.succeed({ status: 200, body: JSON.stringify({ Running: false, ExitCode: 0 }) });
+          return Effect.die(`unexpected ${input.method} ${input.path}`);
+        },
+        stream: (input) =>
+          Stream.suspend(() => {
+            input.onResponseHead?.();
+            return Stream.fromIterable([attachFrame(1, "ok\n")]);
+          }),
+      };
+
+      // When a raw command is run with the observed container pinned
+      const result = await Effect.runPromise(
+        exec(plan, pinned, payload, { api, ctx: ctxFor(engine), raw: true }),
+      );
+
+      // Then the exec session belongs to the pinned container and never the service name
+      expect(result).toEqual({ exitCode: 0, stdout: "ok\n", stderr: "" });
+      expect(creates).toEqual([`/containers/${encodeURIComponent("pinned-id")}/exec`]);
+    },
+  );
+
+  test.each(engines)(
+    "$engine: a raw exec refuses a replaced container instead of using the name",
+    async ({ engine }) => {
+      // Given an engine whose pinned container no longer exists while the service name resolves
+      const paths: string[] = [];
+      const api: EngineHttpApi = {
+        request: (input) => {
+          paths.push(`${input.method} ${input.path}`);
+          if (input.method === "POST" && input.path === `/containers/${encodeURIComponent("pinned-id")}/exec`)
+            return Effect.succeed({ status: 404, body: '{"message":"no such container"}' });
+          return Effect.die(`unexpected ${input.method} ${input.path}`);
+        },
+        stream: () => Stream.die("the exec must not start"),
+      };
+
+      // When a raw command is run with the replaced container pinned
+      const error = await Effect.runPromise(
+        Effect.flip(exec(plan, pinned, payload, { api, ctx: ctxFor(engine), raw: true })),
+      );
+
+      // Then the absence fails the command and the service name is never addressed
+      expect(error).toMatchObject({
+        _tag: "ServiceExecError",
+        message: "Service web is not running.",
+        details: { containerState: "absent" },
+        remediation: startRemediation,
+      });
+      expect(paths).toEqual([`POST /containers/${encodeURIComponent("pinned-id")}/exec`]);
+    },
+  );
+});
