@@ -84,6 +84,7 @@ import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
 import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
+import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
 import { assertRoutesCertificateCoverable, decodeAppPlan } from "./plan-decode.ts";
 import { attachProjectFileSnapshot } from "./project-file-snapshot.ts";
@@ -232,6 +233,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
+  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -270,6 +272,7 @@ function* assemblePlan(
             globalCas,
             fileSystem,
             paths: pathsService,
+            routeTrust: trust,
           })
         : undefined;
     const certsFeature =
@@ -478,6 +481,7 @@ function* assemblePlan(
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),
     fileSystem,
+    localCaSource: localCaSource(trust, leafLocation),
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(

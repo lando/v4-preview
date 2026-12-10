@@ -165,6 +165,41 @@ describe("buildLogsApp", () => {
     });
   });
 
+  test("prints an advisory step's output, which a start keeps out of its progress, before the app steps", async () => {
+    await withTempRoots(async (root) => {
+      const plan = planWith({
+        web: [
+          { id: "install", phase: "app", command: { command: ["install"] } },
+          {
+            id: "trust",
+            phase: "app",
+            command: ["trust"],
+            advisory: { code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED", message: "m", remediation: "r" },
+          },
+        ],
+      });
+      const state = makeTestStateStore();
+      await seed(
+        state.service,
+        plan,
+        [
+          { name: "trust", phase: "app", step: "web:app:trust", body: "trust output\n" },
+          { name: "install", phase: "app", step: "web:app:install", body: "install output\n" },
+        ],
+        root,
+      );
+
+      const result = await Effect.runPromise(
+        buildLogsApp().pipe(Effect.provide(makeLayer(plan, root, state.service))),
+      );
+
+      expect(result.lines.map(({ line, source }) => [line, source])).toEqual([
+        ["trust output", "build:web:app:trust"],
+        ["install output", "build:web:app:install"],
+      ]);
+    });
+  });
+
   test("reads only the requested tail from the selected service", async () => {
     await withTempRoots(async (root) => {
       const plan = planWith({

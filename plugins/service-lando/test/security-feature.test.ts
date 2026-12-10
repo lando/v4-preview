@@ -74,6 +74,21 @@ const buildStepsFor = (plan: ServicePlan) =>
   Schema.decodeUnknownSync(FeatureExtension)(plan.extensions["@lando/core/service-features"]).buildSteps ??
   [];
 
+const LocalCaStep = Schema.Struct({
+  id: Schema.Literal("lando.security:local-ca-trust"),
+  command: Schema.Tuple([Schema.String, Schema.String, Schema.String]),
+  advisory: Schema.optionalKey(Schema.Struct({ code: Schema.String, remediation: Schema.String })),
+});
+
+const localCaSteps = (plan: ServicePlan) => {
+  const extension = plan.extensions["@lando/core/service-features"];
+  const steps =
+    typeof extension === "object" && extension !== null && "buildSteps" in extension
+      ? extension.buildSteps
+      : [];
+  return (Array.isArray(steps) ? steps : []).filter(Schema.is(LocalCaStep));
+};
+
 const caEnvironment = (
   plan: ServicePlan,
 ): Readonly<Record<string, import("@lando/sdk/schema").EnvironmentValue | undefined>> => ({
@@ -262,6 +277,23 @@ describe("lando.security feature", () => {
     });
   }
 
+  test("adds the local root to the service's trust store after each container is created", async () => {
+    const plan = await composeSecurityPlan({ localCaTrust: true });
+
+    expect(plan.mounts).toEqual([]);
+    expect(buildStepsFor(plan)).toEqual([
+      {
+        id: "lando.security:local-ca-trust",
+        phase: "app",
+        command: ["sh", "-c", expect.any(String)],
+        user: "root",
+      },
+    ]);
+    const [step] = localCaSteps(plan);
+    expect(step?.advisory).toMatchObject({ code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED" });
+    expect(step?.advisory?.remediation).toContain("$LANDO_LOCAL_CA_CERT");
+  });
+
   test("keeps CA bundle environment stable across host materialization paths", async () => {
     const before = await composeSecurityPlan({
       injectCa: true,
@@ -440,6 +472,110 @@ describe.skipIf(process.platform === "win32")("lando.security trust-store build 
     );
 
     // Then
+    expect(result.exitCode).not.toBe(0);
+  });
+});
+
+const LOCAL_ROOT = pem("lando-local-root");
+
+/**
+ * Runs the planned local-root app step the way exec runs it in a created container: the root is
+ * bound at its planned path and the step sees only the image's own tools.
+ */
+const runLocalCaStep = async (image: TrustStoreImage) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-local-ca-step-"));
+  try {
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    for (const tool of ["awk", "cat", "cp", "mkdir", "mv"]) {
+      const host = Bun.which(tool);
+      if (host === null) throw new Error(`${tool} is required to run the local CA step`);
+      await symlink(host, join(bin, tool));
+    }
+    for (const [name, body] of Object.entries(image.tools)) {
+      await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
+      await chmod(join(bin, name), 0o755);
+    }
+    const files = { ...image.files, "/etc/lando/certs/lando-local-ca.pem": LOCAL_ROOT };
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
+    const [step] = localCaSteps(await composeSecurityPlan({ localCaTrust: true }));
+    if (step === undefined) throw new Error("expected the local CA step");
+    const [shell, flag, script] = step.command;
+    const child = Bun.spawn(
+      [
+        shell === "sh" ? "/bin/sh" : shell,
+        flag,
+        script.replaceAll(/(?<![\w.-])\/(etc|usr)\//gu, `${root}/$1/`),
+      ],
+      { env: { PATH: bin, IMAGE_ROOT: root }, stdout: "pipe", stderr: "pipe" },
+    );
+    const exitCode = await child.exited;
+    const read = (path: string) => readFile(join(root, path), "utf8").then(certificatesIn, () => undefined);
+    return {
+      exitCode,
+      system: await read("/etc/ssl/certs/ca-certificates.crt"),
+      anchors: await read("/etc/pki/ca-trust/source/anchors/lando-local-ca.crt"),
+      bundle: await read(LANDO_CA_BUNDLE),
+      trustInput: await read("/usr/local/share/ca-certificates/lando-local-ca.crt"),
+    };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+describe.skipIf(process.platform === "win32")("lando.security local root app step", () => {
+  test("adds the local root to the system trust store on a Debian or Alpine image", async () => {
+    const result = await runLocalCaStep({
+      files: { "/etc/ssl/certs/ca-certificates.crt": PUBLIC_ROOTS.join("") },
+      tools: { "update-ca-certificates": DEBIAN_UPDATE_CA_CERTIFICATES },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.system).toEqual(certificatesIn([...PUBLIC_ROOTS, LOCAL_ROOT].join("")));
+    expect(result.bundle).toBeUndefined();
+  });
+
+  test("adds the local root as a trust anchor on a Fedora-family image", async () => {
+    const result = await runLocalCaStep({
+      files: { "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem": PUBLIC_ROOTS.join("") },
+      tools: { "update-ca-trust": FEDORA_UPDATE_CA_TRUST },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.anchors).toEqual(certificatesIn(LOCAL_ROOT));
+  });
+
+  test("adds the local root to the injected CA bundle the image built", async () => {
+    const corporate = pem("corporate-root");
+    const result = await runLocalCaStep({
+      files: { [LANDO_CA_BUNDLE]: [...PUBLIC_ROOTS, corporate].join("") },
+      tools: { "update-ca-certificates": ":" },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.bundle).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate, LOCAL_ROOT].join("")));
+  });
+
+  test("succeeds without touching the image on an image without a trust-store tool", async () => {
+    const result = await runLocalCaStep({
+      files: { "/etc/ssl/certs/ca-certificates.crt": PUBLIC_ROOTS.join("") },
+      tools: {},
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.system).toEqual(certificatesIn(PUBLIC_ROOTS.join("")));
+    expect(result.trustInput).toBeUndefined();
+  });
+
+  test("fails, so Lando warns, when the image's trust-store tool fails", async () => {
+    const result = await runLocalCaStep({
+      files: { "/etc/ssl/certs/ca-certificates.crt": PUBLIC_ROOTS.join("") },
+      tools: { "update-ca-certificates": "echo 'read-only file system' >&2; exit 1" },
+    });
+
     expect(result.exitCode).not.toBe(0);
   });
 });

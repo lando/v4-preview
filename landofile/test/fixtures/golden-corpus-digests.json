@@ -164,6 +164,10 @@
       "digest": "eff4ccb649e3da396f2e7983962ccb65927d44cfdb482938bf8a359a5b9c6785"
     },
     {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/local-ca-trust",
+      "digest": "d5d50b83dc5a9b0cc2e232ffe5a811532fe88255dcc98aa01d43554199eb841f"
+    },
+    {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
       "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },
@@ -554,6 +558,10 @@
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
       "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
+    },
+    {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle",
+      "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",

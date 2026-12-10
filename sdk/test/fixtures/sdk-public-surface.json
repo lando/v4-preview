@@ -2455,6 +2455,7 @@
       "SecretStore",
       "ServiceBuildAcquisition",
       "ServiceBuildDirectoryCommand",
+      "ServiceBuildStepAdvisory",
       "ServiceCaFileDescriptor",
       "ServiceLauncherMarker",
       "ServiceLaunchers",

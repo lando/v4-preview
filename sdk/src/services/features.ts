@@ -68,6 +68,17 @@ export const ServiceCaFileDescriptor = Schema.Struct({
 export type ServiceCaFileDescriptor = typeof ServiceCaFileDescriptor.Type;
 
 /**
+ * The warning an app-phase step reports instead of failing. Lando adds the step's exit status or
+ * provider failure to `message`.
+ */
+export const ServiceBuildStepAdvisory = Schema.Struct({
+  code: Schema.Literal("LANDO_SERVICE_CA_TRUST_NOT_INSTALLED"),
+  message: Schema.String,
+  remediation: Schema.String,
+});
+export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
+
+/**
  * A build step a feature declares. `ServicePlan` carries no build-step slot;
  * the draft retains build-step intent for the build-orchestration
  * consumer. Provider-neutral: a feature never names a provider here.
@@ -165,6 +176,12 @@ export interface ServiceBuildStepIntent {
   readonly acquisitions?: ReadonlyArray<ServiceBuildAcquisition>;
   /** Step ids this step depends on, if any. */
   readonly dependsOn?: ReadonlyArray<string>;
+  /**
+   * App phase only: Lando runs the step quietly before the build phase, outside its progress
+   * output and dependency gates. A failure never fails the start; Lando reports only this
+   * warning and runs the step again on the next start.
+   */
+  readonly advisory?: ServiceBuildStepAdvisory;
 }
 
 /**

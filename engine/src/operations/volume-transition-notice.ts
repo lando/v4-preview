@@ -184,7 +184,10 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
           (below(mount.target, newAppMount.target) && below(old.target, mount.target)),
       );
       if (shadowed || !claimNotice(old.target)) continue;
-      const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some((step) => step.phase === "app");
+      // An advisory step (the local CA install) reinstalls nothing the old volume held.
+      const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some(
+        (step) => step.phase === "app" && step.advisory === undefined,
+      );
       yield* publishCommandWarnings([
         {
           code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
