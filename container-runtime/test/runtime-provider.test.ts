@@ -3,14 +3,14 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   PortablePath,
   ProviderId,
   ServiceName,
   type VolumeRestoreSpec,
 } from "@lando/sdk/schema";
 import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Option, Stream } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 import type { ProviderDataPlane } from "../src/data-plane.ts";
 import { type ResolvedProviderOpsInput, makeResolvedProviderOps } from "../src/runtime-provider.ts";
 
@@ -18,19 +18,13 @@ const app = AppId.make("app");
 const service = ServiceName.make("web");
 const target = { app, service };
 const command = { command: ["true"] };
-const plan = {
+const plan = makeAppPlanFixture({
   id: app,
   name: "App",
   slug: "app",
   root: AbsolutePath.make("/tmp/app"),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-06T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-} satisfies AppPlan;
+});
 const ctx = { providerId: "test", remediation: "Run doctor.", env: {} } as const;
 
 const noPlanError = (missingApp: AppId, operation: string) =>

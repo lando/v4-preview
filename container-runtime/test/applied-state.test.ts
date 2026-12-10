@@ -20,6 +20,7 @@ import {
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
@@ -614,26 +615,23 @@ describe("applied plan v1 -> v2 mount migration", () => {
 });
 
 describe("applied plan records", () => {
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("hooked"),
     name: "hooked",
     slug: "hooked",
     root: AbsolutePath.make("/tmp/hooked"),
     provider: ProviderId.make("lando"),
     services: {
-      [service.name]: {
+      [service.name]: makeServicePlanFixture({
         ...currentService,
         name: service.name,
         serviceTypeId: "derived-web",
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
     events: { "pre-stop": [{ step: "echo bye", source: "project", sourceIndex: 0, status: "active" }] },
     metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"), source: ".lando.yml", runtime: 4 },
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
   const { events: _events, ...record } = plan;
 
   test.each(["per-app", "record"] as const)("reads legitimate v11 %s writer bytes", (layout) => {

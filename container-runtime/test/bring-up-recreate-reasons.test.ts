@@ -11,8 +11,8 @@ import {
   landoNetworkingPlan,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import { DateTime, Result } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { HOST_PROXY_CONTRACT_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { commonContainerLabels } from "../src/plan.ts";
@@ -21,19 +21,12 @@ import { loweringFailure } from "./support/lowering.ts";
 
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-recreate-reasons.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
   endpoints: [
     {
       kind: "published",
@@ -43,26 +36,17 @@ const service: ServicePlan = {
       publication: { bindAddress: "127.0.0.1", hostPort: 18080 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("recreate-reasons"),
   name: "Recreate Reasons",
   slug: "recreate-reasons",
   root: AbsolutePath.make("/tmp/lando-recreate-reasons"),
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test.each([
   [undefined, true, ["config"]],
@@ -84,27 +68,28 @@ test.each([
 
 describe("host-proxy contract reconciliation", () => {
   const contractDigest = (contract: string): string => sha256Hex(contract).slice(0, 16);
-  const withContract = (contract: string): ServicePlan => ({
-    ...service,
-    environment: {
-      LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy/sock",
-      LANDO_HOST_PROXY_TRANSPORT: "unix-socket",
-      LANDO_HOST_PROXY_DEPTH: "0",
-    },
-    mounts: [
-      {
-        type: "bind",
-        source: "/home/user/run/app/container",
-        target: PortablePath.make("/run/lando/host-proxy"),
-        readOnly: true,
-        realization: "passthrough",
+  const withContract = (contract: string): ServicePlan =>
+    makeServicePlanFixture({
+      ...service,
+      environment: {
+        LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy/sock",
+        LANDO_HOST_PROXY_TRANSPORT: "unix-socket",
+        LANDO_HOST_PROXY_DEPTH: "0",
       },
-    ],
-    extensions: { [HOST_PROXY_TRANSPORT_EXTENSION_KEY]: { contractDigest: contractDigest(contract) } },
-  });
+      mounts: [
+        {
+          type: "bind",
+          source: "/home/user/run/app/container",
+          target: PortablePath.make("/run/lando/host-proxy"),
+          readOnly: true,
+          realization: "passthrough",
+        },
+      ],
+      extensions: { [HOST_PROXY_TRANSPORT_EXTENSION_KEY]: { contractDigest: contractDigest(contract) } },
+    });
   const overlay = withContract("current");
   /** Env overlay observed on containers created by builds without the transport extension. */
-  const legacyEnvOverlay: ServicePlan = {
+  const legacyEnvOverlay: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: {
       LANDO_HOST_PROXY_SESSION: "current-session",
@@ -112,7 +97,7 @@ describe("host-proxy contract reconciliation", () => {
       LANDO_HOST_PROXY_APP: "app-1",
       LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock",
     },
-  };
+  });
 
   test("emits only a trusted extension digest and excludes it from create-config", () => {
     // When labels are projected for two contracts of the same service configuration.
@@ -150,10 +135,10 @@ describe("host-proxy contract reconciliation", () => {
 
   test("an authored label cannot keep a container that carries a stale overlay", () => {
     // Given a forged Compose label matching the observed digest but no transport extension.
-    const spoofed: ServicePlan = {
+    const spoofed: ServicePlan = makeServicePlanFixture({
       ...service,
       extensions: { compose: { labels: { [HOST_PROXY_CONTRACT_LABEL]: contractDigest("current") } } },
-    };
+    });
     const labels = Result.getOrThrow(commonContainerLabels(plan, spoofed));
     // When / Then the marker is stripped, so the overlay container still recreates.
     expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBeUndefined();
@@ -253,7 +238,7 @@ describe("bringUpRecreateReasons", () => {
   test("recreates when publication bindAddress changes on a running container", () => {
     // Given a running container published on loopback.
     const running = service;
-    const desired: ServicePlan = {
+    const desired: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [
         {
@@ -264,7 +249,7 @@ describe("bringUpRecreateReasons", () => {
           publication: { bindAddress: "0.0.0.0", hostPort: 18080 },
         },
       ],
-    };
+    });
     const snapshot = { labels: Result.getOrThrow(commonContainerLabels(plan, running)) };
     // When the desired bind changes.
     const reasons = Result.getOrThrow(
@@ -309,7 +294,7 @@ describe("bringUpRecreateReasons", () => {
   });
 
   test("does not recreate when only an app-mount bind source spelling changes", () => {
-    const withAppMount: ServicePlan = {
+    const withAppMount: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -320,7 +305,7 @@ describe("bringUpRecreateReasons", () => {
           realization: "passthrough",
         },
       ],
-    };
+    });
     expect(
       Result.getOrThrow(
         bringUpRecreateReasons(plan, withAppMount, {
@@ -337,11 +322,11 @@ describe("bringUpRecreateReasons", () => {
 describe("agent socket storage reconciliation", () => {
   test.each(["ssh", "gpg"] as const)("compares %s sidecar storage using the volume name", (kind) => {
     const target = PortablePath.make(`/run/lando/${kind}-agent`);
-    const sidecar: ServicePlan = {
+    const sidecar: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [],
       mounts: [{ type: "volume", store: "agent-volume", target, readOnly: false }],
-    };
+    });
     const labels = Result.getOrThrow(commonContainerLabels(plan, sidecar));
     expect(Result.getOrThrow(bringUpRecreateReasons(plan, sidecar, { bindSources: {}, labels }))).toEqual([
       "bind-source",
@@ -365,7 +350,7 @@ describe("agent socket storage reconciliation", () => {
   });
 
   test("does not turn unrelated data storage into an agent socket recreation condition", () => {
-    const dataService: ServicePlan = {
+    const dataService: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [],
       mounts: [
@@ -376,7 +361,7 @@ describe("agent socket storage reconciliation", () => {
           readOnly: false,
         },
       ],
-    };
+    });
     expect(
       Result.getOrThrow(
         bringUpRecreateReasons(plan, dataService, {
@@ -389,7 +374,7 @@ describe("agent socket storage reconciliation", () => {
 });
 
 test("an ordinary app bind at the sidecar host endpoint does not grant sidecar drift ownership", () => {
-  const ordinary: ServicePlan = {
+  const ordinary: ServicePlan = makeServicePlanFixture({
     ...service,
     endpoints: [],
     mounts: [
@@ -401,7 +386,7 @@ test("an ordinary app bind at the sidecar host endpoint does not grant sidecar d
         realization: "passthrough",
       },
     ],
-  };
+  });
   expect(
     Result.getOrThrow(
       bringUpRecreateReasons(plan, ordinary, {

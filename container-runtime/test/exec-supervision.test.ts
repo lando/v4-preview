@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import {
   execDataFrames,
@@ -16,39 +17,20 @@ import { execStream as dispatchExecStream } from "../src/podman/exec.ts";
 const ctx = { providerId: "docker", remediation: "Reconnect the provider.", env: {} };
 const service = ServiceName.make("web");
 const provider = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "exec-supervision.test.ts",
-  runtime: 4 as const,
-};
-const plan = {
+const plan = makeAppPlanFixture({
   id: AppId.make("exec-supervision"),
   name: "Exec",
   slug: "exec-supervision",
   root: AbsolutePath.make("/tmp/exec-supervision"),
   provider,
   services: {
-    [service]: {
-      name: service,
+    [service]: makeServicePlanFixture({
       type: "node",
       provider,
       artifact: { kind: "ref" as const, ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const target = { app: plan.id, service };
 const helperTarget = { os: "linux", arch: "x64" } as const;
 const helper = {

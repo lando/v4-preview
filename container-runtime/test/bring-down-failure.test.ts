@@ -11,8 +11,9 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Context, DateTime, Effect, Exit, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
@@ -21,39 +22,20 @@ import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 
 const provider = ProviderId.make("lando");
 const ctx = { providerId: "lando", remediation: "Retry bring-down.", env: {} };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "bring-down-failure.test",
-  runtime: 4 as const,
-};
 
-const service = (name: string, dependsOn: readonly DependencyPlan[] = []): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn,
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: string, dependsOn: readonly DependencyPlan[] = []): ServicePlan =>
+  makeServicePlanFixture({ name: ServiceName.make(name), type: "test", provider, dependsOn });
 
-const planOf = (services: readonly ServicePlan[], stores: AppPlan["stores"] = []): AppPlan => ({
-  id: AppId.make("failure"),
-  name: "Failure",
-  slug: "failure",
-  root: AbsolutePath.make("/failure"),
-  provider,
-  services: Object.fromEntries(services.map((entry) => [String(entry.name), entry])),
-  routes: [],
-  stores,
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planOf = (services: readonly ServicePlan[], stores: AppPlan["stores"] = []): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("failure"),
+    name: "Failure",
+    slug: "failure",
+    root: AbsolutePath.make("/failure"),
+    provider,
+    services: Object.fromEntries(services.map((entry) => [String(entry.name), entry])),
+    stores,
+  });
 
 const dependsOn = (name: string): DependencyPlan => ({
   service: ServiceName.make(name),

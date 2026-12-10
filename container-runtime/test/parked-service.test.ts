@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { type HealthcheckPlan, PortablePath } from "@lando/sdk/schema";
+import type { ServicePlanFixtureOverrides } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_PARK_EXECUTABLE, CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
@@ -20,7 +22,13 @@ import {
 import { loweringFailure } from "./support/lowering.ts";
 import { bringUp } from "./support/service-creation.ts";
 
-const healthcheck = { kind: "command", command: ["true"], intervalSeconds: 5, timeoutSeconds: 2, retries: 3 };
+const healthcheck: HealthcheckPlan = {
+  kind: "command",
+  command: ["true"],
+  intervalSeconds: 5,
+  timeoutSeconds: 2,
+  retries: 3,
+};
 // Every process setting a parked holder must override.
 const processKnobs = {
   [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run",
@@ -30,10 +38,10 @@ const helperBind = {
   type: "bind",
   origin: "integration",
   source: "/helper",
-  target: CONTAINER_HELPER_TARGET,
+  target: PortablePath.make(CONTAINER_HELPER_TARGET),
   readOnly: true,
   realization: "passthrough",
-};
+} as const;
 
 describe("a parked service's create request", () => {
   test.each([
@@ -104,7 +112,7 @@ describe("a parked service's create request", () => {
 
 describe("provider-entry admission of a parked plan", () => {
   // Before apply binds the helper, the parked flag alone decides the process.
-  const admission = (overrides: Readonly<Record<string, unknown>>) => {
+  const admission = (overrides: ServicePlanFixtureOverrides) => {
     const service = servicePlan({ parked: true, ...overrides });
     return Effect.runPromise(
       Effect.flip(validateServiceCreates(planFor(service), libpodLifecycleDialect)).pipe(
@@ -156,7 +164,7 @@ describe("a parked service's create-config description", () => {
 });
 
 describe("parked create identity", () => {
-  const fingerprint = (overrides: Readonly<Record<string, unknown>>) => {
+  const fingerprint = (overrides: ServicePlanFixtureOverrides) => {
     const service = servicePlan({ mounts: [helperBind], ...overrides });
     return Result.getOrThrow(commonContainerLabels(planFor(service), service))[CREATE_CONFIG_LABEL];
   };
@@ -221,14 +229,14 @@ describe("convergence between parked and normal", () => {
   });
 
   test("names unparking even when the service probes its own process, which parking drops", () => {
-    const readiness = { ...healthcheck, kind: "tcp", port: 4567 };
+    const readiness = { ...healthcheck, kind: "tcp", port: 4567 } as const;
     const normal = servicePlan({ mounts: [helperBind], healthcheck, readiness, readinessSource: "authored" });
     const { healthcheck: _h, readiness: _r, readinessSource: _s, ...held } = normal;
     expect(reasons(normal, { ...held, parked: true })).toEqual(["unpark"]);
   });
 
   test("reports a configuration change when parking a service that probes its own process", () => {
-    const readiness = { ...healthcheck, kind: "tcp", port: 4567 };
+    const readiness = { ...healthcheck, kind: "tcp", port: 4567 } as const;
     const normal = servicePlan({ mounts: [helperBind], healthcheck, readiness, readinessSource: "authored" });
     const { healthcheck: _h, readiness: _r, readinessSource: _s, ...held } = normal;
     expect(reasons({ ...held, parked: true }, normal)).toEqual(["config"]);
