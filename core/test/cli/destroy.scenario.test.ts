@@ -50,7 +50,12 @@ import type {
 } from "@lando/sdk/services";
 import { DataMover, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
@@ -101,50 +106,40 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "destroy.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "test_destroy_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
-      : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "test_destroy_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
+        : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-destroy-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-destroy"),
   name: "test-destroy",
   slug: "test-destroy",
@@ -152,15 +147,12 @@ const plan: AppPlan = {
   identity: { appRoot: AbsolutePath.make(testAppRoot), ownerKey: ownerKey(testAppRoot) },
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [
     { name: "test_destroy_database_data", scope: "app", kind: "data" },
     { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" },
   ],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const testSessionSpec = (mountKey: string) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
@@ -1017,11 +1009,12 @@ describe("lando destroy", () => {
 
   test("uses the captured scratch AppRef when destroying a resolved scratch target", async () => {
     await withTempCwd(async (root) => {
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(root),
         identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeDestroyLayer({ plannedApp: scratchPlan });
       const scratchRef = { kind: "scratch" as const, id: scratchPlan.id, root: scratchPlan.root };
 

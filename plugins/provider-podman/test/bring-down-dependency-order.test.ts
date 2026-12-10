@@ -4,13 +4,19 @@ import { join } from "node:path";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { AbsolutePath, AppPlan, type DependencyPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type DependencyPlan,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
-
-const metadata = { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "podman-stop-order" };
 
 const dependency = (name: string): DependencyPlan => ({
   service: ServiceName.make(name),
@@ -18,34 +24,23 @@ const dependency = (name: string): DependencyPlan => ({
   required: true,
 });
 
-const service = (name: string, dependsOn: readonly DependencyPlan[] = []) => ({
-  name,
-  type: "generic",
-  provider: "podman",
-  artifact: { kind: "ref" as const, ref: "busybox:1.37" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn,
-  hostAliases: [],
-  extensions: {},
-  metadata,
-});
+const service = (name: string, dependsOn: readonly DependencyPlan[] = []) =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "generic",
+    provider: ProviderId.make("podman"),
+    artifact: { kind: "ref" as const, ref: "busybox:1.37" },
+    dependsOn,
+  });
 
 const planOf = (services: ReadonlyArray<ReturnType<typeof service>>): AppPlan =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "order",
+  makeAppPlanFixture({
+    id: AppId.make("order"),
     name: "Order",
     slug: "order",
-    root: "/order",
-    provider: "podman",
+    root: AbsolutePath.make("/order"),
+    provider: ProviderId.make("podman"),
     services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
   });
 
 const state = () =>

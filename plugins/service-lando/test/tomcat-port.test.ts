@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { AbsolutePath, AppId, type AppPlan, ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
@@ -61,19 +62,16 @@ describe("Tomcat authored HTTP port", () => {
   test("renders the listener build step through the provider Dockerfile boundary", async () => {
     // Given: the real service plan and an image-build API response.
     const service = await planTomcat({ type: "tomcat", port: 9090 });
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("tomcat-build"),
       name: "tomcat-build",
       slug: "tomcat-build",
       root: AbsolutePath.make("/srv/apps/tomcat"),
       provider: service.provider,
       services: { [service.name]: service },
-      routes: [],
-      stores: [],
-      fileSync: [],
       metadata: service.metadata,
-      extensions: {},
-    };
+      primaryService: undefined,
+    });
     // When: the provider serializes every derived build step into Dockerfile RUN instructions.
     const result = Effect.runPromise(
       buildContainerArtifact(

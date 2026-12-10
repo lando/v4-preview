@@ -6,59 +6,33 @@ import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/tes
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
 const fixtureId = `default-log-bound-${crypto.randomUUID()}`;
 const appId = AppId.make(fixtureId);
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-08T00:00:00Z"),
-  source: "provider-docker/default-log-bound.integration.test.ts",
-  runtime: 4 as const,
-};
 
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "compose",
   provider: providerId,
   artifact: { kind: "ref", ref: "alpine:3.20" },
   command: ["sleep", "3600"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Default Log Bound",
   slug: fixtureId,
   root: AbsolutePath.make(join(tmpdir(), fixtureId)),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 interface LogInspect {
   readonly HostConfig?: { readonly LogConfig?: unknown };

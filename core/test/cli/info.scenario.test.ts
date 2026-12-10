@@ -27,7 +27,13 @@ import {
 } from "@lando/core/services";
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema, Stream, Struct } from "effect";
 import { agentEnvConfigServiceLayer, emptyConfigServiceLayer } from "./agent-env-test-config.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
@@ -56,107 +62,114 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node:lts" : name,
-  provider: providerId,
-  artifact: {
-    kind: "ref",
-    ref:
+const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node:lts" : name,
+    provider: providerId,
+    artifact: {
+      kind: "ref",
+      ref:
+        name === "node"
+          ? "node:22-alpine"
+          : name === "postgres"
+            ? "postgres:16-alpine"
+            : name === "memcached"
+              ? "memcached:1.6"
+              : "valkey/valkey:8",
+    },
+    command:
       name === "node"
-        ? "node:22-alpine"
+        ? ["node", "server.js"]
         : name === "postgres"
-          ? "postgres:16-alpine"
+          ? ["postgres"]
           : name === "memcached"
-            ? "memcached:1.6"
-            : "valkey/valkey:8",
-  },
-  command:
-    name === "node"
-      ? ["node", "server.js"]
-      : name === "postgres"
-        ? ["postgres"]
-        : name === "memcached"
-          ? ["memcached"]
-          : ["valkey-server"],
-  environment:
-    name === "postgres" ? { POSTGRES_USER: "lando", POSTGRES_DB: "appdb", POSTGRES_PASSWORD: "secret" } : {},
-  ...(name === "postgres"
-    ? {
-        connection: {
-          family: "postgres",
-          port: PortNumber.make(5432),
-          creds: { user: "lando", database: "appdb", password: { _tag: "SecretRef", reference: "POSTGRES" } },
-        },
-      }
-    : {}),
-  mounts:
-    name === "postgres"
-      ? [
-          {
-            type: "volume",
-            store: "test_info_postgres_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
+            ? ["memcached"]
+            : ["valkey-server"],
+    environment:
+      name === "postgres"
+        ? { POSTGRES_USER: "lando", POSTGRES_DB: "appdb", POSTGRES_PASSWORD: "secret" }
+        : {},
+    ...(name === "postgres"
+      ? {
+          connection: {
+            family: "postgres",
+            port: PortNumber.make(5432),
+            creds: {
+              user: "lando",
+              database: "appdb",
+              password: { _tag: "SecretRef", reference: "POSTGRES" },
+            },
           },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            kind: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { hostPort: 3000 },
-          },
-        ]
-      : name === "postgres"
+        }
+      : {}),
+    mounts:
+      name === "postgres"
+        ? [
+            {
+              type: "volume",
+              store: "test_info_postgres_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "node"
         ? [
             {
               kind: "published",
-              port: 5432,
-              protocol: "tcp",
-              name: "database",
-              publication: { hostPort: 5432 },
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { hostPort: 3000 },
             },
           ]
-        : name === "memcached"
+        : name === "postgres"
           ? [
               {
                 kind: "published",
-                port: 11211,
+                port: 5432,
                 protocol: "tcp",
-                name: "cache",
-                publication: { hostPort: 11211 },
+                name: "database",
+                publication: { hostPort: 5432 },
               },
             ]
-          : [
-              {
-                kind: "published",
-                port: 6379,
-                protocol: "tcp",
-                name: "valkey",
-                publication: { hostPort: 6379 },
-              },
-            ],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("postgres"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+          : name === "memcached"
+            ? [
+                {
+                  kind: "published",
+                  port: 11211,
+                  protocol: "tcp",
+                  name: "cache",
+                  publication: { hostPort: 11211 },
+                },
+              ]
+            : [
+                {
+                  kind: "published",
+                  port: 6379,
+                  protocol: "tcp",
+                  name: "valkey",
+                  publication: { hostPort: 6379 },
+                },
+              ],
+    routes: [],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("postgres"), condition: "service_started", required: true }]
+        : [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const node = servicePlan("node");
 const postgres = servicePlan("postgres");
 const memcached = servicePlan("memcached");
 const valkey = servicePlan("valkey");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-info"),
   name: "test-info",
   slug: "test-info",
@@ -168,12 +181,9 @@ const plan: AppPlan = {
     [memcached.name]: memcached,
     [valkey.name]: valkey,
   },
-  routes: [],
   stores: [{ name: "test_info_postgres_data", kind: "data", scope: "app" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-info-scenario-")));
@@ -501,14 +511,14 @@ describe("lando info", () => {
 
   test("keeps routed host URLs and app-network addresses in separate lists", async () => {
     // Given
-    const routedPlan: AppPlan = {
+    const routedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [node.name]: {
+        [node.name]: makeServicePlanFixture({
           ...node,
           endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "http" }],
-        },
+        }),
       },
       routes: [
         {
@@ -528,7 +538,8 @@ describe("lando info", () => {
           backend: { service: node.name, protocol: "http", port: 3000 },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
 
     // When
     const result = await Effect.runPromise(
@@ -572,14 +583,14 @@ describe("lando info", () => {
   });
 
   test("prints a visible host-proxy unavailable notice from the plan extension", async () => {
-    const plannedApp: AppPlan = {
+    const plannedApp: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [node.name]: {
+        [node.name]: makeServicePlanFixture({
           ...node,
           extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-        },
+        }),
       },
       extensions: {
         ...plan.extensions,
@@ -590,7 +601,8 @@ describe("lando info", () => {
           },
         },
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     const result = await Effect.runPromise(
       infoApp().pipe(
@@ -757,8 +769,12 @@ describe("lando info — resolved log sources", () => {
     serviceLogSources: boolean,
     serviceLogs = true,
   ) => {
-    const svc: ServicePlan = { ...postgres, logSources };
-    const logPlan: AppPlan = { ...plan, services: { [svc.name]: svc } };
+    const svc: ServicePlan = makeServicePlanFixture({ ...postgres, logSources });
+    const logPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [svc.name]: svc },
+      primaryService: plan.primaryService,
+    });
     const caps: ProviderCapabilities = { ...capabilities, serviceLogSources, serviceLogs };
     const provider: RuntimeProviderShape = {
       id: "lando",

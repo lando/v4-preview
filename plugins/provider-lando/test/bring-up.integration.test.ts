@@ -29,18 +29,14 @@ import {
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { type LandoEvent, RuntimeProvider } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Schema } from "effect";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { bringUp, makeProviderLayer } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("bringupapp");
 const appRoot = AbsolutePath.make("/tmp/lando-bringup-app");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "bring-up.integration.test",
-  runtime: 4 as const,
-};
 const nodeCommand = [
   "node",
   "-e",
@@ -89,106 +85,86 @@ const waitForTcpPort = async (hostname: string, port: number): Promise<void> => 
   }
 };
 
-const servicePlan = (name: "node" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "node" ? nodeCommand : ["postgres", "-c", "port=55432"],
-  environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "node"
-      ? [
-          {
-            type: "bind",
-            role: "app",
-            source: appRoot,
-            target: PortablePath.make("/app"),
-            readOnly: false,
-            excludes: [],
-            includes: [],
-            realization: "passthrough",
-          },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            kind: "published",
-            port: 31080,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
-          },
-        ]
-      : [
-          {
-            kind: "published",
-            port: 55432,
-            protocol: "tcp",
-            name: "database",
-            publication: { bindAddress: "127.0.0.1", hostPort: 55432 },
-          },
-        ],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "node" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "node" ? nodeCommand : ["postgres", "-c", "port=55432"],
+    environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "node"
+        ? [
+            {
+              type: "bind",
+              role: "app",
+              source: appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ]
+        : [],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 31080,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
+            },
+          ]
+        : [
+            {
+              kind: "published",
+              port: 55432,
+              protocol: "tcp",
+              name: "database",
+              publication: { bindAddress: "127.0.0.1", hostPort: 55432 },
+            },
+          ],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const database = servicePlan("database");
 const node = servicePlan("node");
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "BringUp App",
   slug: "bringupapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
-
-const makeAliasProbePlan = (): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("windows-host-alias-lando"),
-  name: "Windows Host Alias Lando",
-  slug: "windows-host-alias-lando",
-  root: AbsolutePath.make("/tmp/lando-windows-host-alias-lando"),
-  provider: providerId,
-  services: {
-    [node.name]: {
-      name: node.name,
-      type: "node",
-      provider: providerId,
-      artifact: { kind: "ref", ref: "node:22-alpine" },
-      command: ["node", "-e", "setInterval(() => {}, 1000)"],
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
+  primaryService: undefined,
 });
+
+const makeAliasProbePlan = (): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("windows-host-alias-lando"),
+    name: "Windows Host Alias Lando",
+    slug: "windows-host-alias-lando",
+    root: AbsolutePath.make("/tmp/lando-windows-host-alias-lando"),
+    provider: providerId,
+    services: {
+      [node.name]: makeServicePlanFixture({
+        name: node.name,
+        type: "node",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "node:22-alpine" },
+        command: ["node", "-e", "setInterval(() => {}, 1000)"],
+      }),
+    },
+    primaryService: undefined,
+  });
 
 const startLoopbackAuthServer = async (expectedToken: string) => {
   let observedAuthorization = "";
@@ -444,7 +420,7 @@ describe("provider-lando bringUp", () => {
 
   test("uses typed NetworkingPlan names and aliases when creating containers", async () => {
     const fake = makeFakeApi();
-    const customPlan: AppPlan = {
+    const customPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       networking: {
         perAppBridge: { name: "custom-app-net", driver: "bridge" },
@@ -453,7 +429,8 @@ describe("provider-lando bringUp", () => {
           aliases: { [node.name]: ["node.custom.internal"] },
         },
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(customPlan, { api: fake.api }));
 
@@ -492,7 +469,7 @@ describe("provider-lando bringUp", () => {
 
   test("creates and mounts cache volumes with storage-kind labels", async () => {
     const fake = makeFakeApi();
-    const cacheService: ServicePlan = {
+    const cacheService: ServicePlan = makeServicePlanFixture({
       ...node,
       mounts: [
         ...node.mounts,
@@ -503,13 +480,14 @@ describe("provider-lando bringUp", () => {
           readOnly: false,
         },
       ],
-    };
-    const cachePlan: AppPlan = {
+    });
+    const cachePlan: AppPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: AbsolutePath.make("/canonical/creation-root"), ownerKey: "creation-owner" },
       services: { [database.name]: database, [cacheService.name]: cacheService },
       stores: [{ name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" }],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(cachePlan, { api: fake.api }));
 
@@ -539,10 +517,11 @@ describe("provider-lando bringUp", () => {
 
   test("omits shared Podman network membership when typed shared membership is absent", async () => {
     const fake = makeFakeApi();
-    const perAppOnlyPlan: AppPlan = {
+    const perAppOnlyPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       networking: { perAppBridge: { name: "custom-app-only", driver: "bridge" } },
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(perAppOnlyPlan, { api: fake.api }));
 
@@ -580,7 +559,7 @@ describe("provider-lando bringUp", () => {
   test("realizes accelerated appMount and bind mounts as file-sync volumes", async () => {
     const fake = makeFakeApi();
     const acceleratedAppRoot = AbsolutePath.make("/tmp/lando-accel-app");
-    const acceleratedNode: ServicePlan = {
+    const acceleratedNode: ServicePlan = makeServicePlanFixture({
       ...node,
       dependsOn: [],
       mounts: [
@@ -604,12 +583,13 @@ describe("provider-lando bringUp", () => {
           mountKey: "mount-cace0001",
         },
       ],
-    };
-    const acceleratedPlan: AppPlan = {
+    });
+    const acceleratedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [acceleratedNode.name]: acceleratedNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(acceleratedPlan, { api: fake.api }));
 
@@ -628,7 +608,7 @@ describe("provider-lando bringUp", () => {
 
   test("fails accelerated bind mounts without a mountKey before any engine request", async () => {
     const fake = makeFakeApi();
-    const invalidNode: ServicePlan = {
+    const invalidNode: ServicePlan = makeServicePlanFixture({
       ...node,
       dependsOn: [],
       mounts: [
@@ -640,12 +620,13 @@ describe("provider-lando bringUp", () => {
           realization: "accelerated",
         },
       ],
-    };
-    const invalidPlan: AppPlan = {
+    });
+    const invalidPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [invalidNode.name]: invalidNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     const exit = await Effect.runPromiseExit(bringUp(invalidPlan, { api: fake.api }));
 
@@ -658,16 +639,13 @@ describe("provider-lando bringUp", () => {
   test("preserves string command quoting by using shell form", async () => {
     const fake = makeFakeApi();
     const command = "node -e \"console.log('hello world')\"";
-    const shellNode: ServicePlan = {
-      ...node,
-      dependsOn: [],
-      command,
-    };
-    const shellPlan: AppPlan = {
+    const shellNode: ServicePlan = makeServicePlanFixture({ ...node, dependsOn: [], command });
+    const shellPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [shellNode.name]: shellNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(shellPlan, { api: fake.api }));
 

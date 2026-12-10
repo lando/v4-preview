@@ -15,7 +15,8 @@ import {
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { decodeNetworkCreate } from "../network-fixture.ts";
 
 const providerId = ProviderId.make("lando");
@@ -24,83 +25,72 @@ export const appRoot = AbsolutePath.make("/tmp/lando-bringdown-app");
 /** The selector the writer produces for this fixture root, derived the way production derives it. */
 export const volumeSelector = (id: string, volumeClass: "cache" | "data"): string =>
   volumeSelectorValue({ providerId, appId: id, ownerKey: appIdentityKey("owner", appRoot), volumeClass });
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "bring-down.integration.test",
-  runtime: 4 as const,
-};
 
-export const servicePlan = (name: "node" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55432"],
-  environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "node"
-      ? [
-          {
-            type: "bind",
-            role: "app",
-            source: appRoot,
-            target: PortablePath.make("/app"),
-            readOnly: false,
-            excludes: [],
-            includes: [],
-            realization: "passthrough",
-          },
-        ]
-      : [
-          {
-            type: "volume",
-            store: "bringdownapp_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            kind: "published",
-            port: 31081,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 31081 },
-          },
-        ]
-      : [{ kind: "internal", port: 55433, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+export const servicePlan = (name: "node" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
+    command:
+      name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55432"],
+    environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "node"
+        ? [
+            {
+              type: "bind",
+              role: "app",
+              source: appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ]
+        : [
+            {
+              type: "volume",
+              store: "bringdownapp_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 31081,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 31081 },
+            },
+          ]
+        : [{ kind: "internal", port: 55433, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const database = servicePlan("database");
 const node = servicePlan("node");
 
-export const plan: AppPlan = {
-  valueModel: 1,
+export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "BringDown App",
   slug: "bringdownapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [node.name]: node },
-  routes: [],
   stores: [
     { name: "bringdownapp_database_data", scope: "app", kind: "data" },
     { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" },
   ],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const decodeCreateBody = Schema.decodeUnknownSync(
   Schema.Struct({

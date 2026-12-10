@@ -8,11 +8,10 @@ import {
   type MountPlan,
   ProviderId,
   ServiceName,
-  ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime } from "effect";
-
 import { scheduleExpression } from "../src/cadence.ts";
 import { SCHEDULE_FEATURE_ID } from "../src/jobs.ts";
 import { scheduleServeArgv, scheduleStatePath } from "../src/scheduler-argv.ts";
@@ -67,18 +66,13 @@ const servicePlan = ({
   environment = {},
   feature = SCHEDULE_FEATURE_ID,
 }: PlannedService) =>
-  ServicePlan.make({
+  makeServicePlanFixture({
     name: ServiceName.make(name),
     type: "compose",
     provider: ProviderId.make("lando"),
     environment: { ...environment },
     mounts: [...mounts],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
     metadata,
-    extensions: {},
     ...(jobs === undefined ? {} : { entrypoint: [...appliedEntrypoint(name, jobs)] }),
     ...(entrypoint === undefined ? {} : { entrypoint: [...entrypoint] }),
     ...(clonedFrom === undefined

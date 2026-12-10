@@ -20,12 +20,13 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProvider } from "@lando/sdk/services";
-import { planWithCapabilities } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as ServiceLando from "../../src/index.ts";
 import { acquireTempAppRoot, writeFixture } from "./live-app-scope.ts";
 import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { PhpAcceptanceError, type PhpEvidence } from "./php-ownership-evidence.ts";
+
 export const web = ServiceName.make("web");
 export const canonicalBase = "docker.io/library/php:8.3-apache-bookworm";
 export const phpPage = `<?php
@@ -163,13 +164,14 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
     }),
   );
   evidence.facts.builtRef = artifact.ref;
-  const plan: CurrentExecutableAppPlan = {
+  const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     ...isolatedPlan,
     services: {
       ...authoredPlan.services,
-      [web]: { ...service, artifact: { kind: "ref", ref: artifact.ref } },
+      [web]: makeServicePlanFixture({ ...service, artifact: { kind: "ref", ref: artifact.ref } }),
     },
-  };
+    primaryService: isolatedPlan.primaryService,
+  });
   evidence.phase = "start";
   const started = yield* bringUp(plan, { api });
   expect(started.changed).toBe(true);

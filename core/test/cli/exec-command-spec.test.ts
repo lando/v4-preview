@@ -3,7 +3,7 @@ import { TestRuntimeProvider, makeTestRuntime } from "@lando/core/testing";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Stream } from "effect";
 import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
 import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
 import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
@@ -16,9 +16,9 @@ const serviceName = ServiceName.make("appserver");
 const runtimeTag = Context.Service<unknown>("exec-command-spec/runtime");
 
 import type { CurrentExecutableAppPlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("exec-command-spec"),
   name: "exec-command-spec",
   slug: "exec-command-spec",
@@ -26,34 +26,9 @@ const plan: CurrentExecutableAppPlan = {
   provider: providerId,
   primaryService: serviceName,
   services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-        source: "exec-command-spec.test",
-        runtime: 4,
-      },
-      extensions: {},
-    },
+    [serviceName]: makeServicePlanFixture({ name: serviceName, type: "node", provider: providerId }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-    source: "exec-command-spec.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 describe("exec command spec", () => {
   test.each([

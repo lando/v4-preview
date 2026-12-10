@@ -26,7 +26,6 @@ import {
   ProviderId,
   type ServiceConfig,
   ServiceName,
-  ServicePlan,
   appIdentityKey,
 } from "@lando/core/schema";
 import {
@@ -80,7 +79,12 @@ import { parseLandofile } from "@lando/landofile/parser";
 import { RedactionService } from "@lando/redaction/service";
 import { PreAppStartEvent } from "@lando/sdk/events";
 import { StreamFrameSink } from "@lando/sdk/services";
-import { makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import { globalConfigOptionsFromInput } from "../../src/cli/command-specs/meta/global/config.ts";
@@ -212,19 +216,11 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
 
 const fakeServiceType = makeLegacyServiceTypeFake({
   id: "lando",
-  toServicePlan: ({
-    name,
-    service,
-    appRoot,
-    provider = ProviderId.make("lando"),
-    primary = false,
-    metadata,
-  }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+  toServicePlan: ({ name, service, appRoot, provider = ProviderId.make("lando"), metadata }) =>
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "lando",
       provider,
-      primary,
       artifact: { kind: "ref", ref: "lando-global-service:test" },
       environment: service.environment ?? {},
       workingDirectory: PortablePath.make("/app"),
@@ -243,14 +239,17 @@ const fakeServiceType = makeLegacyServiceTypeFake({
       endpoints: [
         { kind: "published", protocol: "http", port: 8080, name: "http", publication: { hostPort: 8080 } },
       ],
-      routes: [],
       dependsOn:
         name === "traefik"
-          ? [{ service: "traefik-diagnostics", condition: "service_started", required: true }]
+          ? [
+              {
+                service: ServiceName.make("traefik-diagnostics"),
+                condition: "service_started",
+                required: true,
+              },
+            ]
           : [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
     }),
 });
 
@@ -768,7 +767,7 @@ const registerConsumer = async (
   if (base === undefined || service === undefined) throw new Error("Expected applied global fixture");
   const root = AbsolutePath.make(join(harness.dataRoot, `${kind}-consumer`));
   const id = AppId.make(`${kind}-consumer`);
-  const consumer: AppPlan = {
+  const consumer: AppPlan = makeAppPlanFixture({
     ...base,
     id,
     name: `${kind} consumer`,
@@ -789,7 +788,8 @@ const registerConsumer = async (
         ]
       : [],
     extensions: kind === "scratch" ? { "@lando/core/scratch": { session: "test" } } : {},
-  };
+    primaryService: base.primaryService,
+  });
   options.consumerPlans.push(consumer);
   options.consumerObservations.push({
     app: id,

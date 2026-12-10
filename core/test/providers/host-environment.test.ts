@@ -37,8 +37,8 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { type Context, DateTime, Effect, Layer, Result, Schema } from "effect";
+import { makeAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import { type Context, Effect, Layer, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap.ts";
@@ -141,23 +141,15 @@ const makeDependencyLayer = (
   );
 };
 
-const planFor = (provider: string, root: string): AppPlan => ({
-  id: AppId.make(`env-${provider}`),
-  name: `env-${provider}`,
-  slug: `env-${provider}`,
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make(provider),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "host-environment.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planFor = (provider: string, root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(`env-${provider}`),
+    name: `env-${provider}`,
+    slug: `env-${provider}`,
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make(provider),
+    services: {},
+  });
 
 describe("HostEnvironment provider invocation isolation (#2841)", () => {
   test("RuntimeProviderRegistry.select('docker') honors DOCKER_HOST from HostEnvironment over process.env", async () => {

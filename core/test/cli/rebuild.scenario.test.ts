@@ -41,10 +41,16 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import type { AppSelector, BringDownOptions, RuntimeProviderShape } from "@lando/sdk/services";
 import { ContainerHelperAssets } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -93,68 +99,52 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "rebuild.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints:
-    name === "web"
-      ? [
-          {
-            kind: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { hostPort: 3000 },
-          },
-        ]
-      : [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+    endpoints:
+      name === "web"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { hostPort: 3000 },
+            },
+          ]
+        : [],
+  });
 
 const web = servicePlan("web");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-rebuild-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-rebuild"),
   name: "test-rebuild",
   slug: "test-rebuild",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const database = servicePlan("database");
-const api: ServicePlan = {
+const api: ServicePlan = makeServicePlanFixture({
   ...servicePlan("api"),
   dependsOn: [{ service: database.name, condition: "service_started", required: true }],
-};
-const dependent: ServicePlan = {
+});
+const dependent: ServicePlan = makeServicePlanFixture({
   ...servicePlan("dependent"),
   dependsOn: [{ service: api.name, condition: "service_started", required: true }],
-};
+});
 const unrelated = servicePlan("unrelated");
-const scopedPlan: AppPlan = {
+const scopedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     [api.name]: api,
@@ -162,21 +152,23 @@ const scopedPlan: AppPlan = {
     [dependent.name]: dependent,
     [unrelated.name]: unrelated,
   },
-};
+  primaryService: plan.primaryService,
+});
 
-const planWithAppBuild: AppPlan = {
+const planWithAppBuild: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "install", phase: "app", command: { command: ["bun", "install"] } }],
         },
       },
-    },
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-rebuild-scenario-")));
@@ -511,19 +503,20 @@ describe("lando rebuild", () => {
   });
 
   test("ignores absent optional prerequisites without hanging", async () => {
-    const optionalPlan: AppPlan = {
+    const optionalPlan: AppPlan = makeAppPlanFixture({
       ...scopedPlan,
       services: {
         ...scopedPlan.services,
-        [api.name]: {
+        [api.name]: makeServicePlanFixture({
           ...api,
           dependsOn: [
             ...api.dependsOn,
             { service: ServiceName.make("optional-cache"), condition: "service_started", required: false },
           ],
-        },
+        }),
       },
-    };
+      primaryService: scopedPlan.primaryService,
+    });
     const harness = makeRebuildLayer(optionalPlan);
 
     const result = await Effect.runPromise(
