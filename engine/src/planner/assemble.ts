@@ -16,6 +16,7 @@ import {
   normalizeAppSlug,
 } from "@lando/sdk/schema";
 import {
+  type AppPlanPurpose,
   type AppPlannerError,
   CacheService,
   type PluginRegistry,
@@ -58,9 +59,6 @@ import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
 import {
   appFeatureCapabilityError,
-  assertAuthoredNetworksSupported,
-  assertComposeFieldsSupported,
-  assertComposeKnobsSupported,
   providerAlternatives,
   providerSatisfiesCapability,
 } from "./compose-capabilities.ts";
@@ -86,14 +84,11 @@ import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
 import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
+import { assertAgentSocketsCreateAdmission, assertPlanCreateAdmission } from "./plan-admission.ts";
 import { assertRoutesCertificateCoverable, decodeAppPlan } from "./plan-decode.ts";
+import { creationOnly } from "./plan-purpose.ts";
 import { attachProjectFileSnapshot } from "./project-file-snapshot.ts";
-import {
-  agentSocketCapabilityErrors,
-  assertProjectUserSupported,
-  assertRouteNetworkingSupported,
-  assertServiceRunsSupported,
-} from "./resource-capabilities.ts";
+import { assertRouteNetworkingSupported } from "./resource-capabilities.ts";
 import { validateRouteUrls } from "./route-url-validation.ts";
 import { resolvePlanRouter } from "./router-plan.ts";
 import { attachScanPlans } from "./scanner-plan.ts";
@@ -112,6 +107,8 @@ interface AssembleInput {
   readonly appRoot: string;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
+  /** Defaults to `create`. */
+  readonly purpose?: AppPlanPurpose;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -127,6 +124,7 @@ function* assemblePlan(
   known: KnownEventSetResolution,
 ): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
   const { landofile: authoredLandofile, kind, mode } = input;
+  const purpose = input.purpose ?? "create";
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
@@ -303,14 +301,16 @@ function* assemblePlan(
       if (replacement !== undefined)
         applicationConfigs.set(feature.index, { _tag: "Materialized", config: replacement.config ?? {} });
     }
-    for (const error of agentSocketCapabilityErrors(provider, providerCapabilities, {
-      name,
+    yield* assertAgentSocketsCreateAdmission({
+      purpose,
+      provider,
+      capabilities: providerCapabilities,
+      service: name,
       hostSsh:
         sshAgentIntent.mode === "host" &&
         prepared.features.some((feature) => feature.id === SSH_AGENT_FEATURE_ID),
       gpgForward: gpgAgentIntent.forward && resolution.base === "lando",
-    }))
-      yield* Effect.fail(error);
+    });
     resolvedServices.push({
       routes,
       name,
@@ -406,13 +406,13 @@ function* assemblePlan(
       yield* assertRoutesCertificateCoverable(appRoot, cached.routes);
       yield* validateServiceProbes(cached);
       if (cached.fileSync.length > 0) yield* selectFileSyncEngine;
-      yield* assertAuthoredNetworksSupported(provider, providerCapabilities, cached.networking);
       yield* validateServiceDependencies(appRoot, cached.services);
-      yield* assertComposeKnobsSupported(capabilityContext, cached.services);
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
-      yield* assertServiceRunsSupported(provider, providerCapabilities, cached.services, cachedEvents);
-      yield* assertComposeFieldsSupported(capabilityContext, cached);
-      yield* assertProjectUserSupported(provider, providerCapabilities, cached.services);
+      yield* assertPlanCreateAdmission({
+        purpose,
+        capabilityContext,
+        plan: { ...cached, events: cachedEvents },
+      });
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
@@ -457,7 +457,10 @@ function* assemblePlan(
         activatedFeatureIds.has(entry.id) &&
         (entry.definition.requires?.providerCapabilities ?? []).includes(capability),
     );
-    yield* Effect.fail(appFeatureCapabilityError(provider, offending?.id ?? "appFeatures", capability));
+    yield* creationOnly(
+      purpose,
+      Effect.fail(appFeatureCapabilityError(provider, offending?.id ?? "appFeatures", capability)),
+    );
   }
   const finalized = yield* finalizeServices({
     manifests,
@@ -475,6 +478,7 @@ function* assemblePlan(
     host,
     provider,
     providerCapabilities,
+    purpose,
     metadata,
     selectFileSyncEngine,
     ordinaryFileSyncReason: fileSyncOrdinaryReason({
@@ -489,10 +493,13 @@ function* assemblePlan(
       new Error(`Elected primary service ${primary} is missing from the assembled plan.`),
     );
   yield* router.requireRoutable(finalized.routes.length, provider, hostProvider);
-  yield* assertRouteNetworkingSupported(
-    provider,
-    providerCapabilities,
-    routerEnabled && finalized.routes.length > 0,
+  yield* creationOnly(
+    purpose,
+    assertRouteNetworkingSupported(
+      provider,
+      providerCapabilities,
+      routerEnabled && finalized.routes.length > 0,
+    ),
   );
   const networking = yield* planNetworking({
     landofile,
@@ -557,14 +564,10 @@ function* assemblePlan(
     executableSites,
     compileEffectiveEvents({ ...eventContext, services: finalized.services }),
   );
-  yield* assertComposeKnobsSupported(capabilityContext, plan.services);
+  yield* assertPlanCreateAdmission({ purpose, capabilityContext, plan });
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
-  yield* assertServiceRunsSupported(provider, providerCapabilities, plan.services, plan.events);
-  yield* assertAuthoredNetworksSupported(provider, providerCapabilities, plan.networking);
   yield* validateServiceProbes(plan);
-  yield* assertComposeFieldsSupported(capabilityContext, plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
-  yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
   if (
     planCache !== undefined &&
     input.readOnly !== true &&

@@ -29,7 +29,7 @@ import {
   selectHttpEndpoint,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
+import type { AppPlanPurpose, FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Schema } from "effect";
 import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
@@ -49,19 +49,16 @@ import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
+import { assertServiceResourcesCreateAdmission } from "./plan-admission.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
+import { creationOnlyFailures } from "./plan-purpose.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
   projectUserTmpfsMounts,
   resolveProjectUser,
 } from "./project-user.ts";
-import {
-  mountResourceIntent,
-  publicationCapabilityError,
-  requiredLogSourceCapabilityError,
-  serviceResourceCapabilityErrors,
-} from "./resource-capabilities.ts";
+import { publicationCapabilityError, requiredLogSourceCapabilityError } from "./resource-capabilities.ts";
 import { stampGeneratedBackendTls } from "./route-certificate-defaults.ts";
 import { withRouteHostnameEnv } from "./route-hostname-env.ts";
 import { makeRouteAccumulator, prioritizeRoutes } from "./route-identity.ts";
@@ -104,6 +101,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly host?: ServiceTypeHostFacts | undefined;
   readonly provider: ProviderId;
   readonly providerCapabilities: ProviderCapabilities;
+  readonly purpose?: AppPlanPurpose;
   readonly metadata: ServicePlan["metadata"];
   readonly ordinaryFileSyncReason: FileSyncPolicyReason;
   readonly selectFileSyncEngine: Effect.Effect<SelectedFileSyncPolicy | undefined, FileSyncSelectionError>;
@@ -119,6 +117,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   | RouteInputError
 > {
   const services: Record<string, unknown> = {};
+  const purpose = input.purpose ?? "create";
   const shadowHostChecks: ShadowHostCheck[] = [];
   const gitHostChecks: GitHostCheck[] = [];
   const serviceHostnames: Record<string, ReadonlyArray<string>> = {};
@@ -429,18 +428,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: withArtifact }),
       );
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
+    yield* assertServiceResourcesCreateAdmission({
+      purpose,
+      provider: input.provider,
+      capabilities: input.providerCapabilities,
+      service: name,
       artifactBuild: withArtifact.artifact?.kind === "build" || ownershipStep !== undefined,
       ...(withArtifact.pullPolicy === undefined ? {} : { pullPolicy: withArtifact.pullPolicy }),
-    }))
-      yield* Effect.fail(error);
-
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
-      ...mountResourceIntent(withArtifact.mounts),
-    }))
-      yield* Effect.fail(error);
+      mounts: withArtifact.mounts,
+    });
     const servicePlanWithHome = realizeServiceMounts(
       finalizeDataVersion(withArtifact, entry.dataVersionProcess),
       input.providerCapabilities,
@@ -536,7 +532,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       name,
       published: routedServicePlan.endpoints.some((endpoint) => endpoint.kind === "published"),
     });
-    if (publicationError !== undefined) yield* Effect.fail(publicationError);
+    yield* creationOnlyFailures(purpose, publicationError === undefined ? [] : [publicationError]);
 
     serviceHostnames[name] = hostnames;
     environments.consumers.set(name, routedServicePlan);

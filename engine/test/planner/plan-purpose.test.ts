@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ProviderCapabilities, ServiceName } from "@lando/sdk/schema";
+import { TestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { planApp } from "../plan-app.ts";
+import { withAppRoot } from "../provenance-support.ts";
+
+/** A provider that realizes the knob, and the same provider after it withholds it. */
+const realized = (): ProviderCapabilities => ({
+  ...TestRuntimeProvider.capabilities,
+  composeSpec: "native",
+  composeKnobs: { supported: ["deploy.resources"] },
+});
+
+const withholding = (): ProviderCapabilities => ({
+  ...TestRuntimeProvider.capabilities,
+  composeSpec: "native",
+  composeKnobs: {
+    supported: [],
+    withheld: [
+      {
+        key: "deploy.resources",
+        remediation: "Start the Lando runtime in a delegated systemd user scope.",
+      },
+    ],
+  },
+});
+
+const resourceLimited = (root: string) =>
+  withAppRoot(
+    {
+      name: "plan-purpose",
+      services: {
+        [ServiceName.make("web")]: {
+          type: "compose",
+          image: "alpine:3.22",
+          home: false,
+          deploy: { resources: { limits: { memory: "1g" } } },
+        },
+      },
+    },
+    root,
+  );
+
+const projectUserApp = (root: string) =>
+  withAppRoot(
+    {
+      name: "plan-purpose",
+      services: {
+        [ServiceName.make("web")]: {
+          type: "compose",
+          image: "alpine:3.22",
+          home: false,
+          projectUser: "1000:1000",
+        },
+      },
+    },
+    root,
+  );
+
+const plan = async (
+  capabilities: ProviderCapabilities,
+  fixture: (root: string) => object,
+  purpose?: "create" | "existing",
+) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-plan-purpose-"));
+  try {
+    return await Effect.runPromise(
+      compileTestLandofile(fixture(root), root).pipe(
+        Effect.flatMap((landofile) =>
+          planApp(
+            { landofile, providerCapabilities: capabilities, ...(purpose === undefined ? {} : { purpose }) },
+            PluginRegistryLayer.layer,
+          ),
+        ),
+        Effect.result,
+      ),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+describe("plan purpose", () => {
+  test("a create-purpose plan fails while the provider withholds a Compose knob", async () => {
+    // Given an app started while its provider realized deploy.resources, and a provider that now withholds it
+    // When the app is planned for creation
+    const result = await plan(withholding(), resourceLimited);
+    // Then the create request it would send is refused
+    expect(result).toMatchObject({
+      failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
+    });
+  });
+
+  test("an existing-purpose plan derives the app while the provider withholds a Compose knob", async () => {
+    // Given a provider that realizes the knob, so the fixture is otherwise sound
+    const realizedPlan = await plan(realized(), resourceLimited, "existing");
+    expect(Result.isSuccess(realizedPlan)).toBe(true);
+    // When the same app is planned for containers that already exist while the knob is withheld
+    const result = await plan(withholding(), resourceLimited, "existing");
+    // Then planning derives the same services
+    expect(Result.isSuccess(result)).toBe(true);
+    if (Result.isSuccess(result)) expect(Object.keys(result.success.services)).toEqual(["web"]);
+  });
+
+  test("an existing-purpose plan still refuses a project user the provider cannot realize", async () => {
+    // Given a provider that cannot map a project user and a service that authors one
+    // When the app is planned for containers that already exist
+    const result = await plan(TestRuntimeProvider.capabilities, projectUserApp, "existing");
+    // Then the refusal stands, because the command identity is a plan field
+    expect(result).toMatchObject({
+      failure: { _tag: "CapabilityError", capability: "projectUserMapping" },
+    });
+  });
+});

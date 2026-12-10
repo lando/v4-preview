@@ -23,7 +23,12 @@ import {
   type LoadScopedLandofile,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { AppPlanner, LandofileService, type PlanCapabilitySource } from "@lando/sdk/services";
+import {
+  type AppPlanPurpose,
+  AppPlanner,
+  LandofileService,
+  type PlanCapabilitySource,
+} from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalAppRoot } from "../operations/app-root-identity.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -145,6 +150,7 @@ export const loadUserLandofileFile = (filePath: string) =>
 interface PlanLoadedOptions {
   readonly capabilities: PlanCapabilitySource;
   readonly readOnly?: boolean;
+  readonly purpose?: AppPlanPurpose;
 }
 
 export const planLoadedApp = Effect.fnUntraced(function* (
@@ -154,6 +160,7 @@ export const planLoadedApp = Effect.fnUntraced(function* (
   const planner = yield* AppPlanner;
   return yield* planner.plan(landofile, {
     capabilities: options.capabilities,
+    ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
     ...(options.readOnly === true ? { readOnly: true } : {}),
   });
 });
@@ -180,6 +187,14 @@ const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
 
 /** The current folder's app planned against whatever its provider can answer now. */
 export const planDesiredApp = planDesired({ capabilities: "available" });
+
+/**
+ * The current folder's app planned for a command that acts on its existing service containers,
+ * such as `exec` or a tooling task: the same plan fields, without the capability refusals that only
+ * describe what the provider would have to create. Starting a service from such a command replans
+ * `live` into activation, so creation stays fail-closed there.
+ */
+export const planExistingApp = planDesired({ capabilities: "available", purpose: "existing" });
 
 export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource) =>
   Effect.map(planDesired({ capabilities }), ({ plan, landofile }) =>

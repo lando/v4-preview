@@ -72,12 +72,29 @@ export type PlanCapabilitySource =
   | "declared-first"
   | { readonly placed: ProviderPlacement };
 
+/**
+ * What the caller does with the plan.
+ *
+ * - `create`: the caller may create the plan's containers, so every provider capability the create
+ *   request needs is validated and its refusal fails planning.
+ * - `existing`: the caller acts on containers the app already has, such as `exec`, tooling, or a
+ *   command that reads them. Planning derives the same fields and skips the refusals that only
+ *   describe what the provider would have to create.
+ *
+ * A refusal a plan field depends on, such as a service type that resolves only with a capability,
+ * a project-user mapping, or data-tree ownership, fails planning for either purpose. A plan made
+ * for `existing` is never an activation target: start, restart, and rebuild plan `create`.
+ */
+export type AppPlanPurpose = "create" | "existing";
+
 export interface AppPlanOptions {
   readonly kind?: AppRef["kind"];
   readonly dataName?: string;
   readonly readOnly?: boolean;
   /** Defaults to `available`. */
   readonly capabilities?: PlanCapabilitySource;
+  /** Defaults to `create`. */
+  readonly purpose?: AppPlanPurpose;
 }
 
 export class AppPlanner extends Context.Service<

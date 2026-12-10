@@ -28,7 +28,7 @@ import {
   StreamFrameSink,
 } from "@lando/sdk/services";
 import { Clock, DateTime, Effect, Option, Schema, Stream } from "effect";
-import { type ResolvedAppTarget, planDesiredApp } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, planExistingApp } from "../landofile/app-resolution.ts";
 import { observedAppPlan, requireOwningEngine } from "../providers/app-placement.ts";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { resolveAppliedLogsTarget } from "./applied-state-target.ts";
@@ -296,7 +296,8 @@ const resolvePlanServices = Effect.fnUntraced(function* (
 > {
   const resolution = target === undefined ? yield* resolveAppliedLogsTarget : undefined;
   const observedTarget = resolution?.target;
-  const initialPlan = observedTarget?.plan ?? target?.plan ?? (yield* planDesiredApp).plan;
+  // Logs read containers the app already has, so a capability withheld for new creates never stops them.
+  const initialPlan = observedTarget?.plan ?? target?.plan ?? (yield* planExistingApp).plan;
   const recorded =
     observedTarget !== undefined || (resolution?.exact === true && resolution.root === initialPlan.root)
       ? initialPlan
@@ -304,7 +305,7 @@ const resolvePlanServices = Effect.fnUntraced(function* (
   const desired =
     observedTarget === undefined
       ? Effect.succeed(initialPlan)
-      : planDesiredApp.pipe(
+      : planExistingApp.pipe(
           Effect.map((target) => target.plan),
           Effect.catch(() => Effect.succeed(undefined)),
         );
