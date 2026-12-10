@@ -231,8 +231,25 @@ describe("runAppFeatureContract", () => {
     };
     await expectAppFeatureFailure(
       { feature, services, outcome: "active-no-op" },
-      "active no-op feature makes no contributions",
+      "app feature service mutations are replay-safe",
     );
+  });
+
+  test("rejects service mutations that change on replay", async () => {
+    // Given a feature whose environment value changes each time it is applied
+    let calls = 0;
+    const feature: AppFeatureDefinition = {
+      id: "drifting-env",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          calls += 1;
+          ctx.forEachSelected((service) => service.addEnv("X", String(calls)));
+        }),
+    };
+    // When / Then
+    await expectAppFeatureFailure({ feature, services }, "app feature service mutations are replay-safe");
   });
 
   test("rejects unstable app endpoint declarations", async () => {

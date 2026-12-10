@@ -704,6 +704,13 @@ const makeRecordingAppFeatureContext = (
   return { context: proxiedContext, records, selectedNames, conflicts, forbiddenReads, clones };
 };
 
+/** Selected services in order, with whether apply mutated each and the environment it left. */
+const selectedMutations = (run: ReturnType<typeof makeRecordingAppFeatureContext>) =>
+  run.selectedNames.map((name) => {
+    const record = run.records.get(name);
+    return { name, mutated: record?.mutated === true, env: Object.fromEntries(record?.env ?? []) };
+  });
+
 /**
  * Run the app-feature contract: a feature exposes a stable id/priority/apply
  * hook; its `apply` selects service drafts through the published selector
@@ -826,26 +833,36 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     "app feature clone requests are replay-safe",
     { first: clones, second: replay.clones },
   );
+  const firstMutations = selectedMutations(first);
+  const replayMutations = selectedMutations(replay);
+  yield* requireAppFeature(
+    canonicalJson(firstMutations) === canonicalJson(replayMutations),
+    "app feature service mutations are replay-safe",
+    { first: firstMutations, second: replayMutations },
+  );
 
-  // Declarations are already proven deterministic, so one result covers both apply passes.
-  const declaresEndpoint = Object.values(declarations).some((endpoints) => endpoints.length > 0);
-  const applyContributes = (run: ReturnType<typeof makeRecordingAppFeatureContext>): boolean =>
-    run.selectedNames.some((name) => run.records.get(name)?.mutated === true) || run.clones.length > 0;
+  // Declarations are proven deterministic and replay matches the first pass, so the first pass
+  // stands for both.
+  const contributes =
+    Object.values(declarations).some((endpoints) => endpoints.length > 0) ||
+    firstMutations.some((service) => service.mutated) ||
+    clones.length > 0;
 
   switch (outcome) {
     case "contributes":
       yield* requireAppFeature(
-        declaresEndpoint || applyContributes(first),
+        contributes,
         "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
         { selectedNames, clones },
       );
       break;
     case "active-no-op":
-      yield* requireAppFeature(
-        !declaresEndpoint && !applyContributes(first) && !applyContributes(replay),
-        "active no-op feature makes no contributions",
-        { selectedNames, declarations, clones, replayClones: replay.clones },
-      );
+      yield* requireAppFeature(!contributes, "active no-op feature makes no contributions", {
+        selectedNames,
+        declarations,
+        mutations: firstMutations,
+        clones,
+      });
       break;
     default:
       outcome satisfies never;
