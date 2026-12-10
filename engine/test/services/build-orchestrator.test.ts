@@ -1377,6 +1377,103 @@ describe("BuildOrchestratorLayer.layer", () => {
     });
   });
 
+  test("a one-service build before start is the start's cache hit, overlays and peers included", async () => {
+    await withTempUserRoots(async () => {
+      const derived: ServicePlan = {
+        ...web,
+        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
+          },
+        },
+      };
+      const peer: ServicePlan = { ...web, name: ServiceName.make("peer") };
+      const builds: string[] = [];
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
+        pullArtifact: () =>
+          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+        buildArtifact: (spec: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            builds.push(String(spec.service));
+            return { providerId, ref: `php-derived:${builds.length}`, digest: `sha256:d${builds.length}` };
+          }),
+      };
+      // The start builds the whole plan after its overlays added mounts and environment.
+      const started: ServicePlan = {
+        ...derived,
+        environment: { ...derived.environment, SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [
+          ...derived.mounts,
+          {
+            type: "bind",
+            source: "/relay",
+            target: PortablePath.make("/run/lando/ssh-agent"),
+            readOnly: true,
+            realization: "passthrough",
+          },
+        ],
+      };
+
+      const [early, start] = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          Effect.all([
+            orchestrator.build({ ...plan, services: { [web.name]: derived } }),
+            orchestrator.build({ ...plan, services: { [web.name]: started, [peer.name]: peer } }),
+          ]),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      expect(builds.filter((service) => service === String(web.name))).toHaveLength(1);
+      expect(start.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
+    });
+  });
+
+  test("one operation refreshes a service once, however many of its steps build it", async () => {
+    await withTempUserRoots(async () => {
+      const built: ServicePlan = { ...web, artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" } };
+      const derived: ServicePlan = {
+        ...built,
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
+          },
+        },
+      };
+      const operationPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const builds: string[] = [];
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
+        pullArtifact: () =>
+          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+        buildArtifact: (spec: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            builds.push(spec.buildKey);
+            return { providerId, ref: `php-derived:${builds.length}`, digest: `sha256:d${builds.length}` };
+          }),
+      };
+
+      // An early step build and the operation's own build, both asked to refresh.
+      const [early, main] = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          BuildOrchestratorLayer.withOperationBuilds(
+            Effect.all([
+              orchestrator.build(operationPlan, { refresh: true }),
+              orchestrator.build(operationPlan, { refresh: true }),
+            ]),
+            { refresh: true },
+          ),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      expect(builds).toHaveLength(1);
+      expect(main.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
+    });
+  });
+
   test("rebuild builds under the start build key when refresh falls back to the local base", async () => {
     await withTempUserRoots(async () => {
       const derived: ServicePlan = {

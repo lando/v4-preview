@@ -44,6 +44,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
@@ -175,7 +176,9 @@ const beforeToolingPrompt = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare"));
+  evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare")),
+  );
 
 describe("closed x-* extension artifact repair", () => {
   test("pins the independently reviewed tooling sensitivity delta and source provenance", async () => {

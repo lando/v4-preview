@@ -36,7 +36,7 @@ lando start
 
 After the app starts, the `warm-cache` task runs inside `web`. In this example it prints `Cache ready`. Replace its `cmd` with the work your app needs.
 
-A plain-string step runs inside the app's primary service, and a `cmd` step runs inside the service it names. Lifecycle event steps never start a service, so a step that runs in a container needs that service running. See [Steps and stopped services](#steps-and-stopped-services).
+A plain-string step runs inside the app's primary service, and a `cmd` step runs inside the service it names. Lifecycle event steps never start a service, so a step that runs in a container needs that service running, unless it sets `ephemeral: true` to run in a one-off container instead. See [Steps and stopped services](#steps-and-stopped-services).
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
@@ -86,6 +86,21 @@ recursion checks.
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.event\"[\\s\\S]*\"reason\":\\s*\"container-step-unavailable\"[\\s\\S]*services\\.web\\.build\\.app" } }} />
     </Step>
     <Step name="cleanup-pre-start-container">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ephemeral-container-steps" render={false} reason="Ephemeral pre-start and post-stop steps run without a running service; destroy skips the post-stop one">
+    <Step name="start-and-stop">
+      <UseFixture name="events-ephemeral" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "container-step-unavailable" } } }} />
+      <Run command="lando start" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"landofileEvents\":\\s*\\{\"status\":\"ran\"\\}" } }} />
+    </Step>
+    <Step name="destroy-skips-post-stop">
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "LANDO_EVENT_STEP_SKIPPED[\\s\\S]*events\\.post-stop\\[0\\][\\s\\S]*removed" } }} />
+    </Step>
+    <Step name="cleanup-ephemeral">
       <Cleanup />
     </Step>
   </Scenario>
@@ -163,12 +178,52 @@ Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike
 
 Three events run while the app's services are not running: `pre-start` runs before Lando starts them, `post-stop` after it stops them, and `post-destroy` after it removes them. A container step there fails whenever its service is not running. `lando app:config:lint` warns about each one as a `landofile.event` finding with reason `container-step-unavailable`, and a step that fails this way names the same alternatives:
 
+- A `pre-start` or `post-stop` command that only needs the service's image, files, and settings can set `ephemeral: true`. See [Run a container command before start or after stop](#run-a-container-command-before-start-or-after-stop).
 - Work that prepares a new container belongs in `services.<name>.build.app`, which runs once in each new container.
 - Work that needs the running service on every start belongs in `post-start`.
 - Work that needs the service before it stops or is removed belongs in `pre-stop` or `pre-destroy`.
 - Work that does not need the container can set `service: ":host"`.
 
-`pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` run while services usually are running, but a service can already be down, for example when you stop an app twice. A `cmd` step whose service is not running is skipped with a warning, coded `LANDO_EVENT_STEP_SKIPPED` in `--format=json`, and the command continues. Run `lando start -s <service>` first when the step must run, such as a backup before `lando destroy --volumes`. Lando does not inspect `task:` and `command:` steps first; their own steps decide where they run.
+`pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` run while services usually are running, but a service can already be down, for example when you stop an app twice. A `cmd` step whose service is not running is skipped with a warning, coded `LANDO_EVENT_STEP_SKIPPED` in `--format=json`, and the command continues. Run `lando start -s <service>` first when the step must run, such as a backup before `lando destroy --volumes`. Lando does not inspect `task:` and `command:` steps first; their own steps decide where they run. An `ephemeral: true` step is never skipped this way, because it does not need its service running.
+
+### Run a container command before start or after stop
+
+Set `ephemeral: true` on a `cmd` step to run it in a temporary container created from its service, then removed. This app installs its dependencies before every start and clears a cache after every stop, without starting `web` for either:
+
+```yaml fixture="events-ephemeral/.lando.yml"
+name: events-ephemeral
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-start:
+    - cmd: npm ci
+      service: web
+      ephemeral: true
+  post-stop:
+    - cmd: rm -rf .cache/build
+      service: web
+      ephemeral: true
+```
+
+The temporary container uses the service's image, mounts, environment, user, and working directory, and the step's own `user`, `dir`, and `env` apply on top, as they do for any `cmd` step. A step without `service` copies the primary service. Lando does not start the service, its process, or any other service for the step.
+
+What the temporary container sees:
+
+- Your project files from the host. When the service's app mount uses file sync, the step reads and writes the host directory, because the sync volume is still empty before the first start.
+- The service's named volumes. Lando creates a missing one on the first start, as `lando start` would.
+- The service's image. On the first start, or after its build changed, Lando builds that one service's image before the step runs, and the start reuses it. `lando rebuild` refreshes the image once and uses it for both.
+- The forwarded SSH and GPG agents and the `lando` command inside the container, when the service has them, so a `composer install` or `npm ci` that fetches private repositories over SSH works as it would in the started service. When the app is stopped, Lando stops the agent relays again after the step; after a `pre-start` step, the start that follows keeps using them.
+
+What it does not have:
+
+- The service's own process. A command that talks to it, such as a database dump from a stopped `database`, still fails. Put that in `post-start` or `pre-stop`.
+- The other services, the app's network, published ports, and routes.
+- Steps from `services.<name>.build.app`, which run in the service container after it starts.
+- What the service's `build.prepare` steps produce. An ephemeral `pre-start` step runs before the service's `build.prepare` job, so it does not see what the prepare steps produce; use `post-start` for steps that need them.
+
+`ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
 ## Handle a failed step
 

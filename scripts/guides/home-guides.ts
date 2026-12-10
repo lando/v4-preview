@@ -190,6 +190,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
   },
   {
+    feature: "ephemeral-event-steps",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: ["engine/src/operations/event-ephemeral-step.ts"],
+  },
+  {
     feature: "expressions",
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [

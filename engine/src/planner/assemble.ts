@@ -92,7 +92,7 @@ import {
   agentSocketCapabilityErrors,
   assertProjectUserSupported,
   assertRouteNetworkingSupported,
-  assertServiceInitSupported,
+  assertServiceRunsSupported,
 } from "./resource-capabilities.ts";
 import { validateRouteUrls } from "./route-url-validation.ts";
 import { resolvePlanRouter } from "./router-plan.ts";
@@ -409,7 +409,8 @@ function* assemblePlan(
       yield* assertAuthoredNetworksSupported(provider, providerCapabilities, cached.networking);
       yield* validateServiceDependencies(appRoot, cached.services);
       yield* assertComposeKnobsSupported(capabilityContext, cached.services);
-      yield* assertServiceInitSupported(provider, providerCapabilities, cached.services);
+      const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
+      yield* assertServiceRunsSupported(provider, providerCapabilities, cached.services, cachedEvents);
       yield* assertComposeFieldsSupported(capabilityContext, cached);
       yield* assertProjectUserSupported(provider, providerCapabilities, cached.services);
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
@@ -417,7 +418,7 @@ function* assemblePlan(
         attachCompiledInvocationPlan(
           attachResolutionTooling(proven, toolingResolution),
           executableSites,
-          compileEffectiveEvents({ ...eventContext, services: cached.services }),
+          cachedEvents,
         ),
         resolvedServices,
       );
@@ -558,7 +559,7 @@ function* assemblePlan(
   );
   yield* assertComposeKnobsSupported(capabilityContext, plan.services);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
-  yield* assertServiceInitSupported(provider, providerCapabilities, plan.services);
+  yield* assertServiceRunsSupported(provider, providerCapabilities, plan.services, plan.events);
   yield* assertAuthoredNetworksSupported(provider, providerCapabilities, plan.networking);
   yield* validateServiceProbes(plan);
   yield* assertComposeFieldsSupported(capabilityContext, plan);
