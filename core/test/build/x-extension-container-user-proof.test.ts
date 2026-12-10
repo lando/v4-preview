@@ -9,6 +9,8 @@ import {
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import delta from "./fixtures/x-extension-container-user.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   FIXTURE_PATH,
   loadNormalizedArtifact,
@@ -38,6 +40,7 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 import { evolveHistoricalProbePort, evolveHistoricalServicePort } from "./x-extension-port-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -48,6 +51,7 @@ import { evolveHistoricalShorthand } from "./x-extension-shorthand-proof.ts";
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -55,6 +59,7 @@ import {
 } from "./x-extension-tooling-shorthand-proof.ts";
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 
 const landofileWithUser = (user: JsonValue) => ({
   properties: {
@@ -220,23 +225,29 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalIni(
-    evolveHistoricalEnvironmentName(
-      evolveHistoricalScheduleOverlap(
-        evolveHistoricalPrimary(
-          evolveHistoricalMountCreateHostPath(
-            evolveHistoricalPackageCache(
-              evolveHistoricalDotenv(
-                evolveHistoricalRouteMembers(
-                  evolveSchemaParity(
-                    evolveHistoricalExtraArgs(
-                      evolveHistoricalRouteText(
-                        evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const beforePrompt = evolveHistoricalBuildPrepare(
+    evolveHistoricalBuildSteps(
+      evolveHistoricalWhenStopped(
+        evolveHistoricalIni(
+          evolveHistoricalEnvironmentName(
+            evolveHistoricalScheduleOverlap(
+              evolveHistoricalPrimary(
+                evolveHistoricalMountCreateHostPath(
+                  evolveHistoricalPackageCache(
+                    evolveHistoricalDotenv(
+                      evolveHistoricalRouteMembers(
+                        evolveSchemaParity(
+                          evolveHistoricalExtraArgs(
+                            evolveHistoricalRouteText(
+                              evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                            ),
+                          ),
+                          "bare",
+                        ),
+                        "bare",
                       ),
                     ),
-                    "bare",
                   ),
-                  "bare",
                 ),
               ),
             ),
@@ -245,8 +256,9 @@ test.each([
       ),
     ),
   );
+  const expected = evolveHistoricalToolingPrompt(beforePrompt, "bare");
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
-  expect(jsonEquals(expected, current)).toBe(true);
+  assertProofEquals(expected, current);
   const properties = current.properties;
   if (!isJsonObject(properties)) throw new TypeError("Missing properties");
   const services = properties.services;

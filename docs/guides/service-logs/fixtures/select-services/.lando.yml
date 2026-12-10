@@ -1,0 +1,22 @@
+name: select-services
+router:
+  enabled: false
+services:
+  appserver:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    appMount: false
+    home: false
+    command: [sh, -c, "echo appserver listening && exec sleep 600"]
+  database:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    appMount: false
+    home: false
+    command: [sh, -c, "echo database accepting connections && exec sleep 600"]
+  cache:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    appMount: false
+    home: false
+    command: [sh, -c, "echo cache warm && exec sleep 600"]

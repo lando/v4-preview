@@ -61,7 +61,7 @@ const plan: AppPlan = {
 };
 const service = plan.services[web];
 if (service === undefined) throw new TypeError("Missing fixture service");
-const ownedLabels = commonContainerLabels(plan, service);
+const ownedLabels = Result.getOrThrow(commonContainerLabels(plan, service));
 const globalPlan: AppPlan = {
   ...plan,
   id: AppId.make("global"),
@@ -199,7 +199,7 @@ test("legitimate global and scratch service containers pass the shared predicate
     throw new TypeError("Missing fixture service");
 
   expect(
-    serviceContainerOwnershipLabels(commonContainerLabels(globalPlan, globalService), {
+    serviceContainerOwnershipLabels(Result.getOrThrow(commonContainerLabels(globalPlan, globalService)), {
       app: "global",
       appRoot: "/home/me/.lando/global",
       service: "web",
@@ -210,11 +210,11 @@ test("legitimate global and scratch service containers pass the shared predicate
     ownsServiceContainer(globalPlan, {
       containerId: "global-id",
       service: "web",
-      labels: commonContainerLabels(globalPlan, globalService),
+      labels: Result.getOrThrow(commonContainerLabels(globalPlan, globalService)),
     }),
   ).toBe(true);
 
-  const scratchLabels = commonContainerLabels(scratchPlan, scratchService);
+  const scratchLabels = Result.getOrThrow(commonContainerLabels(scratchPlan, scratchService));
   expect(scratchLabels["dev.lando.scratch"]).toBe("TRUE");
   expect(
     serviceContainerOwnershipLabels(scratchLabels, {
@@ -592,7 +592,10 @@ test("inspectOwnedNativeId accepts a scratch plan's own container", async () => 
     new Map([
       [
         `/containers/${name}/json`,
-        { Id: "scratch-container", Config: { Labels: commonContainerLabels(scratchPlan, scratchService) } },
+        {
+          Id: "scratch-container",
+          Config: { Labels: Result.getOrThrow(commonContainerLabels(scratchPlan, scratchService)) },
+        },
       ],
     ]),
   );

@@ -20,8 +20,9 @@ import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
  * v15 adds publicPort and scheme members on RouteText parts; v16 adds optional service dotenv.
  * v17 replaces per-service primary flags with one optional plan-level service name.
  * v18 adds inline mounts: read-only files whose content the plan carries.
+ * v19 adds optional parked services.
  */
-export const APPLIED_STATE_VERSION = 18;
+export const APPLIED_STATE_VERSION = 19;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -279,14 +280,17 @@ export const migrateAppliedPlanWithCoordinate = (
   // intent, v8 and v9 predate RouteText environment values, v11 predates the optional
   // plannedPort, v12 predates the optional RouteText part member, and v13 predates optional
   // service dataVersion. v14 predates the publicPort and scheme members, v15 predates the optional
-  // service dotenv, and v17 predates inline mounts. These additions need no rewrite.
+  // service dotenv, v17 predates inline mounts, and v18 predates parked services. These additions
+  // need no rewrite.
   // No v5 record holds a Compose pull_policy knob, because no provider ever declared it.
   const initialized =
     fromVersion >= 3 ? raw : migrateAppliedInit(fromVersion === 1 ? migrateV1PlanRaw(raw) : raw);
   const transformed = fromVersion >= 4 ? initialized : migrateAppliedNames(initialized);
   const migrated = visitAppliedNetworkVocabulary(transformed, fromVersion < 8);
   if (typeof migrated === "string") return migrated;
-  return Option.getOrElse(decodePlan(projectHistoricalAppliedPlan(migrated)), () => "plan");
+  // v17 frames already name their primary at plan level and were written without events.
+  const projected = fromVersion < 17 ? projectHistoricalAppliedPlan(migrated) : migrated;
+  return Option.getOrElse(decodePlan(projected), () => "plan");
 };
 
 export const migrateAppliedPlan = (raw: unknown, fromVersion: number): AppliedAppPlan | null => {

@@ -34,14 +34,86 @@ lando app:config:lint
 lando start
 ```
 
-## Two phases
+## Three phases
 
 | Key | When it runs | Where | Good for |
 | --- | --- | --- | --- |
 | `build.artifact` | While the image is produced | Inside the image build, no app mount | System packages, global tools, anything that belongs in the image |
+| `build.prepare` | Before the service starts, once per build | In a one-off job container made like the service's, with your app mounted | Work the service's command needs before it can boot, such as `npm ci` before a dev server |
 | `build.app` | After the container starts | Inside the running container with your app mounted | `npm ci`, `composer install`, links to scripts in your code |
 
 Each key takes one entry or an ordered array. Lando runs the list top to bottom and keeps the order you wrote.
+
+## Add steps to a Dockerfile build
+
+One `build:` block can name a Dockerfile and list steps. The Dockerfile makes the image, `build.artifact` steps are added on top of it, and `build.app` steps run in the container made from it, with your project mounted:
+
+```yaml
+services:
+  app:
+    type: lando
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.dev
+      artifact:
+        - run: apt-get update -y && apt-get install -y --no-install-recommends jq
+          user: root
+      app:
+        - composer install
+```
+
+`context` is the app folder when you set `dockerfile`, `dockerfile_inline`, `args`, or `target` without it. A block with only `artifact` or `app` builds no Dockerfile: its steps go on the service's usual image.
+
+The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
+
+## Choose where setup work runs
+
+A `build.app` step starts after the service's own command. Lando publishes the service's routes and waits for it to be ready only after the steps finish. That suits a service that keeps running while the step's work is missing, such as a PHP or static web server.
+
+A service whose command exits without that work, such as a dev server that needs `node_modules`, can stop before its `build.app` steps run. Put that work in `build.prepare` instead, so it finishes before the command starts.
+
+## Run steps before the service starts
+
+`build.prepare` steps run once per build, with your project mounted, before the service's command starts:
+
+```yaml fixture="build-steps-prepare/.lando.yml"
+name: build-steps-prepare
+primary: app
+services:
+  app:
+    type: "node:22"
+    command: node server.mjs
+    build:
+      prepare:
+        - node build.mjs
+```
+
+Here `build.mjs` writes `dist.txt` into the project, and `server.mjs` reads it when it boots. Start the app from the project directory, then read the step's output:
+
+```sh
+lando start
+lando logs -s app-prepare
+```
+
+Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job runs on the service's own image, which Lando builds once for both, with the service's mounts, environment, and user mapping, and your steps as its command. The service starts only after the job exits with `0`. If a step fails, the job stops at that step, the service does not start, and `lando start` fails with the job's name, so `lando logs -s app-prepare` shows what went wrong. `lando info` lists the job as `completed` after a successful run.
+
+The job container is thrown away after it runs, so only what the steps write to your project or to the service's volumes stays. A package installed into the job's own filesystem is gone when the service starts. Put that in `build.artifact`.
+
+A job does not wait for other services, and it cannot reach one that is not running yet. Work that needs a database belongs in `build.app`.
+
+All the steps in one `build.prepare` list run as one user, because they share one container. Without `user:`, that is the user a `build.app` step gets. Lando refuses a list whose steps name different users; move root work to `build.artifact`.
+
+| What you ran | `build.prepare` steps |
+| --- | --- |
+| `lando stop`, then `lando start` | Not run. The last run succeeded and the service container stayed |
+| `lando restart` | Not run, for every container it keeps |
+| `lando start` after a step failed | Run again |
+| `lando start` after a change that replaces the service's container, such as a new image, command, environment, or mount | Run again |
+| `lando start` after you edit a step | Run again, and the service's container is replaced |
+| `lando destroy`, then `lando start` | Run again |
+| `lando rebuild` | Run again, always |
+
+Lando refuses `build.prepare` on a service whose app mount file sync accelerates, because the job would write to files the service does not see. Set `appMount.accelerate: false` on that service, or use `build.app`. Scratch and global apps do not run `build.prepare` steps. They start normally and return a `LANDO_BUILD_PREPARE_NOT_RUN` warning for each service that declares them. For a global app, move those steps to `build.app`. A scratch fork reads your app's Landofile, so leave them in `build.prepare` there: they still run when you start the app itself.
 
 ## Step forms
 
@@ -184,6 +256,67 @@ lando app:cache:refresh
     </Step>
   </Scenario>
 
+  <Scenario id="prepare-steps-plan" render={false} reason="build.prepare lowers to a prepare job the service waits for">
+    <Step name="lint-prepare-steps">
+      <UseFixture name="build-steps-prepare" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect-prepare-steps">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"prepare\":\\s*\\[\\s*\"node build[.]mjs\"" } }} />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app-prepare\"" } }} />
+    </Step>
+    <Step name="cleanup-prepare-plan">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="prepare-steps-mixed-users" render={false} reason="A build.prepare list whose steps name different users fails planning">
+    <Step name="plan-mixed-users">
+      <UseFixture name="build-steps-prepare-mixed-users" />
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "build[.]prepare steps as different users" }} />
+    </Step>
+    <Step name="cleanup-mixed-users">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="prepare-steps-scratch-not-run" render={false} reason="A scratch fork of an app with build.prepare starts without a prepare job and warns once for the declaring service">
+    <Step name="fork-prepare-steps">
+      <UseFixture name="build-steps-prepare" />
+      <Run command="lando scratch:start --fork --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
+      <Verify command="lando scratch:start --fork --name second --detach --format=json" expect={{ stdout: { regex: "\"code\":\"LANDO_BUILD_PREPARE_NOT_RUN\"[^}]*\"remediation\":\"Keep the steps in services[.]app[.]build[.]prepare[^}]*\"context\":\\{\"service\":\"app\"\\}" } }} />
+      <Verify command={`lando scratch:info {{capture:scratchId}} --format=json`} expect={{ stdout: { not: { regex: "app-prepare" } } }} />
+    </Step>
+    <Step name="cleanup-prepare-scratch">
+      <Cleanup />
+      <Run command="lando scratch:destroy {{capture:scratchId}} -y" />
+      <Run command="lando scratch:destroy second -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="prepare-steps-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="build.prepare runs once per build before the service command, and its output stays in the job log">
+    <Step name="start-prepare-steps">
+      <UseFixture name="build-steps-prepare" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- cat dist.txt" expect={{ stdout: { regex: "^built before the server started\\n$" } }} />
+      <Verify command="lando logs -s app-prepare" expect={{ stdout: { regex: "prepared dist[.]txt" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app-prepare\"[\\s\\S]*\"status\":\\s*\"completed\"" } }} />
+    </Step>
+    <Step name="restart-skips-prepare">
+      <Run command="lando stop" />
+      <Run command="lando start" />
+      <Verify command="lando logs -s app-prepare" expect={{ stdout: { regex: "prepared dist[.]txt", not: { regex: "prepared dist[.]txt[\\s\\S]*prepared dist[.]txt" } } }} />
+      <Run command="lando restart" />
+      <Verify command="lando logs -s app-prepare" expect={{ stdout: { regex: "prepared dist[.]txt", not: { regex: "prepared dist[.]txt[\\s\\S]*prepared dist[.]txt" } } }} />
+    </Step>
+    <Step name="cleanup-prepare-steps">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="runtime-settings-reuse-image" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Changing only a service's environment recreates the container and reuses the built image">
     <Step name="build-once">
       <UseFixture name="build-steps-runtime-settings" />
@@ -211,6 +344,35 @@ lando app:cache:refresh
     </Step>
     <Step name="cleanup-invalid">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dockerfile-with-steps-plans" render={false} reason="A Dockerfile build with artifact and app steps lints and plans">
+    <Step name="lint-dockerfile-steps">
+      <UseFixture name="build-steps-dockerfile" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect-dockerfile-steps">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dockerfile\":\\s*\"Dockerfile[.]dev\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cat /opt/artifact-marker /app/seed[.]txt > /tmp/app-step-output\"" } }} />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="cleanup-dockerfile-plan">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dockerfile-with-steps-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Artifact steps layer on the Dockerfile image and app steps read the mounted project">
+    <Step name="start-dockerfile-steps">
+      <UseFixture name="build-steps-dockerfile" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read-app-step-output">
+      <Verify command="lando exec app -- cat /tmp/app-step-output" expect={{ stdout: { regex: "^from-dockerfile\\nfrom-project\\n$" } }} />
+    </Step>
+    <Step name="cleanup-dockerfile-steps">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

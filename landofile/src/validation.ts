@@ -11,7 +11,8 @@ import {
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import type { LandofileProvenance } from "./provenance.ts";
+import type { LandofileProvenance, SourceDocument } from "./provenance.ts";
+import { issueCoordinates } from "./source-coordinates.ts";
 import { landofileIssuesFromSchema, valueAtPath } from "./validation-suggestions.ts";
 import { isValidSemverRange } from "./version-constraint.ts";
 
@@ -90,23 +91,19 @@ export const landofileValidationError = (
     readonly remediation?: string;
     /** Canonical app root for human project-file paths. Defaults to dirname(file). */
     readonly appRoot?: string;
-    /** Optional authored line for an issue whose source carries a location. */
-    readonly line?: (issue: ValidationIssue) => number | undefined;
+    readonly documents?: readonly SourceDocument[];
   },
 ): LandofileValidationError => {
   const appRoot = framing?.appRoot ?? dirname(file);
   const headline = framing?.headline ?? defaultHeadline(issues, appRoot);
   const remediation = framing?.remediation ?? "Fix each listed value.";
-  const lineFor = framing?.line;
+  const documents = framing?.documents;
   return new LandofileValidationError({
     file: primaryIssueFile(issues, file),
     issues:
-      lineFor === undefined
+      documents === undefined
         ? issues
-        : issues.map((issue) => {
-            const line = lineFor(issue);
-            return line === undefined ? issue : { ...issue, line };
-          }),
+        : issues.map((issue) => ({ ...issue, ...issueCoordinates(issue.source, documents) })),
     remediation,
     message: `${headline} (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
   });
@@ -150,7 +147,11 @@ export const validationErrorFromCause = (
     ...(hasValues ? ["Fix each listed value."] : []),
     ...(compose.length === 0 ? [] : [COMPOSE_REMEDIATION]),
   ].join(" ");
-  return landofileValidationError(file, issues, { headline, remediation });
+  return landofileValidationError(file, issues, {
+    headline,
+    remediation,
+    ...(provenance && { documents: provenance.documents }),
+  });
 };
 
 export const validateLandofile = (

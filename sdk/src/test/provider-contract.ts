@@ -43,6 +43,7 @@ import { providerContractStep } from "./provider-contract-step.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
+import { checkParkedServices } from "./provider-parked-services.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
 export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin", "linux", "win32", "wsl"];
@@ -53,7 +54,8 @@ export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin",
  * identity, status, version fields, capability completeness, ApplyResult
  * shape, re-apply idempotency, list shape, both bring-down dispositions for the
  * whole app and for one observed container, volume-preserving removal, and no
- * logs for a planned service whose container was removed.
+ * logs for a planned service whose container was removed, and, for a provider that declares
+ * `parkedServices`, that a parked service holds its container without running its own program.
  * Supply a digest-qualified fixture reference to also verify artifact pull integrity.
  */
 export const runProviderContract = Effect.fnUntraced(function* (
@@ -140,6 +142,11 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(
     declaredComposePreservedPaths.every((key) => ComposePreservedPathKey.literals.includes(key)),
     "compose preserved path support uses published keys",
+    provider.capabilities,
+  );
+  yield* requireContract(
+    provider.capabilities.appNetworkAttach !== true || typeof provider.reconcileAppNetworks === "function",
+    "appNetworkAttach requires reconcileAppNetworks",
     provider.capabilities,
   );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
@@ -552,6 +559,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     providerContractStep("healthy dependency continuation"),
   );
 
+  yield* checkParkedServices(provider, testAppPlan).pipe(providerContractStep("parked services"));
   yield* checkHostChangeProposals(provider).pipe(providerContractStep("host change proposals"));
   yield* requireContract(typeof provider.setup === "function", "setup is callable", provider.setup);
   const setupEffect = provider.setup({ force: false });

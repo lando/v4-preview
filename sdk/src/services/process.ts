@@ -58,6 +58,8 @@ export interface ProcessSpawnOptions {
   readonly stdin?: string | Uint8Array;
   /** Replace, rather than extend, the inherited host environment. */
   readonly replaceEnv?: boolean;
+  /** Drop these variables from the inherited host environment; `env` may still set them. */
+  readonly unsetEnv?: ReadonlyArray<string>;
   readonly stdinStream?: AsyncIterable<Uint8Array>;
   /**
    * Give the child this process's own stdin descriptor (terminal, pipe or file)

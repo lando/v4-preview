@@ -517,7 +517,7 @@ export const scratchDestroy = (
 
 export const renderScratchDestroyResult = (result: ScratchHandle): string => `destroyed: ${result.id}`;
 
-export type ScratchLogsOptions = Pick<FollowLogsAppOptions, "service" | "tail" | "since" | "source">;
+export type ScratchLogsOptions = Pick<FollowLogsAppOptions, "services" | "tail" | "since" | "source">;
 export type ScratchLogsError =
   | ScratchIdCommandError
   | LogsAppError

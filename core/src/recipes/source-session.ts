@@ -12,6 +12,7 @@ const recipeKind = (
 ): RecipeSourceError["kind"] => {
   switch (kind) {
     case "auth":
+    case "missing-executable":
     case "checksum-mismatch":
     case "extract-failed":
     case "integrity-mismatch":

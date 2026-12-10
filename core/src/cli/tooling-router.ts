@@ -179,7 +179,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   // The invocation, not the process, says where the command runs: in-process hosts never chdir.
   const invocation = yield* CliInvocation;
   const cwd = options.cwd ?? invocation.cwd;
-  const roots = yield* commandIndexRoots(cwd, invocation.env);
+  const roots = yield* commandIndexRoots(cwd, invocation.env, invocation.coldConfig);
   const appRoot = roots === undefined ? undefined : yield* findAppRoot(cwd);
   if (roots === undefined || appRoot === undefined) {
     // Outside an app only the global alias policy can move a token off its built-in.

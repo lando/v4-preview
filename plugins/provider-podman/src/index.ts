@@ -371,6 +371,7 @@ export const podmanCapabilitiesForPlatform = (
     composeKnobs: { supported: composeKnobsForDialect("libpod") },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    appNetworkAttach: true,
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(platform, containerTargets, "host.containers.internal"),

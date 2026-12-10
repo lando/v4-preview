@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { configYamlSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
@@ -22,7 +22,7 @@ const fixture = () => {
       key: "port",
       dryRun: false,
       readText: Effect.succeed("# my comment\nname: 42\nport: invalid\nenabled: invalid\n"),
-      parse: parseMinimalYaml,
+      syntax: configYamlSyntax,
       configCommand: "lando config",
       decode: (tree: unknown) =>
         Schema.decodeUnknownResult(schema)(tree, { errors: "all" }).pipe(

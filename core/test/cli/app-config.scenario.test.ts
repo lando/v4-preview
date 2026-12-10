@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   type AppConfigResult,
   AppConfigResultSchema,
@@ -17,18 +17,11 @@ import { Effect, Layer, Schema } from "effect";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
 import { fixtureProvenance } from "../provenance-support.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const containerNameRemediation = composeServiceDispositions.container_name?.remediation;
 if (containerNameRemediation === undefined) {
   throw new Error("container_name must declare Compose rejection remediation");
-}
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
 }
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
@@ -46,22 +39,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 describe("lando app:config", () => {
   test("returns the discovered Landofile name, recipe, and service list", async () => {

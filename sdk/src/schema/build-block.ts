@@ -4,20 +4,7 @@ import { BuildScript } from "./artifacts.ts";
 import { executionSiteKey } from "./execution-site.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
-const SCRIPT_KEYS = "Lando build-script keys (artifact, app)";
-const COMPOSE_KEYS = "Compose image-build keys (context, dockerfile, dockerfile_inline, args, target)";
-
-/** Forbid a key from the other build family, naming the key so every formatter can say why. */
-const anti = (key: string, family: "script" | "compose") =>
-  Schema.optionalKey(
-    Schema.Never.annotate({
-      message: `Landofile service "build" mixes two key families: "${key}" is one of the ${
-        family === "script" ? SCRIPT_KEYS : COMPOSE_KEYS
-      }, which cannot be combined with ${
-        family === "script" ? COMPOSE_KEYS : SCRIPT_KEYS
-      }. To use a separately built image with scripts, reference it using image:.`,
-    }),
-  );
+const anti = Schema.optionalKey(Schema.Never);
 
 const LandoBuildBlock = Schema.Struct({
   artifact: Schema.optionalKey(BuildScript).annotate({
@@ -28,11 +15,15 @@ const LandoBuildBlock = Schema.Struct({
     description:
       "Build steps that run after the app mount is available inside the built image; a string or list of shell steps.",
   }),
-  context: anti("context", "compose"),
-  dockerfile: anti("dockerfile", "compose"),
-  dockerfileInline: anti("dockerfileInline", "compose"),
-  args: anti("args", "compose"),
-  target: anti("target", "compose"),
+  prepare: Schema.optionalKey(BuildScript).annotate({
+    description:
+      "Build steps that run once per build in a one-off job container with the service's image, mounts and environment, before the service starts; a string or list of shell steps.",
+  }),
+  context: anti,
+  dockerfile: anti,
+  dockerfileInline: anti,
+  args: anti,
+  target: anti,
 });
 
 const ComposeBuildBlock = Schema.Struct({
@@ -51,8 +42,9 @@ const ComposeBuildBlock = Schema.Struct({
   target: Schema.optionalKey(Schema.String).annotate({
     description: "Target stage name for a multi-stage Dockerfile build.",
   }),
-  artifact: anti("artifact", "script"),
-  app: anti("app", "script"),
+  artifact: LandoBuildBlock.fields.artifact,
+  app: LandoBuildBlock.fields.app,
+  prepare: LandoBuildBlock.fields.prepare,
 });
 
 const BuildBlockCanonical = Schema.Union([LandoBuildBlock, ComposeBuildBlock]);
@@ -65,6 +57,10 @@ const scriptFields = {
   app: executionSiteKey(Schema.optionalKey(BuildScript), "build-app").annotate({
     description:
       "Build steps that run after the app mount is available inside the built image; a string or list of shell steps.",
+  }),
+  prepare: executionSiteKey(Schema.optionalKey(BuildScript), "build-prepare").annotate({
+    description:
+      "Build steps that run once per build in a one-off job container with the service's image, mounts and environment, before the service starts; a string or list of shell steps.",
   }),
 } as const;
 
@@ -110,19 +106,9 @@ const presence = Schema.makeFilter(
   },
 );
 
-const ScriptInput = Schema.Struct({
-  ...scriptFields,
-  context: anti("context", "compose"),
-  dockerfile: anti("dockerfile", "compose"),
-  dockerfile_inline: anti("dockerfile_inline", "compose"),
-  args: anti("args", "compose"),
-  target: anti("target", "compose"),
-}).check(presence);
-
-const ComposeInput = Schema.Struct({
+const ObjectInput = Schema.Struct({
   ...composeFields,
-  artifact: anti("artifact", "script"),
-  app: anti("app", "script"),
+  ...scriptFields,
 }).check(
   presence,
   Schema.makeFilter(
@@ -144,23 +130,13 @@ const knownKeys = indexedPropertyNameCheck(
 );
 
 const BUILD_BLOCK_DESCRIPTION =
-  'Build configuration using either Lando build-script keys (artifact, app) or Compose image-build keys (context, dockerfile, dockerfile_inline, args, target); mixing the families is rejected. Compose accepts a bare context string and defaults an omitted object context to ".". The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
+  'Build configuration combining optional Lando build-script keys (artifact, prepare, app) with Compose image-build keys (context, dockerfile, dockerfile_inline, args, target). Compose accepts a bare context string and defaults an omitted object context to "." when an image-build key is present. The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
 
 const BuildBlockFrom = Schema.Union([
   Schema.String,
-  propertyNameCheckedRecord(ScriptInput, knownKeys),
-  propertyNameCheckedRecord(ComposeInput, knownKeys),
+  propertyNameCheckedRecord(ObjectInput, knownKeys),
 ]).annotate({
   description: BUILD_BLOCK_DESCRIPTION,
-  message:
-    'Landofile service "build" must use either Compose image-build keys or Lando build-script keys. To use a separately built image with scripts, reference it using image:.',
-  // The opposing anti-fields reject the combination; classify it when the union reports it.
-  "lando/union-failure-reason": (input: unknown) =>
-    Predicate.isObject(input) &&
-    Object.keys(scriptFields).some((key) => Object.hasOwn(input, key)) &&
-    Object.keys(composeFields).some((key) => Object.hasOwn(input, key))
-      ? "build.mixed-families"
-      : undefined,
 });
 
 type BuildBlockShape = typeof BuildBlockCanonical.Type;
@@ -169,12 +145,12 @@ type BuildBlockInput = typeof BuildBlockFrom.Type;
 
 const decodeBuildBlock = (input: BuildBlockInput): BuildBlockShape => {
   if (typeof input === "string") return { context: input };
-  if (input.artifact !== undefined || input.app !== undefined) {
-    return {
-      ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
-      ...(input.app === undefined ? {} : { app: input.app }),
-    };
-  }
+  const scripts = {
+    ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
+    ...(input.app === undefined ? {} : { app: input.app }),
+    ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
+  };
+  if (!Object.keys(composeFields).some((key) => Object.hasOwn(input, key))) return scripts;
 
   const args = Array.isArray(input.args)
     ? Object.fromEntries(
@@ -185,6 +161,7 @@ const decodeBuildBlock = (input: BuildBlockInput): BuildBlockShape => {
       )
     : input.args;
   return {
+    ...scripts,
     context: input.context ?? ".",
     ...(input.dockerfile === undefined ? {} : { dockerfile: input.dockerfile }),
     ...(input.dockerfile_inline === undefined ? {} : { dockerfileInline: input.dockerfile_inline }),
@@ -196,6 +173,9 @@ const decodeBuildBlock = (input: BuildBlockInput): BuildBlockShape => {
 const encodeBuildBlock = (input: BuildBlockShape): BuildBlockInput => {
   if (input.context === undefined) return input;
   return {
+    ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
+    ...(input.app === undefined ? {} : { app: input.app }),
+    ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
     context: input.context,
     ...(input.dockerfile === undefined ? {} : { dockerfile: input.dockerfile }),
     ...(input.dockerfileInline === undefined ? {} : { dockerfile_inline: input.dockerfileInline }),

@@ -508,6 +508,38 @@ describe("selected service restart", () => {
     expect(selected.applyCalls).toEqual([]);
   });
 
+  test("refuses a parked dependency outside the selection before stopping anything", async () => {
+    // Given worker requires redis, which runs parked outside the selection.
+    const plannedApp: AppPlan = {
+      ...plan,
+      services: {
+        [redis.name]: redis,
+        [worker.name]: {
+          ...worker,
+          dependsOn: [{ service: redis.name, condition: "service_started", required: true }],
+        },
+      },
+    };
+    const selected = runSelected(plannedApp, { services: [worker.name] });
+    selected.runtimes.set(
+      String(redis.name),
+      runtimeFor(plannedApp, redis.name, { status: "running", parked: true }),
+    );
+    // When only worker relaunches.
+    const error = await Effect.runPromise(Effect.flip(selected.operation));
+    // Then it refuses as the provider's dependency gate would, and worker keeps running.
+    expect(error).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "worker",
+      remediation:
+        "Run `lando start -s redis` to start dependency redis, or `lando start` to start the whole app, then retry.",
+      details: { dependencyStopped: { service: "redis", parked: true } },
+    });
+    expect(selected.stopCalls).toEqual([]);
+    expect(selected.applyCalls).toEqual([]);
+    expect(byTag(selected.harness.events, "pre-service-stop")).toEqual([]);
+  });
+
   test.each(["restart", "rebuild"] as const)(
     "publishes the composed route table after apply and records it on a selected %s",
     async (operation) => {

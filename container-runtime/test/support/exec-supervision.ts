@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AbsolutePath, type ContainerHelperTarget, PortablePath } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type ContainerHelperTarget,
+  PortablePath,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { Effect, Result, Schema } from "effect";
 import { engineInfoArchitecture, hostProxyContainerTargets } from "../../src/capabilities.ts";
 import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
 import {
@@ -48,14 +54,14 @@ export const fixtureHelperCommandMounts = CONTAINER_HELPER_COMMANDS.map((name) =
 export const fixtureHelperProfileStubBind = `${containerHelperProfileStubPath(artifact)}:${CONTAINER_HELPER_PROFILE_TARGET}:ro`;
 
 /** Labels of a container created with the fixture helper, lowered by the provider's own mount preparation. */
-export const fixtureContainerLabels: typeof commonContainerLabels = (plan, service) => {
+export const fixtureContainerLabels = (plan: AppPlan, service: ServicePlan): Record<string, string> => {
   const prepared = Effect.runSync(
     prepareContainerHelperMounts(
       { ...plan, services: { [service.name]: service } },
       { ...fixtureHelperOptions, ctx: { providerId: "podman", remediation: "Retry.", env: {} } },
     ),
   );
-  return commonContainerLabels(plan, prepared.services[service.name] ?? service);
+  return Result.getOrThrow(commonContainerLabels(plan, prepared.services[service.name] ?? service));
 };
 
 export const fixtureHelperOptionsFor = (api: EngineHttpApi | undefined) => {

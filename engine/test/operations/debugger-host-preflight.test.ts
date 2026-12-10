@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { type AppPlan, DEBUGGER_HOST_ALIAS, GlobalConfig, HOST_GATEWAY_TARGET } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Result, Schema } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -33,7 +33,7 @@ const configLayer = (host: string) => {
 const runningPlan = applyDebuggerHost(desired, "192.0.2.40");
 const runningService = Object.values(runningPlan.services)[0];
 if (runningService === undefined) throw new TypeError("Missing fixture service");
-const labels = commonContainerLabels(runningPlan, runningService);
+const labels = Result.getOrThrow(commonContainerLabels(runningPlan, runningService));
 
 for (const [host, replaced] of [
   ["192.0.2.40", false],

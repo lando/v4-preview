@@ -20,7 +20,9 @@ import {
 } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
-import { Effect, Layer } from "effect";
+import { InteractionService } from "@lando/sdk/services";
+import { Effect, Layer, Option } from "effect";
+import { isCi } from "../interaction/interactive-driver";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { selectionOwnershipHint } from "./cli-help";
@@ -43,8 +45,10 @@ import {
 } from "./exec-host-io";
 import { isMachineResultFormat } from "./format-flags";
 import type { LandoFlagMatch } from "./lando-flags";
+import { confirmThroughInteraction } from "./require-confirmation";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { renderPreCommandFailure } from "./spec/command-boundary";
+import { withToolingInputPrompts } from "./tooling-input-prompts";
 import { type ToolingRoute, toolingRouteError } from "./tooling-router";
 
 const dynamicToolingOptions = {
@@ -73,7 +77,25 @@ const withKeyboardHandoff = <A, E, R>(
 const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
   isMachineResultFormat(activeResultFormat()) ? {} : { streamingMode: "live" };
 
+const terminalCanPrompt = (context: CliInvocationContext | undefined): boolean =>
+  process.stdin.isTTY === true &&
+  process.stdout.isTTY === true &&
+  process.stderr.isTTY === true &&
+  !isCi(context?.env ?? process.env);
+
 const assertNever = (value: never): never => value;
+
+/** A person at a terminal may let a tool start its stopped service parked; nobody else is asked. */
+const confirmParkedStart = (question: string) =>
+  Effect.serviceOption(InteractionService).pipe(
+    Effect.flatMap((interaction) =>
+      Option.isNone(interaction)
+        ? Effect.succeed(false)
+        : confirmThroughInteraction(interaction.value, question).pipe(
+            Effect.map((answer) => answer === "accepted"),
+          ),
+    ),
+  );
 
 const prepareDynamicToolingInvocation = (name: string, context?: CliInvocationContext): void => {
   const commandId = `app:${name}`;
@@ -95,30 +117,37 @@ export const runDynamicTooling = async (
   const commandArgv = taskArgv[0] === "--" ? taskArgv.slice(1) : taskArgv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(
-    context,
-    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
-    attachToolingHostIo,
-  );
+  const human = !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json";
+  const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(context, human, attachToolingHostIo);
   const interactive = hostIo.tty === true;
   return runWithProcessAbortSignal(
     (signal) =>
       runCompiledCommand(
         withKeyboardHandoff(
           interactive,
-          runTooling({
-            name,
-            input: { _tag: "RawArgv", argv: commandArgv },
-            ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
-            ...hostIo,
-            signal,
-          }),
+          withToolingInputPrompts(
+            { human: human && terminalCanPrompt(context), context },
+            (askMissingInput) =>
+              runTooling({
+                name,
+                input: { _tag: "RawArgv", argv: commandArgv },
+                ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
+                ...(askMissingInput === undefined ? {} : { askMissingInput }),
+                ...hostIo,
+                signal,
+                ...(human ? { confirmParkedStart } : {}),
+              }),
+          ),
         ),
         makeLandoRuntime(
-          cliRuntimeOptions({
-            bootstrap: "app",
-            plugins: { policy: "discovery" },
-          }),
+          cliRuntimeOptions(
+            {
+              bootstrap: "app",
+              plugins: { policy: "discovery" },
+            },
+            context?.env,
+            context?.coldConfig,
+          ),
         ),
         renderRunToolingResult,
         {
@@ -154,11 +183,8 @@ const runDynamicBunShellTooling = async (
   const commandArgv = argv[0] === "--" ? argv.slice(1) : argv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const mode = resolveCliToolingStdinMode(
-    context,
-    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
-    toolingHostStdin,
-  );
+  const human = !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json";
+  const mode = resolveCliToolingStdinMode(context, human, toolingHostStdin);
   // A script that reads a route fact needs the applied plan and router, so only it boots the app
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
@@ -166,18 +192,21 @@ const runDynamicBunShellTooling = async (
     (signal) => {
       const effect = withKeyboardHandoff(
         mode === "keyboard",
-        runBunShellTooling(
-          {
-            name,
-            input: { _tag: "RawArgv", argv: commandArgv },
-            ...(input === undefined ? {} : { expectedInputRevision: input.revision }),
-            ...(mode === "none"
-              ? {}
-              : { hostIo: mode === "keyboard" ? ("terminal" as const) : ("stdin" as const) }),
-            signal,
-            relativePath: relativePath ?? `${name.split(":").join("/")}.bun.sh`,
-          },
-          appRoot,
+        withToolingInputPrompts({ human: human && terminalCanPrompt(context), context }, (askMissingInput) =>
+          runBunShellTooling(
+            {
+              name,
+              input: { _tag: "RawArgv", argv: commandArgv },
+              ...(input === undefined ? {} : { expectedInputRevision: input.revision }),
+              ...(askMissingInput === undefined ? {} : { askMissingInput }),
+              ...(mode === "none"
+                ? {}
+                : { hostIo: mode === "keyboard" ? ("terminal" as const) : ("stdin" as const) }),
+              signal,
+              relativePath: relativePath ?? `${name.split(":").join("/")}.bun.sh`,
+            },
+            appRoot,
+          ),
         ).pipe(
           Effect.flatMap((result) =>
             result === undefined
@@ -195,8 +224,20 @@ const runDynamicBunShellTooling = async (
       return runCompiledCommand(
         effect,
         readsRouteFacts
-          ? makeLandoRuntime(cliRuntimeOptions({ bootstrap: "app", plugins: { policy: "discovery" } }))
-          : makeLandoRuntime(cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } })),
+          ? makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "app", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            )
+          : makeLandoRuntime(
+              cliRuntimeOptions(
+                { bootstrap: "minimal", plugins: { policy: "discovery" } },
+                context?.env,
+                context?.coldConfig,
+              ),
+            ),
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,

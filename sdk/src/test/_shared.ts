@@ -128,6 +128,7 @@ export const testCapabilities: ProviderCapabilities = {
   multiServiceApply: true,
   serviceExec: true,
   serviceInit: true,
+  parkedServices: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -156,6 +157,7 @@ export const testCapabilities: ProviderCapabilities = {
   composeKnobs: { supported: ["restart", "cap_add", "shm_size", "extra_hosts"] },
   composeServiceFields: { supported: ["labels", "configs"] },
   authoredNetworks: true,
+  appNetworkAttach: false,
   composeProjectFields: { supported: ["configs"] },
   providerExtensions: [],
 };
@@ -251,6 +253,7 @@ export const CAPABILITY_KEYS = Object.keys(ProviderCapabilities.fields) as Reado
 >;
 export const OPTIONAL_CAPABILITY_KEYS = new Set<keyof typeof ProviderCapabilities.fields>([
   "agentSocket",
+  "appNetworkAttach",
   "composeProjectFields",
   "composePreservedPaths",
   "composeServiceFields",

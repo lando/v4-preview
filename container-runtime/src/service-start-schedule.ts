@@ -56,6 +56,8 @@ export type CompletionWaitResult =
  */
 export type UnscheduledDependency =
   | { readonly _tag: "Running"; readonly service: ServicePlan }
+  /** Running Lando's holder in place of its own process; it satisfies only a parked dependent. */
+  | { readonly _tag: "Parked" }
   | { readonly _tag: "Stopped" }
   | { readonly _tag: "Unplanned" };
 
@@ -100,6 +102,8 @@ export interface BlockedService {
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   /** The dependency is outside the schedule and not running, so the gate had nothing to probe. */
   readonly dependencyStopped?: true;
+  /** With `dependencyStopped`: the dependency's container is up, but parked. */
+  readonly dependencyParked?: true;
   readonly continuationError?: ServiceStartError;
 }
 
@@ -208,6 +212,7 @@ interface GateProbeResult {
   readonly dependencyExit?: DependencyExit;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   readonly dependencyStopped?: true;
+  readonly dependencyParked?: true;
 }
 
 const completionGateResult = (result: CompletionWaitResult): GateProbeResult => {
@@ -420,6 +425,8 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
           switch (target._tag) {
             case "Unplanned":
               return Effect.succeed({ ok: true });
+            case "Parked":
+              return Effect.succeed({ ok: true, dependencyParked: true });
             case "Stopped":
               return Effect.succeed({ ok: false, dependencyStopped: true });
             case "Running":
@@ -445,7 +452,12 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
             ? healthyGates.get(gateNodeId(String(edge.service), edge.condition))
             : undefined;
         if (gate === undefined) continue;
-        const { ok, ...outcome } = yield* gate;
+        const result = yield* gate;
+        // A parked holder stands in for a dependency only for another parked service.
+        const { ok, ...outcome } =
+          result.dependencyParked === true && dependent.parked !== true
+            ? { ok: false, dependencyStopped: true as const, dependencyParked: true as const }
+            : result;
         // Continuations cover dependencies this schedule started, never unscheduled ones.
         if (ok && scheduled) greenDependencies.push(edge);
         else if (!ok && edge.required) {

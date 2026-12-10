@@ -18,8 +18,8 @@ import { Flags } from "../../spec/metadata";
  * **CLI-only** — not exported from `@lando/core/cli`.
  */
 
-export const shellenvShellFromInput = (input: unknown) =>
-  normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"));
+export const shellenvShellFromInput = (input: unknown, env?: NodeJS.ProcessEnv) =>
+  normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"), env);
 
 export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError | ConfigError, never> = {
   resultSchema: Schema.String,
@@ -31,14 +31,16 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
   bootstrap: "none",
   flags: {
     shell: Flags.string({
-      options: ["posix", "powershell", "pwsh"],
-      description: "Defaults to PowerShell on Windows and POSIX on other platforms.",
+      options: ["posix", "powershell", "pwsh", "fish", "csh", "tcsh"],
+      description:
+        "Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
     }),
   },
   run: (input) =>
     Effect.flatMap(CliInvocation, (invocation) =>
       Effect.try({
-        try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation.env)),
+        try: () =>
+          renderShellenv(shellenvShellFromInput(input, invocation.env), shellenvDataRoot(invocation)),
         catch: (error) => {
           if (error instanceof ShellenvInstallRecordError) return error;
           return configRootFailure(error);

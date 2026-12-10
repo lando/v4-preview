@@ -213,8 +213,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     const authoredArtifact =
       composeArtifact ??
       (service.image === undefined ? undefined : { kind: "ref" as const, ref: service.image });
-    const artifactScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.artifact) : [];
-    const appScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.app) : [];
+    const artifactScripts = normalizeBuildScripts(build?.artifact);
+    const appScripts = normalizeBuildScripts(build?.app);
+    const prepareScripts = normalizeBuildScripts(build?.prepare);
     const servicePlan: ServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan
@@ -250,6 +251,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       // catalog default, and not whatever a feature writes afterwards.
       ...(service.command === undefined ? {} : { authoredCommand: resolution.normalizedConfig.command }),
       dependencyEnvironments: composition.dependencyEnvironments,
+      ...(prepareScripts.length === 0 ? {} : { buildPrepare: prepareScripts }),
       ...(composition.routeHostnameEnv.length === 0
         ? {}
         : { routeHostnameEnv: composition.routeHostnameEnv }),

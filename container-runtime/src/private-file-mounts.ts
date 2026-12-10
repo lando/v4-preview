@@ -3,10 +3,11 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
 import type { AppPlan, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 import { publishPrivateCopy } from "./private-copy-store.ts";
+import { ServiceLoweringError } from "./service-lowering-error.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
 
@@ -38,19 +39,25 @@ export const preparedInlineSource = (mount: InlineMountPlan): string => {
 /** Content identity of an inline mount, derived from the plan alone. */
 export const inlineMountDigest = (mount: InlineMountPlan): string => sha256Hex(mount.content);
 
-export const fileModeMountIdentity = (mount: BindMountPlan): FileIdentity | undefined => {
-  if (mount.fileMode === undefined) return undefined;
+export const fileModeMountIdentity = (
+  service: Pick<ServicePlan, "name">,
+  mount: BindMountPlan,
+): Result.Result<FileIdentity | undefined, ServiceLoweringError> => {
+  if (mount.fileMode === undefined) return Result.succeed(undefined);
   const prepared = preparedIdentities.get(mount);
-  if (prepared !== undefined) return prepared;
-  try {
-    return { source: mount.source, digest: sha256Hex(readFileSync(mount.source)) };
-  } catch (cause) {
-    throw new ContainerPlanError("Cannot read file-mode bind source.", {
-      source: mount.source,
-      target: mount.target,
-      cause,
-    });
-  }
+  if (prepared !== undefined) return Result.succeed(prepared);
+  return Result.try({
+    try: () => ({ source: mount.source, digest: sha256Hex(readFileSync(mount.source)) }),
+    catch: (cause) =>
+      new ServiceLoweringError({
+        service: service.name,
+        fragment: "mounts",
+        field: `mounts.${mount.target}`,
+        message: `Cannot read the file-mode bind source for ${mount.target}.`,
+        remediation: "Make sure the bind source file exists and is readable, then retry.",
+        details: { source: mount.source, target: mount.target, cause },
+      }),
+  });
 };
 
 /** What a mount needs published, or undefined when the provider binds it as planned. */

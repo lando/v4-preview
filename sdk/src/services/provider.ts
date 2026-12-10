@@ -71,6 +71,7 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
+import type { ProviderServiceCreateConfig } from "../schema/service-create-config.ts";
 import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
@@ -266,6 +267,12 @@ export interface ServiceSelector {
   readonly app: AppId;
   readonly service: ServiceName;
   readonly plan?: AppPlan;
+}
+
+/** What one app-network reconcile could not do; an empty list means every app network converged. */
+export interface AppNetworkReconcile {
+  /** App networks left as they were because the engine refused a step, with its redacted reason. */
+  readonly failed: ReadonlyArray<{ readonly network: string; readonly reason: string }>;
 }
 
 export interface ServiceExitResult {
@@ -683,7 +690,27 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * Describe, without values, the container create request `apply` would send for one service of
+     * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
+     * secret resolution, or writes. Absent means the provider cannot describe its requests.
+     */
+    readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
+    /**
+     * Make the selected service's container a member of exactly the private networks of `apps`, each
+     * with exactly `aliases`, from one inspect of its container: join where missing, then reconnect
+     * an attachment whose aliases differ with a plain connect, so no address is persisted, then leave
+     * every other Lando app network it is on. Each network is handled on its own: a refused step is
+     * reported in the result and the rest still converge. Never recreates a container, never creates
+     * a network, and never touches a network the service's own plan attaches it to. A missing
+     * container or app network is skipped. Present only with `capabilities.appNetworkAttach`.
+     */
+    readonly reconcileAppNetworks?: (
+      target: ServiceSelector,
+      apps: ReadonlyArray<AppPlan>,
+      aliases: ReadonlyArray<string>,
+    ) => Effect.Effect<AppNetworkReconcile, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,
       identity: ServiceRuntimeIdentity,

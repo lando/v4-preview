@@ -107,9 +107,11 @@ describe("build step objects", () => {
     ).toContain("build.app.cmd");
   });
 
-  test("keeps object steps inside the Lando key family", () => {
+  test("keeps object steps beside a Dockerfile build", () => {
     // Given / When / Then
-    const messages = expectRejected({ context: ".", artifact: { run: "echo hi" } });
-    for (const message of messages) expect(message).toContain("artifact");
+    expectAccepted(
+      { context: ".", artifact: { run: "echo hi", user: "root" } },
+      { context: ".", artifact: { run: "echo hi", user: "root" } },
+    );
   });
 });

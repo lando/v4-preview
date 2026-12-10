@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
 import { GlobalConfigSnapshot, GlobalConfigSources } from "@lando/engine/services/config";
-import { makeLandoPaths } from "@lando/paths";
+import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig, ProviderId, StreamFrame } from "@lando/sdk/schema";
@@ -42,17 +42,17 @@ describe("doctor regressions", () => {
         userCacheRoot: join(root, "cache"),
         env: {},
       });
+      const inputs = { env: {}, sources: { user: false, env: false }, rootOverrides: { userDataRoot: root } };
       const snapshot = GlobalConfigSnapshot.of({
         config,
-        inputs: { env: {}, sources: { user: false, env: false }, rootOverrides: { userDataRoot: root } },
+        inputs,
+        coldConfig: acquireColdConfig(inputs).coldConfig,
         paths,
         warnings: [],
         takeWarnings: Effect.succeed([]),
       });
       const sources = GlobalConfigSources.of({
-        env: {},
-        sources: { user: false, env: false },
-        rootOverrides: { userDataRoot: root },
+        ...inputs,
         snapshot,
       });
       const runtimeLayer = Layer.mergeAll(

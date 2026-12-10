@@ -152,7 +152,7 @@ Text output prints each finding's path, severity, rule, and message, then where 
     fix: Did you mean "image"?
 ```
 
-That file is wrong on its own (`fragment`) and it breaks the composed app (`effective`), so it's one finding with both scopes. JSON reports it once, with `"scopes": ["fragment", "effective"]`. When the effective path differs from what you wrote, the location line adds `authored as <path>`.
+That file is wrong on its own (`fragment`) and it breaks the composed app (`effective`), so JSON reports one finding with `"scopes": ["fragment", "effective"]`. Its `"line": 3` and `"column": 5` point to the first character of `imagee` in `.lando.local.yml`. Both count from one. When the effective path differs from what you wrote, the location line adds `authored as <path>`.
 
 A key that is not a plain identifier prints in quoted brackets, so an environment variable named `x.dotted` reads `services.web.environment["x.dotted"]` rather than looking like two nested keys. JSON keeps the array, `["services", "web", "environment", "x.dotted"]`. Numeric indexes print as `[0]`; a string key `"0"` prints as `["0"]`. That printed path is the same selector `lando app:config get`, `set`, `unset`, and `describe` accept, so you can paste it into a command. Quote the whole selector in the shell when it contains brackets. See [Select inside a document](./config-views.mdx#select-inside-a-document) and [Set, unset, and edit from the CLI](./your-landofile.mdx#set-unset-and-edit-from-the-cli).
 
@@ -440,12 +440,6 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]unsupported-key\".*\"path\":\\[\"services\",\"web\",\"build\",\"typoBuildKey\"\\]", not: { regex: "\"rule\":.*\"rule\":" } } }} />
     </Step>
   </Scenario>
-  <Scenario id="build-mixed-families" render={false} reason="Check the repair when both build families occur">
-    <Step name="lint">
-      <UseFixture name="build-mixed-families" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]mixed-families\".*\"path\":\\[\"services\",\"web\",\"build\"\\].*\"suggestion\":.*Compose.*Lando", not: { regex: "\"rule\":.*\"rule\":" } } }} />
-    </Step>
-  </Scenario>
   <Scenario id="build-dockerfile-conflict" render={false} reason="Check mutually exclusive Dockerfile keys">
     <Step name="lint">
       <UseFixture name="build-dockerfile-conflict" />
@@ -598,7 +592,7 @@ const run = yield* context.runCli("lando app:config:lint --format=json");
 expect(run.exitCode).toBe(1);
 const { violations } = JSON.parse(run.stdout).result;
 expect(violations).toEqual([
-  expect.objectContaining({ path: ["services", "web", "tpye"], suggestion: 'Did you mean "type"?' }),
+  expect.objectContaining({ path: ["services", "web", "tpye"], line: 7, column: 5, suggestion: 'Did you mean "type"?' }),
   expect.objectContaining({
     path: ["services", "web", "nope"],
     suggestion: 'Remove the unknown key "nope"; it is not part of the canonical Landofile schema.',
@@ -606,6 +600,17 @@ expect(violations).toEqual([
 ]);
 }`} />
     </Step>
+    <Hidden reason="The validation error points at the same authored key as lint">
+      <Step name="locate-authored-typo">
+        <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const run = yield* context.runCli("lando app:config --format=json");
+expect(run.exitCode).toBe(1);
+expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaining({
+  path: ["services", "web", "tpye"], line: 7, column: 5,
+}));
+}`} />
+      </Step>
+    </Hidden>
   </Scenario>
   <Scenario id="three-problems-three-violations" render>
     <Step name="scaffold-invalid">

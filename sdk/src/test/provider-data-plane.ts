@@ -751,9 +751,11 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     },
     logs: (target, options) => {
       const planned = target.plan?.services[target.service];
-      const lines = runsContractServiceScript(planned)
-        ? ["ready", CONTRACT_SPLIT_LINE, CONTRACT_LONG_LINE]
-        : ["ready"];
+      // A parked container never runs the planned program, so it writes none of its lines.
+      const lines =
+        runsContractServiceScript(planned) && planned?.parked !== true
+          ? ["ready", CONTRACT_SPLIT_LINE, CONTRACT_LONG_LINE]
+          : ["ready"];
       const consoleChunks: LogChunk[] = lines.map((line) => ({
         service: target.service,
         stream: "stdout",

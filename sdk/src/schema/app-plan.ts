@@ -10,6 +10,7 @@ import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
+import { isWildcardHostname } from "./hostname.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSource } from "./log-source.ts";
 import { DataStorePlan, MountPlan } from "./mounts.ts";
@@ -108,6 +109,10 @@ const ServicePlanFields = {
   init: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Native container init for direct-child signal forwarding and orphan reaping; absence retains provider defaults.",
+  }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Lando's holding process runs in place of the service's entrypoint and command for this activation; set only by activation, never by a Landofile.",
   }),
   environment: Environment,
   user: Schema.optionalKey(Schema.String),
@@ -425,6 +430,25 @@ export const landoServiceNetworkAttachments = (
   }
   return attachments;
 };
+
+/**
+ * DNS aliases the router carries on every app's private bridge so Lando
+ * containers reach it by public names: the exact hostname of every planned
+ * route of the given plans, lower-cased and deduplicated in plan and route
+ * order. A wildcard route names no single host and contributes nothing.
+ */
+export const landoRouterNetworkAliases = (
+  plans: ReadonlyArray<Pick<AppPlan, "routes">>,
+): ReadonlyArray<string> =>
+  Array.from(
+    new Set(
+      plans.flatMap((plan) =>
+        plan.routes.flatMap((route) =>
+          isWildcardHostname(route.hostname) ? [] : [route.hostname.toLowerCase()],
+        ),
+      ),
+    ),
+  );
 
 /**
  * One file-sync session entry on an `AppPlan`.

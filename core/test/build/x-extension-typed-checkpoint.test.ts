@@ -13,6 +13,8 @@ import {
   REVIEWED_WHOLE_EXPRESSION_PATTERN,
   evolveHistoricalAuthoringProjection,
 } from "./x-extension-authoring-projection-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
@@ -31,6 +33,7 @@ import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -43,6 +46,7 @@ import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservati
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
 import { typedBytes, typedCapture, typedCaptured } from "./x-extension-typed-checkpoint.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 import { TYPED_EXPRESSION_PATTERN, wireObject } from "./x-extension-wire-proof.ts";
 
 const historicalExpected = evolveHistoricalConsolePort(
@@ -194,7 +198,7 @@ test("does not evolve a log-source object with an extra property", () => {
   // When the optional-field delta is replayed.
   const evolved = evolveHistoricalTimestamps(historical, "authoring");
   // Then the unrelated object stays unchanged, rather than gaining timestamps.
-  expect(jsonEquals(evolved, normalizeJsonSchema(historical))).toBe(true);
+  assertProofEquals(evolved, normalizeJsonSchema(historical));
 });
 
 test.each(mutations)(
@@ -204,14 +208,20 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalBuildPrepare(
+      evolveHistoricalBuildSteps(
+        evolveHistoricalWhenStopped(
+          evolveHistoricalIni(
+            evolveHistoricalEnvironmentName(
+              evolveHistoricalScheduleOverlap(
+                evolveHistoricalPrimary(
+                  evolveHistoricalMountCreateHostPath(
+                    evolveHistoricalPackageCache(
+                      evolveHistoricalDotenv(
+                        evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -219,7 +229,7 @@ test.each(mutations)(
         ),
       ),
     );
-    expect(jsonEquals(evolved, current)).toBe(true);
+    assertProofEquals(evolved, current);
     const changed = mutateFirst(current, change);
     expect(changed).not.toBe(current);
     const mutated = normalizeJsonSchema(wireObject(changed));

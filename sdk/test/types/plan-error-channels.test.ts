@@ -457,6 +457,7 @@ describe("SDK plan-carrying error channels", () => {
         | import("@lando/sdk/errors").ManagedFileError
         | ServiceNotFoundError
         | PendingStartScopeError
+        | import("@lando/sdk/errors").ServiceParkError
       >
     >(true);
     expect(true).toBe(true);

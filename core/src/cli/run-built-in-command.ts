@@ -71,6 +71,7 @@ export const runBuiltInCommand = (
             },
           },
           context?.env,
+          context?.coldConfig,
         ),
       ) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
       return runCompiledCommand(

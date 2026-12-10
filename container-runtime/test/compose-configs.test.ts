@@ -12,7 +12,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
@@ -89,7 +89,8 @@ const fixture = async () => {
     if (value?.type !== "bind") throw new TypeError("Missing fixture bind");
     return value.source;
   };
-  const fingerprint = (prepared: AppPlan) => createConfigFingerprint(prepared, preparedService(prepared), {});
+  const fingerprint = (prepared: AppPlan) =>
+    Result.getOrThrow(createConfigFingerprint(prepared, preparedService(prepared), {}));
   return {
     root,
     source,
@@ -112,7 +113,7 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const prepared = await Effect.runPromise(f.prepare());
     // When
-    const binds = bindMountStrings(prepared, f.preparedService(prepared));
+    const binds = Result.getOrThrow(bindMountStrings(prepared, f.preparedService(prepared)));
     // Then
     expect(binds).toEqual([]);
   });
@@ -126,7 +127,7 @@ describe("planned config binds", () => {
       extensions: { compose: { configs: [{ source: "ignored", target: "/extra" }] } },
     };
     // When
-    const host = containerHostConfigFragment(prepared, service);
+    const host = Result.getOrThrow(containerHostConfigFragment(prepared, service));
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -193,7 +194,7 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const prepared = await Effect.runPromise(f.prepare());
     // When
-    const host = containerHostConfigFragment(prepared, f.preparedService(prepared));
+    const host = Result.getOrThrow(containerHostConfigFragment(prepared, f.preparedService(prepared)));
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -254,7 +255,7 @@ describe("planned config binds", () => {
       mounts: [{ ...absoluteMount, origin: "derived" as const }],
     };
     // When
-    const after = createConfigFingerprint(f.plan, updated, {});
+    const after = Result.getOrThrow(createConfigFingerprint(f.plan, updated, {}));
     // Then
     expect(after).toBe(before);
   });
@@ -265,13 +266,13 @@ describe("planned config binds", () => {
     const first = await Effect.runPromise(f.prepare());
     const inspected = {
       bindSources: { [f.mount.target]: f.copy(first) },
-      labels: commonContainerLabels(first, f.preparedService(first)),
+      labels: Result.getOrThrow(commonContainerLabels(first, f.preparedService(first))),
     };
     expect(inspected.labels[CREATE_CONFIG_LABEL]).toBeDefined();
-    expect(bringUpRecreateReasons(f.plan, f.service, inspected)).toEqual([]);
+    expect(Result.getOrThrow(bringUpRecreateReasons(f.plan, f.service, inspected))).toEqual([]);
     await writeFile(f.source, "changed\n");
     // When
-    const reasons = bringUpRecreateReasons(f.plan, f.service, inspected);
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(f.plan, f.service, inspected));
     // Then
     expect(reasons).toEqual(["config"]);
   });

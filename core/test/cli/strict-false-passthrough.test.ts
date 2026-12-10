@@ -6,25 +6,11 @@ import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/comp
 import { nonePolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { resolveResultFormat } from "../../src/cli/format-flags.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
-import { lastEnvelope as envelopeOf } from "./subprocess-support";
+import { type RunResult, lastEnvelope as envelopeOf, runSource } from "./subprocess-support";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
-const runSourceCli = async (args: ReadonlyArray<string>) => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runSourceCli = (args: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: repoRoot }, args);
 
 describe("strict:false catalog passthrough", () => {
   test.each([

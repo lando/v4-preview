@@ -13,13 +13,15 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "../logs-input";
 
 export interface LogsFlags {
-  readonly service?: string;
+  readonly service?: ReadonlyArray<string>;
   readonly build?: boolean;
   readonly follow?: boolean;
+  readonly timestamps?: boolean;
   readonly tail?: number;
   readonly since?: string;
   readonly source?: string;
@@ -51,11 +53,16 @@ export const logsSpec: LandoCommandSpec<LogsAppResult> = {
   bootstrap: "app",
   usage: "[--service SERVICE] [--build]",
   flags: {
-    service: Flags.string({ char: "s", description: "Filter logs to a single planned service." }),
+    service: Flags.string({
+      char: "s",
+      description: "Filter logs to a specific planned service (repeatable).",
+      multiple: true,
+    }),
     build: Flags.boolean({
       description: "Show saved build output instead of service logs.",
     }),
     follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+    timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
     tail: Flags.integer({ description: "Show last N lines per service." }),
     since: Flags.string({
       description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -78,15 +85,24 @@ export const logsSpec: LandoCommandSpec<LogsAppResult> = {
     if (logBuildFromInput(input)) {
       const options = logOptionsFromInput(input);
       return buildLogsApp({
-        ...(options.service === undefined ? {} : { service: options.service }),
+        ...(options.services === undefined ? {} : { services: options.services }),
         ...(options.tail === undefined ? {} : { tail: options.tail }),
       }).pipe(Effect.flatMap(redactLogLineStreams));
     }
     const options = logsOptionsFromInput(input);
     if (!logsFollowFromInput(input)) return logsApp(options).pipe(Effect.flatMap(redactLogLineStreams));
     const signal = logSignalFromInput(input);
-    return followLogsApp({ ...options, follow: true, ...(signal === undefined ? {} : { signal }) });
+    return followLogsApp({
+      ...options,
+      follow: true,
+      timestamps: logTimestampsFromInput(input),
+      ...(signal === undefined ? {} : { signal }),
+    });
   },
   streamFrames: logLinesToStreamFrames,
-  render: (result, input) => renderLogsAppResult(result, logBuildFromInput(input)),
+  render: (result, input) =>
+    renderLogsAppResult(result, {
+      buildOutput: logBuildFromInput(input),
+      timestamps: logTimestampsFromInput(input),
+    }),
 };

@@ -67,7 +67,8 @@ export const planTerminalFailure = <A, R, RE>(
     case "human": {
       const message = formatBugReport({
         ...outcome,
-        context: { commandId: options.command ?? "cli:unknown" },
+        ...(options.context && { sourceEnv: options.context.env }),
+        context: { commandId: options.command ?? "cli:unknown", coldConfig: options.context?.coldConfig },
         rendererMode: "plain",
         redactor,
       });

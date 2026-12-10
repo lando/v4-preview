@@ -1,0 +1,16 @@
+# lando-lint: expect-invalid lando3 build hooks beside a Dockerfile build
+name: dockerfile-hooks
+services:
+  appserver:
+    type: lando
+    meUser: www-data
+    services:
+      command: sleep infinity
+    overrides:
+      build: ./php
+    build_as_root:
+      - apt-get -y update
+    build:
+      - composer install
+    run:
+      - php artisan migrate

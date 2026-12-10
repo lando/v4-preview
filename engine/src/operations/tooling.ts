@@ -49,16 +49,19 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
-import { prepareToolingContainerStep } from "./tooling-selected-start.ts";
+import { type ConfirmParkedStart, prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
 export interface RunToolingOptions {
   readonly name: string;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
+  /** Asks for declared inputs this invocation left out; only an interactive terminal caller sets it. */
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
@@ -68,12 +71,14 @@ export interface RunToolingOptions {
   readonly stdinStream?: ToolingInvocation["stdinStream"];
   readonly terminalResize?: ToolingInvocation["terminalResize"];
   readonly signal?: AbortSignal;
+  /** Lets a person at a terminal start a step's service parked after its own command stopped it. */
+  readonly confirmParkedStart?: ConfirmParkedStart;
 }
 
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
-export { protectSuppliedValues } from "./tooling-input-admission.ts";
+export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 
 export const runToolingRedactionTokens = (result: RunToolingResult): ReadonlyArray<string> =>
@@ -231,18 +236,27 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 
   const events = yield* Effect.serviceOption(EventService);
   const usesContainer = requiresProvider(compiled.normalized);
-  const prepareContainerStep = usesContainer
-    ? yield* prepareToolingContainerStep(
-        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
-        options.signal,
-      )
-    : undefined;
+  // Bracket steps can target a container even when the body runs on the host.
+  const prepareContainerStep = yield* prepareToolingContainerStep(
+    { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+    {
+      tool: options.name,
+      key: toolingLookupKey,
+      authored: authoredTaskNames.has(toolingLookupKey),
+      shape: client.task,
+    },
+    {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.confirmParkedStart === undefined ? {} : { confirmParkedStart: options.confirmParkedStart }),
+    },
+  );
   const result = yield* withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
         plan,
         tool: options.name,
         lookupKey: toolingLookupKey,
+        bracketService: compiled.bracketService,
         invocations,
         requiresProvider: usesContainer,
         ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),
@@ -272,6 +286,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
             compiled.redactionTokens.length === 0 ? result.stderr : inputRedactor.redactString(result.stderr),
         }),
     ...(result.started === undefined ? {} : { started: result.started }),
+    ...(result.parked === undefined ? {} : { parked: result.parked }),
     redactionTokens,
   };
 });

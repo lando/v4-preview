@@ -3,7 +3,7 @@ import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { bringUpRecreateReasons } from "@lando/container-runtime/podman/bring-up-recreate";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { byTag, web } from "./start-progress-topology-support.ts";
 import {
   container,
@@ -137,9 +137,11 @@ test("ordinary apply can replace a drifted prerequisite without approving or exp
           if (queuePlan !== undefined) {
             const live = yield* provider.inspect(container(queue));
             // The in-memory provider does not implement config-drift replacement.
-            const reasons = bringUpRecreateReasons(applied, queuePlan, {
-              labels: commonContainerLabels(desired, prerequisite),
-            });
+            const reasons = Result.getOrThrow(
+              bringUpRecreateReasons(applied, queuePlan, {
+                labels: Result.getOrThrow(commonContainerLabels(desired, prerequisite)),
+              }),
+            );
             if (reasons.includes("config")) yield* provider.bringDownObserved(live, "remove");
           }
           return yield* provider.apply(applied, options);

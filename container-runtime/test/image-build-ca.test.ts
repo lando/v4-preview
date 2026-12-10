@@ -25,8 +25,8 @@ const metadata = {
   source: "image-build-ca.test.ts",
   runtime: 4 as const,
 };
-const trustStoreCommand =
-  "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem";
+// A stand-in: this package renders a feature's trust-store command verbatim and never reads it.
+const trustStoreCommand = "install-lando-cas";
 
 type TarEntry = { readonly name: string; readonly mode: number; readonly content: Uint8Array };
 
@@ -244,11 +244,8 @@ test("packs verified CAs and renders COPY before the owning trust-store RUN", as
     expect(dockerfile).toContain(
       `COPY .lando-ca/${ca.archiveName} /usr/local/share/ca-certificates/${ca.archiveName}`,
     );
+    expect(dockerfile).toContain(`RUN ${trustStoreCommand}`);
     expect(dockerfile.indexOf("COPY ")).toBeLessThan(dockerfile.indexOf(`RUN ${trustStoreCommand}`));
-    expect(dockerfile).toContain("mkdir -p /etc/lando/certs");
-    expect(dockerfile).toContain("update-ca-certificates");
-    expect(dockerfile).toContain("update-ca-trust extract");
-    expect(dockerfile).toContain("> /etc/lando/certs/ca-bundle.pem");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

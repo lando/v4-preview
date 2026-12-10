@@ -81,9 +81,14 @@ type PluginOwnedRuntime = Layer.Layer<unknown, ConfigError | LandoRuntimeBootstr
 const defaultPluginRuntime = (
   bootstrap: ExecutableCommandSpec["bootstrap"],
   cwd: string,
+  context?: CliInvocationContext,
 ): PluginOwnedRuntime =>
   makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap, cwd, plugins: { policy: "discovery" } }),
+    cliRuntimeOptions(
+      { bootstrap, cwd, plugins: { policy: "discovery" } },
+      context?.env,
+      context?.coldConfig,
+    ),
   ) as PluginOwnedRuntime;
 
 const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOwnedCommandOptions) => ({
@@ -247,27 +252,32 @@ const runPluginOwnedCommand = (
         return yield* withGrantedStdio(spec, normalizedInput, stdio);
       });
       const cwd = options.context?.cwd ?? (await Effect.runPromise(discoveryCwd()));
-      await runCompiledCommand(operation, defaultPluginRuntime(spec.bootstrap, cwd), () => undefined, {
-        ...compiledPluginOptions(spec, options),
-        payloadStdout: request.stdout === true,
-        signal,
-        ...(completion === undefined
-          ? {}
-          : { completion: (value: unknown) => completion(value, normalizedInput) }),
-        renderEffect: (completed) =>
-          spec.render === undefined
-            ? Effect.void
-            : withRedactedRenderer(
-                spec.render({
-                  input: normalizedInput,
-                  result: completed.value,
-                  stdout: "",
-                  stderr: "",
-                  exitCode: completed.exitCode,
-                }),
-                { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
-              ),
-      });
+      await runCompiledCommand(
+        operation,
+        defaultPluginRuntime(spec.bootstrap, cwd, options.context),
+        () => undefined,
+        {
+          ...compiledPluginOptions(spec, options),
+          payloadStdout: request.stdout === true,
+          signal,
+          ...(completion === undefined
+            ? {}
+            : { completion: (value: unknown) => completion(value, normalizedInput) }),
+          renderEffect: (completed) =>
+            spec.render === undefined
+              ? Effect.void
+              : withRedactedRenderer(
+                  spec.render({
+                    input: normalizedInput,
+                    result: completed.value,
+                    stdout: "",
+                    stderr: "",
+                    exitCode: completed.exitCode,
+                  }),
+                  { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
+                ),
+        },
+      );
     },
     options.signal === undefined ? {} : { signal: options.signal },
   );

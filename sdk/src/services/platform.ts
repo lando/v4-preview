@@ -36,6 +36,7 @@ import type {
 } from "../schema/index.ts";
 import type { AppId } from "../schema/primitives.ts";
 import type { HostChangeApplier, HostChangeProposal } from "./host-change.ts";
+import type { AppNetworkReconcile } from "./provider.ts";
 
 export class RouterService extends Context.Service<
   RouterService,
@@ -96,6 +97,15 @@ export class RouterService extends Context.Service<
       owner: AppRouteOwner,
     ) => Effect.Effect<ProxyApplyResult, ProxyApplyError>;
     readonly removeRoutes: (owner: AppRouteOwner) => Effect.Effect<void, ProxyError>;
+    /**
+     * Answer every applied app's exact route hostnames (`landoRouterNetworkAliases`) on the private
+     * network of each applied app on the router's provider, and leave every other app network, so
+     * Lando containers reach the router by public names. The desired state is read under the router
+     * mutation lock, so concurrent callers cannot apply a stale one. Never changes the router's own
+     * networks. Undefined when the router is not running or its provider lacks `appNetworkAttach`.
+     * Absent means the router never joins app networks.
+     */
+    readonly reconcileAppNetworks?: Effect.Effect<AppNetworkReconcile | undefined, ProxyError>;
     readonly observeRoutes: (
       owner: AppRouteOwner,
       requestedRoutes: ReadonlyArray<RoutePlan>,

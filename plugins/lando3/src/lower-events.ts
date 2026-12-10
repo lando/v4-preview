@@ -3,8 +3,8 @@
  *
  * Lando 4 validates event names against its lifecycle and the app's
  * effective tooling, so an event Lando 3 would never have fired is dropped
- * rather than emitted. Every step names its service: a bare Lando 3 command
- * ran in the bracketed task's service, or for lifecycle events in the app's
+ * rather than emitted. Bracket steps inherit the task's service when possible;
+ * otherwise bare Lando 3 commands explicitly name the app's
  * default service (first primary API-4 service, first API-3 service, first
  * Compose service, then `appserver`).
  */
@@ -19,6 +19,35 @@ const LIFECYCLE = new Set(
     `post-${event}`,
   ]),
 );
+
+// Lando 3 started a stopped service to run an event command. Lando 4 event steps never start one.
+const STOPPED_SERVICE_EVENTS = new Set(["pre-start", "post-stop", "post-destroy"]);
+const TEARDOWN_PRE_EVENTS = new Set(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"]);
+
+const reportStoppedService = (
+  event: string,
+  service: string,
+  path: ReadonlyArray<string | number>,
+  report: Report,
+) => {
+  if (STOPPED_SERVICE_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 does not, and runs ${event} while ${service} is not running, so the step fails.`,
+      event === "pre-start"
+        ? `Move the command to services.${service}.build.app or post-start, or set service: ":host" if it does not need the container.`
+        : `Move the command to ${event === "post-stop" ? "pre-stop" : "pre-destroy"}, or set service: ":host" if it does not need the container.`,
+    );
+  } else if (TEARDOWN_PRE_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 skips the step with a warning when ${service} is not running.`,
+      `Start the app before ${event.slice(4)} when this step must run, or set service: ":host" if it does not need the container.`,
+    );
+  }
+};
 
 export interface EventLoweringInput {
   readonly services: unknown;
@@ -90,7 +119,8 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         "Review the event's commands and their order.",
       );
     }
-    const fallback = (bracketed ? input.tasks.get(tool)?.service : undefined) ?? appDefault;
+    const taskService = bracketed ? input.tasks.get(tool)?.service : undefined;
+    const inheritsTaskService = bracketed && (taskService !== undefined || input.inheritedTools.has(tool));
     const lowered: Record<string, unknown>[] = [];
     steps.forEach((step: unknown, index) => {
       const stepPath = [...path, index];
@@ -117,6 +147,7 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
           );
         }
         lowered.push({ cmd, service });
+        if (lifecycle) reportStoppedService(event, service, stepPath, report);
         return;
       }
       const cmd = lowerText(step, stepPath, report);
@@ -131,13 +162,18 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         }
         return;
       }
-      lowered.push({ cmd, service: fallback });
+      if (inheritsTaskService) {
+        lowered.push({ cmd });
+        return;
+      }
+      lowered.push({ cmd, service: appDefault });
       report(
         "generated",
         stepPath,
-        `Lando 3 ran this command in ${fallback}; the step now names that service.`,
+        `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
+      if (lifecycle) reportStoppedService(event, appDefault, stepPath, report);
     });
     if (lowered.length > 0) events[event] = lowered;
   }

@@ -100,6 +100,7 @@ test.each(["running", "exited"] as const)(
         health: _health,
         healthCheckedAt: _healthCheckedAt,
         exitCode: _exitCode,
+        parked: _parked,
         ...identity
       } = sibling;
       f.runtimes.set("sibling", { ...identity, status });
@@ -539,6 +540,7 @@ for (const change of [
             health: _health,
             healthCheckedAt: _healthCheckedAt,
             exitCode: _exitCode,
+            parked: _parked,
             status: _status,
             ...fields
           } = runtime;

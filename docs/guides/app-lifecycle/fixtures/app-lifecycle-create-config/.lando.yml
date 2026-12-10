@@ -1,0 +1,16 @@
+name: app-lifecycle-create-config
+services:
+  web:
+    type: node:22
+    command: node server.mjs
+    stop_signal: SIGINT
+    stop_grace_period: 5s
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1001ms
+    ports:
+      - target: 3000
+        host_ip: "0:0:0:0:0:0:0:1"
+    environment:
+      GREETING: hello
+      API_TOKEN: ${secret:CC_API_TOKEN}

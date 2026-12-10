@@ -4,9 +4,6 @@
  * Simple single-level maps with scalar entries get a concrete block
  * rewrite. Nested braces/brackets, quoted separators, or
  * otherwise unparseable forms keep a generic block-mapping suggestion.
- *
- * Pure and Effect-free so cold-path recipe parsing can reuse it without the
- * Landofile parser graph.
  */
 
 import { yamlMappingKeyText } from "../yaml/scalar.ts";

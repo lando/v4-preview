@@ -14,6 +14,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
   ComposeDurationSecondsField,
   GlobalConfig,
   LandofileShape,
@@ -49,6 +50,7 @@ import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 import { infoForPlan } from "../../src/operations/info.ts";
 import { selectInfoPlan } from "../../src/operations/service-selection.ts";
+import { BUILD_PREPARE_NOT_RUN_EXTENSION_KEY } from "../../src/planner/build-prepare.ts";
 import { resolvePinnedArtifactTag } from "../../src/planner/service-types.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
@@ -58,6 +60,7 @@ import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { HOST_INTERNAL_ALIAS, HOST_IP_ENV_KEY } from "../../src/subsystems/networking.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import {
+  literalTestLandofile,
   planTestLandofile as planCompiledTestLandofile,
   planLiteralTestLandofile as planTestLandofile,
 } from "../compiled-landofile.ts";
@@ -844,11 +847,12 @@ describe("AppPlannerLayer.layer", () => {
       expect(buildSteps?.map(({ id }) => id)).toEqual([
         "lando.boot:scaffold",
         "service-lando.apache:ssl-module",
+        "lando.security:local-ca-trust",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",
         "lando-log-redirect:error",
       ]);
-      expect(buildSteps?.slice(2)).toEqual([
+      expect(buildSteps?.slice(3)).toEqual([
         {
           id: "lando-log-redirect-mkdir:access",
           phase: "build",
@@ -1129,6 +1133,8 @@ describe("AppPlannerLayer.layer", () => {
         buildSteps: [
           { id: "lando.boot:scaffold", phase: "build" },
           { id: "service-lando.node-package-cache:preload", phase: "build", user: "root" },
+          // The service trusts the local root before the authored app steps run.
+          { id: "lando.security:local-ca-trust", phase: "app", user: "root" },
           { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "npm ci"] } },
           { id: "authored-app:2", phase: "app", command: { command: ["sh", "-c", "npm run build"] } },
         ],
@@ -1279,6 +1285,240 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test("a Dockerfile build keeps its artifact and app steps", async () => {
+    await withTempCwd(async (appRoot) => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "dockerfile-build-steps",
+        runtime: 4,
+        services: {
+          worker: {
+            type: "lando",
+            home: false,
+            build: {
+              dockerfile: "Dockerfile.dev",
+              artifact: { run: "apk add --no-cache jq", user: "root" },
+              app: ["composer install", "sh ./bin/warm-cache"],
+            },
+          },
+        },
+      });
+
+      // When
+      const appPlan = await plan(landofile);
+
+      // Then
+      const worker = appPlan.services[ServiceName.make("worker")];
+      expect(worker?.artifact).toEqual({
+        kind: "build",
+        context: AbsolutePath.make(appRoot),
+        spec: PortablePath.make("Dockerfile.dev"),
+      });
+      const { buildSteps } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          buildSteps: Schema.Array(
+            Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
+              Schema.Record(Schema.String, Schema.Unknown),
+            ]),
+          ),
+        }),
+      )(worker?.extensions["@lando/core/service-features"]);
+      expect(buildSteps.filter(({ id }) => id.startsWith("authored-"))).toEqual([
+        {
+          id: "authored-artifact:1",
+          phase: "build",
+          command: ["sh", "-c", "apk add --no-cache jq"],
+          user: "root",
+        },
+        { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "composer install"] } },
+        { id: "authored-app:2", phase: "app", command: { command: ["sh", "-c", "sh ./bin/warm-cache"] } },
+      ]);
+    });
+  });
+
+  test("build.prepare steps run in a generated job the service waits for", async () => {
+    await withTempCwd(async () => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "prepare-steps",
+        runtime: 4,
+        services: {
+          web: {
+            type: "lando",
+            image: "node:22",
+            command: "node server.js",
+            environment: { NODE_ENV: "development" },
+            build: { prepare: ["npm ci", "npm run build"] },
+          },
+        },
+      });
+
+      // When
+      const appPlan = await plan(landofile);
+
+      // Then
+      const web = appPlan.services[ServiceName.make("web")];
+      const job = appPlan.services[ServiceName.make("web-prepare")];
+      if (web === undefined || job === undefined) throw new Error("Expected web and its prepare job");
+      expect(job.artifact).toEqual(web.artifact);
+      const imageSteps = (service: ServicePlan) => {
+        const features = service.extensions["@lando/core/service-features"];
+        const steps =
+          Predicate.isObject(features) && Array.isArray(features.buildSteps) ? features.buildSteps : [];
+        return steps.filter((step: unknown) => !Predicate.isObject(step) || step.phase !== "app");
+      };
+      expect(imageSteps(web).length).toBeGreaterThan(0);
+      expect(imageSteps(job)).toEqual(imageSteps(web));
+      expect(serviceAppMount(job)).toBeDefined();
+      expect(job.mounts).toEqual(web.mounts);
+      expect(job.environment).toEqual(web.environment);
+      expect(job.user).toBe(web.user);
+      expect(job.entrypoint).toEqual([]);
+      expect(job.command?.slice(3)).toEqual(["lando-prepare", "npm ci", "npm run build"]);
+      expect(job).toMatchObject({ endpoints: [], routes: [], dependsOn: [] });
+      expect(web.dependsOn).toContainEqual({
+        service: ServiceName.make("web-prepare"),
+        condition: "service_completed_successfully",
+        required: true,
+      });
+      expect(web.extensions[BUILD_PREPARE_EXTENSION_KEY]).toEqual({
+        job: "web-prepare",
+        digest: expect.any(String),
+      });
+    });
+  });
+
+  test("a global app runs no build.prepare job and marks the service so its start can say so", async () => {
+    await withTempCwd(async (appRoot) => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "global",
+        runtime: 4,
+        services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
+      });
+
+      // When
+      const appPlan = await Effect.runPromise(
+        planWithCapabilities(literalTestLandofile(landofile, appRoot), providerLandoCapabilities, {
+          kind: "global",
+        }).pipe(
+          Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+          Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer)),
+        ),
+      );
+
+      // Then
+      expect(Object.keys(appPlan.services)).toEqual(["web"]);
+      expect(appPlan.services[ServiceName.make("web")]?.dependsOn).toEqual([]);
+      expect(appPlan.services[ServiceName.make("web")]?.extensions[BUILD_PREPARE_NOT_RUN_EXTENSION_KEY]).toBe(
+        true,
+      );
+    });
+  });
+
+  test("an edited build.prepare step changes the stamp on the service it prepares", async () => {
+    await withTempCwd(async () => {
+      // Given
+      const landofile = (step: string) =>
+        Schema.decodeUnknownSync(LandofileShape)({
+          name: "prepare-steps",
+          runtime: 4,
+          services: { web: { type: "lando", image: "node:22", build: { prepare: step } } },
+        });
+      const stamp = async (step: string) =>
+        (await plan(landofile(step))).services[ServiceName.make("web")]?.extensions[
+          BUILD_PREPARE_EXTENSION_KEY
+        ];
+
+      // When
+      const [first, same, edited] = await Promise.all([
+        stamp("npm ci"),
+        stamp("npm ci"),
+        stamp("npm install"),
+      ]);
+
+      // Then
+      expect(first).toEqual(same);
+      expect(first).not.toEqual(edited);
+    });
+  });
+
+  test("build.prepare refuses steps that run as different users", async () => {
+    await withTempCwd(async () => {
+      await expect(
+        plan(
+          Schema.decodeUnknownSync(LandofileShape)({
+            name: "prepare-steps",
+            runtime: 4,
+            services: {
+              web: {
+                type: "lando",
+                image: "node:22",
+                build: {
+                  prepare: [
+                    { run: "apt-get update", user: "root" },
+                    { run: "npm ci", user: "node" },
+                  ],
+                },
+              },
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ path: ["services", "web", "build", "prepare"] })],
+      });
+    });
+  });
+
+  test("build.prepare refuses a service whose app mount file sync accelerates", async () => {
+    await withTempCwd(async () => {
+      await expect(
+        plan(
+          Schema.decodeUnknownSync(LandofileShape)({
+            name: "prepare-steps",
+            runtime: 4,
+            services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
+          }),
+          slowBindMountCapabilities,
+        ),
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            path: ["services", "web", "build", "prepare"],
+            suggestion: expect.stringContaining("appMount.accelerate"),
+          }),
+        ],
+      });
+    });
+  });
+
+  test("build.prepare refuses a job name another service already uses", async () => {
+    await withTempCwd(async () => {
+      await expect(
+        plan(
+          Schema.decodeUnknownSync(LandofileShape)({
+            name: "prepare-steps",
+            runtime: 4,
+            services: {
+              web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } },
+              "web-prepare": { type: "lando", image: "alpine:3.20" },
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            path: ["services", "web-prepare"],
+            message: expect.stringContaining("build.prepare job web-prepare"),
+          }),
+        ],
+      });
+    });
+  });
+
   test("image plus Lando-family build scripts remains valid", async () => {
     await withTempCwd(async () => {
       // Given
@@ -1352,13 +1592,14 @@ describe("AppPlannerLayer.layer", () => {
           | undefined
       )?.buildSteps;
       expect(buildSteps?.[0]?.id).toBe("lando.boot:scaffold");
-      expect(buildSteps?.slice(0, 3).map((step) => step.id)).toEqual([
+      expect(buildSteps?.slice(0, 4).map((step) => step.id)).toEqual([
         "lando.boot:scaffold",
         "service-lando.http-errors:pages",
         "service-lando.nginx:default-site",
+        "lando.security:local-ca-trust",
       ]);
-      expect(buildSteps?.slice(3).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
-      expect((buildSteps?.length ?? 0) > 3).toBe(true);
+      expect(buildSteps?.slice(4).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
+      expect((buildSteps?.length ?? 0) > 4).toBe(true);
     });
   });
 
@@ -2865,11 +3106,18 @@ describe("AppPlannerLayer.layer", () => {
         readOnly: false,
         realization: "passthrough",
       });
+      // The default HTTPS route makes the service trust the local root, which is its only other bind.
       expect(
         web?.mounts.filter(
           (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
         ),
-      ).toEqual([]);
+      ).toEqual([
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
+      ]);
       expect(web?.endpoints).toEqual([
         {
           kind: "internal",
@@ -2968,11 +3216,18 @@ describe("AppPlannerLayer.layer", () => {
         readOnly: false,
         realization: "passthrough",
       });
+      // The default HTTPS route makes the service trust the local root, which is its only other bind.
       expect(
         web?.mounts.filter(
           (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
         ),
-      ).toEqual([]);
+      ).toEqual([
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
+      ]);
 
       expect(worker?.type).toBe("node:22");
       expect(worker?.artifact).toEqual({ kind: "ref", ref: "node:22-alpine" });
@@ -3871,8 +4126,15 @@ describe("AppPlannerLayer.layer", () => {
       if (failure instanceof NotImplementedError) {
         expect(failure._tag).toBe("NotImplementedError");
         expect(failure.message).toContain("worker");
-        expect(failure.message.toLowerCase()).toContain("global");
-        expect(failure.remediation.toLowerCase()).toContain("global");
+        expect(failure.message).toContain("services.worker.storage[0]");
+        // The offered host bind must be the one the storage guide's executable example and
+        // scenario fixture use, so the remediation cannot drift away from a valid snippet.
+        const offered = /mounts: \["([^"]+)"\]/u.exec(failure.remediation)?.[1];
+        expect(typeof offered).toBe("string");
+        const guide = await Bun.file(
+          new URL("../../../docs/guides/storage/fixtures/share-storage/.lando.yml", import.meta.url),
+        ).text();
+        expect(guide).toContain(`- "${offered}"`);
       }
     });
   });

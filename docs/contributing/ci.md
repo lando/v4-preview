@@ -316,9 +316,11 @@ Only the trusted audit reporting job receives `issues: write`. Serialized runs p
 
 ### Review stock image updates
 
-The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary. It reports stock images older than 90 days and images whose age it could not determine. The report is advisory: age is not a security verdict, and a registry failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
+The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, and Xdebug stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream findings. If an upstream cycle lookup fails, the canary emits one warning, marks the unchecked products in the summary instead of printing `None.`, and still publishes the image age report.
 
-The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag.
+Only the serialized default-branch workflow job receives `issues: write` and passes `--reconcile-issue`. It maintains one bot-owned `Stock artifact freshness report` issue, updating it only when the actionable findings fingerprint changes (ignoring day-count drift), reopening it when findings recur, preserving it without overwriting or closing on major upstream or total-registry lookup outages, and closing it only when every image and upstream check is clean with no lookup failures. Running `bun run scripts/stock-artifact-age-canary.ts` locally without `--reconcile-issue` is read-only. The report is advisory: age is not a security verdict, and a registry or upstream-feed failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
+
+The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag, and it verifies registry config blobs against their SHA-256 digest before reading their creation timestamp.
 
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
 
@@ -626,6 +628,18 @@ bun run bench:opentui-startup -- --binary /path/to/candidate/lando --compare-bin
 Replace both example paths with your compiled binaries. The runner starts fresh processes in adjacent alternating pairs: candidate then reference, followed by reference then candidate. `--runs` counts samples **per binary** (20 by default). JSON reports every timed sample in order, each binary's p95, and signed candidate-minus-reference differences. Only the candidate must pass the existing strict 50 ms startup and first-output budgets. The reference's budget status is diagnostic; a reference that fails to run or produces no output invalidates the comparison. The candidate alone runs the TTY overhead gate after startup passes. A failed startup budget skips that TTY phase but still reports all scheduled startup samples.
 
 The JSON identifies each binary by path, byte size, and SHA-256 after timing finishes. It also records the runner's Bun version, host OS, architecture and kernel, and before/after CPU load and available Linux cgroup or pressure readings. Record the Bun compiler version used to build each binary separately; the runner cannot infer that provenance. Processes use isolated Lando roots without warmups or retries. The OS page cache remains unmanaged, so these are not cold-disk measurements. Inspect load and pressure evidence before attributing a difference to code.
+
+### Compare a change on a noisy host
+
+If a stored baseline fails on your machine, time the base and candidate in alternating order instead. Build `core/dist/lando` in both worktrees. From the candidate worktree, replace `../base` with the path to the base worktree:
+
+```bash
+bun run bench:paired --base '["../base/core/dist/lando","shellenv"]' \
+  --candidate '["./core/dist/lando","shellenv"]' \
+  --expect-stdout LANDO_USER_DATA_ROOT --budget-ms 5 --control
+```
+
+Each side gets fresh Lando roots and a new process per run. Commands are JSON argv arrays, so the timing covers the executable and not a shell. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
 
 ## Workflow performance history
 

@@ -5,8 +5,9 @@ import {
   SecretStoreUnavailableError,
 } from "@lando/sdk/errors";
 import { AppPlan, CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
-import { containerCreateBodyFragment, mergeAppliedPlan } from "../src/plan.ts";
+import { Effect, Result, Schema } from "effect";
+import { mergeAppliedPlan } from "../src/plan.ts";
+import { containerCreateBodyFragment } from "../src/service-create-request.ts";
 import { ctx, fakeEngine, legacyPlan, plan, service, withService } from "./fixtures/environment-values.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -176,7 +177,9 @@ test("direct create payload keeps dotted names and = in values but refuses = in 
   const assignable = { ...service, environment: { "app.mode-name": "a=b" } };
   const ambiguous = { ...service, environment: { "EXAMPLE=": "value" } };
   // When / Then
-  expect(containerCreateBodyFragment(withService(assignable), assignable).Env).toEqual(["app.mode-name=a=b"]);
+  expect(Result.getOrThrow(containerCreateBodyFragment(withService(assignable), assignable)).Env).toEqual([
+    "app.mode-name=a=b",
+  ]);
   expect(() => containerCreateBodyFragment(withService(ambiguous), ambiguous)).toThrow(
     PlanReplanRequiredError,
   );

@@ -39,6 +39,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/services/build-key.ts"],
   },
   {
+    feature: "build-prepare-job",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/planner/build-prepare.ts"],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
@@ -87,6 +92,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],
+  },
+  {
+    feature: "cli-shellenv",
+    guide: "docs/guides/install/path-and-setup.mdx",
+    sources: ["core/src/cli/command-specs/meta/shellenv.ts", "core/src/cli/commands/shellenv.ts"],
   },
   {
     feature: "cli-sources-gc",
@@ -277,7 +287,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/global-config.mdx",
     sources: [
       "paths/src/yaml-min.ts",
-      "paths/src/yaml-keys.ts",
       "paths/src/config-sources.ts",
       "engine/src/config/config-file-error.ts",
       "paths/src/overlay.ts",
@@ -296,9 +305,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-edit-regions",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "engine/src/config-write/definition-edit.ts",
+      "engine/src/config-write/write-intent.ts",
       "engine/src/config-write/unsupported-edit.ts",
-      "engine/src/config-write/yaml-lines.ts",
+      "engine/src/config-write/yaml-edit.ts",
+      "engine/src/config-write/yaml-flow-edit.ts",
+      "engine/src/config-write/yaml-fragment.ts",
       "engine/src/config-write/yaml-locate.ts",
+      "engine/src/config-write/yaml-reference.ts",
     ],
   },
   {
@@ -314,7 +328,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+    sources: ["sdk/src/yaml/reader.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
     feature: "landofile-scalar-rules",
@@ -336,6 +350,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
+  {
+    feature: "parked-services",
+    guide: "docs/guides/services/park-a-service.mdx",
+    sources: [
+      "engine/src/operations/parked-start.ts",
+      "engine/src/operations/selected-relaunch-dependencies.ts",
+      "engine/src/operations/tooling-selected-start.ts",
+      "engine/src/operations/tooling-start-advice.ts",
+      "container-runtime/src/parking.ts",
+      "core/container-helper/park_linux.go",
     ],
   },
   {
@@ -519,6 +545,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-apache",
     guide: "docs/guides/services/apache.mdx",
     sources: ["plugins/service-lando/src/services/apache.ts"],
+  },
+  {
+    feature: "service-ca-trust",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["plugins/service-lando/src/features/security.ts"],
   },
   {
     feature: "service-compose",
@@ -756,6 +787,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "task-events",
+    guide: "docs/guides/events/task-events.mdx",
+    sources: ["engine/src/operations/tooling-bracket.ts"],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [
@@ -772,6 +808,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/podman/inspect-stop.ts",
       "core/src/cli/commands/info-render.ts",
       "engine/src/operations/info.ts",
+      "engine/src/operations/info-create-config.ts",
+      "core/src/cli/commands/info-create-config-render.ts",
+      "container-runtime/src/service-create-description.ts",
     ],
   },
 ];

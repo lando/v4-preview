@@ -8,6 +8,7 @@ import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolu
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
@@ -20,6 +21,7 @@ import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
+import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -88,6 +90,8 @@ interface StartActivation {
   readonly operation: "start";
   readonly target: ResolvedAppTarget;
   readonly services: ReadonlyArray<ServiceName> | undefined;
+  /** Park exactly `services`; their prerequisites start normally. */
+  readonly park?: boolean | undefined;
   readonly signal: AbortSignal | undefined;
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
@@ -96,8 +100,9 @@ interface StartActivation {
   readonly reviewed?: never;
 }
 export interface StorageResetActivation
-  extends Omit<StartActivation, "services" | "resetStorage" | "reviewed"> {
+  extends Omit<StartActivation, "services" | "park" | "resetStorage" | "reviewed"> {
   readonly services: readonly [ServiceName, ...ServiceName[]];
+  readonly park?: never;
   readonly resetStorage: StorageResetRequest;
   readonly reviewed?: ReviewedStorageReset;
 }
@@ -154,6 +159,10 @@ function activate<A, E, R, TE, TR>(
           case "start":
           case "rebuild": {
             scoped = request.services !== undefined && request.services.length > 0;
+            if (request.operation === "start" && request.park === true) {
+              selectedPlan = yield* selectParkedStartPlan(plan, request.services);
+              break;
+            }
             if (request.operation === "rebuild" || request.resetStorage === undefined) {
               if (scoped) selectedPlan = yield* selectRebuildPlan(plan, request.services);
               break;
@@ -182,12 +191,13 @@ function activate<A, E, R, TE, TR>(
         const pending =
           placement.superseded.length === 0 ? yield* resolvePendingAcceleratedStart(target.app, plan) : null;
         const services = scoped ? Object.values(selectedPlan.services).map(({ name }) => name) : undefined;
+        const parked = parkedServiceNames(selectedPlan);
         let resumed: StartAppResult | undefined;
-        const sameAttempt =
+        const sameSelection =
           pending !== null &&
-          request.operation === "start" &&
-          resetSelection === undefined &&
-          digest(services ?? null) === digest(pending.record.services ?? null);
+          digest(services ?? null) === digest(pending.record.services ?? null) &&
+          digest(parked) === digest(pending.record.parkedServices ?? []);
+        const sameAttempt = sameSelection && request.operation === "start" && resetSelection === undefined;
         if (
           request.operation === "start" &&
           request.pendingStartPolicy === "same-scope" &&
@@ -201,6 +211,11 @@ function activate<A, E, R, TE, TR>(
           });
         }
         const selectedProvider = yield* registry.select(plan);
+        yield* assertParkedServicesSupported(
+          plan.provider,
+          selectedProvider.capabilities,
+          [...parked, ...(pending?.record.parkedServices ?? [])].map(String),
+        );
         yield* requireOwningEngine(selectedProvider, target.app.kind, [
           placement.plan,
           ...placement.superseded,
@@ -223,7 +238,11 @@ function activate<A, E, R, TE, TR>(
             {
               ...(signal === undefined ? {} : { signal }),
               ...(request.noSnapshot === undefined ? {} : { noSnapshot: request.noSnapshot }),
-              ...(pending.record.services === undefined ? {} : { services: pending.record.services }),
+              ...(pending.record.parkedServices === undefined
+                ? pending.record.services === undefined
+                  ? {}
+                  : { services: pending.record.services }
+                : { services: pending.record.parkedServices, park: true }),
             },
             target,
             managed?.resume ?? managed,
@@ -231,7 +250,7 @@ function activate<A, E, R, TE, TR>(
           );
           placement = yield* ensureAppPlacementState(target.app, plan.provider);
           if (previous !== digest(placement.plan ?? null)) assessment = yield* assess();
-          if (digest(services ?? null) !== digest(pending.record.services ?? null)) {
+          if (!sameSelection) {
             const events = yield* EventService;
             yield* events.publish(
               MessageInfoEvent.make({
@@ -304,7 +323,11 @@ function activate<A, E, R, TE, TR>(
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
-                  preparedTargets = yield* preflightStartAppDrain(target, undefined, services);
+                  preparedTargets = yield* preflightStartAppDrain(
+                    target,
+                    undefined,
+                    scoped ? selectedPlan : undefined,
+                  );
                   break;
                 case "restart":
                 case "rebuild": {
@@ -321,7 +344,10 @@ function activate<A, E, R, TE, TR>(
                 appliedPlan =
                   request.operation === "start"
                     ? placement.plan
-                    : yield* preflightSelectedRelaunch(target, selectedPlan, request.operation);
+                    : yield* preflightSelectedRelaunch(target, selectedPlan, {
+                        operation: request.operation,
+                        provider,
+                      });
               }
               // Proof and holder evidence read the state a resume left, under this coordination's
               // exclusive volume locks, and refuse before an init event or any stop.
@@ -420,6 +446,7 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
       operation: "start",
       target,
       services: options?.services,
+      park: options?.park,
       signal: options?.signal,
       noSnapshot: options?.noSnapshot,
       managed,

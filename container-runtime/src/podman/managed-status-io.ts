@@ -1,6 +1,7 @@
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
+import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import type { ProcessRunner, ProviderStatus } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { Effect } from "effect";
@@ -28,6 +29,75 @@ export const readLinuxBootId = (): Effect.Effect<string, unknown> =>
 
 const isAbsent = (error: unknown): boolean =>
   error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH");
+
+const isPathAbsent = (error: unknown): boolean =>
+  isErrnoCode(error, "ENOENT") || isErrnoCode(error, "ENOTDIR");
+
+export type ManagedBundleInstall =
+  | { readonly installed: true; readonly version: string }
+  | { readonly installed: false };
+
+export type ManagedLinuxBundleInstall = ManagedBundleInstall;
+
+/** Read the trimmed bundle version marker; missing/blank returns `undefined`, other I/O errors rethrow. */
+export const readManagedBundleMarker = async (runtimeBinDir: string): Promise<string | undefined> => {
+  try {
+    const trimmed = (await readFile(join(runtimeBinDir, MANAGED_RUNTIME_BUNDLE_MARKER), "utf8")).trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  } catch (error) {
+    if (isPathAbsent(error)) return undefined;
+    throw error;
+  }
+};
+
+const WINDOWS_BUNDLE_HELPERS = ["gvproxy.exe", "win-sshproxy.exe"] as const;
+
+/** Check required bundle entrypoints for `platform`; missing paths return `false`, other I/O errors rethrow. */
+export const hasManagedBundleEntrypoints = async (
+  runtimeBinDir: string,
+  platform: HostPlatform,
+  podmanBin?: string,
+): Promise<boolean> => {
+  if (hostPlatformFamily(platform) === "win32") {
+    const paths = [
+      podmanBin ?? join(runtimeBinDir, "podman.exe"),
+      ...WINDOWS_BUNDLE_HELPERS.map((name) => join(runtimeBinDir, name)),
+    ];
+    for (const path of paths) {
+      try {
+        await access(path);
+      } catch (error) {
+        if (isPathAbsent(error)) return false;
+        throw error;
+      }
+    }
+    return true;
+  }
+  try {
+    const info = await stat(podmanBin ?? join(runtimeBinDir, "podman"));
+    return info.isFile() && (info.mode & 0o111) !== 0;
+  } catch (error) {
+    if (isPathAbsent(error)) return false;
+    throw error;
+  }
+};
+
+/** Inspect whether the managed runtime bundle is installed for `platform` (marker + entrypoints). */
+export const readManagedBundleInstall = async (
+  runtimeBinDir: string,
+  platform: HostPlatform,
+  podmanBin?: string,
+): Promise<ManagedBundleInstall> => {
+  const version = await readManagedBundleMarker(runtimeBinDir);
+  if (version === undefined) return { installed: false };
+  if (!(await hasManagedBundleEntrypoints(runtimeBinDir, platform, podmanBin))) return { installed: false };
+  return { installed: true, version };
+};
+
+export const readManagedLinuxBundleInstall = (
+  runtimeBinDir: string,
+  podmanBin?: string,
+): Promise<ManagedLinuxBundleInstall> => readManagedBundleInstall(runtimeBinDir, "linux", podmanBin);
 
 const readOptional = async (path: string): Promise<string | undefined> => {
   try {
@@ -116,16 +186,8 @@ export const inspectSilentManagedRuntime = (
         runtimeBinDirs: [...runtimeBinDirs],
         recordedPid: rawPid !== undefined && /^\d+\s*$/u.test(rawPid) ? Number(rawPid.trim()) : undefined,
       });
-      let bundleInstalled = false;
-      try {
-        const marker = await readOptional(join(paths.runtimeBinDir, MANAGED_RUNTIME_BUNDLE_MARKER));
-        const binary = await stat(join(paths.runtimeBinDir, "podman"));
-        bundleInstalled =
-          marker !== undefined && marker.trim().length > 0 && binary.isFile() && (binary.mode & 0o111) !== 0;
-      } catch (error) {
-        if (!isAbsent(error)) throw error;
-      }
-      return { state: "silent" as const, bundleInstalled, livePids };
+      const bundle = await readManagedLinuxBundleInstall(paths.runtimeBinDir);
+      return { state: "silent" as const, bundleInstalled: bundle.installed, livePids };
     },
     catch: (cause) =>
       new ProviderUnavailableError({

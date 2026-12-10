@@ -50,8 +50,6 @@ test.each([
   "lando info -d",
   "lando rebuild -s appserver",
   "lando info --service=database",
-  "lando logs -t",
-  "lando logs --timestamps",
   "lando version --all",
   "lando version -a",
   "lando version --component core",
@@ -77,6 +75,20 @@ test.each([
   expect(result.diagnostics[0]?.sourceId).toBe(ConfigTranslateSourceId.make("source"));
   expect(result.diagnostics[0]?.span?.start.line).toBe(2);
   expect(result.outputs[0]?.fragment).toEqual({ name: "demo", "x-script": script });
+});
+
+test("leaves the logs flags Lando 4 accepts to the PATH reminder alone", async () => {
+  // Given the Lando 3 logs flags: timestamps and more than one service.
+  const text = 'name: demo\nx-script: "lando logs -t --timestamps -s web -s db"\n';
+  // When translating.
+  const result = await translate(text);
+  // Then the only note is the one every lando command gets.
+  expect(result.diagnostics.map(({ kind, message }) => ({ kind, message }))).toEqual([
+    {
+      kind: "needs-review",
+      message: "Conversion does not change which lando executable your shell resolves.",
+    },
+  ]);
 });
 
 test.each(["pull", "push", "share"])("blocks legacy %s even alongside review findings", async (verb) => {

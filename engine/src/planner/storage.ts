@@ -45,7 +45,7 @@ export const collectPlannedStores = (appRoot: string) => {
 };
 
 const GLOBAL_SCOPE_REMEDIATION =
-  "Use scope: app or scope: service. Lando does not support global data stores yet; a cache (`kind: cache`) is the only store shared across apps.";
+  'Lando 4 does not share a data store across apps. Replace the refused entry with a cache (`kind: cache` with its own `key`) for rebuildable data, or a host bind (`mounts: ["~/shared:/shared"]`) for data that must survive. See Share storage across apps in the storage guide for both examples. Use `scope: app` or `scope: service` to keep the data with this app.';
 
 export const cacheStorageKey = (target: string, key: string | undefined): string => key ?? kebab(target);
 

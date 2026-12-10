@@ -10,6 +10,8 @@ import { isJsonObject, jsonEquals } from "../../../scripts/schema-compatibility/
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
 import { evolveHistoricalAuthoringProjection } from "./x-extension-authoring-projection-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalDeprecationNotice } from "./x-extension-deprecation-notice-proof.ts";
@@ -31,6 +33,7 @@ import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -41,6 +44,7 @@ import { evolveHistoricalShorthand } from "./x-extension-shorthand-proof.ts";
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -49,6 +53,7 @@ import {
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { typedCaptured } from "./x-extension-typed-checkpoint.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 import {
   WIRE_TARGETS,
   atWirePath,
@@ -156,19 +161,25 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalIni(
-    evolveHistoricalEnvironmentName(
-      evolveHistoricalScheduleOverlap(
-        evolveHistoricalPrimary(
-          evolveHistoricalMountCreateHostPath(
-            evolveHistoricalPackageCache(
-              evolveHistoricalDotenv(
-                evolveHistoricalRouteMembers(
-                  evolveSchemaParity(
-                    evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
-                    source,
+  const beforePrompt = evolveHistoricalBuildPrepare(
+    evolveHistoricalBuildSteps(
+      evolveHistoricalWhenStopped(
+        evolveHistoricalIni(
+          evolveHistoricalEnvironmentName(
+            evolveHistoricalScheduleOverlap(
+              evolveHistoricalPrimary(
+                evolveHistoricalMountCreateHostPath(
+                  evolveHistoricalPackageCache(
+                    evolveHistoricalDotenv(
+                      evolveHistoricalRouteMembers(
+                        evolveSchemaParity(
+                          evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+                          source,
+                        ),
+                        "authoring",
+                      ),
+                    ),
                   ),
-                  "authoring",
                 ),
               ),
             ),
@@ -177,6 +188,7 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
       ),
     ),
   );
+  const expected = evolveHistoricalToolingPrompt(beforePrompt, "directive");
   const result = source === "input" ? evolveHistoricalRecipeSecretReferences(expected) : expected;
   evolvedTypedCache.set(source, result);
   return result;
@@ -260,14 +272,23 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+    const repaired = evolveHistoricalBuildPrepare(
+      evolveHistoricalBuildSteps(
+        evolveHistoricalWhenStopped(
+          evolveHistoricalIni(
+            evolveHistoricalEnvironmentName(
+              evolveHistoricalScheduleOverlap(
+                evolveHistoricalPrimary(
+                  evolveHistoricalMountCreateHostPath(
+                    evolveHistoricalPackageCache(
+                      evolveHistoricalDotenv(
+                        evolveHistoricalRouteMembers(
+                          evolveSchemaParity(historicalRepair, "services"),
+                          "authoring",
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -284,8 +305,8 @@ describe("embedded wire closed x-* artifact repair", () => {
       $defs: { Services: { type: "number" } },
       $ref: "#/$defs/Services",
     });
-    expect(jsonEquals(repaired, current)).toBe(true);
-    expect(jsonEquals(repaired, aliased)).toBe(true);
+    assertProofEquals(repaired, current);
+    assertProofEquals(repaired, aliased);
     expect(Object.hasOwn(aliased, "$ref")).toBe(false);
     expect(jsonEquals(repaired, drifted)).toBe(false);
   });
@@ -317,7 +338,7 @@ describe("embedded wire closed x-* artifact repair", () => {
         // When the separately reviewed evolutions, including include conditions, follow closed-x repair.
         const repaired = evolvedTyped(source);
         // Then the entire normalized subtree matches, not just the reported keyword.
-        expect(jsonEquals(repaired, current)).toBe(true);
+        assertProofEquals(repaired, current);
         expect(classifySchemaChange(repaired, current, "strict")).toEqual([]);
       },
       WIRE_TEST_TIMEOUT_MS,
@@ -369,7 +390,7 @@ describe("embedded wire closed x-* artifact repair", () => {
         const current = schemaAt(await currentArtifact(surface), path);
         const mutated = normalizeJsonSchema(wireObject(tightenWireString(current)));
         const repaired = evolvedTyped(source);
-        expect(jsonEquals(repaired, current)).toBe(true);
+        assertProofEquals(repaired, current);
         // When the conservative classifier still reports the same coarse union delta.
         const findings = classifySchemaChange(
           atWirePath(captured[source], path),
