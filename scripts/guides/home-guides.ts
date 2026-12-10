@@ -39,6 +39,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/services/build-key.ts"],
   },
   {
+    feature: "build-prepare-job",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/planner/build-prepare.ts"],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
@@ -87,6 +92,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],
+  },
+  {
+    feature: "cli-shellenv",
+    guide: "docs/guides/install/path-and-setup.mdx",
+    sources: ["core/src/cli/command-specs/meta/shellenv.ts", "core/src/cli/commands/shellenv.ts"],
   },
   {
     feature: "cli-sources-gc",
@@ -178,6 +188,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "ephemeral-event-steps",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: ["engine/src/operations/event-ephemeral-step.ts"],
   },
   {
     feature: "expressions",
@@ -537,6 +552,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/apache.ts"],
   },
   {
+    feature: "service-ca-trust",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["plugins/service-lando/src/features/security.ts"],
+  },
+  {
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
@@ -770,6 +790,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/storage-reset-selection.ts",
       "core/src/cli/command-specs/app/storage/reset.ts",
     ],
+  },
+  {
+    feature: "task-events",
+    guide: "docs/guides/events/task-events.mdx",
+    sources: ["engine/src/operations/tooling-bracket.ts"],
   },
   {
     feature: "unindexed-alias-routing",

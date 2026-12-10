@@ -1,10 +1,10 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, readlink, realpath, rm, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { managedLaunchStatePath, privateRuntimeDirName } from "./managed-invocation.ts";
 
@@ -162,6 +162,38 @@ const isUsableRuntimeBase = (info: ManagedRuntimeDirStat, uid: number): boolean 
   info.isDirectory && info.isSymbolicLink !== true && info.uid === uid && modeIsOwnerOnly(info.mode);
 
 /**
+ * Canonicalize `runtimeDir` so the hash key stays identical before and after the directory is
+ * created under a symlinked ancestor. Stops climbing on non-ENOENT failures or dangling symlinks.
+ */
+const canonicalizeRuntimeDir = Effect.fnUntraced(function* (
+  runtimeDir: string,
+  fsSeam: ManagedRuntimeDirFsSeam,
+): Effect.fn.Return<string> {
+  const direct = yield* Effect.result(fsSeam.realpath(runtimeDir));
+  if (Result.isSuccess(direct)) return direct.success;
+
+  const absolute = resolve(runtimeDir);
+  if (!isErrnoCode(direct.failure, "ENOENT")) return absolute;
+
+  const missingSegments: string[] = [];
+  let current = absolute;
+  while (true) {
+    if (fsSeam.lstat !== undefined) {
+      const probed = yield* Effect.result(fsSeam.lstat(current));
+      if (Result.isSuccess(probed) || !isErrnoCode(probed.failure, "ENOENT")) return absolute;
+    }
+    const parent = dirname(current);
+    if (parent === current) return absolute;
+    missingSegments.push(basename(current));
+    current = parent;
+
+    const parentReal = yield* Effect.result(fsSeam.realpath(current));
+    if (Result.isSuccess(parentReal)) return join(parentReal.success, ...missingSegments.reverse());
+    if (!isErrnoCode(parentReal.failure, "ENOENT")) return absolute;
+  }
+});
+
+/**
  * Resolve the private runtime dir path without creating it. Undefined when no
  * usable base (`/run/user/<uid>` preferred, else owner-only `XDG_RUNTIME_DIR`).
  */
@@ -175,10 +207,7 @@ export const resolveManagedRuntimeDir = Effect.fnUntraced(function* (
   const uid = getuid();
   if (uid === undefined) return undefined;
 
-  // realpath preferred; unresolved paths still need a stable hash key.
-  const canonical = yield* fsSeam
-    .realpath(runtimeDir)
-    .pipe(Effect.catch(() => Effect.succeed(resolve(runtimeDir))));
+  const canonical = yield* canonicalizeRuntimeDir(runtimeDir, fsSeam);
 
   const candidates = [`/run/user/${uid}`, env.XDG_RUNTIME_DIR];
   for (const candidate of candidates) {
@@ -222,9 +251,7 @@ export const managedRuntimeDirForTeardown = (
     );
     const recorded = launchState === undefined ? undefined : recordedXdgRuntimeDir(launchState);
     if (recorded !== undefined && isAbsolute(recorded)) {
-      const canonical = yield* fsSeam
-        .realpath(runtimeDir)
-        .pipe(Effect.catch(() => Effect.succeed(resolve(runtimeDir))));
+      const canonical = yield* canonicalizeRuntimeDir(runtimeDir, fsSeam);
       if (basename(recorded) === privateRuntimeDirName(canonical)) return recorded;
     }
     return yield* resolveManagedRuntimeDir(runtimeDir, seams);

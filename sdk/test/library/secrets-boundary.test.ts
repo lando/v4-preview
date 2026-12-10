@@ -15,6 +15,7 @@ describe("@lando/sdk/secrets import boundary", () => {
     expect(specifiers).toEqual([
       "./bounded-redaction.ts",
       "./inspection.ts",
+      "./line-merges.ts",
       "./redactor.ts",
       "./secret-names.ts",
       "./secret-scanner.ts",
@@ -29,6 +30,7 @@ describe("@lando/sdk/secrets import boundary", () => {
       "../../src/secrets/index.ts",
       "../../src/secrets/inspection.ts",
       "../../src/secrets/bounded-redaction.ts",
+      "../../src/secrets/line-merges.ts",
       "../../src/secrets/env-placeholder.ts",
       "../../src/secrets/literal-matcher.ts",
       "../../src/secrets/payload-redactor.ts",

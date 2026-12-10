@@ -268,6 +268,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | PHP tooling command resolution | `docs/guides/tooling/php-command-resolution.mdx` | Shipped |
 | L3-PARITY-02 | US-563, US-564 | app-wide tooling defaults, task overrides, and per-app command aliases | `docs/guides/tooling/defaults-and-aliases.mdx` | Shipped |
 | L3-PARITY-02 | US-565 | Landofile events-as-tasks at lifecycle points | `docs/guides/landofile/events.mdx` | Shipped |
+| - | - | tooling task brackets and service inheritance | `docs/guides/events/task-events.mdx` | Shipped |
 | - | - | build step failure recovery: image and app phases, `lando logs --build`, saved build output cleanup | `docs/guides/services/php-build-failures.mdx` | Shipped |
 | - | - | PHP security release pickup | `docs/guides/services/php-security-updates.mdx` | Shipped |
 | - | - | PHP upload size limits: 100 MB baseline, `ini:` overrides, no web server cap | `docs/guides/services/php-upload-limits.mdx` | Shipped |
@@ -348,3 +349,4 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Adminer service for Postgres, MySQL, MariaDB, and SQLite | `docs/guides/services/adminer.mdx` | Shipped |
 | - | - | Keycloak OpenID Connect login server via Compose passthrough | `docs/guides/services/keycloak.mdx` | Shipped |
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
+| - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |

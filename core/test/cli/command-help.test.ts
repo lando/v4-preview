@@ -80,7 +80,8 @@ describe("renderCommandHelp", () => {
     const rows = flagRows(help);
 
     expect(rows).toContain("--follow, -f Stream new log lines until interrupted.");
-    expect(rows).toContain("--service, -s <value> Filter logs to a single planned service.");
+    expect(rows).toContain("--service, -s <value> Filter logs to a specific planned service (repeatable).");
+    expect(rows).toContain("--timestamps, -t Show each line's timestamp in text output.");
     expect(rows).toContain("--tail <integer> Show last N lines per service.");
     expect(rows).toContain(
       "--since <value> Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",

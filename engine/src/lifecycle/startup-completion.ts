@@ -8,11 +8,12 @@ import { routerEnabled } from "../config/router-config.ts";
 import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { observeServices } from "../operations/service-observation.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
-import { startFileSyncSessions } from "../operations/start-file-sync.ts";
+import { flushPreparedFileSyncSessions, startFileSyncSessions } from "../operations/start-file-sync.ts";
 import { withRoutesStartProgress } from "../operations/start-progress-phases.ts";
 import { withActivationObservations } from "../services/build-app-observation.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { type PreparedRouteUrls, verifyPublishedRouteUrls } from "./route-url-bindings.ts";
+import { reconcileRouterAppNetworks } from "./router-networks.ts";
 import { applyAppRoutes, publishAppRoutes } from "./routes.ts";
 import { completeGlobalGroups } from "./startup-completion-groups.ts";
 
@@ -65,6 +66,7 @@ export type GlobalGroups<E> = {
 };
 
 const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: UserStart) {
+  yield* flushPreparedFileSyncSessions(request.plan);
   yield* withBuildProvider(
     withActivationObservations(
       request.builds.buildApp(request.plan, {
@@ -82,6 +84,11 @@ const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: U
   yield* request.plan.routes.length === 0
     ? routes
     : withRoutesStartProgress({ events: request.events, plan: request.plan, work: routes });
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.plan.id),
+    trigger: request.plan,
+    events: request.events,
+  });
   return yield* waitForServiceReadiness(request);
 });
 /**
@@ -113,7 +120,10 @@ const publishedRoutePlan = Effect.fnUntraced(function* (request: Selected) {
 });
 
 const selected = Effect.fn("StartupCompletion.selected")(function* (request: Selected) {
+  // A selected relaunch resumes and flushes every selected session; a selected start already
+  // established them before apply and flushes only what a prepare job may have written.
   if (request.policy === "selected") yield* startFileSyncSessions(request.selectedPlan, request.events);
+  else yield* flushPreparedFileSyncSessions(request.selectedPlan);
   yield* withBuildProvider(
     withActivationObservations(
       request.builds.buildApp(request.selectedPlan, {
@@ -132,6 +142,11 @@ const selected = Effect.fn("StartupCompletion.selected")(function* (request: Sel
   yield* routePlan.routes.length === 0
     ? routes
     : withRoutesStartProgress({ events: request.events, plan: routePlan, work: routes });
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.routePlan.id),
+    trigger: request.routePlan,
+    events: request.events,
+  });
   return yield* waitForServiceReadiness(request);
 });
 const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scratch) {
@@ -155,6 +170,11 @@ const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scrat
     );
     yield* verifyPublishedRouteUrls(request.routeUrls, authorities);
   }
+  // Route-free scratches still receive other apps' public names.
+  yield* reconcileRouterAppNetworks(request.router, {
+    owner: String(request.plan.id),
+    trigger: request.plan,
+  });
   return yield* waitForServiceReadiness(request);
 });
 

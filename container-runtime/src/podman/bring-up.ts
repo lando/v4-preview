@@ -22,6 +22,8 @@ import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type AppRef,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
   type EndpointPlan,
@@ -41,11 +43,19 @@ import {
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@lando/sdk/services";
+import type {
+  ApplyOptions,
+  ApplyResult,
+  CommandSpec,
+  EphemeralRunSpec,
+  EventService,
+  ProviderError,
+} from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
+import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
@@ -145,6 +155,7 @@ import {
 } from "./bring-up-recreate.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
+import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
 import {
   bringDownStaleServiceContainers,
   listLabeledServiceContainers,
@@ -200,12 +211,21 @@ export const dependencyGateRemediation = (plan: AppPlan, dependency: string): st
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
   if (Schema.is(DependencyEnvironmentJob)(job) && job.inputs !== undefined)
     return `Run \`lando logs -s ${dependency}\`, fix ${job.inputs}, then run \`lando start\` again.`;
+  const prepare = plan.services[ServiceName.make(dependency)]?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
+  if (Schema.is(BuildPrepareJob)(prepare))
+    return `Run \`lando logs -s ${dependency}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then run \`lando start\` again.`;
   if (plan.id === "global")
     return `Run \`lando global:logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando global:start\`.`;
   if (isScratchPlan(plan))
     return `Run \`lando scratch logs ${plan.id}\` to diagnose dependency ${dependency}, fix it, then retry the scratch command.`;
   return `Run \`lando logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };
+
+/** A container from before data-root labels: `startService` replaces it. */
+const missingDataRootLabel = (plan: AppPlan, inspected: InspectResult): boolean =>
+  inspected.exists &&
+  plan.identity?.dataRoot !== undefined &&
+  inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
 
 interface InspectResult {
   readonly exists: boolean;
@@ -988,9 +1008,6 @@ const createContainer = Effect.fnUntraced(function* (
   );
 });
 
-const isAlreadyConnectedResponse = (response: EngineHttpResponse): boolean =>
-  response.status === 403 && /already\s+(exists|connected)|endpoint.*exists|same name/iu.test(response.body);
-
 /** Existing Docker containers need an idempotent connect even when create would attach the shared network. */
 const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, created: boolean) => {
   const dialect = deps.options.dialect ?? libpodLifecycleDialect;
@@ -1008,20 +1025,12 @@ const connectNetwork = (
   name: string,
   attachment: ServiceNetworkAttachment,
 ): Effect.Effect<void, BringUpError> =>
-  request(deps, {
-    method: "POST",
-    path: `/networks/${encodeURIComponent(deps.networkIds.get(attachment.name) ?? attachment.name)}/connect`,
-    body: {
-      Container: name,
-      EndpointConfig: { Aliases: attachment.aliases },
-    },
-  }).pipe(
+  request(
+    deps,
+    networkConnectRequest(deps.networkIds.get(attachment.name) ?? attachment.name, name, attachment.aliases),
+  ).pipe(
     Effect.flatMap((response) =>
-      response.status === 200 ||
-      response.status === 201 ||
-      response.status === 204 ||
-      response.status === 409 ||
-      isAlreadyConnectedResponse(response)
+      isNetworkConnected(response)
         ? Effect.void
         : Effect.fail(
             podmanFailure(deps, {
@@ -1181,8 +1190,7 @@ const startService = Effect.fnUntraced(function* (
         },
       )
     : undefined;
-  const needsDataRootLabel =
-    plan.identity?.dataRoot !== undefined && inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
+  const needsDataRootLabel = missingDataRootLabel(plan, inspected);
   const published = service.endpoints.flatMap((endpoint) =>
     endpoint.kind === "published" ? [endpoint] : [],
   );
@@ -1779,26 +1787,50 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   const startedIds = new Map<ServiceName, string>();
   const inspectedConsumers = new Map<ServiceName, InspectResult>();
   const idleJobs = new Set<ServiceName>();
+  const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
+    const inspected =
+      inspectedConsumers.get(consumer.name) ?? (yield* inspectContainer(deps, containerName(plan, consumer)));
+    inspectedConsumers.set(consumer.name, inspected);
+    return inspected;
+  });
   for (const service of Object.values(plan.services)) {
-    const job = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
-    if (!Schema.is(DependencyEnvironmentJob)(job)) continue;
+    const environmentJob = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
+    const prepareJob = service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
     let needed = false;
-    for (const name of job.consumers) {
-      const consumer = plan.services[ServiceName.make(name)];
-      if (consumer === undefined) continue;
-      if (options.reconcile === true) {
-        needed = true;
-        break;
+    if (Schema.is(DependencyEnvironmentJob)(environmentJob)) {
+      // An environment job runs whenever a consumer starts.
+      for (const name of environmentJob.consumers) {
+        const consumer = plan.services[ServiceName.make(name)];
+        if (consumer === undefined) continue;
+        if (options.reconcile === true) {
+          needed = true;
+          break;
+        }
+        const inspected = yield* inspectConsumer(consumer);
+        if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
+          needed = true;
+          break;
+        }
       }
-      const inspected =
-        inspectedConsumers.get(consumer.name) ??
-        (yield* inspectContainer(deps, containerName(plan, consumer)));
-      inspectedConsumers.set(consumer.name, inspected);
-      if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
-        needed = true;
-        break;
+    } else if (Schema.is(BuildPrepareJob)(prepareJob)) {
+      // A prepare job runs once per build: when its service gets a new container, or when
+      // its own exited container is not the successful run of the current steps.
+      const consumer = plan.services[ServiceName.make(prepareJob.consumer)];
+      if (consumer !== undefined) {
+        const inspected = yield* inspectConsumer(consumer);
+        const own = yield* inspectContainer(deps, containerName(plan, service));
+        const outcome = startObservation(own.body);
+        needed =
+          options.reconcile === true ||
+          !inspected.exists ||
+          missingDataRootLabel(plan, inspected) ||
+          (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0 ||
+          !own.exists ||
+          (yield* recreateReasonsFor(deps, plan, service, own)).length > 0 ||
+          outcome.status !== "exited" ||
+          outcome.exitCode !== 0;
       }
-    }
+    } else continue;
     if (!needed) idleJobs.add(service.name);
   }
   const scheduledPlan =
@@ -2179,5 +2211,128 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     changed: result.changed || staleNameChanged || createdVolumes.length > 0,
     createdVolumes,
     ...(deps.changes.size === 0 ? {} : { services: Object.fromEntries(deps.changes) }),
+  };
+});
+
+/**
+ * The create request for a one-off copy of one planned service: its image, mounts, environment,
+ * and user, with the step's argv in place of the service process. Ports, healthcheck, restart
+ * policy, and app network aliases are left out, so peers never resolve it as the service. Creates
+ * only the planned volumes the service mounts, reporting each verified creation like apply does.
+ */
+export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphemeralServiceRun")(function* (
+  logicalPlan: AppPlan,
+  target: { readonly service: ServiceName; readonly user?: string },
+  command: CommandSpec,
+  options: BringUpOptions,
+): Effect.fn.Return<{ readonly spec: EphemeralRunSpec; readonly create: ServiceRunCreate }, ProviderError> {
+  const api = options.api;
+  if (api?.request === undefined) return yield* Effect.fail(missingApi(options.ctx, "runEphemeralService"));
+  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const plan = yield* prepareContainerHelperMounts(prepared, options);
+  const service = plan.services[target.service];
+  if (service === undefined)
+    return yield* Effect.fail(
+      new ProviderInternalError({
+        providerId: options.ctx.providerId,
+        operation: "runEphemeralService",
+        message: `Service ${target.service} is not in the app plan.`,
+        remediation: "Plan the app again with `lando start`, then retry.",
+      }),
+    );
+  const deps: BringUpDeps = {
+    api,
+    options,
+    remediation: applyRemediationFor(plan),
+    creationEnvironments: new Map(),
+    changes: new Map(),
+    networkIds: new Map(),
+    startExits: new Map(),
+    redactor: redactorFor(options.ctx),
+  };
+  const mounted = new Set(service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
+  for (const store of plan.stores) {
+    if (!mounted.has(store.name)) continue;
+    for (const fact of yield* ensureVolume(deps, plan, store)) {
+      if (options.onVolumeCreated !== undefined) yield* options.onVolumeCreated(fact);
+    }
+  }
+  const serviceEnvironment = yield* prepareCreationEnvironment(deps, plan, service);
+  const image = yield* prepareCreateImage(deps, service);
+  const lowering = lowerServiceCreate(plan, service, deps.options.dialect ?? libpodLifecycleDialect, {
+    stage: "prepared",
+    endpoints: [],
+  });
+  if (Result.isFailure(lowering)) return yield* loweringStartFailure(deps, service, lowering.failure);
+  const lowered = lowering.success;
+  const createUser = target.user ?? (yield* resolvedCreateUser(deps, lowered.user, image.config?.user));
+  const environment = { ...serviceEnvironment, ...command.env };
+  const built = yield* Effect.try({
+    try: () =>
+      buildServiceCreateRequest(plan, service, lowered, {
+        name: "",
+        environment,
+        ...(createUser === undefined ? {} : { createUser }),
+        onMissingArtifact: (artifact) => {
+          throw podmanFailure(deps, {
+            service,
+            operation: "runEphemeralService.artifact",
+            message: `provider-${deps.options.ctx.providerId} runs a service step only from a built artifact reference.`,
+            details: { artifact },
+          });
+        },
+      }),
+    catch: (cause) =>
+      cause instanceof ServiceStartError
+        ? cause
+        : podmanFailure(deps, {
+            service,
+            operation: "runEphemeralService.create",
+            message: `Failed to build the provider-${deps.options.ctx.providerId} create payload for a ${service.name} step.`,
+            cause,
+          }),
+  });
+  if (Result.isFailure(built)) return yield* loweringStartFailure(deps, service, built.failure);
+  const {
+    ExposedPorts: _exposed,
+    Healthcheck: _healthcheck,
+    NetworkingConfig: _networking,
+    HostConfig: hostConfig,
+    ...body
+  } = built.success.body;
+  const {
+    PortBindings: _ports,
+    RestartPolicy: _restart,
+    ...hostConfigBody
+  } = typeof hostConfig === "object" && hostConfig !== null
+    ? Object.fromEntries(Object.entries(hostConfig))
+    : {};
+  const query = new URLSearchParams(built.success.path.slice(built.success.path.indexOf("?") + 1));
+  const artifact = service.artifact?.kind === "ref" ? service.artifact.ref : "";
+  return {
+    spec: {
+      owner: { app: plan.id, plan },
+      image: artifact,
+      command: command.command,
+      env: environment,
+      ...(createUser === undefined ? {} : { user: createUser }),
+    },
+    create: {
+      request: (name) => {
+        query.set("name", name);
+        return {
+          path: `/containers/create?${query.toString()}`,
+          body: {
+            ...body,
+            // Exec semantics: the image entrypoint and the service-run supervisor never run.
+            Entrypoint: [],
+            Cmd: [...command.command],
+            ...(command.cwd === undefined ? {} : { WorkingDir: command.cwd }),
+            ...(command.tty === true ? { Tty: true } : {}),
+          },
+          hostConfig: hostConfigBody,
+        };
+      },
+    },
   };
 });

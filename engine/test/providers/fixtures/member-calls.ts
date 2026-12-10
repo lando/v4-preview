@@ -69,6 +69,7 @@ export const memberCalls = {
   disposeFileSyncTargets: (p) => required(p.disposeFileSyncTargets)(plan),
   apply: (p) => p.apply(plan, { reconcile: true }),
   restart: (p) => p.restart(target),
+  reconcileAppNetworks: (p) => required(p.reconcileAppNetworks)(target, [plan], ["site.lndo.site"]),
   resume: (p) => required(p.resume)(target, identity),
   suspend: (p) => required(p.suspend)(target, identity),
   waitForExit: (p) => p.waitForExit(target),
@@ -84,6 +85,8 @@ export const memberCalls = {
   execStream: (p) => Stream.runCollect(p.execStream(target, command)),
   run: (p) => p.run(run),
   runStream: (p) => Stream.runCollect(p.runStream(run)),
+  runEphemeralService: (p) =>
+    Stream.runCollect(required(p.runEphemeralService)({ ...target, plan }, command)),
   exportVolume: (p) => Stream.runCollect(p.exportVolume(volume)),
   importVolume: (p) => p.importVolume({ target: volume, archive: Stream.empty, beforeCommit: Effect.void }),
   logs: (p) => Stream.runCollect(p.logs(target, { follow: false })),

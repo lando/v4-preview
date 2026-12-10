@@ -91,7 +91,7 @@ export const withOrdinaryMounts = (plan: AppPlan): AppPlan => ({
         ...service,
         mounts: service.mounts.map((mount) => {
           if (mount.type !== "bind" || mount.realization !== "accelerated") return mount;
-          const { mountKey: _mountKey, ...bind } = mount;
+          const { mountKey: _mountKey, syncOwner: _syncOwner, ...bind } = mount;
           return { ...bind, realization: "passthrough" as const };
         }),
       },

@@ -21,6 +21,8 @@ const isFiniteNumber = (value: unknown): value is number =>
 const isStrings = (value: unknown): value is readonly string[] =>
   isDenseArray(value) && value.every(isString);
 
+const isPrompt = (value: unknown): boolean => isCacheMapping(value) && isString(own(value, "message"));
+
 const isFlag = (value: unknown): value is NormalizedToolingFlag =>
   isCacheMapping(value) &&
   isString(own(value, "name")) &&
@@ -29,6 +31,7 @@ const isFlag = (value: unknown): value is NormalizedToolingFlag =>
   typeof own(value, "sensitive") === "boolean" &&
   (!Object.hasOwn(value, "alias") || isString(value.alias)) &&
   (!Object.hasOwn(value, "description") || isString(value.description)) &&
+  (!Object.hasOwn(value, "prompt") || isPrompt(value.prompt)) &&
   (!Object.hasOwn(value, "choices") ||
     (value.boolean === false && value.sensitive === false && isStrings(value.choices))) &&
   (!Object.hasOwn(value, "default") ||
@@ -46,6 +49,7 @@ const isArg = (value: unknown): value is NormalizedToolingArg => {
     typeof own(value, "required") === "boolean" &&
     typeof own(value, "sensitive") === "boolean" &&
     (!Object.hasOwn(value, "description") || isString(value.description)) &&
+    (!Object.hasOwn(value, "prompt") || isPrompt(value.prompt)) &&
     (!Object.hasOwn(value, "choices") || (value.sensitive === false && isStrings(value.choices))) &&
     (!Object.hasOwn(value, "default") || (value.sensitive === false && isString(value.default)))
   );

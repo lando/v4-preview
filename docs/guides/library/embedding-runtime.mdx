@@ -48,6 +48,12 @@ retained runtime scope. A no-selector `runtime.app()` resolves the project at th
 runtime's construction working directory, and the handle stays bound to that root
 even if the host later changes its process working directory.
 
+To read logs from selected services, pass `services` to `app.logs()`, for
+example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName`
+from `@lando/sdk/schema`. Omit `services` to read all services. If you used the
+singular `service` option in an earlier preview, switch to `services`: the old
+option now fails rather than silently reading every service.
+
 `app.start()` keeps start-state resources (such as file-sync sessions) alive on a
 managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
 runtime-scope close each tear that scope down exactly once. A failed or

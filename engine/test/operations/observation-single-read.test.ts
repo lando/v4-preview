@@ -72,7 +72,7 @@ test.each([
               { service: web.name, status: hasApplied ? "running" : "stopped" },
             ]);
           } else {
-            const result = yield* logsApp({ service: web.name }).pipe(
+            const result = yield* logsApp({ services: [web.name] }).pipe(
               Effect.provideService(LandofileService, { discover: load }),
             );
             expect(result.app).toBe(plan.name);

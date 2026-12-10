@@ -5,7 +5,7 @@ import { containerHelperDelivery } from "@lando/container-runtime/container-help
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { makeDockerApiClient } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -110,7 +110,7 @@ export const execCancellationFixture = async (user?: string) => {
   ]);
   try {
     await docker(["start", container]);
-    const base = makeDockerApiClient(liveExecHost ?? "");
+    const base = makeDockerApiClient({ host: liveExecHost ?? "", transport: PLAIN_DOCKER_TRANSPORT });
     const request = base.request;
     const stream = base.stream;
     if (request === undefined || stream === undefined) throw new Error("Missing engine transport");

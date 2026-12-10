@@ -195,6 +195,7 @@ import {
   ToolingResult,
 } from "./app-results.ts";
 import {
+  ArtifactBuildScript,
   ArtifactBuildSpec,
   ArtifactListing,
   ArtifactRef,
@@ -782,6 +783,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   ProviderArtifactRef,
   ArtifactBuildSpec,
   ArtifactManifestEntry,
+  ArtifactBuildScript,
   BuildScript,
   BuildPlan,
   BuildStep,

@@ -7,7 +7,7 @@ import {
   assertPassingBuildDeliversOutputInOrder,
 } from "@lando/container-runtime/testing/build-output-contract";
 import { buildKeyForService } from "@lando/engine/services/build-key";
-import { makeDockerApiClient } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient } from "@lando/provider-docker";
 import { ProviderId } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
@@ -16,7 +16,10 @@ import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
 const providerId = ProviderId.make("docker");
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
-const api = dockerHost === undefined ? undefined : makeDockerApiClient(dockerHost);
+const api =
+  dockerHost === undefined
+    ? undefined
+    : makeDockerApiClient({ host: dockerHost, transport: PLAIN_DOCKER_TRANSPORT });
 // A configured host that no longer answers is a dead socket, not a live suite.
 const live = api !== undefined && Exit.isSuccess(await Effect.runPromiseExit(api.info));
 const skip = live ? "" : " (SKIP: answering LANDO_TEST_DOCKER_SOCKET or DOCKER_HOST required)";

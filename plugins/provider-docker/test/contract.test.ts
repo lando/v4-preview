@@ -28,6 +28,7 @@ import {
   type DockerApiClient,
   type DockerHttpRequest,
   type DockerHttpResponse,
+  PLAIN_DOCKER_TRANSPORT,
   linuxDockerCapabilities,
   makeDockerApiClient,
   persistAppliedPlan,
@@ -1110,7 +1111,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     });
 
     try {
-      const client = makeDockerApiClient(`npipe:${socketPath}`);
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
       if (client.stream === undefined) throw new Error("Docker client stream transport is unavailable");
       const body = await Effect.runPromise(
         client.stream({ method: "GET", path: "/logs" }).pipe(
@@ -1387,6 +1388,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "GET /containers/lando-myapp--web-id/json",
       "DELETE /containers/lando-myapp--web-id?force=true&v=true",
       "GET /networks/lando-myapp",
+      "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dglobal%22%5D%2C%22network%22%3A%5B%22lando-myapp%22%5D%7D",
       "DELETE /networks/lando-myapp",
     ]);
   });
@@ -1784,6 +1786,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "GET /containers/lando-myapp--web-id/json",
       "DELETE /containers/lando-myapp--web-id?force=true&v=true",
       "GET /networks/lando-myapp",
+      "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dglobal%22%5D%2C%22network%22%3A%5B%22lando-myapp%22%5D%7D",
       "DELETE /networks/lando-myapp",
     ]);
   });

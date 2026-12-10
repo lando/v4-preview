@@ -25,6 +25,7 @@ import {
   prepareBunShellScript,
   withBunShellScriptInputs,
 } from "./tooling-bun-script-input.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 
@@ -41,6 +42,7 @@ export const findBunShellScriptForName = (
 interface BunShellScriptOptions {
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly cwd?: string;
   readonly env?: Environment;
   readonly hostIo?: "stdin" | "terminal";
@@ -143,6 +145,7 @@ export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(func
     readonly name: string;
     readonly expectedInputRevision?: ToolingInputRevision;
     readonly input?: ToolingInvocationInput;
+    readonly askMissingInput?: AskMissingToolingInput;
     readonly cwd?: string;
     readonly env?: Environment;
     readonly hostIo?: "stdin" | "terminal";

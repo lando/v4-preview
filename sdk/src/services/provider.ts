@@ -269,6 +269,12 @@ export interface ServiceSelector {
   readonly plan?: AppPlan;
 }
 
+/** What one app-network reconcile could not do; an empty list means every app network converged. */
+export interface AppNetworkReconcile {
+  /** App networks left as they were because the engine refused a step, with its redacted reason. */
+  readonly failed: ReadonlyArray<{ readonly network: string; readonly reason: string }>;
+}
+
 export interface ServiceExitResult {
   readonly exitCode: number;
 }
@@ -285,6 +291,18 @@ export interface AppSelector {
 export interface ExecTarget extends ServiceSelector {
   readonly user?: string;
   readonly expectedContainerId?: string;
+}
+
+/**
+ * One planned service a temporary container copies. `plan` carries the service's built artifact
+ * ref; the caller has already chosen the mounts it may see.
+ */
+export interface EphemeralServiceTarget extends ServiceSelector {
+  readonly plan: AppPlan;
+  readonly user?: string;
+  readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
+  /** Awaited for each verified volume the run creates, before the command starts. */
+  readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
 }
 
 export interface CommandSpec {
@@ -691,6 +709,20 @@ export class RuntimeProvider extends Context.Service<
      */
     readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
+    /**
+     * Make the selected service's container a member of exactly the private networks of `apps`, each
+     * with exactly `aliases`, from one inspect of its container: join where missing, then reconnect
+     * an attachment whose aliases differ with a plain connect, so no address is persisted, then leave
+     * every other Lando app network it is on. Each network is handled on its own: a refused step is
+     * reported in the result and the rest still converge. Never recreates a container, never creates
+     * a network, and never touches a network the service's own plan attaches it to. A missing
+     * container or app network is skipped. Present only with `capabilities.appNetworkAttach`.
+     */
+    readonly reconcileAppNetworks?: (
+      target: ServiceSelector,
+      apps: ReadonlyArray<AppPlan>,
+      aliases: ReadonlyArray<string>,
+    ) => Effect.Effect<AppNetworkReconcile, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,
       identity: ServiceRuntimeIdentity,
@@ -742,6 +774,16 @@ export class RuntimeProvider extends Context.Service<
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
       target: ExecTarget,
+      command: CommandSpec,
+    ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+    /**
+     * Runs a command in a temporary container created from one planned service's image, mounts,
+     * environment, and user, then removes it. The service's own process, ports, healthcheck, and
+     * network aliases are left out, and no service container is created or started. Creates missing
+     * planned volumes the service mounts. Present exactly when `capabilities.ephemeralServiceRun`.
+     */
+    readonly runEphemeralService?: (
+      target: EphemeralServiceTarget,
       command: CommandSpec,
     ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
     readonly run: (spec: EphemeralRunSpec) => Effect.Effect<ExecResult, ProviderError, Scope.Scope>;

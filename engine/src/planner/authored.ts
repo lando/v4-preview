@@ -15,6 +15,7 @@ import { composeBuildToArtifact, isComposeBuild } from "../services/compose-buil
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
 import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
@@ -208,13 +209,20 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
             config: service.dotenv,
           });
     const build = service.build;
+    const sourceConflict = authoredSourceConflict({
+      file: input.landofilePath ?? appRoot,
+      serviceName: name,
+      artifact: build?.artifact,
+    });
+    if (sourceConflict !== undefined) return yield* sourceConflict;
     const composeArtifact =
       build !== undefined && isComposeBuild(build) ? composeBuildToArtifact(build, appRoot) : undefined;
     const authoredArtifact =
       composeArtifact ??
       (service.image === undefined ? undefined : { kind: "ref" as const, ref: service.image });
-    const artifactScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.artifact) : [];
-    const appScripts = composeArtifact === undefined ? normalizeBuildScripts(build?.app) : [];
+    const artifactScripts = normalizeBuildScripts(build?.artifact);
+    const appScripts = normalizeBuildScripts(build?.app);
+    const prepareScripts = normalizeBuildScripts(build?.prepare);
     const servicePlan: ServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan
@@ -231,6 +239,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
                     phase: "build" as const,
                     command: ["sh", "-c", script.run],
                     ...(script.user === undefined ? {} : { user: script.user }),
+                    ...(script.sources === undefined
+                      ? {}
+                      : { acquisitions: authoredGitAcquisitions(script.sources, index + 1) }),
                   })),
                   ...appScripts.map((script, index) => ({
                     id: `${AUTHORED_BUILD_STEP_PREFIX}app:${index + 1}`,
@@ -250,6 +261,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       // catalog default, and not whatever a feature writes afterwards.
       ...(service.command === undefined ? {} : { authoredCommand: resolution.normalizedConfig.command }),
       dependencyEnvironments: composition.dependencyEnvironments,
+      ...(prepareScripts.length === 0 ? {} : { buildPrepare: prepareScripts }),
       ...(composition.routeHostnameEnv.length === 0
         ? {}
         : { routeHostnameEnv: composition.routeHostnameEnv }),

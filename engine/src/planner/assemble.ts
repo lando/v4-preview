@@ -84,6 +84,7 @@ import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
 import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
+import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
 import { assertRoutesCertificateCoverable, decodeAppPlan } from "./plan-decode.ts";
 import { attachProjectFileSnapshot } from "./project-file-snapshot.ts";
@@ -91,7 +92,7 @@ import {
   agentSocketCapabilityErrors,
   assertProjectUserSupported,
   assertRouteNetworkingSupported,
-  assertServiceInitSupported,
+  assertServiceRunsSupported,
 } from "./resource-capabilities.ts";
 import { validateRouteUrls } from "./route-url-validation.ts";
 import { resolvePlanRouter } from "./router-plan.ts";
@@ -232,6 +233,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
+  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -270,6 +272,7 @@ function* assemblePlan(
             globalCas,
             fileSystem,
             paths: pathsService,
+            routeTrust: trust,
           })
         : undefined;
     const certsFeature =
@@ -406,7 +409,8 @@ function* assemblePlan(
       yield* assertAuthoredNetworksSupported(provider, providerCapabilities, cached.networking);
       yield* validateServiceDependencies(appRoot, cached.services);
       yield* assertComposeKnobsSupported(capabilityContext, cached.services);
-      yield* assertServiceInitSupported(provider, providerCapabilities, cached.services);
+      const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
+      yield* assertServiceRunsSupported(provider, providerCapabilities, cached.services, cachedEvents);
       yield* assertComposeFieldsSupported(capabilityContext, cached);
       yield* assertProjectUserSupported(provider, providerCapabilities, cached.services);
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
@@ -414,7 +418,7 @@ function* assemblePlan(
         attachCompiledInvocationPlan(
           attachResolutionTooling(proven, toolingResolution),
           executableSites,
-          compileEffectiveEvents({ ...eventContext, services: cached.services }),
+          cachedEvents,
         ),
         resolvedServices,
       );
@@ -478,6 +482,7 @@ function* assemblePlan(
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),
     fileSystem,
+    localCaSource: localCaSource(trust, leafLocation),
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
@@ -554,7 +559,7 @@ function* assemblePlan(
   );
   yield* assertComposeKnobsSupported(capabilityContext, plan.services);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
-  yield* assertServiceInitSupported(provider, providerCapabilities, plan.services);
+  yield* assertServiceRunsSupported(provider, providerCapabilities, plan.services, plan.events);
   yield* assertAuthoredNetworksSupported(provider, providerCapabilities, plan.networking);
   yield* validateServiceProbes(plan);
   yield* assertComposeFieldsSupported(capabilityContext, plan);

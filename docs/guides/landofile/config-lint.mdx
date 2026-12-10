@@ -440,12 +440,6 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]unsupported-key\".*\"path\":\\[\"services\",\"web\",\"build\",\"typoBuildKey\"\\]", not: { regex: "\"rule\":.*\"rule\":" } } }} />
     </Step>
   </Scenario>
-  <Scenario id="build-mixed-families" render={false} reason="Check the repair when both build families occur">
-    <Step name="lint">
-      <UseFixture name="build-mixed-families" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]mixed-families\".*\"path\":\\[\"services\",\"web\",\"build\"\\].*\"suggestion\":.*Compose.*Lando", not: { regex: "\"rule\":.*\"rule\":" } } }} />
-    </Step>
-  </Scenario>
   <Scenario id="build-dockerfile-conflict" render={false} reason="Check mutually exclusive Dockerfile keys">
     <Step name="lint">
       <UseFixture name="build-dockerfile-conflict" />

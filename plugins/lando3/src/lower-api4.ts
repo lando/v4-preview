@@ -20,7 +20,8 @@ import {
   droppedMoreHttpPorts,
   rejectedComposeKey,
   rewrittenServiceKey,
-  unsafeBuildSource,
+  unsupportedBuildSsh,
+  unsupportedRemoteContext,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
 
@@ -74,15 +75,9 @@ export const lowerApi4Service = (
       }),
     );
   };
-  const unsafe = (relative: Lando3Path): void => {
+  const remoteContext = (relative: Lando3Path): void => {
     cursor.acceptNoOp(relative);
-    diagnostics.push(
-      unsafeBuildSource({
-        ctx,
-        relative,
-        detail: "Remote contexts and host SSH forwarding are not allowed.",
-      }),
-    );
+    diagnostics.push(unsupportedRemoteContext({ ctx, relative }));
     blocked = true;
   };
   const image = service.image;
@@ -110,14 +105,17 @@ export const lowerApi4Service = (
       build.args = Object.fromEntries(args.entries.map(({ name, value }) => [name, value]));
     }
     if (Object.keys(build).length > 1) patch.build = build;
-    if (image.ssh) unsafe(["image", "ssh"]);
-    else cursor.acceptNoOp(["image", "ssh"]);
+    cursor.acceptNoOp(["image", "ssh"]);
+    if (image.ssh) {
+      diagnostics.push(unsupportedBuildSsh({ ctx, relative: ["image", "ssh"] }));
+      blocked = true;
+    }
     for (const key of ["context", "groups", "steps"]) cursor.take(["image", key]);
     entries(image.context).forEach((item, index) => {
       if (hasPlainObjectPrototype(item)) dropOwned(item, ["image", "context", index]);
       const source = hasPlainObjectPrototype(item) ? (item.source ?? item.src) : item;
       if (typeof source === "string" && (source.includes("://") || source.startsWith("git@")))
-        unsafe(["image", "context", index]);
+        remoteContext(["image", "context", index]);
       else drop(["image", "context", index]);
     });
     for (const key of ["tag", "buildx", "buildkit"]) if (image[key] !== undefined) drop(["image", key]);

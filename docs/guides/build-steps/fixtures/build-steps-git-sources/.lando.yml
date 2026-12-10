@@ -1,0 +1,13 @@
+name: build-steps-git-sources
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      artifact:
+        - run: make -C /opt/tool install
+          user: root
+          sources:
+            - git: git@github.com:acme/tool.git
+              ref: v2.1.0
+              path: /opt/tool

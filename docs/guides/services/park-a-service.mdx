@@ -179,6 +179,8 @@ Here `started` is `["db", "web"]` and `parked` is `["web"]`.
 
 `whenStopped` only matters when the service is stopped. A tool runs in a service that is already running as it is, parked or not: run `lando bundle install` after `lando start` and it runs in the running `web` as it is. A tool that has to start its stopped service starts that service's prerequisites normally, so a prerequisite you parked is replaced and runs its own command again. Set `whenStopped` on a task, or on one step of a multi-step task to override the task's value. It isn't accepted in `toolingDefaults`, so every task that parks says so itself.
 
+Steps in the task's [`pre-<task>` and `post-<task>` events](../events/task-events.mdx) that run in a stopped service start it the same way before they run. A `cmd` step has no `whenStopped` of its own, so it starts its service normally, and a `task:` step uses that task's `whenStopped`. The services they start appear in the tool's `started` and `parked` lists too.
+
   <Scenario id="tool-parks-its-service" render>
     <Step name="tool-before-start">
       <UseFixture name="park-demo" />
@@ -274,6 +276,22 @@ expect(lastRun.exitCode).toBe(0);`} displayCode={`lando --format=json ruby --ver
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bracket-step-starts-task-service" render={false} reason="A bare pre-task step runs in the task's stopped service, which Lando starts first while the primary keeps running">
+    <Step name="bracket-starts-worker">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: park-bracket\nprimary: app\nservices:\n  app:\n    type: ruby:3.3\n  worker:\n    type: ruby:3.3\ntooling:\n  work:\n    service: worker\n    cmd: [ruby]\n    wrapper: true\nevents:\n  pre-work:\n    - echo before\n"));
+lastRun = yield* context.runCli("lando start -s app --format=json");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando --format=json work --version");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"worker"/);
+expect(lastRun.stdout).toMatch(/"stdout":"sh -c echo before[\s\S]*\\nruby --version\\n"/);
+expect(lastRun.stdout).toMatch(/"started":\["worker"\]/);
+expect(lastRun.stdout).not.toMatch(/"parked":/);
+lastRun = yield* context.runCli("lando destroy -y");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando --format=json work --version`} />
     </Step>
   </Scenario>
 

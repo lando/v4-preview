@@ -1221,6 +1221,43 @@ ${command}`;
     expect(workflow.split("run-guide-scenarios.ts --non-live").length - 1).toBe(1);
   });
 
+  test("a split guide scenario cell runs one leg per --shard index of the same selection", () => {
+    const GuideScenarioJob = Schema.Struct({
+      strategy: Schema.optionalKey(
+        Schema.Struct({
+          "fail-fast": Schema.Boolean,
+          matrix: Schema.Struct({ shard: Schema.optionalKey(Schema.Array(Schema.Number)) }),
+        }),
+      ),
+      steps: Schema.Array(
+        Schema.Struct({ name: Schema.optionalKey(Schema.String), run: Schema.optionalKey(Schema.String) }),
+      ),
+    });
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Unknown) }),
+    )(Bun.YAML.parse(renderCiWorkflow()));
+
+    for (const platform of CI_PLATFORMS) {
+      const jobId =
+        platform.id === "linux-x64" ? "guide-scenarios-linux-x64-runner" : `guide-scenarios-${platform.id}`;
+      const job = Schema.decodeUnknownSync(GuideScenarioJob)(jobs[jobId]);
+      const run = job.steps.find((step) => step.name === "Run generated guide scenarios")?.run ?? "";
+      const shards = platform.guideScenarioShards;
+
+      expect({
+        jobId,
+        legs: job.strategy?.matrix.shard ?? [],
+        shardArgs: run.match(/--shard(?:\$\{\{[^}]*\}\}|\S)*/g) ?? [],
+        failFast: job.strategy?.["fail-fast"] ?? false,
+      }).toEqual({
+        jobId,
+        legs: shards === 1 ? [] : Array.from({ length: shards }, (_, index) => index + 1),
+        shardArgs: shards === 1 ? [] : [`--shard=\${{ matrix.shard }}/${shards}`],
+        failFast: false,
+      });
+    }
+  });
+
   test("runs startup and tooling perf budgets as a branch-protectable Linux x64 gate", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");

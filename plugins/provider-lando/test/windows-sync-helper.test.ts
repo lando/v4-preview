@@ -216,6 +216,7 @@ describe("Windows named-volume sync helper", () => {
       Cmd: ["while :; do sleep 3600; done"],
       User: "0:0",
       HostConfig: {
+        LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
         Binds: ["demo-web-app-mount:/sync:rw"],
         NetworkMode: "none",
         RestartPolicy: { Name: "unless-stopped" },

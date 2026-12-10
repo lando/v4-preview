@@ -1,4 +1,9 @@
-import type { BuildScript, BuildScriptStep, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
+import type {
+  ArtifactBuildScript,
+  ArtifactBuildScriptStep,
+  ServiceConfig,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import { serviceAppMount } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution } from "@lando/sdk/services";
 import { Predicate } from "effect";
@@ -10,12 +15,15 @@ import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draf
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
 export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
 
-type NormalizedBuildStep = Exclude<BuildScriptStep, string>;
+type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 
-const normalizeBuildStep = (step: BuildScriptStep): NormalizedBuildStep =>
+const normalizeBuildStep = (step: ArtifactBuildScriptStep): NormalizedBuildStep =>
   typeof step === "string" ? { run: step } : step;
 
-export const normalizeBuildScripts = (value: BuildScript | undefined): ReadonlyArray<NormalizedBuildStep> => {
+/** `build.app` scripts are the `build.artifact` form without `sources`, so both normalize here. */
+export const normalizeBuildScripts = (
+  value: ArtifactBuildScript | undefined,
+): ReadonlyArray<NormalizedBuildStep> => {
   if (value === undefined) return [];
   if (typeof value === "string") return [{ run: value }];
   if ("run" in value) return [value];

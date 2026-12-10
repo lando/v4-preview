@@ -65,8 +65,30 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-app-sources",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ComposeKeyRejectedError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-dockerfile",
+      "digest": "c1572f6d4aea916b3ae1b8277a373f7a0ba2bd4db1a2c88d779880a81488ec47"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-git-sources",
+      "digest": "3f0228e70dc16cda2980564a6e3cb110d0624f370904310031f950a6028eaf36"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
@@ -74,6 +96,18 @@
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare-mixed-users",
+      "digest": "c29831bbdf1097bd410bdb6b3be01ee2d7413ba032abf8df72125f44f967d051"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare",
+      "digest": "2bc2b8bc7a402c5a63bdb6a29da5ff7def094203fa470b2807354ac79470683f"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-private-clone",
+      "digest": "24c4a418ffd5caa7be0281bf621fa77b004abc36043e0a730f5f0856a18b6938"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",
@@ -160,6 +194,10 @@
       "digest": "eff4ccb649e3da396f2e7983962ccb65927d44cfdb482938bf8a359a5b9c6785"
     },
     {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/local-ca-trust",
+      "digest": "d5d50b83dc5a9b0cc2e232ffe5a811532fe88255dcc98aa01d43554199eb841f"
+    },
+    {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
       "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },
@@ -178,6 +216,10 @@
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-configs-phpini",
       "digest": "31d47121fc6cd3b48dd655d7fb64f7f87228dcf731f426277748e68ab1579589"
+    },
+    {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
+      "digest": "3c7c8bf6c875ca9a3c89a7a26be28b6c03db56adaf98e8db11b73534f6a9646c"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-resource-invalid-cpus",
@@ -232,13 +274,6 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/build-empty",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileValidationError"
-      }
-    },
-    {
-      "fixture": "docs/guides/config-lint/fixtures/build-mixed-families",
       "invalid": {
         "status": "invalid",
         "tag": "LandofileValidationError"
@@ -494,6 +529,27 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-dockerfile-hooks",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-events",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-global-storage",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-layers",
       "invalid": {
         "status": "invalid",
@@ -506,6 +562,20 @@
     },
     {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-ports-mounts",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-questions",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-service-option",
       "invalid": {
         "status": "invalid",
         "tag": "Lando3LandofileDetected"
@@ -526,8 +596,16 @@
       }
     },
     {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
+      "digest": "54223ac7c648915dfc833b3bff23ff97763a4c435c76bd7d694fa393b830ed37"
+    },
+    {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
       "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
+    },
+    {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle",
+      "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
@@ -672,12 +750,28 @@
       "digest": "f0049e28195bfe88781ce531c40ed08c23b7e2ff0d623e2120948eb34fea7948"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-destroy-order",
+      "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-ephemeral",
+      "digest": "b75e26b0152682dbbf6e51a3c652bcedffdfa5fc4aa231d71d79a833f270c46d"
+    },
+    {
       "fixture": "docs/guides/events/fixtures/events-failure",
       "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-host-shell",
       "digest": "463575fafc436d835d47cf49ddd68532d0d761598f9df741a61297e839176505"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-pre-start-container",
+      "digest": "d287c66215bd9cd8313e659b3518e22f4746b60a36271d1b71b79a62f0e852f9"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-stopped-service",
+      "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
@@ -882,6 +976,10 @@
     {
       "fixture": "docs/guides/flags-and-args/fixtures/malformed-task",
       "digest": "38bea87cbb745818b7960bc0079e07d5e38e2e7ef3ed2f4dc0fc4b91bc452ed5"
+    },
+    {
+      "fixture": "docs/guides/flags-and-args/fixtures/prompt-demo",
+      "digest": "99ba742f16b93249391075408c18bb0ac1338331bbb0c5aaf8c4221fa3499778"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/shared-flag-names",
@@ -1848,6 +1946,10 @@
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/select-services",
+      "digest": "2ea6efe58716a4c510e10ed0442a75cecab06a87e044ae899663acacc1f0dbef"
+    },
+    {
       "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
       "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
     },
@@ -1946,6 +2048,14 @@
       }
     },
     {
+      "fixture": "docs/guides/storage/fixtures/share-storage-refused",
+      "digest": "9fc05deeacc75428b6a51f6e71fd857e84de0075af35b8dc78eba7c821a47f9d"
+    },
+    {
+      "fixture": "docs/guides/storage/fixtures/share-storage",
+      "digest": "59e909575eec319c410dd96477e08d1981262a9d83bbdf76685a22377b1b1bb9"
+    },
+    {
       "fixture": "docs/guides/storage/fixtures/storage-reset",
       "digest": "74c13ef8258404dd47522f419b2de225c7408c3856e85b6e9cbaae5575f58013"
     },
@@ -1962,12 +2072,20 @@
       "digest": "e9428440bb6271110c980eb54f29938148919d6e1cf0c1922d27a3d54b9b2661"
     },
     {
+      "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
+      "digest": "2195f3709a283099f259f956db44070f4c2003c890e9a9de739b772ca4507510"
+    },
+    {
       "fixture": "docs/guides/task-events/fixtures/bracketed-build",
       "digest": "8e7de357c7c8233f06dcb6729348839a0b812cfc1db1b76c53e70ca0afccd178"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/build-body-fails",
       "digest": "68d0d388aac4224777dcbaa0bb8877537944562b0206e87d03f2499a221569e0"
+    },
+    {
+      "fixture": "docs/guides/task-events/fixtures/flag-selected-brackets",
+      "digest": "84f37d33922e0c38c4b2d6be5b922729f3ec463f914d9c1301c143f2eb8908fa"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/post-build-fails",

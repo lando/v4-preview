@@ -136,6 +136,10 @@ describe("applied plan state layouts", () => {
     const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
     expect(migrateAppliedPlan(encoded, 17)).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(encoded));
   });
+  test("reads a v19 plan, from before bind sync owners, unchanged", () => {
+    const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
+    expect(migrateAppliedPlan(encoded, 19)).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(encoded));
+  });
   test.each([
     { version: 12, part: {}, fact: "the URL" },
     { version: 13, part: { member: "origin" }, fact: "the origin" },
@@ -642,7 +646,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(19);
+    expect(APPLIED_STATE_VERSION).toBe(20);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });

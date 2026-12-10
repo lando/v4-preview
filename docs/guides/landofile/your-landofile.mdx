@@ -53,7 +53,7 @@ Use `appMount:` to configure the project mount. See [the app mount guide](../set
 
 For additional mounts, `mounts:` supports `bind`, `volume`, and `tmpfs`. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. The proposed `copy`, `inline`, `template`, and `disabled` mount types are not available.
 
-Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). Its scope vocabulary includes `global`, but global data storage is not available.
+Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). It accepts `scope: global`, but Lando refuses it on a data store because it does not share data across apps. Use `kind: cache` with its own `key` for rebuildable data that every app may share, or a `mounts:` host bind for data that must survive and be shared; see [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 
 ## Choose the default service
 

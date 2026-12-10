@@ -2,7 +2,12 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { orDieWithRole } from "@lando/sdk/command-result";
 
 import { FileSyncDriftError, FileSyncStartError } from "@lando/sdk/errors";
-import type { AppPlan, FileSyncSessionRef } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BuildPrepareStamp,
+  type FileSyncSessionRef,
+} from "@lando/sdk/schema";
 import type { FileSyncEngineShape, FileSyncError } from "@lando/sdk/services";
 
 import {
@@ -11,7 +16,7 @@ import {
   makeTaskTree,
   runWithTaskTree,
 } from "@lando/sdk/task-progress";
-import { Effect, Option, Scope } from "effect";
+import { Effect, Option, Schema, Scope } from "effect";
 
 import { acquireFileSyncEngine, requireFileSyncPlanCapabilities } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
@@ -279,4 +284,37 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
       interrupt: `${plan.name} file-sync interrupted`,
     },
   );
+});
+
+/**
+ * A `build.prepare` job writes through its service's own sync volume during apply. Flush
+ * those services' sessions after apply so the job's writes are on the host before the
+ * operation reports success.
+ */
+export const flushPreparedFileSyncSessions = Effect.fnUntraced(function* (plan: AppPlan) {
+  const prepared = plan.fileSync.filter(({ session }) =>
+    Schema.is(BuildPrepareStamp)(plan.services[session.service]?.extensions[BUILD_PREPARE_EXTENSION_KEY]),
+  );
+  const first = prepared[0];
+  if (first === undefined) return;
+  const engine = yield* acquireFileSyncEngine(first.engineId);
+  for (const { session } of prepared) {
+    const listed = yield* engine.listSessions({
+      app: session.app,
+      service: session.service,
+      mountKey: session.mountKey,
+    });
+    const live = listed[0];
+    if (listed.length !== 1 || live === undefined || live.status !== "running")
+      return yield* Effect.fail(
+        new FileSyncStartError({
+          engineId: engine.id,
+          sessionSpec: session,
+          message: `The file-sync session for ${session.service}/${session.mountKey} stopped running during start, so Lando cannot confirm that the project and the service's synced copy agree, including any build.prepare writes.`,
+          remediation:
+            "Repair the file-sync session, then run `lando start`. Container-side writes stay in the service's sync volume until the session syncs them.",
+        }),
+      );
+    yield* engine.flushSession(live.ref);
+  }
 });

@@ -173,6 +173,37 @@ test("--non-live keeps the full generated inventory except files with an explici
   }
 });
 
+test("--non-live hands Bun one validated --shard after the non-live files and refuses a leg with no files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-non-live-shard-"));
+  try {
+    const directory = "test/scenarios/generated/guides/example";
+    await mkdir(join(root, directory), { recursive: true });
+    for (const name of ["a", "b"])
+      await writeFile(join(root, directory, `${name}.test.ts`), header("docs", ""));
+    await writeFile(join(root, directory, "live.test.ts"), header("docs", "// @layer: e2e\n"));
+    const files = [`./${directory}/a.test.ts`, `./${directory}/b.test.ts`];
+
+    expect(await expandGuideSelection(["--non-live", "--shard=2/2"], root, {})).toEqual([
+      ...files,
+      "--shard=2/2",
+    ]);
+    await expect(expandGuideSelection(["--non-live", "--shard=1/3"], root, {})).rejects.toThrow(
+      "found 2 non-live scenarios for 3 shards",
+    );
+    await expect(expandGuideSelection(["--non-live", "--shard=3/2"], root, {})).rejects.toThrow(
+      "--shard=<i>/<n>",
+    );
+    await expect(
+      expandGuideSelection(["--non-live", "--shard=1/2", "--shard=2/2"], root, {}),
+    ).rejects.toThrow("Pass only one --shard");
+    await expect(expandGuideSelection(["--non-live", "--shard=1/2", "--bail"], root, {})).rejects.toThrow(
+      "used alone",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 const timingsFile = (files: Readonly<Record<string, number>>): string =>
   `${JSON.stringify({ version: 1, files }, null, 2)}\n`;
 

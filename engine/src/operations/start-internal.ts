@@ -79,6 +79,7 @@ import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overl
 import { withApplyProgress, withGlobalStartProgress } from "./start-progress-phases.ts";
 import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
+import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import type { StopAppPreflight } from "./stop-internal.ts";
 
 export type StartAppError = SdkStartAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -205,15 +206,21 @@ export const launchAdmittedApp = Effect.fnUntraced(function* (
     undefined,
     execution.certificates,
   );
-  yield* announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions });
-  return yield* activateAppLaunch({
-    admitted,
-    plan,
-    certificates,
-    options: resolvedOptions,
-    managed,
-    execution,
-  });
+  return yield* withStepRelayHandoff(
+    admitted.target.app,
+    announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions }).pipe(
+      Effect.andThen(
+        activateAppLaunch({
+          admitted,
+          plan,
+          certificates,
+          options: resolvedOptions,
+          managed,
+          execution,
+        }),
+      ),
+    ),
+  );
 });
 
 type DatabaseCredentialSession = Effect.Success<ReturnType<typeof openDatabaseCredentialSession>>;

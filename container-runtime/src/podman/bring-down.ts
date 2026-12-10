@@ -4,6 +4,7 @@ import {
   type AppPlan,
   type ContainerDisposition,
   type VolumeRemovalCounts,
+  landoAppNetworkName,
   landoOwnedNetworkNames,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
@@ -29,6 +30,7 @@ import {
 } from "../service-stop-schedule.ts";
 import { retainShutdownObservations } from "../stop-container.ts";
 import { type SkippedVolume, deleteVolumeSnapshot } from "../teardown-volumes.ts";
+import { disconnectGlobalAppContainers } from "./app-network-attachment.ts";
 import { type ContainersResult, foldServiceStopOutcomes } from "./bring-down-report.ts";
 import { planVolumeDeletions } from "./plan-volume-deletions.ts";
 import {
@@ -117,6 +119,8 @@ const removeNetwork = Effect.fnUntraced(function* (
     deps.options.ctx,
   );
   if (id === undefined) return false;
+  if (name === landoAppNetworkName(plan))
+    yield* disconnectGlobalAppContainers({ api: deps.api, ctx: deps.options.ctx }, plan, id);
   return yield* request(deps, { method: "DELETE", path: `/networks/${encodeURIComponent(id)}` }).pipe(
     Effect.flatMap((response) => {
       if (response.status === 200 || response.status === 204) {

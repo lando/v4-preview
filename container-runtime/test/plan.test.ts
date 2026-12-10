@@ -172,6 +172,30 @@ describe("container plan helpers", () => {
     },
   );
 
+  test("binds the sync volume of the service that owns an accelerated mount's session", () => {
+    // Given
+    const job: ServicePlan = {
+      ...service,
+      name: ServiceName.make("web-prepare"),
+      mounts: [
+        {
+          type: "bind",
+          source: "/host/app",
+          target: PortablePath.make("/app"),
+          readOnly: false,
+          realization: "accelerated",
+          role: "app",
+          mountKey: "app-mount",
+          syncOwner: "web",
+        },
+      ],
+    };
+    // When
+    const host = Result.getOrThrow(containerHostConfigFragment(plan, job));
+    // Then
+    expect(host.Binds).toEqual(["myapp-web-app-mount:/app"]);
+  });
+
   test("omits ExtraHosts when host aliases are empty", () => {
     // Given
     const withoutAliases = { ...service, hostAliases: [] };

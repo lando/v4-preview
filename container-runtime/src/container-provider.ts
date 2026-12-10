@@ -12,9 +12,11 @@ import type {
   ServicePlan,
 } from "@lando/sdk/schema";
 import type {
+  AppNetworkReconcile,
   ApplyOptions,
   ApplyResult,
   CommandSpec,
+  EphemeralServiceTarget,
   ExecChunk,
   ExecResult,
   ExecTarget,
@@ -42,7 +44,13 @@ import { pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
-import { type BringUpOptions, bringUp, scratchLabelsForPlan } from "./podman/bring-up.ts";
+import { reconcileAppNetworks } from "./podman/app-network-attachment.ts";
+import {
+  type BringUpOptions,
+  bringUp,
+  prepareEphemeralServiceRun,
+  scratchLabelsForPlan,
+} from "./podman/bring-up.ts";
 import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
 import { exec, execStream } from "./podman/exec.ts";
 import { inspect } from "./podman/inspect.ts";
@@ -196,6 +204,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     capabilities,
     redactor: redactorFor(ctx),
     volumeCreationLabels: dialect.volumeCreationLabels,
+    ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
     ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
     ...(api === undefined
@@ -378,6 +387,27 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
       yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
     }),
+    ...(capabilities.appNetworkAttach !== true || api === undefined
+      ? {}
+      : {
+          reconcileAppNetworks: Effect.fnUntraced(function* (
+            target: ServiceSelector,
+            apps: ReadonlyArray<AppPlan>,
+            aliases: ReadonlyArray<string>,
+          ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
+            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
+            if (plan === undefined)
+              return yield* Effect.fail(appliedState.noPlanError(target.app, "reconcileAppNetworks"));
+            const physicalApps = yield* Effect.forEach(apps, transformPlan);
+            return yield* reconcileAppNetworks(
+              { api, ctx },
+              yield* transformPlan(plan),
+              target.service,
+              physicalApps,
+              aliases,
+            );
+          }),
+        }),
     healthyDependencyContinuation: true as const,
     describeCreateConfig: (plan: AppPlan, service: ServicePlan) =>
       describeServiceCreate(
@@ -445,6 +475,36 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         }),
       );
     }),
+    runEphemeralService: (target: EphemeralServiceTarget, command: CommandSpec) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const dataPlane = planState.dataPlane;
+          if (dataPlane === undefined) return yield* Effect.fail(unavailable("runEphemeralService"));
+          if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(target.plan);
+          const { spec, create } = yield* prepareEphemeralServiceRun(
+            yield* transformPlan(target.plan),
+            { service: target.service, ...(target.user === undefined ? {} : { user: target.user }) },
+            command,
+            {
+              ...apiOptions,
+              ...(ensureImage === undefined ? {} : { ensureImage }),
+              ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+              ...(dialect.startFailureRemediation === undefined
+                ? {}
+                : { startFailureRemediation: dialect.startFailureRemediation }),
+              ctx,
+              ...execHelper,
+              platform,
+              userDataRoot: effectiveUserDataRoot,
+              ...(target.resolveServiceEnvironment === undefined
+                ? {}
+                : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
+              ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
+            },
+          );
+          return dataPlane.runServiceStream(spec, create);
+        }),
+      ),
     cleanupOwnedResources: planState.cleanupOwnedResources,
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
       target: Parameters<RuntimeProviderShape["bringDown"]>[0],
@@ -531,6 +591,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "healthyDependencyContinuation"
     | "describeCreateConfig"
     | "apply"
+    | "runEphemeralService"
     | "cleanupOwnedResources"
     | "bringDown"
     | "bringDownObserved"
