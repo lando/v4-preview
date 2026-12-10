@@ -178,7 +178,11 @@ makeTestHttpClient records fetchInitForNetwork output with injected host roots s
 
 ### Test an app feature
 
-`runAppFeatureContract` runs one app feature against service facts you seed and fails with a `ContractFailure` that names the broken guarantee. It shares planning's activation, selector, and mutation-conflict code from `@lando/sdk/app-features`, so the contract cannot drift from a real plan. Pass `env` for the selector environment snapshot (empty by default) and `config` for the feature configuration; a `fromConfig` selector is evaluated exactly as planning evaluates it, and a selector failure surfaces as a contract failure. It checks global service requirements and deterministic endpoint declarations limited to selected services, and exposes each seeded service's `resolutionMetadata` on the same views planning provides. It applies an active feature twice, and both passes must record the same ordered mutator calls with the same arguments, queue the same clone requests, and reject divergent writes through planning's ledger, including non-env fields such as `setCommand`. Set `outcome` to state what the seeded services should make the feature do:
+`runAppFeatureContract` runs one app feature against the service facts you seed. It fails with a `ContractFailure` that names the broken guarantee.
+
+It uses the same activation, selector, and conflict rules the planner uses. A `fromConfig` selector reads only two inputs you provide: `env`, the environment snapshot (empty by default), and `config`, the feature configuration. A selector failure becomes a contract failure.
+
+The contract also checks global service requirements and deterministic endpoint declarations. It runs an active feature twice. Both passes must record the same mutator calls with the same arguments, queue the same clone requests, and agree on every write. Set `outcome` to state what the seeded services should make the feature do:
 
 | `outcome` | The contract requires |
 | --- | --- |
