@@ -2690,9 +2690,9 @@
         "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
       },
       "after": {
-        "digest": "e5ad2e4df2be23ef9f03874331161a242e35d61ccc77c949868df0edca04e9e7"
+        "digest": "91ba4d4f236ce979e67ea05bdc8f0fc95e8c303d721436486f7f193eb8a6b3a0"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds read-only nginx and PHP ini mounts for the large-profile troubleshooting configuration. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, replaces the manual xhprof.ini bind mount with Lando's ini: key, and adds a read-only PHP ini mount that raises xhgui's memory limit. The image moves from xhgui/xhgui:0.23 to ghcr.io/perftools/xhgui:0.25, which carries its own upload limits. The composer tooling task sets wrapper: true so CLI flags pass through to Composer. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     }
   }
 }
