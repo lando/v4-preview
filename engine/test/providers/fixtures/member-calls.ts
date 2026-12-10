@@ -85,6 +85,8 @@ export const memberCalls = {
   execStream: (p) => Stream.runCollect(p.execStream(target, command)),
   run: (p) => p.run(run),
   runStream: (p) => Stream.runCollect(p.runStream(run)),
+  runEphemeralService: (p) =>
+    Stream.runCollect(required(p.runEphemeralService)({ ...target, plan }, command)),
   exportVolume: (p) => Stream.runCollect(p.exportVolume(volume)),
   importVolume: (p) => p.importVolume({ target: volume, archive: Stream.empty, beforeCommit: Effect.void }),
   logs: (p) => Stream.runCollect(p.logs(target, { follow: false })),

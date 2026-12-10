@@ -10,6 +10,7 @@ import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/norma
 import delta from "./fixtures/x-extension-container-user.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
 import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
 import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   FIXTURE_PATH,
@@ -31,6 +32,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
 import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
@@ -256,7 +258,9 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalToolingPrompt(beforePrompt, "bare");
+  const expected = evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforePrompt, "bare")),
+  );
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
   assertProofEquals(expected, current);
   const properties = current.properties;

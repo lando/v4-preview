@@ -21,6 +21,7 @@ import type {
   ComposeAppFeaturesResult,
   RecordedClonedService,
 } from "./app-feature-types.ts";
+import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 
 export {
   decodeAppFeatureConfig,
@@ -94,6 +95,8 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
   const clones: RecordedClonedService[] = [];
   for (const plan of activations) {
     const config = plan.originalDecodedConfig ?? (yield* decodeAppFeatureConfig(plan.feature));
+    const stepCounts = input.services.map((service) => service.buildSteps.length);
+    const firstClone = clones.length;
     const applyExit = yield* Effect.exit(
       Effect.suspend(() =>
         plan.feature.definition.apply(
@@ -113,6 +116,11 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
       if (conflict !== undefined) return yield* Effect.fail(conflict);
       return yield* Effect.failCause(applyExit.cause);
     }
+    const invalidSources = invalidAcquisitionError(plan.feature.definition.id, [
+      ...input.services.flatMap((service, index) => service.buildSteps.slice(stepCounts[index])),
+      ...clones.slice(firstClone).flatMap((clone) => clone.extraBuildSteps ?? []),
+    ]);
+    if (invalidSources !== undefined) return yield* Effect.fail(invalidSources);
     activatedFeatures.push({
       id: plan.feature.definition.id,
       ...(plan.feature.pluginId === undefined ? {} : { pluginId: plan.feature.pluginId }),

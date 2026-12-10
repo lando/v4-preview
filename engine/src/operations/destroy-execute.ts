@@ -2,6 +2,7 @@ import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assemb
 import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { cachePolicyForTeardown, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { executeLockedTeardown } from "./destroy-execute-locked.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
@@ -15,9 +16,14 @@ export const executeTeardown = Effect.fn("AppOperation.executeTeardown")(functio
     if (hasExactVolumeTeardown(provider) && (plan.options.volumes || plan.options.purgeCaches))
       return yield* executeLockedTeardown(plan);
     const stateStore = yield* StateStore;
+    const authored = plan.authored?.plan;
     return yield* withPlanVolumeCoordination({
       plan: target.plan,
-      additionalPlans: plan.applied === undefined ? [] : [plan.applied.plan],
+      // Ephemeral steps' one-offs mount the authored plan's volumes, locked here in order.
+      additionalPlans: [
+        ...(plan.applied === undefined ? [] : [plan.applied.plan]),
+        ...(authored !== undefined && planUsesEphemeralSteps(authored.events) ? [authored] : []),
+      ],
       provider,
       stateStore,
       cachePolicy: cachePolicyForTeardown(plan.options),

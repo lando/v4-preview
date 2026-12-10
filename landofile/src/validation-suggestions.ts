@@ -84,6 +84,17 @@ const serviceKeyHomeSuggestion = (path: ValidationIssuePath, parsed: unknown): s
   return home === undefined ? undefined : `Use ${home[0]} instead: "${key}" is not a service-level key.`;
 };
 
+// `services.<name>.build.<app|prepare>.sources` or `services.<name>.build.<app|prepare>.<index>.sources`.
+const isAppStepSources = (path: ValidationIssuePath): boolean =>
+  path[0] === "services" &&
+  path[2] === "build" &&
+  (path[3] === "app" || path[3] === "prepare") &&
+  path.at(-1) === "sources" &&
+  (path.length === 5 || (path.length === 6 && typeof path[4] === "number"));
+
+const APP_STEP_SOURCES_SUGGESTION =
+  "Move sources to a build.artifact step, which copies the repository into the image. A build.app step runs in the started container with your SSH agent, so it can run git clone itself.";
+
 const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
   if (issue.path[0] === "services" && issue.path.length > 2) {
     const servicePath = issue.path.slice(2).map(String);
@@ -169,6 +180,12 @@ const reasonSuggestion = (
       return "Keep exactly one of dockerfile and dockerfile_inline.";
     case "build.empty":
       return "Remove build or add an image-build or build-script key.";
+    case "build.git-locator":
+      return "Write the repository's plain HTTPS or SSH clone URL, or its absolute path on your machine.";
+    case "build.git-credentials":
+      return "Remove the credentials from the locator, including a user@ part such as the one Bitbucket or Azure DevOps clone URLs carry, and let host Git sign in: use an SSH URL with your key loaded in your SSH agent, or store HTTPS credentials in your Git credential helper.";
+    case "build.git-relative-path":
+      return "Use the repository's absolute path on your machine, or a remote URL.";
     default:
       return undefined;
   }
@@ -183,6 +200,7 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
   switch (issue._tag) {
     case "Unexpected":
       return (
+        (isAppStepSources(path) ? APP_STEP_SOURCES_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??

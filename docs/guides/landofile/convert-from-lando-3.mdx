@@ -141,7 +141,7 @@ A Lando 3 tooling task could take over a core command name, such as `pull`, `pus
 
 Conversion keeps bare `pre-<task>` and `post-<task>` commands without a service when the task supplies one. They follow the task's service, even when a flag selects it at runtime. A command that explicitly named a service keeps that target. See [Run steps before and after a tooling task](../events/task-events.mdx).
 
-Lando 3 started a stopped service to run an event command; Lando 4 event steps never start one. Conversion keeps container commands in `pre-start`, `post-stop`, `post-destroy`, `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy`, and adds a `needs-review` note to each. In the first three the step fails while its service is down, so the note names where to move it. In the others Lando 4 skips the step with a warning when its service is not running. See [Steps and stopped services](./events.mdx#steps-and-stopped-services).
+Lando 3 started a stopped service to run an event command; Lando 4 event steps never start one. Conversion keeps container commands in `pre-start`, `post-stop`, `post-destroy`, `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy`, and adds a `needs-review` note to each. In `pre-start` and `post-stop` it sets `ephemeral: true`, so the command runs in a temporary container created from the service, with its image, files, and settings but without the service's own process or the other services; the note says to move a command that needs them, such as a database dump, to `post-start` or `pre-stop`. In `post-destroy` the step fails because the service is gone, so the note says to move it to `pre-destroy`. In the others Lando 4 skips the step with a warning when its service is not running. See [Steps and stopped services](./events.mdx#steps-and-stopped-services).
 
 ## What converts and what doesn't
 
@@ -169,7 +169,9 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent: { sidecar: false }` | No |
 | A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | `unsupported`, naming the versions you can pick | Yes |
-| Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; image build `ssh`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
+| `api: 4` `image.ssh`, or Compose `build.ssh` | `unsupported`. Lando 4 image builds can't use your SSH agent or keys. List the repository under `sources:` on a `build.artifact` step so Lando fetches it on your host, or clone it after start in a `build.app` step or `post-start` event, which get your SSH agent on every service except those on the `l337` base, such as `type: compose`. A converted `l337` or raw Compose service is `type: compose` and gets no agent, so clone on your host into its app folder; see [Fetch private code](../services/build-steps.mdx#fetch-private-code) | Yes |
+| `api: 4` remote `image.context` source, such as an `https://` URL or `git@host:repo` | `unsupported`. Lando 4 doesn't fetch remote build contexts. For a git repository the image build needs, `sources:` on a `build.artifact` step copies it into the image; that isn't a drop-in replacement for a remote Dockerfile context. See [Copy a repository into the image](../services/build-steps.mdx#copy-a-repository-into-the-image) | Yes |
+| Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
 | `lando pull`, `lando push`, or `lando share` in a command | `unsupported` | Yes |
 | Hosting-platform recipes, `drupal7` through `drupal9`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
 
@@ -194,7 +196,7 @@ Two differences from Lando 3 get a `needs-review` note on services with `build` 
 - A `build_as_root` hook runs in the image build, so it can't read your project. Move one that does, for example a script under `/app`, to `build.app` with `user: root`.
 - A `build` hook runs in a one-off job container, so only what it writes to your project or to the service's volumes stays. `composer install` and `npm ci` write to the project and keep working. Move a hook that installs into the container's own filesystem to `build.artifact`. See [Run steps before the service starts](../services/build-steps.mdx#run-steps-before-the-service-starts).
 
-Where file sync accelerates the service's app mount, Lando refuses `build.prepare` steps, so set `appMount.accelerate: false` on that service or move the steps to `build.app`.
+Converted `build` hooks run the same way where file sync accelerates the service's app mount: the job writes to the service's synced copy of your project, and those writes reach your project before `lando start` finishes.
 
 ### Service versions
 
@@ -566,6 +568,19 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       </Step>
     </Hidden>
     <Step name="questions-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stopped-service-event-commands" render={false} reason="pre-start and post-stop container commands convert to ephemeral steps that lint accepts">
+    <Step name="convert-stopped-service-events">
+      <UseFixture name="lando3-events" />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file="lando3-events/.lando.yml" expect={{ regex: "pre-start:\\s*\\n\\s*- cmd: \"composer install\"\\s*\\n\\s*ephemeral: true\\s*\\n\\s*service: appserver" }} />
+      <Verify file="lando3-events/.lando.yml" expect={{ regex: "post-stop:\\s*\\n\\s*- cmd: \"echo stopped\"\\s*\\n\\s*ephemeral: true\\s*\\n\\s*service: appserver" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "container-step-unavailable" } } }} />
+    </Step>
+    <Step name="stopped-service-events-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

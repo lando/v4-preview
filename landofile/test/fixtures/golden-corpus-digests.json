@@ -65,12 +65,30 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-app-sources",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ComposeKeyRejectedError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-dockerfile",
       "digest": "c1572f6d4aea916b3ae1b8277a373f7a0ba2bd4db1a2c88d779880a81488ec47"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-git-sources",
+      "digest": "3f0228e70dc16cda2980564a6e3cb110d0624f370904310031f950a6028eaf36"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
@@ -86,6 +104,10 @@
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare",
       "digest": "2bc2b8bc7a402c5a63bdb6a29da5ff7def094203fa470b2807354ac79470683f"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-private-clone",
+      "digest": "24c4a418ffd5caa7be0281bf621fa77b004abc36043e0a730f5f0856a18b6938"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",
@@ -514,6 +536,13 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-events",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-global-storage",
       "invalid": {
         "status": "invalid",
@@ -723,6 +752,10 @@
     {
       "fixture": "docs/guides/events/fixtures/events-destroy-order",
       "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-ephemeral",
+      "digest": "b75e26b0152682dbbf6e51a3c652bcedffdfa5fc4aa231d71d79a833f270c46d"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-failure",

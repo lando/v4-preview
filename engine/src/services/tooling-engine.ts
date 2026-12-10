@@ -3,6 +3,11 @@ import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
+  type EnvironmentValueResolverSession,
+  type EphemeralServiceTarget,
+  type ExecChunk,
+  type ExecTarget,
+  type ProviderError,
   type RuntimeProviderShape,
   StreamFrameSink,
   ToolingEngine,
@@ -10,7 +15,7 @@ import {
   type ToolingInvocation,
   collectExecStream,
 } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, type Scope, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
@@ -141,10 +146,17 @@ const execSpec = (input: {
   };
 };
 
-const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
+type OpenCommand = (
+  target: ExecTarget & { readonly plan: AppPlan },
+  spec: CommandSpec,
+  session: EnvironmentValueResolverSession,
+) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+
+const runCommands = Effect.fnUntraced(function* (
   invocation: ToolingInvocation,
   plan: AppPlan,
-  provider: RuntimeProviderShape,
+  provider: Pick<RuntimeProviderShape, "id">,
+  open: OpenCommand,
 ) {
   if (invocation.commands.length === 0) {
     return yield* Effect.fail(noCommandsError(invocation.tool));
@@ -173,7 +185,7 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
       ...(invocation.user === undefined ? {} : { user: invocation.user }),
     };
     const result = yield* collectExecStream(
-      provider.execStream(
+      open(
         target,
         execSpec({
           hostEnv,
@@ -187,6 +199,7 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
           signal: invocation.signal,
           serviceEnv: service.environment,
         }),
+        session,
       ),
       sink,
       { signal: invocation.signal, failure: () => execExitUnobserved(provider.id, service.name) },
@@ -205,6 +218,37 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
   };
   return out;
 }, Effect.scoped);
+
+const providerExecRun = Effect.fn("ToolingEngine.run")(
+  (invocation: ToolingInvocation, plan: AppPlan, provider: RuntimeProviderShape) =>
+    runCommands(invocation, plan, provider, (target, spec) => provider.execStream(target, spec)),
+);
+
+/**
+ * Runs an invocation in a one-off container of its service instead of exec in the running one.
+ * The command, working directory, user, and environment are the ones exec would use; `plan` must
+ * carry the service's built artifact.
+ */
+export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemeral")(
+  (
+    invocation: ToolingInvocation,
+    plan: AppPlan,
+    provider: RuntimeProviderShape,
+    runEphemeralService: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
+    onVolumeCreated?: EphemeralServiceTarget["onVolumeCreated"],
+  ) =>
+    runCommands(invocation, plan, provider, (target, spec, session) =>
+      runEphemeralService.call(
+        provider,
+        {
+          ...target,
+          resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+          ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
+        },
+        spec,
+      ),
+    ),
+);
 
 export const layer = Layer.effect(
   ToolingEngine,

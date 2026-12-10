@@ -163,7 +163,9 @@ ${codegenStep}
 `;
 };
 
-const unitShardList = Array.from({ length: UNIT_SHARD_COUNT }, (_, index) => index + 1).join(", ");
+const shardList = (count: number): string =>
+  Array.from({ length: count }, (_, index) => index + 1).join(", ");
+const unitShardList = shardList(UNIT_SHARD_COUNT);
 
 const renderUnitTests = (): string => `  unit-tests-linux-x64-shard:
     needs: ${CONTAINER_HELPER_JOB_ID}
@@ -886,21 +888,33 @@ ${landoManagedPodmanTeardownCommands}
           if-no-files-found: ignore
           retention-days: 7`;
 
+// Bun's --shard deals the selected files round-robin in path order, so the legs partition the
+// selection. Each leg passes the cell's whole selection (the directory glob, or macOS Intel's
+// --non-live list) and Bun picks its share.
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
-  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
+  const shards = platform.guideScenarioShards;
+  const shardArg = shards > 1 ? ` --shard=\${{ matrix.shard }}/${shards}` : "";
+  const guideSelection = `${platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**"}${shardArg}`;
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
-  const matrixBlock = isLinuxX64
-    ? `    strategy:
+  const matrixAxes = [
+    ...(isLinuxX64 ? [`        runs-on: [${linuxX64RunnerList}]`] : []),
+    ...(shards > 1 ? [`        shard: [${shardList(shards)}]`] : []),
+  ];
+  const matrixBlock =
+    matrixAxes.length === 0
+      ? ""
+      : `    strategy:
       fail-fast: false
       matrix:
-        runs-on: [${linuxX64RunnerList}]
-`
-    : "";
+${matrixAxes.join("\n")}
+`;
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
-  const timingLabel = isLinuxX64
-    ? `guide-scenarios-${platform.id}/\${{ matrix.runs-on }}`
-    : `guide-scenarios-${platform.id}`;
+  const timingLabel = [
+    `guide-scenarios-${platform.id}`,
+    ...(isLinuxX64 ? ["${{ matrix.runs-on }}"] : []),
+    ...(shards > 1 ? ["shard ${{ matrix.shard }}"] : []),
+  ].join("/");
 
   const runnerJob = `  ${runnerJobId}:
     needs: [${staticNeeds}]
@@ -957,7 +971,7 @@ const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        shard: [${Array.from({ length: GUIDE_E2E_SHARD_COUNT }, (_, index) => index + 1).join(", ")}]
+        shard: [${shardList(GUIDE_E2E_SHARD_COUNT)}]
     runs-on: \${{ matrix.runs-on }}
     timeout-minutes: 30
     steps:

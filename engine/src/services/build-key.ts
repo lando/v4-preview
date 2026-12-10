@@ -122,7 +122,11 @@ export const buildStepsFor = (service: ServicePlan): ReadonlyArray<unknown> => {
   return Array.isArray(buildSteps) ? [...buildSteps] : [];
 };
 
-// A file is identified by its bytes: its URL is a location, so a mirror change never rebuilds.
+const FULL_COMMIT = /^[a-f\d]{40}$/iu;
+
+// A file is identified by its bytes: its URL is a location, so a mirror change never rebuilds. A git
+// source pinned to a full commit is identified by that commit alone; a tag, branch, or default branch
+// names no content, so its URL and ref name enter the key and the tree is resolved again on a rebuild.
 const acquisitionInput = (value: unknown): unknown => {
   if (!Schema.is(ServiceBuildAcquisition)(value)) return undefined;
   switch (value.kind) {
@@ -145,6 +149,15 @@ const acquisitionInput = (value: unknown): unknown => {
         contextName: value.contextName,
         path: value.path,
         executable: value.executable,
+      };
+    case "git":
+      return {
+        kind: value.kind,
+        ...(value.ref !== undefined && FULL_COMMIT.test(value.ref)
+          ? { commit: value.ref.toLowerCase() }
+          : { url: value.url, ref: value.ref ?? "HEAD" }),
+        contextName: value.contextName,
+        destination: value.destination,
       };
     default: {
       const exhaustive: never = value;

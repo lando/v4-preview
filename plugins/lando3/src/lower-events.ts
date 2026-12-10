@@ -20,24 +20,33 @@ const LIFECYCLE = new Set(
   ]),
 );
 
-// Lando 3 started a stopped service to run an event command. Lando 4 event steps never start one.
-const STOPPED_SERVICE_EVENTS = new Set(["pre-start", "post-stop", "post-destroy"]);
+// Lando 3 started a stopped service to run an event command. Lando 4 event steps never start one:
+// in these events the step runs in a one-off container of the service instead.
+const ONE_OFF_EVENTS = new Set(["pre-start", "post-stop"]);
 const TEARDOWN_PRE_EVENTS = new Set(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"]);
 
-const reportStoppedService = (
+/** Fields a converted container step needs in its lifecycle event, after reporting the change. */
+const lifecycleStepFields = (
   event: string,
   service: string,
   path: ReadonlyArray<string | number>,
   report: Report,
-) => {
-  if (STOPPED_SERVICE_EVENTS.has(event)) {
+): { readonly ephemeral?: true } => {
+  if (ONE_OFF_EVENTS.has(event)) {
     report(
       "needs-review",
       path,
-      `Lando 3 started ${service} to run this command; Lando 4 does not, and runs ${event} while ${service} is not running, so the step fails.`,
-      event === "pre-start"
-        ? `Move the command to services.${service}.build.app or post-start, or set service: ":host" if it does not need the container.`
-        : `Move the command to ${event === "post-stop" ? "pre-stop" : "pre-destroy"}, or set service: ":host" if it does not need the container.`,
+      `Lando 3 started ${service} to run this command; Lando 4 runs it in a one-off container of ${service} (ephemeral: true), with the same image, mounts, environment, and user, but without ${service}'s own process or its peers.`,
+      `If the command needs a running ${service} or another service, such as a database, move it to ${event === "pre-start" ? "post-start" : "pre-stop"}.`,
+    );
+    return { ephemeral: true };
+  }
+  if (event === "post-destroy") {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 runs post-destroy after removing ${service}, so the step fails.`,
+      `Move the command to pre-destroy, or set service: ":host" if it does not need the container.`,
     );
   } else if (TEARDOWN_PRE_EVENTS.has(event)) {
     report(
@@ -47,6 +56,7 @@ const reportStoppedService = (
       `Start the app before ${event.slice(4)} when this step must run, or set service: ":host" if it does not need the container.`,
     );
   }
+  return {};
 };
 
 export interface EventLoweringInput {
@@ -146,8 +156,11 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
             "Add a separate step for this service if it should run.",
           );
         }
-        lowered.push({ cmd, service });
-        if (lifecycle) reportStoppedService(event, service, stepPath, report);
+        lowered.push({
+          cmd,
+          service,
+          ...(lifecycle ? lifecycleStepFields(event, service, stepPath, report) : {}),
+        });
         return;
       }
       const cmd = lowerText(step, stepPath, report);
@@ -166,14 +179,17 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         lowered.push({ cmd });
         return;
       }
-      lowered.push({ cmd, service: appDefault });
       report(
         "generated",
         stepPath,
         `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
-      if (lifecycle) reportStoppedService(event, appDefault, stepPath, report);
+      lowered.push({
+        cmd,
+        service: appDefault,
+        ...(lifecycle ? lifecycleStepFields(event, appDefault, stepPath, report) : {}),
+      });
     });
     if (lowered.length > 0) events[event] = lowered;
   }

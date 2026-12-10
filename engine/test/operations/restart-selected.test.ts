@@ -3,6 +3,7 @@ import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } fr
 import {
   AbsolutePath,
   type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
@@ -855,6 +856,74 @@ describe("selected service restart", () => {
       );
     },
   );
+});
+
+describe.each(["restart", "rebuild"] as const)("selected %s of a service with build.prepare", (operation) => {
+  test("settles its paused file-sync session before the job can run, and flushes after", async () => {
+    // Given an accelerated web whose build.prepare job writes through its sync volume, and a paused session.
+    const accelerated = withAcceleratedBind(plan, web.name, {
+      type: "bind",
+      source: plan.root,
+      target: PortablePath.make("/app"),
+      readOnly: false,
+      realization: "accelerated",
+      mountKey: "app-mount",
+      excludes: [],
+    });
+    const stamped = accelerated.services[web.name];
+    if (stamped === undefined) throw new Error("Expected web");
+    const plannedApp: AppPlan = {
+      ...accelerated,
+      services: {
+        [web.name]: {
+          ...stamped,
+          extensions: {
+            ...stamped.extensions,
+            [BUILD_PREPARE_EXTENSION_KEY]: { job: "web-prepare", digest: "d".repeat(64) },
+          },
+        },
+      },
+    };
+    const order: string[] = [];
+    let status: FileSyncSessionInfo["status"] = "paused";
+    const selected = runSelected(plannedApp, {
+      operation,
+      services: [web.name],
+      appliedFileSyncState: "accelerated",
+      onStop: () => void order.push("stop"),
+      onApply: () => void order.push("apply"),
+      fileSync: {
+        ...TestFileSyncEngine,
+        id: "mutagen",
+        isAvailable: Effect.succeed(true),
+        listSessions: () =>
+          Effect.sync(() =>
+            plannedApp.fileSync.map(({ session }) => ({
+              ref: FileSyncSessionRef.make("sess-web"),
+              app: session.app,
+              service: session.service,
+              mountKey: session.mountKey,
+              spec: session,
+              status,
+              lastUpdatedAt: DateTime.makeUnsafe("2026-05-28T00:00:00Z"),
+            })),
+          ),
+        createSession: () => Effect.die("Selected relaunch must preserve existing sessions"),
+        resumeSession: () =>
+          Effect.sync(() => {
+            status = "running";
+            order.push("resume");
+          }),
+        flushSession: () => Effect.sync(() => void order.push("flush")),
+      },
+    });
+
+    // When
+    await Effect.runPromise(selected.operation);
+
+    // Then the session is running and settled before web stops and the job's apply, and flushed after.
+    expect(order).toEqual(["resume", "flush", "stop", "apply", "flush"]);
+  });
 });
 
 /** A scanner that answers every URL it is given with one verdict and records what it probed. */

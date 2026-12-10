@@ -11,6 +11,7 @@ import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/norma
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
 import { evolveHistoricalAuthoringProjection } from "./x-extension-authoring-projection-proof.ts";
 import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
 import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
@@ -24,6 +25,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIncludeChecksum } from "./x-extension-include-checksum-proof.ts";
 import { evolveHistoricalIncludeWhen } from "./x-extension-include-when-proof.ts";
@@ -188,7 +190,9 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
       ),
     ),
   );
-  const expected = evolveHistoricalToolingPrompt(beforePrompt, "directive");
+  const expected = evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforePrompt, "directive")),
+  );
   const result = source === "input" ? evolveHistoricalRecipeSecretReferences(expected) : expected;
   evolvedTypedCache.set(source, result);
   return result;
@@ -272,19 +276,21 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalBuildPrepare(
-      evolveHistoricalBuildSteps(
-        evolveHistoricalWhenStopped(
-          evolveHistoricalIni(
-            evolveHistoricalEnvironmentName(
-              evolveHistoricalScheduleOverlap(
-                evolveHistoricalPrimary(
-                  evolveHistoricalMountCreateHostPath(
-                    evolveHistoricalPackageCache(
-                      evolveHistoricalDotenv(
-                        evolveHistoricalRouteMembers(
-                          evolveSchemaParity(historicalRepair, "services"),
-                          "authoring",
+    const repaired = evolveHistoricalBuildSources(
+      evolveHistoricalBuildPrepare(
+        evolveHistoricalBuildSteps(
+          evolveHistoricalWhenStopped(
+            evolveHistoricalIni(
+              evolveHistoricalEnvironmentName(
+                evolveHistoricalScheduleOverlap(
+                  evolveHistoricalPrimary(
+                    evolveHistoricalMountCreateHostPath(
+                      evolveHistoricalPackageCache(
+                        evolveHistoricalDotenv(
+                          evolveHistoricalRouteMembers(
+                            evolveSchemaParity(historicalRepair, "services"),
+                            "authoring",
+                          ),
                         ),
                       ),
                     ),

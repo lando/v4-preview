@@ -14,6 +14,7 @@ import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/norma
 import sensitivityDelta from "./fixtures/x-extension-tooling-sensitivity.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
 import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
 import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   CLOSED_EXTENSION_JUSTIFICATION,
@@ -43,6 +44,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
@@ -173,7 +175,10 @@ const beforeToolingPrompt = (): JsonSchema =>
     ),
   );
 
-const expectedLandofile = (): JsonSchema => evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare");
+const expectedLandofile = (): JsonSchema =>
+  evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare")),
+  );
 
 describe("closed x-* extension artifact repair", () => {
   test("pins the independently reviewed tooling sensitivity delta and source provenance", async () => {

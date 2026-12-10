@@ -192,6 +192,21 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "runStream is Stream-typed",
   );
   yield* requireContract(
+    (provider.capabilities.ephemeralServiceRun === true) === (provider.runEphemeralService !== undefined),
+    "runEphemeralService is present exactly when capabilities.ephemeralServiceRun is true",
+    provider.capabilities.ephemeralServiceRun,
+  );
+  if (provider.runEphemeralService !== undefined)
+    yield* requireContract(
+      isStream(
+        provider.runEphemeralService(
+          { app: TEST_APP_ID, service: TEST_SERVICE_NAME, plan: testAppPlan },
+          { command: ["echo", "ok"] },
+        ),
+      ),
+      "runEphemeralService returns a Stream of stdio chunks",
+    );
+  yield* requireContract(
     Effect.isEffect(provider.bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: true })),
     "bringDown is Effect-typed",
   );

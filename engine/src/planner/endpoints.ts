@@ -31,11 +31,7 @@ import {
 } from "@lando/sdk/schema";
 import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Schema } from "effect";
-import {
-  type SelectedFileSyncPolicy,
-  recordFileSyncPolicy,
-  serviceFileSyncPolicy,
-} from "../plugins/file-sync-policy.ts";
+import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
@@ -48,7 +44,7 @@ import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
-import { collectFileSyncEntries } from "./file-sync.ts";
+import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
@@ -590,9 +586,10 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     serviceHostnames,
     stores: stores.values(),
     fileSync,
-    fileSyncPolicy: recordFileSyncPolicy({
+    fileSyncPolicy: plannedFileSyncPolicy({
       selected: selectedEngine,
       services: servicePolicies,
+      jobs: [...dependencyServices.values(), ...prepared.values()],
       ordinaryReason: input.ordinaryFileSyncReason,
     }),
     routes: prioritizeRoutes(routeAccumulator.routes),

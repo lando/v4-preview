@@ -14,6 +14,7 @@
 import { type Effect, Schema } from "effect";
 
 import type { ServiceFeatureError } from "../errors/index.ts";
+import { BuildGitSource } from "../schema/artifacts.ts";
 import type {
   ArtifactBuildSpec,
   ArtifactRef,
@@ -45,7 +46,7 @@ import type { ServiceTypeHostFacts } from "./plugins.ts";
  * through a file-sync engine is decided later by core's finalization stage.
  */
 export type ServiceMountIntent =
-  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "origin">
+  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "syncOwner" | "origin">
   | Omit<TmpfsMountPlan, "origin">
   | Omit<InlineMountPlan, "origin">;
 
@@ -153,7 +154,24 @@ const FileBuildAcquisition = Schema.Struct({
   executable: Schema.Boolean,
 });
 
-export const ServiceBuildAcquisition = Schema.Union([NpmBuildAcquisition, FileBuildAcquisition]);
+/**
+ * One git repository fetched on the host, its `.git` directory removed, and copied to `destination` in
+ * the image. A full commit `ref` pins the tree; a tag, branch, or absent ref is resolved on each build.
+ */
+const GitBuildAcquisition = Schema.Struct({
+  kind: Schema.Literal("git"),
+  // The authored locator rules, so no plan-carried locator can hold a credential.
+  url: BuildGitSource.fields.git,
+  ref: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
+  contextName: BuildAcquisitionContextName,
+  destination: BuildAcquisitionImagePath,
+});
+
+export const ServiceBuildAcquisition = Schema.Union([
+  NpmBuildAcquisition,
+  FileBuildAcquisition,
+  GitBuildAcquisition,
+]);
 export type ServiceBuildAcquisition = typeof ServiceBuildAcquisition.Type;
 
 export interface ServiceBuildStepIntent {

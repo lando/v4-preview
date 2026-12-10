@@ -127,6 +127,7 @@ export const testCapabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  ephemeralServiceRun: true,
   serviceInit: true,
   parkedServices: true,
   serviceLogs: true,

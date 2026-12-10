@@ -92,27 +92,35 @@ export interface LandofileEventPlan {
   readonly skipLevel?: "info" | "warn";
 }
 
+/** A resolved event plan whose skip notice, if any, is published only by `announce`. */
+export interface PreparedLandofileEventPlan {
+  readonly resolved: LandofileEventPlan;
+  readonly announce: Effect.Effect<void, never, EventService>;
+}
+
 /**
  * The plan whose Landofile `events:` and `hostEvents` steps a lifecycle operation runs.
  *
  * A desired target (one resolved from a Landofile) already carries them. A target read back
  * from applied state carries none, because Landofile events come from the current Landofile
  * rather than from whatever was applied: this plans the Landofile at the applied root and
- * returns it when it still describes the applied app. Otherwise it publishes one notice and
- * returns the applied plan with no events, so the operation runs its lifecycle without
- * Landofile steps and reports that in its result.
+ * returns it when it still describes the applied app. Otherwise `announce` publishes one notice
+ * and the plan carries no events, so the operation runs its lifecycle without Landofile steps
+ * and reports that in its result. Preparing publishes nothing, so a caller can resolve the plan
+ * before it may emit events.
  */
-export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
+export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
 ): Effect.fn.Return<
-  LandofileEventPlan,
+  PreparedLandofileEventPlan,
   never,
-  AppPlanner | EventService | LandofileService | RuntimeProviderRegistry
+  AppPlanner | LandofileService | RuntimeProviderRegistry
 > {
-  if (target.landofile !== undefined) return { plan: target.plan, outcome: { status: "ran" } };
+  if (target.landofile !== undefined)
+    return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const source = yield* planLandofileEvents(target);
-  if (source.kind === "plan") return { plan: source.plan, outcome: { status: "ran" } };
-  const events = yield* EventService;
+  if (source.kind === "plan")
+    return { resolved: { plan: source.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const redaction = yield* Effect.serviceOption(RedactionService);
   const values = planRedactionValues(target.plan);
   // Without a redactor the loader text stays out of the notice rather than risk leaking a value.
@@ -128,25 +136,38 @@ export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
         ).redactString(source.detail)}`;
   const reason = `${source.reason}${detail}`;
   const body = `Skipping Landofile events for ${target.plan.name}: ${reason}.`;
-  const timestamp = DateTime.nowUnsafe();
-  if (source.level === "warn") {
-    yield* publishCommandWarnings([
-      {
-        code: "LANDO_EVENTS_SKIPPED",
-        message: body,
-        remediation:
-          "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
-        context: { app: String(target.plan.id), reason },
-      },
-    ]);
-  } else {
-    yield* events.publish(MessageInfoEvent.make({ body, timestamp })).pipe(Effect.ignore);
-  }
+  const announce =
+    source.level === "warn"
+      ? publishCommandWarnings([
+          {
+            code: "LANDO_EVENTS_SKIPPED",
+            message: body,
+            remediation:
+              "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
+            context: { app: String(target.plan.id), reason },
+          },
+        ])
+      : Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* events
+            .publish(MessageInfoEvent.make({ body, timestamp: DateTime.nowUnsafe() }))
+            .pipe(Effect.ignore);
+        });
   return {
-    plan: { ...target.plan, events: {} },
-    outcome: { status: "skipped", reason },
-    skipLevel: source.level,
+    resolved: {
+      plan: { ...target.plan, events: {} },
+      outcome: { status: "skipped", reason },
+      skipLevel: source.level,
+    },
+    announce,
   };
+});
+
+/** `prepareLandofileEventPlan`, publishing its skip notice right away. */
+export const resolveLandofileEventPlan = Effect.fnUntraced(function* (target: ResolvedAppTarget) {
+  const prepared = yield* prepareLandofileEventPlan(target);
+  yield* prepared.announce;
+  return prepared.resolved;
 });
 
 /** Why a data-removing destroy would run without some of its Landofile steps, and how to keep them. */

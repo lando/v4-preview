@@ -8,7 +8,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { observeServices } from "../operations/service-observation.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
-import { startFileSyncSessions } from "../operations/start-file-sync.ts";
+import { flushPreparedFileSyncSessions, startFileSyncSessions } from "../operations/start-file-sync.ts";
 import { withRoutesStartProgress } from "../operations/start-progress-phases.ts";
 import { withActivationObservations } from "../services/build-app-observation.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
@@ -66,6 +66,7 @@ export type GlobalGroups<E> = {
 };
 
 const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: UserStart) {
+  yield* flushPreparedFileSyncSessions(request.plan);
   yield* withBuildProvider(
     withActivationObservations(
       request.builds.buildApp(request.plan, {
@@ -119,7 +120,10 @@ const publishedRoutePlan = Effect.fnUntraced(function* (request: Selected) {
 });
 
 const selected = Effect.fn("StartupCompletion.selected")(function* (request: Selected) {
+  // A selected relaunch resumes and flushes every selected session; a selected start already
+  // established them before apply and flushes only what a prepare job may have written.
   if (request.policy === "selected") yield* startFileSyncSessions(request.selectedPlan, request.events);
+  else yield* flushPreparedFileSyncSessions(request.selectedPlan);
   yield* withBuildProvider(
     withActivationObservations(
       request.builds.buildApp(request.selectedPlan, {

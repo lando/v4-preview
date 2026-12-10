@@ -11,6 +11,7 @@ import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
 import type { TieredRedactionValues } from "@lando/sdk/secrets";
 // allow: SIZE_OK - leaf adapters share one private request-scoped redaction, output-tail, and failure context.
 import {
+  type BuildOrchestrator,
   EnvironmentValueResolver,
   type EventService,
   ProcessRunner,
@@ -33,6 +34,7 @@ import type {
   ResolvedToolingTaskStepLeaf,
   ToolingStepRunners,
 } from "../tooling/step-runner.ts";
+import { runEphemeralEventInvocations } from "./event-ephemeral-step.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
 import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
@@ -79,6 +81,8 @@ interface EventRuntimeOptions {
   readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
   /** Prepares an idle container target before each container step, as a task body does. */
   readonly prepareContainerStep?: PrepareContainerStep<unknown>;
+  /** Builds the service image an ephemeral `cmd` step's one-off container is created from. */
+  readonly builds: Option.Option<BuildOrchestrator["Service"]>;
   readonly signal?: AbortSignal;
   readonly events: Context.Service.Shape<typeof EventService>;
   readonly privateFileAccess: PrivateFileAccess;
@@ -196,6 +200,8 @@ const runInvocation = Effect.fnUntraced(function* (
     readonly user?: string;
     readonly redactionTokens?: ReadonlyArray<string>;
     readonly env?: import("@lando/sdk/schema").Environment;
+    /** Runs each invocation in a one-off container of its service instead of exec. */
+    readonly ephemeral?: true;
   } = {},
 ) {
   const runtime = yield* toolingRuntime(tool);
@@ -229,6 +235,14 @@ const runInvocation = Effect.fnUntraced(function* (
       }),
     );
   }
+  if (invocationOptions.ephemeral === true)
+    return yield* runEphemeralEventInvocations({
+      plan: options.plan,
+      tool,
+      invocations: compiled.invocations,
+      builds: options.builds,
+      event: options.event,
+    }).pipe(Effect.provideService(RuntimeProviderRegistry, runtime.registry));
   // An event step is an inline invocation of an already-running lifecycle, so it executes
   // the compiled steps directly and never re-fires the task's own pre/post brackets.
   const execution = executeToolingInvocations({
@@ -262,6 +276,7 @@ const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: 
   };
   const result = yield* runInvocation(options, `${options.event}`, task, {
     ...(leaf.user === undefined ? {} : { user: leaf.user }),
+    ...(leaf.ephemeral === true ? { ephemeral: true } : {}),
     redactionTokens,
     ...(env === undefined ? {} : { env }),
   }).pipe(mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)));

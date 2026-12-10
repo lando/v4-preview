@@ -293,6 +293,18 @@ export interface ExecTarget extends ServiceSelector {
   readonly expectedContainerId?: string;
 }
 
+/**
+ * One planned service a temporary container copies. `plan` carries the service's built artifact
+ * ref; the caller has already chosen the mounts it may see.
+ */
+export interface EphemeralServiceTarget extends ServiceSelector {
+  readonly plan: AppPlan;
+  readonly user?: string;
+  readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
+  /** Awaited for each verified volume the run creates, before the command starts. */
+  readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
+}
+
 export interface CommandSpec {
   readonly command: ReadonlyArray<string>;
   readonly cwd?: string;
@@ -762,6 +774,16 @@ export class RuntimeProvider extends Context.Service<
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
       target: ExecTarget,
+      command: CommandSpec,
+    ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+    /**
+     * Runs a command in a temporary container created from one planned service's image, mounts,
+     * environment, and user, then removes it. The service's own process, ports, healthcheck, and
+     * network aliases are left out, and no service container is created or started. Creates missing
+     * planned volumes the service mounts. Present exactly when `capabilities.ephemeralServiceRun`.
+     */
+    readonly runEphemeralService?: (
+      target: EphemeralServiceTarget,
       command: CommandSpec,
     ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
     readonly run: (spec: EphemeralRunSpec) => Effect.Effect<ExecResult, ProviderError, Scope.Scope>;
