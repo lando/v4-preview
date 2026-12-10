@@ -101,7 +101,11 @@ export const makeRecordingAppFeatureContext = (input: {
     readonly args: ReadonlyArray<unknown>;
     readonly write?: { readonly field: string; readonly key?: string; readonly value: unknown };
   }): void => {
-    log.push({ serviceName: call.service.serviceName, mutator: call.mutator, args: canonicalJson(call.args) });
+    log.push({
+      serviceName: call.service.serviceName,
+      mutator: call.mutator,
+      args: canonicalJson(call.args),
+    });
     if (call.write === undefined) return;
     const write = {
       feature: input.harness.feature.id,
