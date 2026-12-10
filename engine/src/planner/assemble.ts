@@ -57,11 +57,7 @@ import { planServiceDrafts } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
 import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
-import {
-  appFeatureCapabilityError,
-  providerAlternatives,
-  providerSatisfiesCapability,
-} from "./compose-capabilities.ts";
+import { providerAlternatives } from "./compose-capabilities.ts";
 import { loadComposeConfigFiles } from "./config-files.ts";
 import { validateConnectionValues } from "./connection-values.ts";
 import { adoptDotenvFiles } from "./dotenv.ts";
@@ -86,9 +82,7 @@ import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
 import { assertAgentSocketsCreateAdmission, assertPlanCreateAdmission } from "./plan-admission.ts";
 import { assertRoutesCertificateCoverable, decodeAppPlan } from "./plan-decode.ts";
-import { creationOnly } from "./plan-purpose.ts";
 import { attachProjectFileSnapshot } from "./project-file-snapshot.ts";
-import { assertRouteNetworkingSupported } from "./resource-capabilities.ts";
 import { validateRouteUrls } from "./route-url-validation.ts";
 import { resolvePlanRouter } from "./router-plan.ts";
 import { attachScanPlans } from "./scanner-plan.ts";
@@ -407,11 +401,15 @@ function* assemblePlan(
       yield* validateServiceProbes(cached);
       if (cached.fileSync.length > 0) yield* selectFileSyncEngine;
       yield* validateServiceDependencies(appRoot, cached.services);
+      // An entry is purpose-free because planning derives the same fields for either purpose: the
+      // reading caller's purpose decides which capability refusals this plan must pass.
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
       yield* assertPlanCreateAdmission({
         purpose,
         capabilityContext,
         plan: { ...cached, events: cachedEvents },
+        activations: preparedApp.activations,
+        routerEnabled,
       });
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
@@ -449,19 +447,6 @@ function* assemblePlan(
     appRoot,
     appSlug,
   });
-  const activatedFeatureIds = new Set(appFeatureResult.activatedFeatures.map((entry) => entry.id));
-  for (const capability of appFeatureResult.requires.providerCapabilities) {
-    if (providerSatisfiesCapability(providerCapabilities, capability)) continue;
-    const offending = appFeatures.find(
-      (entry) =>
-        activatedFeatureIds.has(entry.id) &&
-        (entry.definition.requires?.providerCapabilities ?? []).includes(capability),
-    );
-    yield* creationOnly(
-      purpose,
-      Effect.fail(appFeatureCapabilityError(provider, offending?.id ?? "appFeatures", capability)),
-    );
-  }
   const finalized = yield* finalizeServices({
     manifests,
     configs: landofile.configs,
@@ -478,7 +463,6 @@ function* assemblePlan(
     host,
     provider,
     providerCapabilities,
-    purpose,
     metadata,
     selectFileSyncEngine,
     ordinaryFileSyncReason: fileSyncOrdinaryReason({
@@ -493,14 +477,6 @@ function* assemblePlan(
       new Error(`Elected primary service ${primary} is missing from the assembled plan.`),
     );
   yield* router.requireRoutable(finalized.routes.length, provider, hostProvider);
-  yield* creationOnly(
-    purpose,
-    assertRouteNetworkingSupported(
-      provider,
-      providerCapabilities,
-      routerEnabled && finalized.routes.length > 0,
-    ),
-  );
   const networking = yield* planNetworking({
     landofile,
     provenance: landofileProvenance,
@@ -564,7 +540,13 @@ function* assemblePlan(
     executableSites,
     compileEffectiveEvents({ ...eventContext, services: finalized.services }),
   );
-  yield* assertPlanCreateAdmission({ purpose, capabilityContext, plan });
+  yield* assertPlanCreateAdmission({
+    purpose,
+    capabilityContext,
+    plan,
+    activations: preparedApp.activations,
+    routerEnabled,
+  });
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });

@@ -63,6 +63,24 @@ const projectUserApp = (root: string) =>
     root,
   );
 
+/** A plan asking for both a withheld Compose knob and a published host port. */
+const knobAndPortApp = (root: string) =>
+  withAppRoot(
+    {
+      name: "plan-purpose",
+      services: {
+        [ServiceName.make("web")]: {
+          type: "compose",
+          image: "alpine:3.22",
+          home: false,
+          ports: ["13188:3188"],
+          deploy: { resources: { limits: { memory: "1g" } } },
+        },
+      },
+    },
+    root,
+  );
+
 const plan = async (
   capabilities: ProviderCapabilities,
   fixture: (root: string) => object,
@@ -106,6 +124,28 @@ describe("plan purpose", () => {
     // Then planning derives the same services
     expect(Result.isSuccess(result)).toBe(true);
     if (Result.isSuccess(result)) expect(Object.keys(result.success.services)).toEqual(["web"]);
+  });
+
+  test("a plan with two creation-only violations reports them in the admission's order", async () => {
+    // Given a plan that asks for both a withheld Compose knob and a host port this provider cannot
+    // publish, and a provider that realizes the knob
+    const unpublished = { ...TestRuntimeProvider.capabilities, hostPortPublish: "none" as const };
+    // When the app is planned for creation
+    const result = await plan(unpublished, knobAndPortApp);
+    // Then publication is reported first, as it was before the admission was one function
+    expect(result).toMatchObject({
+      failure: { _tag: "PublicationUnsupportedError", capability: "hostPortPublish" },
+    });
+  });
+
+  test("the same plan reports its withheld Compose knob once ports can publish", async () => {
+    // Given the same plan under a provider that publishes host ports
+    // When the app is planned for creation
+    const result = await plan(TestRuntimeProvider.capabilities, knobAndPortApp);
+    // Then the knob the provider withholds is the remaining refusal
+    expect(result).toMatchObject({
+      failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
+    });
   });
 
   test("an existing-purpose plan still refuses a project user the provider cannot realize", async () => {
