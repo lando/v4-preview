@@ -101,7 +101,7 @@ That destroy keeps the newest image Lando built for each service for up to seven
 
 ## Exit codes
 
-The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`) with a `CommandInterruptedError`.
+The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`). Your own Ctrl+C prints nothing more. `SIGTERM` and `--format=json` report a `CommandInterruptedError`; see [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
 
 ```sh
 lando run -- sh -c 'exit 7'

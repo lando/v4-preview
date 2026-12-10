@@ -72,7 +72,7 @@ Pipe a script in, and the shell runs it without a terminal, then exits at the en
 lando ssh < setup.sh
 ```
 
-In a terminal session, Ctrl+C goes to the shell or the command you gave it, not to Lando. When `lando ssh` itself is stopped, Lando stops the shell or command inside the service along with everything it started, then exits `130` for `SIGINT`, `143` for `SIGTERM`, or `129` when you close the terminal window. A piped or scripted `lando ssh -- <command>` stops the same way. See [Interrupt a command](./exec.mdx#interrupt-a-command).
+In a terminal session, Ctrl+C goes to the shell or the command you gave it, not to Lando. When `lando ssh` itself is stopped, Lando stops the shell or command inside the service along with everything it started, then exits `130` for `SIGINT`, `143` for `SIGTERM`, or `129` when you close the terminal window. A piped or scripted `lando ssh -- <command>` stops the same way, and so does a session whose `lando` process is killed. A Ctrl+C that reaches Lando prints nothing more; other interruptions report `CommandInterruptedError`. See [Interrupt a command](./exec.mdx#interrupt-a-command).
 
 If the stream ends without an exit status, Lando [reports a failure rather than a successful exit](./exec.mdx#exit-codes).
 
