@@ -9,28 +9,19 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const overlayFixture = (): AppPlan => {
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-    source: "test",
-    runtime: 4,
-  } satisfies AppPlan["metadata"];
-  const service = (name: string, extensions: ServicePlan["extensions"]): ServicePlan => ({
-    name: ServiceName.make(name),
-    type: "lando",
-    provider: ProviderId.make("lando"),
-    environment: { KEEP: "yes" },
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions,
-  });
-  return {
+  const service = (name: string, extensions: ServicePlan["extensions"]): ServicePlan =>
+    makeServicePlanFixture({
+      name: ServiceName.make(name),
+      type: "lando",
+      provider: ProviderId.make("lando"),
+      environment: { KEEP: "yes" },
+      extensions,
+    });
+  return makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
@@ -40,12 +31,7 @@ const overlayFixture = (): AppPlan => {
       [ServiceName.make("web")]: service("web", { "@lando/core/ssh-agent": { mode: "host" } }),
       [ServiceName.make("db")]: service("db", {}),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 test("adds SSH_AUTH_SOCK and a read-only directory mount only to eligible services", async () => {

@@ -41,7 +41,12 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
@@ -147,24 +152,15 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   const id = AppId.make("scratch-demo-123456");
   const instanceRoot = AbsolutePath.make(join(root, "scratch", id));
   const planRoot = AbsolutePath.make(options.cwd ? join(root, "source-app") : join(instanceRoot, "root"));
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id,
     name: id,
     slug: id,
     provider: ProviderId.make("lando"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-      source: "scratch",
-      runtime: 4,
-    },
-    extensions: {},
     root: planRoot,
     identity: planAppIdentity({ root: planRoot }),
-  };
+  });
   const calls: string[] = [];
   let routeFailures =
     options.routeFail === "once" ? 1 : options.routeFail === true ? Number.POSITIVE_INFINITY : 0;

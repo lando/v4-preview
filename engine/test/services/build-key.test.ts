@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { appBuildKeyForStep, buildKeyForService } from "../../src/services/build-key.ts";
 
 const providerId = ProviderId.make("test");
@@ -17,24 +17,11 @@ const provider = (input: Partial<Pick<RuntimeProviderShape, "id" | "version" | "
   platform: input.platform ?? "linux",
 });
 
-const service = (input: Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds"> = {}): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00.000Z"),
-    source: "build-key.test",
-    runtime: 4,
-  },
-  extensions: {},
-  ...input,
-});
+const service = (input: Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds"> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    type: "node",
+    ...input,
+  });
 
 const key = (plan: ServicePlan, runtime: RuntimeProviderShape = provider()) =>
   Effect.runPromise(buildKeyForService(runtime, plan));

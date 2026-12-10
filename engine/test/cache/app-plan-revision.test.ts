@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { AbsolutePath, AppId, AppPlan, PluginName, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -65,24 +66,14 @@ test("changes the cache key when only the resolved proxy default domain changes"
   expect(changed).not.toBe(original);
 });
 
-const runtimeAppPlan: AppPlan = {
-  valueModel: 1,
+const runtimeAppPlan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("runtime-key"),
   name: "runtime-key",
   slug: "runtime-key",
   root: AbsolutePath.make("/workspace/runtime-key"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-20T00:00:00Z"),
-    source: "/workspace/runtime-key/.lando.yml",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const runWithCache = <A, E>(effect: Effect.Effect<A, E, import("@lando/sdk/services").CacheService>) =>
   Effect.runPromise(effect.pipe(Effect.provide(AppCacheService.layer)));
@@ -366,7 +357,7 @@ for (const router of [undefined, { enabled: true }, { enabled: false }] as const
     const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-router-"));
     const appRoot = "/workspace/router-cache";
     const service = ServiceName.make("web");
-    const routedPlan: AppPlan = {
+    const routedPlan: AppPlan = makeExecutableAppPlanFixture({
       ...runtimeAppPlan,
       id: AppId.make("router-cache"),
       name: "router-cache",
@@ -382,7 +373,8 @@ for (const router of [undefined, { enabled: true }, { enabled: false }] as const
           backend: { service, protocol: "http", port: 8080 },
         },
       ],
-    };
+      primaryService: runtimeAppPlan.primaryService,
+    });
     await runWithCache(
       writeCachedAppPlan({
         cacheRoot,

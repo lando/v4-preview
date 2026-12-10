@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ScratchAppError } from "@lando/sdk/errors";
 import { AppPlan, PortablePath } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { decodeScratchPlan } from "../../src/scratch-app/service.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
@@ -86,10 +87,10 @@ test("scratch cache migration fails closed for an ambiguous legacy target", () =
 });
 
 test("scratch cache decoding preserves current mount identities", () => {
-  const current: AppPlan = {
+  const current: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [
           {
@@ -101,8 +102,9 @@ test("scratch cache decoding preserves current mount identities", () => {
             mountKey: "stable-key",
           },
         ],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   expect(decodeScratchPlan(Schema.encodeSync(AppPlan)(current))).toEqual(current);
 });

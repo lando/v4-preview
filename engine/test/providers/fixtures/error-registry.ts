@@ -3,7 +3,14 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, type RedactionServiceShape, makeRedactionService } from "@lando/redaction/service";
 import { PluginLoadError } from "@lando/sdk/errors";
 import type { LandoPluginModule, RuntimeProviderContribution } from "@lando/sdk/plugins";
-import { AppPlan, GlobalConfig, PluginManifest, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  GlobalConfig,
+  PluginManifest,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -15,6 +22,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -22,18 +30,12 @@ import { makeRuntimeProviderRegistry } from "../../../src/providers/registry.ts"
 import { makeTestDownloader } from "../../../src/testing/downloader.ts";
 import { makeTestStateStore } from "../../../src/testing/state-store.ts";
 
-export const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "error-boundary",
+export const plan = makeAppPlanFixture({
+  id: AppId.make("error-boundary"),
   name: "error-boundary",
   slug: "error-boundary",
-  root: "/tmp/error-boundary",
-  provider: "test",
+  root: AbsolutePath.make("/tmp/error-boundary"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
 });
 export const target = { app: plan.id, service: ServiceName.make("web") };
 export const canary = "registry-error-canary-1294-unique";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
-import { AbsolutePath, AppId, type AppPlan, LANDO_HOST_EVENT_ENV, ProviderId } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { AbsolutePath, AppId, type AppPlan, LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import {
   compileEffectiveEvents,
   effectiveEventsForPlan,
@@ -9,19 +9,14 @@ import {
   withEventsPlan,
 } from "../../src/planner/effective-events.ts";
 
-const plan = (): AppPlan => ({
-  id: AppId.make("host-events"),
-  name: "host-events",
-  slug: "host-events",
-  root: AbsolutePath.make("/tmp/host-events"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-09T00:00:00Z"), source: ".lando.yml", runtime: 4 },
-  extensions: {},
-});
+const plan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("host-events"),
+    name: "host-events",
+    slug: "host-events",
+    root: AbsolutePath.make("/tmp/host-events"),
+    services: {},
+  });
 
 describe("compileEffectiveEvents host steps", () => {
   test("keeps equal step bytes when their parsed authority differs", () => {

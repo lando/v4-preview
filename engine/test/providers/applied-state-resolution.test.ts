@@ -14,8 +14,8 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { ListFilter, RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Result } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Result } from "effect";
 
 import {
   observeProviderRuntime,
@@ -615,24 +615,16 @@ const unavailable = (providerId: string, operation: string) =>
     remediation: "Install or start the selected runtime provider, then re-run the failed command.",
   });
 
-const planFor = (providerId: string): AppPlan => ({
-  id: AppId.make("supplier-mismatch"),
-  name: "supplier-mismatch",
-  slug: "supplier-mismatch",
-  root,
-  identity: { appRoot: root, ownerKey: "supplier-mismatch-owner" },
-  provider: ProviderId.make(providerId),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "applied-state-resolution.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planFor = (providerId: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("supplier-mismatch"),
+    name: "supplier-mismatch",
+    slug: "supplier-mismatch",
+    root,
+    identity: { appRoot: root, ownerKey: "supplier-mismatch-owner" },
+    provider: ProviderId.make(providerId),
+    services: {},
+  });
 
 test.each(["per-app", "record"] as const)(
   "teardown retains %s inventory protection so runtime resources do not become orphans",

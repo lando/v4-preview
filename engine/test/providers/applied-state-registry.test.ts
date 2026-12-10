@@ -28,8 +28,8 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { pendingStartAtRoot } from "../../src/operations/accelerated-start-record.ts";
@@ -44,7 +44,7 @@ import { identityPlan, identityPlanner, identityTarget } from "../operations/dat
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
 
 const root = AbsolutePath.make("/tmp/applied-state-registry/app");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("applied-owner"),
   name: "applied-owner",
   slug: "applied-owner",
@@ -52,12 +52,7 @@ const plan: AppPlan = {
   identity: { appRoot: root, ownerKey: "applied-owner-key" },
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 const unavailable = (providerId: string, operation: string) =>
   new ProviderUnavailableError({
     providerId,

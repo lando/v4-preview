@@ -14,20 +14,20 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { cleanupScratchOwnedState } from "../../src/scratch-app/owned-cleanup.ts";
 
 const root = AbsolutePath.make("/data/scratch/scratch-cwd-111111/root");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 
 test("cleanupScratchOwnedState retires only a proven-absent volume generation and skips keep-volumes", async () => {
   const stateStore = makeTestStateStore();
@@ -40,7 +40,7 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
   };
   const initialization = await Effect.runPromise(volumeInitialization(stateStore.service, identity));
   await Effect.runPromise(initialization.recordCreation);
-  const plan = {
+  const plan = makeAppPlanFixture({
     id: AppId.make("scratch-cwd-111111"),
     name: "scratch-cwd-111111",
     slug: "scratch-cwd-111111",
@@ -48,27 +48,14 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     provider: ProviderId.make("lando"),
     services: {
-      [ServiceName.make("web")]: {
-        name: ServiceName.make("web"),
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "compose",
         provider: ProviderId.make("lando"),
         artifact: { kind: "ref" as const, ref: "alpine:3.20" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
     stores: [{ name: "data", scope: "app" as const, kind: "data" as const }],
-    routes: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   let volumeExists = true;
   const provider = {
     ...TestRuntimeProvider,
@@ -124,20 +111,18 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
       verify: async () => undefined,
     }),
   );
-  const planAt = (id: string, stores: AppPlan["stores"], extensions: AppPlan["extensions"]): AppPlan => ({
-    id: AppId.make(id),
-    name: id,
-    slug: id,
-    provider: providerId,
-    root: sourceRoot,
-    identity: planAppIdentity({ root: sourceRoot }),
-    services: {},
-    routes: [],
-    stores,
-    fileSync: [],
-    extensions,
-    metadata,
-  });
+  const planAt = (id: string, stores: AppPlan["stores"], extensions: AppPlan["extensions"]): AppPlan =>
+    makeAppPlanFixture({
+      id: AppId.make(id),
+      name: id,
+      slug: id,
+      provider: providerId,
+      root: sourceRoot,
+      identity: planAppIdentity({ root: sourceRoot }),
+      services: {},
+      stores,
+      extensions,
+    });
   const source = planAt("source", [{ name: "data", kind: "data", scope: "app" }], {});
   const scratchId = "scratch-cwd-222222";
   const scratch = planAt(

@@ -1,16 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  PortablePath,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import * as AppPlanSanitizerLayer from "../../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
 import {
   HOST_PROXY_CONTAINER_LANDO,
@@ -19,14 +11,7 @@ import {
 } from "../../../src/subsystems/host-proxy/transport-feature.ts";
 
 test("AppPlanSanitizer delegates host-proxy persistence sanitization", async () => {
-  // Given
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00Z"),
-    source: "plan-sanitizer.test",
-    runtime: 4,
-  } satisfies AppPlan["metadata"];
-  const service = {
-    name: ServiceName.make("web"),
+  const service = makeServicePlanFixture({
     type: "lando",
     serviceTypeId: "derived-web",
     provider: ProviderId.make("lando"),
@@ -59,28 +44,18 @@ test("AppPlanSanitizer delegates host-proxy persistence sanitization", async () 
         readOnly: false,
       },
     ],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       [HOST_PROXY_TRANSPORT_EXTENSION_KEY]: { sessionId: "session-id" },
       keep: true,
     },
-  } satisfies ServicePlan;
-  const fixturePlan = {
+  });
+  const fixturePlan = makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "Demo",
     slug: "demo",
     root: AbsolutePath.make("/tmp/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
     committedLiteralDigests: ["a".repeat(64), "b".repeat(64)],
     events: {
       "pre-stop": [
@@ -92,7 +67,8 @@ test("AppPlanSanitizer delegates host-proxy persistence sanitization", async () 
         },
       ],
     },
-  } satisfies AppPlan;
+    primaryService: undefined,
+  });
 
   // When
   const sanitized = await Effect.runPromise(
@@ -118,38 +94,20 @@ test("AppPlanSanitizer delegates host-proxy persistence sanitization", async () 
 
 test("sanitizer strips ssh-agent overlay", async () => {
   const { withSshAgentOverlay } = await import("../../../src/subsystems/ssh-agent/overlay.ts");
-  // Given
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-    source: "sanitizer-test",
-    runtime: 4,
-  } satisfies AppPlan["metadata"];
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "lando",
     provider: ProviderId.make("lando"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: { "@lando/core/ssh-agent": { mode: "host" } },
-  };
-  const plan: AppPlan = {
+  });
+  const { events: _events, ...plan } = makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/app/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
   const overlaid = Effect.runSync(
     withSshAgentOverlay(
       plan,
@@ -173,38 +131,21 @@ test("sanitizer strips ssh-agent overlay", async () => {
 
 test("sanitizer strips gpg-agent overlay", async () => {
   const { withGpgAgentOverlay } = await import("../../../src/subsystems/gpg-agent/overlay.ts");
-  // Given
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-    source: "sanitizer-test",
-    runtime: 4,
-  } satisfies AppPlan["metadata"];
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "lando",
     provider: ProviderId.make("lando"),
     environment: { KEEP_ME: "yes" },
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: { "@lando/core/gpg-agent": { forward: true } },
-  };
-  const plan: AppPlan = {
+  });
+  const { events: _events, ...plan } = makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/app/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
   const overlaid = Effect.runSync(
     withGpgAgentOverlay(
       plan,
@@ -231,41 +172,23 @@ test("sanitizer strips gpg-agent overlay", async () => {
 test("sanitizer strips resolved debugger host back to the gateway sentinel", async () => {
   const { applyDebuggerHost } = await import("../../../src/subsystems/debugger-host.ts");
   const { DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET } = await import("@lando/sdk/schema");
-  // Given
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-    source: "sanitizer-test",
-    runtime: 4,
-  } satisfies AppPlan["metadata"];
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "lando",
     provider: ProviderId.make("lando"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
     hostAliases: [
       { hostname: "host.lando.internal", ip: HOST_GATEWAY_TARGET },
       { hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET },
     ],
-    metadata,
-    extensions: {},
-  };
-  const plan: AppPlan = {
+  });
+  const { events: _events, ...plan } = makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/app/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
   const overlaid = applyDebuggerHost(plan, "192.0.2.40");
   expect(overlaid.services[service.name]?.hostAliases).toContainEqual({
     hostname: DEBUGGER_HOST_ALIAS,
