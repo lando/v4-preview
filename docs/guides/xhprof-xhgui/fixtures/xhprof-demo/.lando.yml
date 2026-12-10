@@ -40,3 +40,4 @@ tooling:
     service: app
     cmd: [composer]
     dir: /app
+    wrapper: true

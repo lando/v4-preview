@@ -55,16 +55,17 @@ tooling:
     service: app
     cmd: [composer]
     dir: /app
+    wrapper: true
 ```
 
 - `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and the mount drops a PHP ini file into the image's `conf.d` directory.
-- `xhgui` runs the upstream XHGui image, which serves its UI on port 80. `appMount: false` keeps your source out of it, and Lando plans no home store for a Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL.
+- `xhgui` runs the upstream XHGui image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for a Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL.
 - `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until the Postgres healthcheck passes.
 - `composer` runs Composer inside `app`. The PHP service ships Composer, so there is nothing else to install.
 
 Save this as `xhprof.ini` next to the Landofile:
 
-```ini
+```ini fixture="xhprof-demo/xhprof.ini"
 auto_prepend_file = /app/xhgui-header.php
 ```
 
@@ -93,7 +94,7 @@ PHP runs this file before every script. It skips the CLI, so `lando composer` an
 
 Save this as `index.php` so there is something worth measuring:
 
-```php
+```php fixture="xhprof-demo/index.php"
 <?php
 function fib(int $n): int
 {
@@ -129,7 +130,7 @@ A request that calls many distinct functions can produce a profile of several me
 
 To generate a large profile, save this as `big.php` next to the Landofile. It defines and calls `n` small functions. Start with `n=120000`; the serialized size depends on the profiler and extension versions, so this count doesn't guarantee a particular upload size:
 
-```php
+```php fixture="xhprof-demo/big.php"
 <?php
 ini_set('memory_limit', '1G');
 $n = (int) ($_GET['n'] ?? 20000);
@@ -151,7 +152,7 @@ Look for `Allowed memory size` and `exhausted` in an `ImportController.php` erro
 
 To raise the memory limit, save this as `xhgui-php.ini` next to the Landofile:
 
-```ini
+```ini fixture="xhprof-demo/xhgui-php.ini"
 memory_limit = -1
 ```
 
@@ -195,7 +196,7 @@ After the request, check that the log shows a `200` for `POST /run/import`, then
 
 ### Stay on an older image
 
-The `0.23` image sets nginx `client_max_body_size 5M`, so nginx rejects a profile above 5M with HTTP 413 before XHGui sees it. The log shows `client intended to send too large body`. The simplest fix is `image: ghcr.io/perftools/xhgui:0.25`. To stay on `0.23`, copy the image's nginx site config to your app directory:
+The `0.23` image sets nginx `client_max_body_size 5M`, so nginx rejects a profile above 5M with HTTP 413 before XHGui sees it. The log shows `client intended to send too large body`. Switching to `image: ghcr.io/perftools/xhgui:0.25` raises nginx's body limit and PHP's `post_max_size` to `100M` without a custom nginx config. To stay on `0.23`, copy the image's nginx site config to your app directory:
 
 ```sh
 lando exec xhgui -- cat /etc/nginx/http.d/default.conf > xhgui-nginx.conf
@@ -218,7 +219,7 @@ services:
         readOnly: true
 ```
 
-Versions `0.23.0` and `0.23.1` used `/etc/php8` instead of `/etc/php83`; check with `lando exec xhgui -- php-fpm -i` before choosing the ini target. Run `lando restart`, then `lando exec xhgui -- nginx -T` and check that the site config sets `client_max_body_size 100M`. Repeat the request and look for the new run as above.
+Versions `0.23.0` and `0.23.1` used `/etc/php8` instead of `/etc/php83`; check with `lando exec xhgui -- php-fpm -i` before choosing the ini target. The `0.23` image also keeps PHP's `post_max_size = 8M`, so profiles above 8M still save while logging an oversized-POST PHP warning; add `post_max_size = 100M` to `xhgui-php.ini` to silence it. Run `lando restart`, then `lando exec xhgui -- nginx -T` and check that the site config sets `client_max_body_size 100M`. Repeat the request and look for the new run as above.
 
 ## Check the Lando configuration
 
@@ -243,7 +244,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"ghcr.io/perftools/xhgui:0.25\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/etc/php83/conf.d/zz-xhgui.ini" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"profiles\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"app\"[^}]*\"wrapper\":\\s*true" } }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh --format=json" />
@@ -264,14 +265,17 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Run command="lando app:config:unset services.xhgui.mounts" />
       <Run command="lando start" />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\bcurl\\b[\\s\\S]*\\bxhprof\\b" } }} />
+      <Verify command="lando composer --version" expect={{ stdout: { regex: "Composer version" } }} />
       <Run command="lando composer require perftools/php-profiler:1.4.2" />
+      <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
+      <Fetch url="{{route:xhgui}}/" expect={{ status: 200, body: { regex: "XHGui" } }} />
       <Verify command="lando exec app -- curl -fsS http://localhost/" expect={{ stdout: { regex: "fib[(]25[)] = 75025" } }} />
       <Verify command={`lando exec xhgui -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { regex: "\\bfib\\b" } }} />
     </Step>
     <Step name="stock-limits">
       <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120000"`} />
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "Allowed memory size[^\\n]*exhausted[^\\n]*ImportController[.]php" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "Allowed memory size[^\\n]*exhausted[^\\n]*ImportController[.]php[\\s\\S]*\"POST /run/import HTTP/1[.]1\" 500" } }} />
     </Step>
     <Step name="raised-memory">
       <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
@@ -279,7 +283,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Verify command="lando exec xhgui -- php-fpm -i" expect={{ stdout: { regex: "zz-xhgui[.]ini[\\s\\S]*memory_limit => -1" } }} />
       <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120000"`} />
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "big[.]php[?]n=120000" } }} />
-      <Run command="lando logs -s xhgui" />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 200" } }} />
     </Step>
     <Step name="older-image">
       <Run command="lando app:config:set services.xhgui.image xhgui/xhgui:0.23" />
@@ -287,7 +291,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Verify command="lando exec xhgui -- cat /etc/nginx/http.d/default.conf" expect={{ stdout: { regex: "client_max_body_size 5M;" } }} />
       <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120001"`} />
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php[?]n=120001" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "client intended to send too large body" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "client intended to send too large body[\\s\\S]*\"POST /run/import HTTP/1[.]1\" 413" } }} />
       <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-nginx.conf","target":"/etc/nginx/http.d/default.conf","readOnly":true},{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
       <Run command="lando restart" />
       <Verify command="lando exec xhgui -- nginx -T" expect={{ stdout: { regex: "client_max_body_size 100M;" } }} />
