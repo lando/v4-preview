@@ -18,80 +18,69 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { bringUp, makeProviderLayer } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("inspectapp");
 const appRoot = AbsolutePath.make("/tmp/lando-inspect-app");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "inspect.integration.test",
-  runtime: 4 as const,
-};
 
-const servicePlan = (name: "node" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55434"],
-  environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "node"
-      ? [
-          {
-            type: "bind",
-            role: "app",
-            source: appRoot,
-            target: PortablePath.make("/app"),
-            readOnly: false,
-            excludes: [],
-            includes: [],
-            realization: "passthrough",
-          },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            kind: "published",
-            port: 31082,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 31082 },
-          },
-        ]
-      : [{ kind: "internal", port: 55434, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "node" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
+    command:
+      name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55434"],
+    environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "node"
+        ? [
+            {
+              type: "bind",
+              role: "app",
+              source: appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ]
+        : [],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 31082,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 31082 },
+            },
+          ]
+        : [{ kind: "internal", port: 55434, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const database = servicePlan("database");
 const node = servicePlan("node");
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Inspect App",
   slug: "inspectapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeFakeApi = () => {
   const running = new Set<string>();

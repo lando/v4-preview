@@ -15,8 +15,9 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -26,40 +27,22 @@ const missingAppId = AppId.make("missing-lifecycle-app");
 const serviceName = ServiceName.make("web");
 const containerName = "lando-lifecycle-app--web";
 const lifecycleActions = ["restart"] as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-podman/service-lifecycle.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "compose",
   provider: providerId,
   artifact: { kind: "ref", ref: "busybox:1.37" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
   root: AbsolutePath.make("/tmp/lifecycle-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName };
 const missingPlanTarget = { app: missingAppId, service: serviceName };

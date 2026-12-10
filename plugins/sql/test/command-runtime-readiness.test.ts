@@ -21,10 +21,15 @@ import {
   StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
@@ -45,37 +50,22 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       scope: "app",
       appId: "sql-port",
     });
-    const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "readiness-test", runtime: 4 as const };
-    const planned: AppPlan = {
-      valueModel: 1,
+    const planned: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("sql-port"),
       name: "sql-port",
       slug: "sql-port",
       root: AbsolutePath.make(f.root),
       provider: providerId,
       services: {
-        [service]: {
+        [service]: makeServicePlanFixture({
           name: service,
           type: "php:8.3",
           provider: providerId,
           sqlite: { path: "db.sqlite" },
           artifact: { kind: "ref", ref: "php:8.3" },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata,
-        },
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata,
-    };
+    });
     const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
     const recorded =
       scenario === "foreign engine" ? { ...planned, engineIdentity: engine("first") } : planned;

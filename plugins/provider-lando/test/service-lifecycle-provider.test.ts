@@ -17,7 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
@@ -31,46 +31,29 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("lifecycle-app");
 const serviceName = ServiceName.make("web");
 const containerName = "lando-lifecycle-app--web";
 const lifecycleActions = ["restart"] as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-lando/service-lifecycle.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
   root: AbsolutePath.make("/tmp/lifecycle-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName, plan };
 const missingPlanTarget = { app: appId, service: serviceName };
@@ -272,10 +255,11 @@ describe("provider-lando service lifecycle", () => {
       const store = makePluginStateStore(makeStateStore(), AbsolutePath.make(directory));
       const oldServiceName = ServiceName.make("old-worker");
       const oldService = { ...service, name: oldServiceName };
-      const appliedPlan: AppPlan = {
+      const appliedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         services: { ...plan.services, [oldServiceName]: oldService },
-      };
+        primaryService: plan.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(store, plan));
       const fake = makeFakeApi({ status: 204, body: "" }, appliedPlan);
       const provider = await Effect.runPromise(

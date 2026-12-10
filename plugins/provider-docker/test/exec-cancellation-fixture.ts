@@ -15,7 +15,8 @@ import {
   ServiceName,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 export const liveExecHost =
@@ -45,41 +46,22 @@ export const execCancellationFixture = async (user?: string) => {
   const id = AppId.make(name);
   const service = ServiceName.make("web");
   const providerId = ProviderId.make("docker");
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-11-07T00:00:00Z"),
-    source: "exec-cancellation-live",
-    runtime: 4 as const,
-  };
-  const plan: AppPlan = {
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id,
     name,
     slug: name,
-    valueModel: 1,
     root: AbsolutePath.make(`/tmp/${name}`),
     provider: providerId,
     networking: landoNetworkingPlan({ slug: name, serviceNames: [service], sharedCrossAppNetwork: false }),
     services: {
-      [service]: {
+      [service]: makeServicePlanFixture({
         name: service,
         type: "node",
         provider: providerId,
         artifact: { kind: "ref", ref: "alpine:3.20" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const helperTarget = { os: "linux", arch: process.arch === "arm64" ? "arm64" : "x64" } as const;
   const path = AbsolutePath.make(
     resolve(

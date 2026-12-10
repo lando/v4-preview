@@ -17,7 +17,7 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
+import { Cause, Effect, Exit, Option, Schema } from "effect";
 import { makeRuntimeProvider } from "../src/index.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -45,6 +45,7 @@ const withFailingRemove = (state: PluginStateStore): PluginStateStore => ({
   withLock: state.withLock,
 });
 
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import {
   appliedPlanPath,
   listAppliedPlans,
@@ -55,79 +56,64 @@ import {
 
 const providerId = ProviderId.make("docker");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "applied-state-persistence.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "applied_state_db",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [
-          {
-            kind: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 3000 },
-          },
-        ]
-      : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "applied_state_db",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 3000 },
+            },
+          ]
+        : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
-const plan: AppPlan = {
+const { events: _events, ...plan }: AppPlan = makeAppPlanFixture({
   id: AppId.make("applied-state"),
   name: "applied-state",
   slug: "applied-state",
   root: AbsolutePath.make("/tmp/lando-applied-state-app"),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [{ name: "applied_state_db", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
-const proxyPlan: AppPlan = {
+const proxyPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: {
-      ...web,
-      environment: { HTTPS_PROXY: proxyUrl },
-    },
+    [web.name]: makeServicePlanFixture({ ...web, environment: { HTTPS_PROXY: proxyUrl } }),
   },
-};
+  primaryService: plan.primaryService,
+});
 
 /** Historical applied envelopes used `_tag` / filter `type`; rewrite current encode for pre-v8 fixtures. */
 const withLegacyNetworkKeys = (encoded: unknown): unknown => {
@@ -475,7 +461,13 @@ describe("provider-docker applied state persistence", () => {
   test("listAppliedPlans enumerates persisted plans including the global app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const globalPlan: AppPlan = { ...plan, id: AppId.make("global"), name: "global", slug: "global" };
+      const globalPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        id: AppId.make("global"),
+        name: "global",
+        slug: "global",
+        primaryService: plan.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await Effect.runPromise(persistAppliedPlan(state, globalPlan));
 
