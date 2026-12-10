@@ -537,6 +537,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/apps/scratch/run.ts"],
   },
   {
+    feature: "sdk-app-feature-contract",
+    guide: "docs/guides/library/testing-runtime.mdx",
+    sources: ["sdk/src/test/service-contract.ts"],
+  },
+  {
+    feature: "sdk-plan-fixtures",
+    guide: "docs/guides/library/testing-runtime.mdx",
+    sources: ["sdk/src/test/plan-fixtures.ts"],
+  },
+  {
     feature: "secret-literal-lint",
     guide: "docs/guides/config/secret-stores.mdx",
     sources: ["landofile/src/lint-secret-literals.ts"],
