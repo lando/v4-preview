@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PortablePath } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ClonedServiceRequest } from "@lando/sdk/services";
 import { type AppFeatureContractHarness, ContractFailure, runAppFeatureContract } from "@lando/sdk/test";
 import { Cause, Effect } from "effect";
@@ -13,19 +14,20 @@ const services: AppFeatureContractHarness["services"] = [
 const expectAppFeatureFailure = async (
   harness: AppFeatureContractHarness,
   assertion: string,
-): Promise<void> => {
+): Promise<ContractFailure> => {
   const result = await Effect.runPromiseExit(runAppFeatureContract(harness));
 
   expect(result._tag).toBe("Failure");
-  if (result._tag !== "Failure") return;
+  if (result._tag !== "Failure") throw new Error("expected a contract failure");
   expect(result.cause.reasons).toHaveLength(1);
   const reason = result.cause.reasons[0];
   if (reason === undefined) throw new Error("expected a failure reason");
   expect(Cause.isFailReason(reason)).toBe(true);
-  if (!Cause.isFailReason(reason)) return;
+  if (!Cause.isFailReason(reason)) throw new Error("expected a fail reason");
   expect(reason.error).toBeInstanceOf(ContractFailure);
   expect(reason.error._tag).toBe("ContractFailure");
   expect(reason.error.assertion).toBe(assertion);
+  return reason.error;
 };
 
 const expectDeclarationFailure = (declareEndpoints: DeclareEndpoints, assertion: string) =>
@@ -479,5 +481,163 @@ describe("runAppFeatureContract clones", () => {
 
     // When / Then
     await expectAppFeatureFailure({ feature, services }, "app feature clone requests are replay-safe");
+  });
+});
+
+describe("runAppFeatureContract shared selection", () => {
+  test("selects services through fromConfig using the supplied env snapshot and feature config", async () => {
+    // Given a feature whose only selector reads the environment and its configuration
+    const feature: AppFeatureDefinition = {
+      id: "from-config",
+      priority: 100,
+      selectors: { fromConfig: "{{ vars.pick == env.TARGET ? [env.TARGET] : [] }}" },
+      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SELECTED", "1"))),
+    };
+
+    // When
+    const result = await Effect.runPromiseExit(
+      runAppFeatureContract({ feature, services, env: { TARGET: "node" }, config: { pick: "node" } }),
+    );
+
+    // Then
+    expect(result._tag).toBe("Success");
+  });
+
+  test("reports a fromConfig parse failure as a ContractFailure naming the selector error", async () => {
+    // Given
+    const feature: AppFeatureDefinition = {
+      id: "from-config-parse",
+      priority: 100,
+      selectors: { fromConfig: "{{ " },
+      apply: () => Effect.void,
+    };
+
+    // When
+    const failure = await expectAppFeatureFailure(
+      { feature, services },
+      "app feature selectors evaluate to service names",
+    );
+
+    // Then
+    expect(failure.details).toMatchObject({ message: "fromConfig selector failed to parse: {{ " });
+  });
+
+  test("reports a fromConfig result that is not a string[] as a ContractFailure", async () => {
+    // Given a selector expression that evaluates to one string, not a list
+    const feature: AppFeatureDefinition = {
+      id: "from-config-shape",
+      priority: 100,
+      selectors: { fromConfig: "{{ env.TARGET }}" },
+      apply: () => Effect.void,
+    };
+
+    // When
+    const failure = await expectAppFeatureFailure(
+      { feature, services, env: { TARGET: "php" } },
+      "app feature selectors evaluate to service names",
+    );
+
+    // Then
+    expect(failure.details).toMatchObject({
+      message: "fromConfig selector must yield a string[] of service names: {{ env.TARGET }}",
+    });
+  });
+
+  test("exposes seeded resolution metadata to the applied feature", async () => {
+    // Given a service carrying immutable service-type resolution facts
+    let observed: unknown;
+    const feature: AppFeatureDefinition = {
+      id: "resolution-metadata",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          observed = ctx.selected[0]?.resolutionMetadata;
+          ctx.forEachSelected((service) => service.setUser("1000"));
+        }),
+    };
+
+    // When
+    const result = await Effect.runPromiseExit(
+      runAppFeatureContract({
+        feature,
+        services: [
+          { serviceName: "php", serviceType: "php", resolutionMetadata: { "example/owner": "plugin" } },
+        ],
+      }),
+    );
+
+    // Then
+    expect(result._tag).toBe("Success");
+    expect(observed).toEqual({ "example/owner": "plugin" });
+  });
+});
+
+describe("runAppFeatureContract shared mutation ledger", () => {
+  test("rejects a divergent setCommand within one pass", async () => {
+    // Given a selected service written two different command values
+    const feature: AppFeatureDefinition = {
+      id: "divergent-command",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachSelected((service) => {
+            service.setCommand(["serve", "one"]);
+            service.setCommand(["serve", "two"]);
+          });
+        }),
+    };
+
+    // When / Then
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature mutations are idempotent (no divergent writes)",
+    );
+  });
+
+  test("rejects non-env mutation arguments that change on replay", async () => {
+    // Given an apply whose mount source depends on how often it ran
+    let invocations = 0;
+    const feature: AppFeatureDefinition = {
+      id: "drifting-mount",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          invocations += 1;
+          ctx.forEachSelected((service) =>
+            service.addMount({
+              type: "bind",
+              source: `/host/${invocations}`,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+            }),
+          );
+        }),
+    };
+
+    // When / Then
+    await expectAppFeatureFailure({ feature, services }, "app feature service mutations are replay-safe");
+  });
+
+  test("does not call apply or declareEndpoints for an inactive feature", async () => {
+    // Given a feature planning never activates for the seeded services
+    const feature: AppFeatureDefinition = {
+      id: "inactive-hooks",
+      priority: 100,
+      activatedBy: { services: { type: "python" } },
+      selectors: { types: ["php"] },
+      declareEndpoints: () => Effect.die("declareEndpoints must not run"),
+      apply: () => Effect.die("apply must not run"),
+    };
+
+    // When
+    const result = await Effect.runPromiseExit(
+      runAppFeatureContract({ feature, services, outcome: "inactive" }),
+    );
+
+    // Then
+    expect(result._tag).toBe("Success");
   });
 });

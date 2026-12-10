@@ -1,19 +1,14 @@
 import type { EnvironmentDependencies } from "@lando/landofile/environment-dependencies";
+import { selectAppFeatureServices, triggeredAppFeatureServices } from "@lando/sdk/app-features";
 import { type AppFeatureError, AppFeatureSelectorMatchedNothingError } from "@lando/sdk/errors";
-import {
-  type ExpressionContext,
-  evaluateTemplateEither,
-  expressionScopeMembers,
-  parseExpressionEither,
-} from "@lando/sdk/expressions";
+import { expressionScopeMembers, parseExpressionEither } from "@lando/sdk/expressions";
 import { validationIssuesFromSchemaIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import {
-  type ActivationPlan,
-  type AppFeatureSelectionInput,
-  type ComposeAppFeature,
-  type OrderedAppFeature,
-  viewOf,
+import type {
+  ActivationPlan,
+  AppFeatureSelectionInput,
+  ComposeAppFeature,
+  OrderedAppFeature,
 } from "./app-feature-types.ts";
 
 export const orderAppFeatures = (features: readonly ComposeAppFeature[]) =>
@@ -65,78 +60,6 @@ export const snapshotAppFeatureEnv = (
   };
 };
 
-const selectFromConfig = (
-  expression: string,
-  input: AppFeatureSelectionInput & { readonly env: Readonly<Record<string, string>> },
-  feature: ComposeAppFeature,
-): Effect.Effect<readonly string[], AppFeatureError> => {
-  if (input.resolveFromConfig !== undefined)
-    return input.resolveFromConfig(expression, {
-      appName: input.appName,
-      appRoot: input.appRoot,
-      services: input.services.map(viewOf),
-    });
-  const parsed = parseExpressionEither(expression, { filePath: "<app-feature-selector>" });
-  if (Result.isFailure(parsed))
-    return Effect.fail(
-      new AppFeatureSelectorMatchedNothingError({
-        message: `fromConfig selector failed to parse: ${expression}`,
-        feature: feature.id,
-        remediation: "Fix the fromConfig expression so it resolves to a list of service names.",
-      }),
-    );
-  const context: ExpressionContext = {
-    app: { name: input.appName, root: input.appRoot },
-    env: input.env,
-    services: Object.fromEntries(
-      input.services.map((service) => [service.serviceName, { config: service.normalizedConfig }]),
-    ),
-    vars: feature.config ?? {},
-  };
-  const evaluated = evaluateTemplateEither(parsed.success, context);
-  if (Result.isFailure(evaluated))
-    return Effect.fail(
-      new AppFeatureSelectorMatchedNothingError({
-        message: `fromConfig selector failed to evaluate: ${expression}`,
-        feature: feature.id,
-        remediation: "Ensure the referenced service config yields a list of service names.",
-      }),
-    );
-  const value = evaluated.success;
-  if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string"))
-    return Effect.fail(
-      new AppFeatureSelectorMatchedNothingError({
-        message: `fromConfig selector must yield a string[] of service names: ${expression}`,
-        feature: feature.id,
-        remediation: "Return a list of service names from the fromConfig expression.",
-      }),
-    );
-  return Effect.succeed(value);
-};
-
-export const selectAppFeatureServices = Effect.fnUntraced(function* (
-  feature: ComposeAppFeature,
-  input: AppFeatureSelectionInput & { readonly env: Readonly<Record<string, string>> },
-): Effect.fn.Return<readonly string[], AppFeatureError> {
-  const selectors = feature.definition.selectors;
-  if (selectors === undefined) return input.services.map((service) => service.serviceName);
-  const matched = new Set<string>();
-  for (const service of input.services) {
-    if (selectors.types?.includes(service.serviceType)) matched.add(service.serviceName);
-    else if (service.framework !== undefined && selectors.framework?.includes(service.framework))
-      matched.add(service.serviceName);
-    else if (selectors.hasFeature?.some((id) => service.featureIds.includes(id)))
-      matched.add(service.serviceName);
-    else if (selectors.names?.includes(service.serviceName)) matched.add(service.serviceName);
-  }
-  if (selectors.fromConfig !== undefined) {
-    const names = yield* selectFromConfig(selectors.fromConfig, input, feature);
-    const valid = new Set(input.services.map((service) => service.serviceName));
-    for (const name of names) if (valid.has(name)) matched.add(name);
-  }
-  return input.services.map((service) => service.serviceName).filter((name) => matched.has(name));
-});
-
 export const decodeAppFeatureConfig = (
   feature: ComposeAppFeature,
 ): Effect.Effect<Readonly<Record<string, unknown>>, AppFeatureError> => {
@@ -169,16 +92,16 @@ export const resolveAppFeatureActivation = Effect.fnUntraced(function* (
   feature: OrderedAppFeature,
   input: AppFeatureSelectionInput & { readonly env: Readonly<Record<string, string>> },
 ): Effect.fn.Return<ActivationPlan | undefined, AppFeatureError> {
-  const match = feature.definition.activatedBy?.services;
-  const triggeredByServices = input.services
-    .filter(
-      (service) =>
-        (match?.type === undefined || service.serviceType === match.type) &&
-        (match?.hasFeature === undefined || service.featureIds.includes(match.hasFeature)),
-    )
-    .map((service) => service.serviceName);
+  const triggeredByServices = triggeredAppFeatureServices(feature.definition.activatedBy, input.services);
   if (triggeredByServices.length === 0) return undefined;
-  const selectedServices = yield* selectAppFeatureServices(feature, input);
+  const selectedServices = yield* selectAppFeatureServices(
+    {
+      feature: feature.definition.id,
+      selectors: feature.definition.selectors,
+      config: feature.config,
+    },
+    input,
+  );
   if (selectedServices.length === 0)
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
