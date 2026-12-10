@@ -8,7 +8,13 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { BuildOrchestrator, GlobalAppService, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestFileSyncEngine,
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { prepareRouteUrlBindings } from "../../src/lifecycle/route-url-bindings.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
@@ -99,10 +105,10 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
     // Given recording services and a selected service with an unselected sibling.
     const calls: string[] = [];
     const consumer = ServiceName.make("consumer");
-    const selectedPlan: AppPlan = {
+    const selectedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           healthcheck: {
             kind: "command",
@@ -111,22 +117,24 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
             intervalSeconds: 0,
             timeoutSeconds: 1,
           },
-        },
+        }),
       },
-    };
-    const fullPlan: AppPlan = {
+      primaryService: plan.primaryService,
+    });
+    const fullPlan: AppPlan = makeAppPlanFixture({
       ...selectedPlan,
-      services: { ...selectedPlan.services, [consumer]: { ...web, name: consumer } },
+      services: { ...selectedPlan.services, [consumer]: makeServicePlanFixture({ ...web, name: consumer }) },
       routes: [
         {
           hostname: "web.test",
           scheme: "http",
           service: web.name,
-          priority: 1,
+          priority: 2,
           backend: { service: web.name, port: 3000, protocol: "http" },
         },
       ],
-    };
+      primaryService: selectedPlan.primaryService,
+    });
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       inspect: (target) =>
@@ -255,18 +263,19 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
   },
 );
 
-const routedPlan: AppPlan = {
+const routedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   routes: [
     {
       hostname: "web.test",
       scheme: "http",
       service: web.name,
-      priority: 1,
+      priority: 2,
       backend: { service: web.name, port: 3000, protocol: "http" },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 const proxyFailure = new ProxyApplyError({
   proxyId: "test",
   app: plan.id,
@@ -356,23 +365,25 @@ test("a route-free scratch never sets up or touches the router", async () => {
   expect(calls).toEqual([]);
 });
 
-const preparedPlan = (stamped: boolean): AppPlan => ({
-  ...acceleratedPlan,
-  services: Object.fromEntries(
-    Object.entries(acceleratedPlan.services).map(([name, service]) => [
-      name,
-      stamped
-        ? {
-            ...service,
-            extensions: {
-              ...service.extensions,
-              [BUILD_PREPARE_EXTENSION_KEY]: { job: `${name}-prepare`, digest: "d".repeat(64) },
-            },
-          }
-        : service,
-    ]),
-  ),
-});
+const preparedPlan = (stamped: boolean): AppPlan =>
+  makeAppPlanFixture({
+    ...acceleratedPlan,
+    services: Object.fromEntries(
+      Object.entries(acceleratedPlan.services).map(([name, service]) => [
+        name,
+        stamped
+          ? {
+              ...service,
+              extensions: {
+                ...service.extensions,
+                [BUILD_PREPARE_EXTENSION_KEY]: { job: `${name}-prepare`, digest: "d".repeat(64) },
+              },
+            }
+          : service,
+      ]),
+    ),
+    primaryService: acceleratedPlan.primaryService,
+  });
 
 const completePrepared = (
   policy: "user-start" | "selected-start",

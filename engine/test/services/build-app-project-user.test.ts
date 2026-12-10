@@ -1,56 +1,31 @@
 import { describe, expect, test } from "bun:test";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { appSteps } from "../../src/services/build-app-plan.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-15T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-
-const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "php:8.3",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  ...(projectUser === undefined ? {} : { projectUser }),
-  home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [{ id: "seed", phase: "app", command: { command: ["php", "app/console", "seed"] } }],
+const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan =>
+  makeServicePlanFixture({
+    type: "php:8.3",
+    provider: ProviderId.make("lando"),
+    ...(projectUser === undefined ? {} : { projectUser }),
+    home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [{ id: "seed", phase: "app", command: { command: ["php", "app/console", "seed"] } }],
+      },
     },
-  },
-});
+  });
 
-const plan = (web: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("build-app-user"),
-  name: "Build App User",
-  slug: "build-app-user",
-  root: AbsolutePath.make("/tmp/build-app-user"),
-  provider: web.provider,
-  services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (web: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("build-app-user"),
+    name: "Build App User",
+    slug: "build-app-user",
+    root: AbsolutePath.make("/tmp/build-app-user"),
+    provider: web.provider,
+    services: { [web.name]: web },
+    primaryService: undefined,
+  });
 
 describe("build.app execution identity", () => {
   test("an app step defaults to the project user with its home", () => {
@@ -74,7 +49,7 @@ describe("build.app execution identity", () => {
   });
 
   test("an authored step user wins over the project user and keeps its own environment", () => {
-    const web: ServicePlan = {
+    const web: ServicePlan = makeServicePlanFixture({
       ...service({ name: "www-data", uid: 33, gid: 33 }),
       extensions: {
         "@lando/core/service-features": {
@@ -88,14 +63,14 @@ describe("build.app execution identity", () => {
           ],
         },
       },
-    };
+    });
     const [step] = appSteps(plan(web));
     expect(step?.step.user).toBe("root");
     expect(step?.command.env).toBeUndefined();
   });
 
   test("an empty step user is not an identity and falls back to the project user", () => {
-    const web: ServicePlan = {
+    const web: ServicePlan = makeServicePlanFixture({
       ...service({ name: "www-data", uid: 33, gid: 33 }),
       extensions: {
         "@lando/core/service-features": {
@@ -104,7 +79,7 @@ describe("build.app execution identity", () => {
           ],
         },
       },
-    };
+    });
     const [step] = appSteps(plan(web));
     expect(step?.step.user).toBe("www-data");
     expect(step?.command.env).toMatchObject({ LANDO_USER: "www-data", LANDO_UID: "33" });

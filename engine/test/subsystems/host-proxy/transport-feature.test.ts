@@ -7,7 +7,6 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   type CommandResultEnvelope,
   PortablePath,
   ProviderId,
@@ -15,7 +14,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { DateTime, Effect, Exit, Layer, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Layer, Stream } from "effect";
 import { hostProxyContainerGeneration } from "../../../src/subsystems/host-proxy/run-directory.ts";
 import {
   HOST_PROXY_CONTAINER_LANDO,
@@ -49,11 +49,6 @@ const envelope: CommandResultEnvelope = {
   result: { app: "demo", targets: [], launch: "printed" },
   warnings: [],
   deprecations: [],
-};
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "host-proxy-transport-feature.test",
-  runtime: 4 as const,
 };
 
 const fakeExecutable = async (): Promise<string> => {
@@ -350,8 +345,7 @@ describe("hostProxyRunLandoFeature", () => {
   });
 
   test("strips runLando auth env, mounts, and extensions from a persisted plan", () => {
-    const service: ServicePlan = {
-      name: ServiceName.make("web"),
+    const service: ServicePlan = makeServicePlanFixture({
       type: "lando",
       provider: ProviderId.make("lando"),
       artifact: { kind: "ref" as const, ref: "node:22-alpine" },
@@ -396,27 +390,19 @@ describe("hostProxyRunLandoFeature", () => {
           readOnly: false,
         },
       ],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: { [HOST_PROXY_TRANSPORT_EXTENSION_KEY]: { sessionId: "session-id" }, keep: true },
-    };
+    });
 
-    const stripped = stripHostProxyRunLando({
-      id: AppId.make("demo"),
-      name: "Demo",
-      slug: "demo",
-      root: AbsolutePath.make("/tmp/demo"),
-      provider: ProviderId.make("lando"),
-      services: { [ServiceName.make("web")]: service },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
-    } satisfies AppPlan);
+    const stripped = stripHostProxyRunLando(
+      makeAppPlanFixture({
+        id: AppId.make("demo"),
+        name: "Demo",
+        slug: "demo",
+        root: AbsolutePath.make("/tmp/demo"),
+        provider: ProviderId.make("lando"),
+        services: { [ServiceName.make("web")]: service },
+      }),
+    );
 
     const strippedWeb = stripped.services[ServiceName.make("web")];
     expect(strippedWeb?.environment).toEqual({ LANDO_APP_NAME: "demo" });

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { AbsolutePath, AppId, AppPlan, LandofileShape, PortablePath, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import {
   compileEffectiveEvents,
@@ -14,19 +15,17 @@ import { compileEffectiveTooling } from "../../src/planner/effective-tooling.ts"
 import { validEventNames } from "../../src/planner/event-names.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("same-app"),
-  name: "same-app",
-  slug: "same-app",
-  root: AbsolutePath.make("/tmp/same-app"),
-  provider: ProviderId.make("lando"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan => {
+  const { events: _events, ...plan } = makeAppPlanFixture({
+    id: AppId.make("same-app"),
+    name: "same-app",
+    slug: "same-app",
+    root: AbsolutePath.make("/tmp/same-app"),
+    provider: ProviderId.make("lando"),
+    services: {},
+  });
+  return plan;
+};
 
 describe("compileEffectiveTooling", () => {
   test.each([

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { serviceWithArtifact } from "../../src/services/build-artifact-runner.ts";
 
 test("keeps an authored mount at the CA bundle path after a trust-store build", () => {
@@ -14,22 +14,11 @@ test("keeps an authored mount at the CA bundle path after a trust-store build", 
     readOnly: true,
     realization: "passthrough" as const,
   };
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "debian:12" },
-    environment: {},
     mounts: [authoredBundle],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-07-30T00:00:00.000Z"),
-      source: "build-artifact-runner.test",
-      runtime: 4,
-    },
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [
@@ -42,7 +31,7 @@ test("keeps an authored mount at the CA bundle path after a trust-store build", 
         ],
       },
     },
-  };
+  });
 
   // When
   const built = serviceWithArtifact(service, { providerId, ref: "debian:12-built" });

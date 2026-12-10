@@ -34,7 +34,12 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 import {
@@ -76,49 +81,31 @@ const providerId = ProviderId.make("test");
 const appId = AppId.make("myapp");
 const appRoot = AbsolutePath.make("/srv/apps/myapp");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "build-orchestrator.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "db"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "db"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+  });
 
 const web = servicePlan("web");
 const db = servicePlan("db");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
-  name: "My App",
-  slug: "myapp",
   root: appRoot,
   provider: providerId,
   services: { [web.name]: web, [db.name]: db },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
-
-const companionOf = (parent: ServicePlan): ServicePlan => ({
-  ...parent,
-  name: ServiceName.make(`${String(parent.name)}-schedule`),
-  dependsOn: [{ service: parent.name, condition: "service_started", required: true }],
-  provenance: { clonedBy: { feature: "test.clone", from: String(parent.name) } },
+  primaryService: undefined,
 });
+
+const companionOf = (parent: ServicePlan): ServicePlan =>
+  makeServicePlanFixture({
+    ...parent,
+    name: ServiceName.make(`${String(parent.name)}-schedule`),
+    dependsOn: [{ service: parent.name, condition: "service_started", required: true }],
+    provenance: { clonedBy: { feature: "test.clone", from: String(parent.name) } },
+  });
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => Predicate.isObject(value);
 
@@ -274,7 +261,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               return { providerId, ref: request.ref };
             }),
         };
-        const service: ServicePlan = {
+        const service: ServicePlan = makeServicePlanFixture({
           ...web,
           artifact: { kind: "build", context: AbsolutePath.make(source.root) },
           extensions: {
@@ -296,7 +283,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               ],
             },
           },
-        };
+        });
         const desired = { ...plan, services: { [web.name]: service } };
         await Effect.runPromise(
           Effect.gen(function* () {
@@ -349,7 +336,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               return { providerId, ref: request.ref };
             }),
         };
-        const service: ServicePlan = {
+        const service: ServicePlan = makeServicePlanFixture({
           ...web,
           artifact: { kind: "build", context: AbsolutePath.make(context) },
           extensions: {
@@ -372,7 +359,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               ],
             },
           },
-        };
+        });
         const desired = { ...plan, services: { [web.name]: service } };
 
         // When the app builds twice,
@@ -449,7 +436,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               return { providerId, ref: request.ref };
             }),
         };
-        const service: ServicePlan = {
+        const service: ServicePlan = makeServicePlanFixture({
           ...web,
           artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
           extensions: {
@@ -471,7 +458,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               ],
             },
           },
-        };
+        });
         const desired = { ...plan, services: { [web.name]: service } };
 
         // When it builds, the branch moves, it starts again, and then it rebuilds,
@@ -516,7 +503,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             return { providerId, ref: request.ref };
           }),
       };
-      const service: ServicePlan = {
+      const service: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
         extensions: {
@@ -538,7 +525,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             ],
           },
         },
-      };
+      });
 
       // When it builds,
       const { failed, events } = await Effect.runPromise(
@@ -584,7 +571,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               return { providerId, ref: request.ref };
             }),
         };
-        const service: ServicePlan = {
+        const service: ServicePlan = makeServicePlanFixture({
           ...web,
           artifact: { kind: "build", context: AbsolutePath.make(context) },
           extensions: {
@@ -607,7 +594,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               ],
             },
           },
-        };
+        });
 
         // When the app builds,
         const { failed, events } = await Effect.runPromise(
@@ -655,7 +642,7 @@ describe("BuildOrchestratorLayer.layer", () => {
           caFiles: [{ path: "/host/corp.pem", digest, archiveName: `lando-${digest}.crt` }],
         },
       ];
-      const trustService: ServicePlan = {
+      const trustService: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "debian:12" },
         environment: caEnvironment,
@@ -673,20 +660,22 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps,
           },
         },
-      };
-      const firstPlan: AppPlan = {
+      });
+      const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-ca-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-ca-first" } },
         slug: "scratch-ca-first",
         services: { [web.name]: trustService },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-ca-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-ca-second" } },
         slug: "scratch-ca-second",
-      };
+        primaryService: firstPlan.primaryService,
+      });
       let builds = 0;
       const provider = {
         ...TestRuntimeProvider,
@@ -737,11 +726,12 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("builds three artifact services with the default bounded concurrency", async () => {
     // Given
-    const cache = { ...db, name: ServiceName.make("cache") } satisfies ServicePlan;
-    const concurrentPlan: AppPlan = {
+    const cache = makeServicePlanFixture({ ...db, name: ServiceName.make("cache") });
+    const concurrentPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [web.name]: web, [db.name]: db, [cache.name]: cache },
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let active = 0;
     let maxActive = 0;
@@ -820,14 +810,18 @@ describe("BuildOrchestratorLayer.layer", () => {
       },
     };
     const built = { ...web, artifact: { kind: "ref" as const, ref: "node:22" }, extensions: steps };
-    const job: ServicePlan = {
+    const job: ServicePlan = makeServicePlanFixture({
       ...built,
       name: ServiceName.make("web-prepare"),
       user: "1000:1000",
       provenance: { clonedBy: { feature: BUILD_PREPARE_JOB_EXTENSION_KEY, from: "web" } },
       extensions: { ...steps, [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" } },
-    };
-    const prepared: AppPlan = { ...plan, services: { [built.name]: built, [job.name]: job } };
+    });
+    const prepared: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [built.name]: built, [job.name]: job },
+      primaryService: plan.primaryService,
+    });
     const dispatched: string[] = [];
     const provider = {
       ...TestRuntimeProvider,
@@ -912,13 +906,14 @@ describe("BuildOrchestratorLayer.layer", () => {
       operation: "open",
       remediation: "Injected state-store open failure for build orchestrator fixture.",
     });
-    const scratchPlan: AppPlan = {
+    const scratchPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("scratch-cache-failure"),
       extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-cache-failure" } },
       slug: "scratch-cache-failure",
       services: { [web.name]: web, [db.name]: db },
-    };
+      primaryService: plan.primaryService,
+    });
     let cacheOpenCount = 0;
     const failingStateStore = Layer.succeed(
       StateStore,
@@ -997,13 +992,14 @@ describe("BuildOrchestratorLayer.layer", () => {
       operation: "update",
       remediation: "Injected state-store update failure for build orchestrator fixture.",
     });
-    const scratchPlan: AppPlan = {
+    const scratchPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("scratch-cache-write-failure"),
       extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-cache-write-failure" } },
       slug: "scratch-cache-write-failure",
       services: { [web.name]: web },
-    };
+      primaryService: plan.primaryService,
+    });
     const testStore = makeTestStateStore();
     const failingStateStore = Layer.succeed(
       StateStore,
@@ -1099,12 +1095,13 @@ describe("BuildOrchestratorLayer.layer", () => {
       const releaseParent = Deferred.makeUnsafe<void>();
       const started: string[] = [];
       const companion = companionOf(web);
-      const companionPlan: AppPlan = {
+      const companionPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         services: parentFirst
           ? { [web.name]: web, [companion.name]: companion }
           : { [companion.name]: companion, [web.name]: web },
-      };
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -1154,10 +1151,11 @@ describe("BuildOrchestratorLayer.layer", () => {
         "Re-run the command after checking `test` logs for the `buildArtifact` failure; if it persists, report the error with that operation name.",
     });
     const companion = companionOf(web);
-    const companionPlan: AppPlan = {
+    const companionPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [web.name]: web, [companion.name]: companion },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -1214,12 +1212,13 @@ describe("BuildOrchestratorLayer.layer", () => {
     "acquires ref-only artifacts with options %j and policy %s",
     async (options, policy) => {
       // Given
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         services: {
-          [web.name]: { ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } },
+          [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const pulls: ArtifactPullSpec[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -1245,7 +1244,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   );
 
   test("rebuild invalidates the derived image key when the base digest moves", async () => {
-    const derived: ServicePlan = {
+    const derived: ServicePlan = makeServicePlanFixture({
       ...web,
       artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
       extensions: {
@@ -1260,8 +1259,12 @@ describe("BuildOrchestratorLayer.layer", () => {
           ],
         },
       },
-    };
-    const artifactPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+    });
+    const artifactPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: derived },
+      primaryService: plan.primaryService,
+    });
     let baseDigest = "sha256:first";
     const keys: string[] = [];
     const provider = {
@@ -1305,7 +1308,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("start after rebuild reuses the derived image", async () => {
     await withTempUserRoots(async () => {
-      const derived: ServicePlan = {
+      const derived: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
         extensions: {
@@ -1320,14 +1323,15 @@ describe("BuildOrchestratorLayer.layer", () => {
             ],
           },
         },
-      };
-      const scratchPlan: AppPlan = {
+      });
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-rebuild-then-start"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-rebuild-then-start" } },
         slug: "scratch-rebuild-then-start",
         services: { [web.name]: derived },
-      };
+        primaryService: plan.primaryService,
+      });
       let baseDigest = "sha256:first";
       const builds: string[] = [];
       const provider = {
@@ -1379,7 +1383,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("a one-service build before start is the start's cache hit, overlays and peers included", async () => {
     await withTempUserRoots(async () => {
-      const derived: ServicePlan = {
+      const derived: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
         extensions: {
@@ -1387,8 +1391,8 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
           },
         },
-      };
-      const peer: ServicePlan = { ...web, name: ServiceName.make("peer") };
+      });
+      const peer: ServicePlan = makeServicePlanFixture({ ...web, name: ServiceName.make("peer") });
       const builds: string[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -1402,7 +1406,7 @@ describe("BuildOrchestratorLayer.layer", () => {
           }),
       };
       // The start builds the whole plan after its overlays added mounts and environment.
-      const started: ServicePlan = {
+      const started: ServicePlan = makeServicePlanFixture({
         ...derived,
         environment: { ...derived.environment, SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
         mounts: [
@@ -1415,7 +1419,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             realization: "passthrough",
           },
         ],
-      };
+      });
 
       const [early, start] = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (orchestrator) =>
@@ -1433,16 +1437,23 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("one operation refreshes a service once, however many of its steps build it", async () => {
     await withTempUserRoots(async () => {
-      const built: ServicePlan = { ...web, artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" } };
-      const derived: ServicePlan = {
+      const built: ServicePlan = makeServicePlanFixture({
+        ...web,
+        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+      });
+      const derived: ServicePlan = makeServicePlanFixture({
         ...built,
         extensions: {
           "@lando/core/service-features": {
             buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
           },
         },
-      };
-      const operationPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      });
+      const operationPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const builds: string[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -1476,7 +1487,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("rebuild builds under the start build key when refresh falls back to the local base", async () => {
     await withTempUserRoots(async () => {
-      const derived: ServicePlan = {
+      const derived: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
         extensions: {
@@ -1491,14 +1502,15 @@ describe("BuildOrchestratorLayer.layer", () => {
             ],
           },
         },
-      };
-      const scratchPlan: AppPlan = {
+      });
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-refresh-offline"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-refresh-offline" } },
         slug: "scratch-refresh-offline",
         services: { [web.name]: derived },
-      };
+        primaryService: plan.primaryService,
+      });
       const failure = new ProviderInternalError({
         providerId: "test",
         operation: "pullArtifact",
@@ -1556,10 +1568,11 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("uses the local artifact and publishes one redacted warning when refresh fails", async () => {
     // Given
     const ref = "debian:12.11-slim";
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: { [web.name]: { ...web, artifact: { kind: "ref", ref } } },
-    };
+      services: { [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref } }) },
+      primaryService: plan.primaryService,
+    });
     const failure = new ProviderInternalError({
       providerId: "test",
       operation: "pullArtifact",
@@ -1609,10 +1622,11 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("records a structured warning and publishes it as one coded event", async () => {
     // Given
     const ref = "debian:12.11-slim";
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: { [web.name]: { ...web, artifact: { kind: "ref", ref } } },
-    };
+      services: { [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref } }) },
+      primaryService: plan.primaryService,
+    });
     const failure = new ProviderInternalError({
       providerId: "test",
       operation: "pullArtifact",
@@ -1663,10 +1677,11 @@ describe("BuildOrchestratorLayer.layer", () => {
   test.each([false, true])("preserves the pull failure for refresh=%s", async (refresh) => {
     // Given
     const ref = "debian:12.11-slim";
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: { [web.name]: { ...web, artifact: { kind: "ref", ref } } },
-    };
+      services: { [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref } }) },
+      primaryService: plan.primaryService,
+    });
     const failure = new ProviderInternalError({
       providerId: "test",
       operation: "pullArtifact",
@@ -1713,10 +1728,11 @@ describe("BuildOrchestratorLayer.layer", () => {
   test.each(["defect", "interrupt"] as const)("propagates refresh %s", async (kind) => {
     // Given
     const ref = "debian:12.11-slim";
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: { [web.name]: { ...web, artifact: { kind: "ref", ref } } },
-    };
+      services: { [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref } }) },
+      primaryService: plan.primaryService,
+    });
     const pulls: ArtifactPullSpec[] = [];
     const provider = {
       ...TestRuntimeProvider,
@@ -1743,15 +1759,16 @@ describe("BuildOrchestratorLayer.layer", () => {
   });
 
   test("keeps planned artifact digest when artifactPull returns no digest", async () => {
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -1772,15 +1789,16 @@ describe("BuildOrchestratorLayer.layer", () => {
   });
 
   test("uses provider-returned artifact digest over planned digest", async () => {
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -1802,12 +1820,13 @@ describe("BuildOrchestratorLayer.layer", () => {
   });
 
   test("keeps ref-only artifacts local when the provider cannot pull artifacts", async () => {
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: { ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } },
+        [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const pulls: string[] = [];
     const provider = {
       ...TestRuntimeProvider,
@@ -1831,19 +1850,20 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("redacts build event free-text fields while preserving DateTime timestamps", async () => {
     const secretProviderId = ProviderId.make("test-topsecret");
-    const secretService = {
+    const secretService = makeServicePlanFixture({
       ...web,
       name: ServiceName.make("web-topsecret"),
       provider: secretProviderId,
-    } satisfies ServicePlan;
-    const secretPlan: AppPlan = {
+    });
+    const secretPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("myapp-topsecret"),
       slug: "myapp-topsecret",
       root: AbsolutePath.make("/srv/topsecret/myapp"),
       provider: secretProviderId,
       services: { [secretService.name]: secretService },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       buildArtifact: () => Effect.succeed({ providerId: secretProviderId, ref: "ok" }),
@@ -1883,18 +1903,19 @@ describe("BuildOrchestratorLayer.layer", () => {
     const previousToken = process.env.BUN_AUTH_TOKEN;
     process.env.BUN_AUTH_TOKEN = "envbuildsecret";
     const secretProviderId = ProviderId.make("test-envbuildsecret");
-    const secretService = {
+    const secretService = makeServicePlanFixture({
       ...web,
       name: ServiceName.make("web-envbuildsecret"),
       provider: secretProviderId,
-    } satisfies ServicePlan;
-    const secretPlan: AppPlan = {
+    });
+    const secretPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       slug: "myapp-envbuildsecret",
       root: AbsolutePath.make("/srv/envbuildsecret/myapp"),
       provider: secretProviderId,
       services: { [secretService.name]: secretService },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       buildArtifact: () => Effect.succeed({ providerId: secretProviderId, ref: "ok" }),
@@ -1937,16 +1958,14 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("resolves the build-event redactor at build time, not layer construction", async () => {
     let profileReads = 0;
-    const secretService = {
-      ...web,
-      name: ServiceName.make("web-latersecret"),
-    } satisfies ServicePlan;
-    const secretPlan: AppPlan = {
+    const secretService = makeServicePlanFixture({ ...web, name: ServiceName.make("web-latersecret") });
+    const secretPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       slug: "myapp-latersecret",
       root: AbsolutePath.make("/srv/latersecret/myapp"),
       services: { [secretService.name]: secretService },
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       ...TestRuntimeProvider,
       buildArtifact: () => Effect.succeed({ providerId, ref: "ok" }),
@@ -1986,27 +2005,29 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("skips a warm scratch artifact result without re-running provider work", async () => {
     await withTempUserRoots(async () => {
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-toolbox-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-first" } },
         slug: "scratch-toolbox-first",
         root: AbsolutePath.make("/tmp/topsecret/scratch-toolbox-first/root"),
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: { kind: "ref", ref: "debian:12.11-slim" },
             environment: { PASSWORD: "topsecret" },
-          },
+          }),
         },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...artifactPlan,
         id: AppId.make("scratch-toolbox-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-second" } },
         slug: "scratch-toolbox-second",
         root: AbsolutePath.make("/tmp/topsecret/scratch-toolbox-second/root"),
-      };
+        primaryService: artifactPlan.primaryService,
+      });
       const pullCalls: string[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -2053,26 +2074,28 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("keeps artifact digest on warm scratch artifact cache hits", async () => {
     await withTempUserRoots(async () => {
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-digest-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-digest-first" } },
         slug: "scratch-digest-first",
         root: AbsolutePath.make("/tmp/scratch-digest-first/root"),
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-          },
+          }),
         },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...artifactPlan,
         id: AppId.make("scratch-digest-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-digest-second" } },
         slug: "scratch-digest-second",
         root: AbsolutePath.make("/tmp/scratch-digest-second/root"),
-      };
+        primaryService: artifactPlan.primaryService,
+      });
       const pullCalls: string[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -2105,7 +2128,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("rebuilds a warm scratch artifact when its mutable base image digest changes", async () => {
     await withTempUserRoots(async () => {
       // Given
-      const derivedService: ServicePlan = {
+      const derivedService: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
         extensions: {
@@ -2113,20 +2136,22 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
           },
         },
-      };
-      const firstPlan: AppPlan = {
+      });
+      const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-base-digest-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-base-digest-first" } },
         slug: "scratch-base-digest-first",
         services: { [web.name]: derivedService },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-base-digest-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-base-digest-second" } },
         slug: "scratch-base-digest-second",
-      };
+        primaryService: firstPlan.primaryService,
+      });
       let baseDigest = "sha256:first";
       let builds = 0;
       const provider = {
@@ -2165,7 +2190,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("marks only an artifact the provider built as produced", async () => {
     // Given a derived service the provider builds and a source-only service it merely acquires.
-    const derived: ServicePlan = {
+    const derived: ServicePlan = makeServicePlanFixture({
       ...web,
       artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
       extensions: {
@@ -2173,8 +2198,11 @@ describe("BuildOrchestratorLayer.layer", () => {
           buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
         },
       },
-    };
-    const sourceOnly: ServicePlan = { ...db, artifact: { kind: "ref", ref: "postgres:17" } };
+    });
+    const sourceOnly: ServicePlan = makeServicePlanFixture({
+      ...db,
+      artifact: { kind: "ref", ref: "postgres:17" },
+    });
     const provider = {
       ...TestRuntimeProvider,
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -2209,7 +2237,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   ] as const)("%s", async (_label, imageRetained, expectedBuilds) => {
     await withTempUserRoots(async () => {
       // Given a recorded scratch build of a derived image.
-      const derived: ServicePlan = {
+      const derived: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
         extensions: {
@@ -2217,20 +2245,22 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
           },
         },
-      };
-      const firstPlan: AppPlan = {
+      });
+      const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-produced-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-produced-first" } },
         slug: "scratch-produced-first",
         services: { [web.name]: derived },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-produced-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-produced-second" } },
         slug: "scratch-produced-second",
-      };
+        primaryService: firstPlan.primaryService,
+      });
       const localImages = new Set<string>();
       const localLookups: string[] = [];
       let builds = 0;
@@ -2285,19 +2315,20 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("falls back to planned digest for legacy warm scratch cache hits with the same artifact ref", async () => {
     await withTempUserRoots(async () => {
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-legacy-digest"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-legacy-digest" } },
         slug: "scratch-legacy-digest",
         root: AbsolutePath.make("/tmp/scratch-legacy-digest/root"),
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         pullArtifact: () => Effect.die("legacy cache hit should not pull artifacts"),
@@ -2334,19 +2365,20 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("replaces a legacy warm scratch cache entry whose artifact identity is incomplete", async () => {
     await withTempUserRoots(async () => {
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-legacy-different-ref"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-legacy-different-ref" } },
         slug: "scratch-legacy-different-ref",
         root: AbsolutePath.make("/tmp/scratch-legacy-different-ref/root"),
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         pullArtifact: () => Effect.die("legacy cache hit should not pull artifacts"),
@@ -2386,14 +2418,14 @@ describe("BuildOrchestratorLayer.layer", () => {
       const calls: string[] = [];
       const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const planWithRedirect: AppPlan = {
+      const planWithRedirect: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-toolbox-redirect-first"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-first" } },
         slug: "scratch-toolbox-redirect-first",
         root: AbsolutePath.make("/tmp/scratch-toolbox-redirect-first/root"),
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: {
               kind: "build",
@@ -2411,16 +2443,18 @@ describe("BuildOrchestratorLayer.layer", () => {
                 ],
               },
             },
-          },
+          }),
         },
-      };
-      const repeatPlan: AppPlan = {
+        primaryService: plan.primaryService,
+      });
+      const repeatPlan: AppPlan = makeAppPlanFixture({
         ...planWithRedirect,
         id: AppId.make("scratch-toolbox-redirect-second"),
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-second" } },
         slug: "scratch-toolbox-redirect-second",
         root: AbsolutePath.make("/tmp/scratch-toolbox-redirect-second/root"),
-      };
+        primaryService: planWithRedirect.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -2451,33 +2485,35 @@ describe("BuildOrchestratorLayer.layer", () => {
       const calls: string[] = [];
       const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const planWithRedirect = (commandPath: string): AppPlan => ({
-        ...plan,
-        id: AppId.make(`scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}`),
-        slug: `scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}`,
-        root: AbsolutePath.make(`/tmp/scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}/root`),
-        services: {
-          [web.name]: {
-            ...web,
-            artifact: {
-              kind: "build",
-              context: AbsolutePath.make(context),
-              contentHash: "sha256:redirect-context",
-            },
-            extensions: {
-              "@lando/core/service-features": {
-                buildSteps: [
-                  {
-                    id: "lando-log-redirect:access",
-                    phase: "build",
-                    command: ["ln", "-sf", "/dev/stdout", commandPath],
-                  },
-                ],
+      const planWithRedirect = (commandPath: string): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          id: AppId.make(`scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}`),
+          slug: `scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}`,
+          root: AbsolutePath.make(`/tmp/scratch-toolbox-${commandPath.replace(/[^a-z0-9]/gi, "-")}/root`),
+          services: {
+            [web.name]: makeServicePlanFixture({
+              ...web,
+              artifact: {
+                kind: "build",
+                context: AbsolutePath.make(context),
+                contentHash: "sha256:redirect-context",
               },
-            },
+              extensions: {
+                "@lando/core/service-features": {
+                  buildSteps: [
+                    {
+                      id: "lando-log-redirect:access",
+                      phase: "build",
+                      command: ["ln", "-sf", "/dev/stdout", commandPath],
+                    },
+                  ],
+                },
+              },
+            }),
           },
-        },
-      });
+          primaryService: plan.primaryService,
+        });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -2534,16 +2570,17 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   const derivedService = (
     overrides: Partial<Pick<ServicePlan, "environment" | "pullPolicy">> = {},
-  ): ServicePlan => ({
-    ...web,
-    artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
-    extensions: {
-      "@lando/core/service-features": {
-        buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
+  ): ServicePlan =>
+    makeServicePlanFixture({
+      ...web,
+      artifact: { kind: "ref", ref: "php:8.4-apache-bookworm" },
+      extensions: {
+        "@lando/core/service-features": {
+          buildSteps: [{ id: "php-extension", phase: "build", command: ["echo", "build"] }],
+        },
       },
-    },
-    ...overrides,
-  });
+      ...overrides,
+    });
 
   const derivedProvider = () => {
     const calls = { builds: 0 };
@@ -2587,7 +2624,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given a build step whose output prints a plan secret.
       const context = await mkdtemp(join(makeLandoPaths().roots.userDataRoot, "build-output-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const built: ServicePlan = {
+      const built: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: {
           kind: "build",
@@ -2600,8 +2637,12 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "image", phase: "build", command: ["echo", "build"] }],
           },
         },
-      };
-      const buildPlan: AppPlan = { ...plan, services: { [built.name]: built } };
+      });
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [built.name]: built },
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -2641,7 +2682,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given a build that prints two lines and then fails.
       const context = await mkdtemp(join(makeLandoPaths().roots.userDataRoot, "build-failure-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const built: ServicePlan = {
+      const built: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: {
           kind: "build",
@@ -2653,7 +2694,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "image", phase: "build", command: ["echo", "build"] }],
           },
         },
-      };
+      });
       const providerFailure = new ArtifactBuildError({
         providerId: "test",
         operation: "buildArtifact",
@@ -2699,10 +2740,13 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("writes the acquired image reference for an acquisition-only step", async () => {
     await withTempUserRoots(async () => {
       // Given a ref-only service the provider merely acquires.
-      const artifactPlan: AppPlan = {
+      const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
-        services: { [web.name]: { ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } } },
-      };
+        services: {
+          [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } }),
+        },
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -2735,18 +2779,19 @@ describe("BuildOrchestratorLayer.layer", () => {
   const expectCachedStepTranscript = async (appId: string, transcriptExists: boolean) => {
     await withTempUserRoots(async () => {
       // Given a warm scratch result whose recorded transcript may or may not still exist.
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make(appId),
         slug: appId,
         extensions: { [SCRATCH_EXTENSION_KEY]: { id: appId } },
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: { kind: "ref", ref: "debian:12.11-slim", digest: "sha256:planned" },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const buildsDir = join(makeLandoPaths().roots.userDataRoot, "builds", appId);
       const recorded = AbsolutePath.make(join(buildsDir, "image.log"));
       if (transcriptExists) {
@@ -2922,21 +2967,22 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given a failing build of the global app.
       const context = await mkdtemp(join(makeLandoPaths().roots.userDataRoot, "global-failure-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("global"),
         slug: "global",
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             artifact: {
               kind: "build",
               context: AbsolutePath.make(context),
               contentHash: "sha256:context",
             },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: () =>
@@ -2972,7 +3018,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose derived artifact build succeeded once.
       const derived = derivedService();
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const { provider, calls } = derivedProvider();
 
       // When the same plan builds against one state store twice.
@@ -3009,7 +3059,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose derived artifact build succeeded once.
       const derived = derivedService();
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const { provider, calls } = derivedProvider();
 
       // When the second build requests a refresh.
@@ -3030,7 +3084,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose derived artifact declares pull_policy: build.
       const derived = derivedService({ pullPolicy: "build" });
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const { provider, calls } = derivedProvider();
 
       // When the same plan builds twice.
@@ -3051,7 +3109,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose produced image is removed after the first build.
       const derived = derivedService();
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const { provider: availableProvider, calls } = derivedProvider();
       let producedPresent = true;
       const provider = {
@@ -3097,7 +3159,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose first build fails.
       const derived = derivedService();
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const failure = new ProviderInternalError({
         providerId: "test",
         operation: "buildArtifact",
@@ -3146,8 +3212,15 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("reuses a recorded user acquisition-only result without re-running the provider build", async () => {
     await withTempUserRoots(async () => {
       // Given a user app whose acquisition-only step resolved an image digest.
-      const acquired: ServicePlan = { ...web, artifact: { kind: "ref", ref: "debian:12.11-slim" } };
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: acquired } };
+      const acquired: ServicePlan = makeServicePlanFixture({
+        ...web,
+        artifact: { kind: "ref", ref: "debian:12.11-slim" },
+      });
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: acquired },
+        primaryService: plan.primaryService,
+      });
       const provider = {
         ...TestRuntimeProvider,
         capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -3180,16 +3253,21 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("reuses a user artifact when only container settings change", async () => {
     await withTempUserRoots(async () => {
       // Given the same user app with a changed environment, command, and working directory.
-      const firstPlan: AppPlan = {
+      const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         services: { [web.name]: derivedService({ environment: { RUNTIME_SETTING: "one" } }) },
-      };
-      const changed: ServicePlan = {
+        primaryService: plan.primaryService,
+      });
+      const changed: ServicePlan = makeServicePlanFixture({
         ...derivedService({ environment: { RUNTIME_SETTING: "two" } }),
         command: ["apache2-foreground", "-X"],
         workingDirectory: PortablePath.make("/srv"),
-      };
-      const secondPlan: AppPlan = { ...plan, services: { [web.name]: changed } };
+      });
+      const secondPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: changed },
+        primaryService: plan.primaryService,
+      });
       const { provider, calls } = derivedProvider();
 
       // When the changed plan builds against the same state store.
@@ -3216,16 +3294,25 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("dispatches a user artifact build again when its build key changes", async () => {
     await withTempUserRoots(async () => {
       // Given the same user app described with a different image build step.
-      const withStep = (command: ReadonlyArray<string>): ServicePlan => ({
-        ...derivedService(),
-        extensions: {
-          "@lando/core/service-features": {
-            buildSteps: [{ id: "php-extension", phase: "build", command }],
+      const withStep = (command: ReadonlyArray<string>): ServicePlan =>
+        makeServicePlanFixture({
+          ...derivedService(),
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [{ id: "php-extension", phase: "build", command }],
+            },
           },
-        },
+        });
+      const firstPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: withStep(["echo", "one"]) },
+        primaryService: plan.primaryService,
       });
-      const firstPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "one"]) } };
-      const secondPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "two"]) } };
+      const secondPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: withStep(["echo", "two"]) },
+        primaryService: plan.primaryService,
+      });
       const { provider, calls } = derivedProvider();
 
       // When the changed plan builds against the same state store.
@@ -3254,7 +3341,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given a build arg pair that carries proxy userinfo, not a secret-named value.
       const context = await mkdtemp(join(makeLandoPaths().roots.userDataRoot, "build-args-context-"));
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
-      const built: ServicePlan = {
+      const built: ServicePlan = makeServicePlanFixture({
         ...web,
         artifact: {
           kind: "build",
@@ -3267,7 +3354,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             buildSteps: [{ id: "image", phase: "build", command: ["echo", "build"] }],
           },
         },
-      };
+      });
       const provider = {
         ...TestRuntimeProvider,
         buildArtifact: (spec: ArtifactBuildRequest) =>
@@ -3346,7 +3433,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     await withTempUserRoots(async () => {
       // Given a user app whose derived artifact build succeeded once.
       const derived = derivedService();
-      const buildPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const buildPlan: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [web.name]: derived },
+        primaryService: plan.primaryService,
+      });
       const failure = new ProviderInternalError({
         providerId: "test",
         operation: "buildArtifact",

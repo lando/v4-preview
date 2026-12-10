@@ -27,7 +27,7 @@ import {
   ProviderId,
   type ServiceConfig,
   ServiceName,
-  ServicePlan,
+  type ServicePlan,
   fileSyncVolumeName,
   formatValidationIssuePath,
   plannedFileSyncSessions,
@@ -43,10 +43,24 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
   planWithCapabilities,
 } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, Predicate, References, Result, Schema, Tracer } from "effect";
+import {
+  Cause,
+  DateTime,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  References,
+  Result,
+  Schema,
+  Tracer,
+} from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
@@ -383,7 +397,7 @@ const planWithConfig = (
 const appMountOnlyServiceType = makeLegacyServiceTypeFake({
   id: "appmount-only",
   toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "appmount-only",
       provider,
@@ -406,7 +420,7 @@ const appMountOnlyServiceType = makeLegacyServiceTypeFake({
       routes: [],
       dependsOn: [],
       hostAliases: [],
-      metadata,
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
       extensions: {},
     }),
 });
@@ -414,7 +428,7 @@ const appMountOnlyServiceType = makeLegacyServiceTypeFake({
 const socketOnlyServiceType = makeLegacyServiceTypeFake({
   id: "socket-only",
   toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "socket-only",
       artifact: { kind: "ref", ref: "alpine:3.22" },
@@ -433,7 +447,7 @@ const socketOnlyServiceType = makeLegacyServiceTypeFake({
       routes: [],
       dependsOn: [],
       hostAliases: [],
-      metadata,
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
       extensions: {},
     }),
 });
@@ -441,7 +455,7 @@ const socketOnlyServiceType = makeLegacyServiceTypeFake({
 const publishedEndpointServiceType = makeLegacyServiceTypeFake({
   id: "published-endpoint",
   toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "published-endpoint",
       artifact: { kind: "ref", ref: "alpine:3.22" },
@@ -452,7 +466,7 @@ const publishedEndpointServiceType = makeLegacyServiceTypeFake({
       routes: [],
       dependsOn: [],
       hostAliases: [],
-      metadata,
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
       extensions: {},
     }),
 });
@@ -2348,7 +2362,7 @@ describe("AppPlannerLayer.layer", () => {
       const cachedType = makeLegacyServiceTypeFake({
         id: "cached-type",
         toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
-          return Schema.decodeUnknownSync(ServicePlan)({
+          return makeServicePlanFixture({
             name: ServiceName.make(name),
             type: "cached-type",
             provider,
@@ -2371,7 +2385,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {},
           });
         },
@@ -2481,7 +2495,7 @@ describe("AppPlannerLayer.layer", () => {
         id: "env-file-cache-type",
         normalizeConfig: ({ environment: _environment, ...normalizedConfig }) => normalizedConfig,
         toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
-          return Schema.decodeUnknownSync(ServicePlan)({
+          return makeServicePlanFixture({
             name: ServiceName.make(name),
             type: "env-file-cache-type",
             provider,
@@ -2504,7 +2518,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {},
           });
         },
@@ -2970,7 +2984,7 @@ describe("AppPlannerLayer.layer", () => {
       const buildStepServiceType = makeLegacyServiceTypeFake({
         id: "build-step-backed",
         toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
-          Schema.decodeUnknownSync(ServicePlan)({
+          makeServicePlanFixture({
             name: ServiceName.make(name),
             type: "build-step-backed",
             artifact: { kind: "ref", ref: "alpine:3.22" },
@@ -2981,7 +2995,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {
               "@lando/core/service-features": {
                 source: "service-feature",
@@ -3737,7 +3751,7 @@ describe("AppPlannerLayer.layer", () => {
       const serviceType = makeLegacyServiceTypeFake({
         id: "accelerated-appmount",
         toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
-          Schema.decodeUnknownSync(ServicePlan)({
+          makeServicePlanFixture({
             name: ServiceName.make(name),
             type: "accelerated-appmount",
             provider,
@@ -3760,7 +3774,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {},
           }),
       });
@@ -5494,7 +5508,7 @@ describe("AppPlannerLayer.layer", () => {
       makeLegacyServiceTypeFake({
         id,
         toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
-          Schema.decodeUnknownSync(ServicePlan)({
+          makeServicePlanFixture({
             name: ServiceName.make(name),
             type: id,
             provider,
@@ -5505,7 +5519,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {},
           }),
       });
@@ -5679,7 +5693,7 @@ describe("AppPlannerLayer.layer", () => {
       const basePinnedType = makeLegacyServiceTypeFake({
         id: "fake-db",
         toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
-          Schema.decodeUnknownSync(ServicePlan)({
+          makeServicePlanFixture({
             name: ServiceName.make(name),
             type: "fake-db",
             provider,
@@ -5690,7 +5704,7 @@ describe("AppPlannerLayer.layer", () => {
             routes: [],
             dependsOn: [],
             hostAliases: [],
-            metadata,
+            metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
             extensions: {},
           }),
       });
@@ -6050,16 +6064,17 @@ describe("AppPlannerLayer.layer", () => {
         );
         const web = validPlan.services[ServiceName.make("web")];
         if (web === undefined) throw new Error("Expected cached web service plan");
-        const invalidPlan: AppPlan = {
+        const invalidPlan: AppPlan = makeAppPlanFixture({
           ...validPlan,
           services: {
             ...validPlan.services,
-            [ServiceName.make("web")]: {
+            [ServiceName.make("web")]: makeServicePlanFixture({
               ...web,
               dependsOn: [{ service: ServiceName.make("db"), condition: "service_started", required: true }],
-            },
+            }),
           },
-        };
+          primaryService: validPlan.primaryService,
+        });
         await Effect.runPromise(
           writeCachedAppPlan({
             cacheRoot,
@@ -6293,7 +6308,7 @@ describe("Compose runtime knobs", () => {
   const knobInjectingServiceType = makeLegacyServiceTypeFake({
     id: "knob-injecting",
     toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
-      Schema.decodeUnknownSync(ServicePlan)({
+      makeServicePlanFixture({
         name: ServiceName.make(name),
         type: "knob-injecting",
         artifact: { kind: "ref", ref: "alpine:3.22" },
@@ -6304,7 +6319,7 @@ describe("Compose runtime knobs", () => {
         routes: [],
         dependsOn: [],
         hostAliases: [],
-        metadata,
+        metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
         extensions: { compose: { read_only: true } },
       }),
   });
