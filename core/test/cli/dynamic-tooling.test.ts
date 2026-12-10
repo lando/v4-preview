@@ -136,10 +136,17 @@ test.each(["json", "yaml"])(
       Schema.Struct({
         terminalCalls: Schema.Number,
         invocation: Schema.Struct({ tty: Schema.Boolean, hostTerminal: Schema.optionalKey(Schema.Unknown) }),
-        options: Schema.Struct({ streamingMode: Schema.optionalKey(Schema.String) }),
+        options: Schema.Struct({
+          streamingMode: Schema.optionalKey(Schema.String),
+          quietInterruption: Schema.Boolean,
+        }),
       }),
     )(JSON.parse(stdout));
-    expect(observed).toEqual({ terminalCalls: 0, invocation: { tty: false }, options: {} });
+    expect(observed).toEqual({
+      terminalCalls: 0,
+      invocation: { tty: false },
+      options: { quietInterruption: true },
+    });
   },
 );
 

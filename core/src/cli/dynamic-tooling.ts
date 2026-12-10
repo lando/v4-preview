@@ -55,6 +55,8 @@ const dynamicToolingOptions = {
   resultSchema: ToolingResult,
   redactionTokens: runToolingRedactionTokens,
   completion: (result: RunToolingResult) => commandCompletionFromExitCode(result.exitCode),
+  // A tool runs the user's own process, so the user's own Ctrl+C needs no report.
+  quietInterruption: true,
   failureExitCode: (error: unknown) => {
     if (!(error instanceof ToolingExecError)) return undefined;
     return error.variable === undefined ? error.exitCode : 1;

@@ -51,6 +51,7 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
   },
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
   run: Effect.fn("ScratchRunCommand.run")(function* (input: unknown) {
     const options = scratchRunOptionsFromInput(input);
     if (!execInputUsesCliHostIo(input) || options.nonInteractive === true) return yield* scratchRun(options);
