@@ -41,6 +41,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  makeAppPlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -84,19 +85,15 @@ import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("event-reentry"),
-  name: "event-reentry",
-  slug: "event-reentry",
-  root: AbsolutePath.make("/tmp/event-reentry"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("event-reentry"),
+    name: "event-reentry",
+    slug: "event-reentry",
+    root: AbsolutePath.make("/tmp/event-reentry"),
+    services: {},
+    metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
+  });
 
 test("publishes the supplied event before running its steps", async () => {
   // Given

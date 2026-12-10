@@ -11,7 +11,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { restartApp } from "../../src/operations/restart.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -46,13 +46,14 @@ test("records selected runtime metadata, carries unselected services, and keeps 
       }),
     remove: () => Effect.void,
   });
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...applied,
     services: {
-      [web.name]: { ...web, artifact: { kind: "ref", ref: "web:v2" } },
-      [db.name]: { ...db, artifact: { kind: "ref", ref: "db:v2" } },
+      [web.name]: makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: "web:v2" } }),
+      [db.name]: makeServicePlanFixture({ ...db, artifact: { kind: "ref", ref: "db:v2" } }),
     },
-  };
+    primaryService: applied.primaryService,
+  });
   const harness = makeHarness({
     plannedApp: desired,
     resolveAppliedPlan: () => Effect.succeed(applied),

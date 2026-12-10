@@ -17,8 +17,8 @@ import {
   type ProviderRuntimeSnapshot,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { type Context, DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { type Context, Effect } from "effect";
 import { findMissingAppRoots, scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
@@ -27,7 +27,7 @@ const dataRoot = "/missing/test-data-root";
 const labelsHere = { [LANDO_DATA_ROOT_LABEL]: dataRoot };
 const app = AppId.make("app");
 const providerId = ProviderId.make("lando");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "app",
   slug: "app",
@@ -35,18 +35,15 @@ const plan: AppPlan = {
   identity: { appRoot: root, ownerKey: "owner" },
   provider: providerId,
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-};
-/** A plan recorded at `at`, the way every current build records it. */
-const planAt = (at: string): AppPlan => ({
-  ...plan,
-  root: AbsolutePath.make(at),
-  identity: { appRoot: AbsolutePath.make(at), ownerKey: "owner" },
 });
+/** A plan recorded at `at`, the way every current build records it. */
+const planAt = (at: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    root: AbsolutePath.make(at),
+    identity: { appRoot: AbsolutePath.make(at), ownerKey: "owner" },
+    primaryService: plan.primaryService,
+  });
 const service = {
   app,
   appRoot: root,

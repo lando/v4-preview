@@ -3,7 +3,7 @@ import { authoredInvocationSites, compileInvocationSites } from "@lando/landofil
 import type { LandoEvent } from "@lando/sdk/events";
 import type { AppPlan, EnvironmentValue, RoutePlan, RouteUrlPart, ToolingTaskShape } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { resolveInvocationServiceUrls } from "../../src/operations/invocation-service-urls.ts";
 import { serviceCredsScopeForPlan } from "../../src/planner/landofile-scopes.ts";
@@ -18,7 +18,7 @@ const route: RoutePlan = {
   scheme: "both",
   pathPrefix: "/app",
   service: web.name,
-  priority: 1,
+  priority: 2,
   backend: { service: web.name, port: 3000, protocol: "http" },
 };
 
@@ -29,21 +29,23 @@ const part = (member?: RouteUrlPart["member"]): RouteUrlPart => ({
 });
 
 /** An applied plan whose web service binds the given facts and was started with `recorded`. */
-const applied = (environment: Record<string, EnvironmentValue>, recorded?: string): AppPlan => ({
-  ...plan,
-  routes: [route],
-  services: {
-    ...plan.services,
-    [web.name]: {
-      ...web,
-      environment,
-      extensions:
-        recorded === undefined
-          ? web.extensions
-          : { ...web.extensions, "@lando/engine/realized-route-urls": { [web.name]: recorded } },
+const applied = (environment: Record<string, EnvironmentValue>, recorded?: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    routes: [route],
+    services: {
+      ...plan.services,
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        environment,
+        extensions:
+          recorded === undefined
+            ? web.extensions
+            : { ...web.extensions, "@lando/engine/realized-route-urls": { [web.name]: recorded } },
+      }),
     },
-  },
-});
+    primaryService: plan.primaryService,
+  });
 
 const task: ToolingTaskShape = { service: ":host", cmd: ["echo", "{{ services.web.url }}"] };
 

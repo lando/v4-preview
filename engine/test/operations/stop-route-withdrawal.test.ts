@@ -15,7 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import { PathsService, RouterService } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import { routeOwnerFromRoot } from "../../src/lifecycle/route-owner.ts";
@@ -66,11 +66,13 @@ const withBase = async (use: (base: string) => Promise<void>) => {
   }
 };
 
-const appAt = (root: AbsolutePath): AppPlan => ({
-  ...plan,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-});
+const appAt = (root: AbsolutePath): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    primaryService: plan.primaryService,
+  });
 
 describe("public stop route withdrawal", () => {
   test("running stop withdraws the plan owner's routes after destroying containers", async () => {
@@ -95,7 +97,11 @@ describe("public stop route withdrawal", () => {
   test("stopping a routed app reconciles the router's app networks after withdrawing its routes", async () => {
     // Given a running applied app that publishes an exact hostname
     const calls: string[] = [];
-    const routed: AppPlan = { ...plan, routes: [route(plan)] };
+    const routed: AppPlan = makeAppPlanFixture({
+      ...plan,
+      routes: [route(plan)],
+      primaryService: plan.primaryService,
+    });
     const harness = makeHarness({
       plannedApp: routed,
       appliedPlans: [routed],
@@ -291,7 +297,11 @@ describe("destroy reconciles the router's app networks", () => {
   test("destroying a routed app withdraws its routes, then reconciles the router's app networks", async () => {
     // Given an applied app that publishes an exact hostname
     const calls: string[] = [];
-    const routed: AppPlan = { ...destroyPlan, routes: [route(destroyPlan)] };
+    const routed: AppPlan = makeAppPlanFixture({
+      ...destroyPlan,
+      routes: [route(destroyPlan)],
+      primaryService: destroyPlan.primaryService,
+    });
     const harness = makeDestroyHarness({ router: recordingRouter(calls) });
 
     // When destroy runs for it

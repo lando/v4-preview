@@ -8,7 +8,7 @@ import {
   type ServicePlan,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -19,26 +19,27 @@ import { byTag, makeHarness, plan, web } from "./start-progress-topology-support
 const scheduled = ServiceName.make("web-schedule");
 const database = ServiceName.make("database");
 
-const companion: ServicePlan = {
+const companion: ServicePlan = makeServicePlanFixture({
   ...web,
   name: scheduled,
   command: ["/run/lando/helper/engines/lando-scheduler", "schedule-serve"],
   endpoints: [],
   dependsOn: [{ service: web.name, condition: "service_started", required: true }],
   provenance: { clonedBy: { feature: "schedule.compile", from: String(web.name) } },
-};
+});
 
-const databaseService: ServicePlan = {
+const databaseService: ServicePlan = makeServicePlanFixture({
   ...web,
   name: database,
   command: ["postgres"],
   endpoints: [],
-};
+});
 
-const plannedApp: AppPlan = {
+const plannedApp: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: web, [scheduled]: companion, [database]: databaseService },
-};
+  primaryService: plan.primaryService,
+});
 
 const target = {
   root: plannedApp.root,
@@ -147,7 +148,7 @@ test("selected rebuild refreshes the artifact before stopping, forces the app bu
       },
     },
   };
-  const withSessions: AppPlan = {
+  const withSessions: AppPlan = makeAppPlanFixture({
     ...accelerated,
     fileSync:
       plannedFileSyncSessions(accelerated)?.map((session) => ({
@@ -162,7 +163,8 @@ test("selected rebuild refreshes the artifact before stopping, forces the app bu
           excludes: session.excludes,
         },
       })) ?? [],
-  };
+    primaryService: accelerated.primaryService,
+  });
   const calls: string[] = [];
   const flushed: FileSyncSessionRef[] = [];
   const builds: Array<{ readonly refresh?: boolean }> = [];
@@ -242,7 +244,12 @@ test("selected rebuild refuses a new accelerated session before stopping", async
     mountKey: "app-mount",
     excludes: [],
   });
-  const applied: AppPlan = { ...accelerated, fileSync: [], services: plannedApp.services };
+  const applied: AppPlan = makeAppPlanFixture({
+    ...accelerated,
+    fileSync: [],
+    services: plannedApp.services,
+    primaryService: accelerated.primaryService,
+  });
   const stopped: string[] = [];
   const harness = makeHarness({
     plannedApp: accelerated,

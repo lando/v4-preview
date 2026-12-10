@@ -8,7 +8,7 @@ import { LandofileParseError } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, EventService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { resolveLandofileEventPlan } from "../../src/operations/landofile-events.ts";
@@ -26,20 +26,17 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const plan = (overrides: Partial<AppPlan> = {}): AppPlan => ({
-  id: AppId.make("hooked"),
-  name: "hooked",
-  slug: "hooked",
-  root,
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"), source: ".lando.yml", runtime: 4 },
-  extensions: {},
-  ...overrides,
-});
+const plan = (overrides: Partial<AppPlan> = {}): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("hooked"),
+    name: "hooked",
+    slug: "hooked",
+    root,
+    services: {},
+    metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"), source: ".lando.yml", runtime: 4 },
+    ...overrides,
+    primaryService: overrides.primaryService,
+  });
 
 /** What a provider hands back: the applied plan record (no events) after a JSON round trip, with no Landofile. */
 const appliedTarget = ({ events: _events, ...applied }: AppPlan): ResolvedAppTarget => {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { HOST_PROXY_CONTRACT_LABEL } from "@lando/container-runtime/labels";
 import { PortablePath, type ServicePlan, fileSyncVolumeName } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import {
   HOST_PROXY_CONTAINER_LANDO,
   HOST_PROXY_MOUNT_TARGETS,
@@ -34,10 +35,10 @@ test("omits runtime host-proxy binds when the applied plan has stripped the over
 test.each([...HOST_PROXY_MOUNT_TARGETS])("retains an unmarked authored user bind at %s", async (target) => {
   // Given
   const mount = { type: "bind" as const, source: "/host/user-file", target, readOnly: true };
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     mounts: [{ ...mount, target: PortablePath.make(target), realization: "passthrough" }],
-  };
+  });
 
   // When
   const { row } = await runInfo(selected, { status: "present", mounts: [mount] }, {});
@@ -57,7 +58,7 @@ test("matches an accelerated user bind by mountKey after an internal integration
     readOnly: true,
     realization: "passthrough" as const,
   };
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     extensions: {
       ...service.extensions,
@@ -74,7 +75,7 @@ test("matches an accelerated user bind by mountKey after an internal integration
         mountKey: "mount-workspace",
       },
     ],
-  };
+  });
   const source = fileSyncVolumeName(plan.name, String(service.name), "mount-workspace");
 
   // When

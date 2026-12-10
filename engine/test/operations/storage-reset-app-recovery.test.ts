@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
 import {
   beginOrResumeAcceleratedStart,
@@ -17,7 +18,7 @@ test("reset finishes the matching pending start first and subsequent recovery ne
   const provider = resetProvider();
   const services = [web.name] as const;
   const vol = volume(webStore);
-  const wanted: AppPlan = {
+  const wanted: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     services: Object.fromEntries(
       Object.values(acceleratedPlan.services).map((service) => [
@@ -26,7 +27,8 @@ test("reset finishes the matching pending start first and subsequent recovery ne
       ]),
     ),
     stores: [{ name: webStore, scope: "service", kind: "data" }],
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
   const target = { app, plan: wanted, root: wanted.root };
   const applyGenerations: (string | undefined)[] = [];
   const deletedGenerations: string[] = [];

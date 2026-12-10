@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { AppId, type AppPlan, PortablePath, appIdentityKey } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -14,13 +15,13 @@ test.each(
 )(
   "$operation names previous home and data volumes once after retiring $count previous names (current applied: $withCurrent)",
   async ({ operation, count, withCurrent }) => {
-    const old: AppPlan = {
+    const old: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("previous"),
       name: "previous",
       identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           serviceTypeId: "node",
           home: { state: "persisted", target: "/home/node", store: "previous-home", user: "node" },
@@ -33,18 +34,18 @@ test.each(
               readOnly: false,
             },
           ],
-        },
+        }),
       },
       stores: [
         { name: "previous-home", kind: "data", scope: "service" },
         { name: "previous-data", kind: "data", scope: "service" },
       ],
-    };
-    const desired: AppPlan = {
+      primaryService: plan.primaryService,
+    });
+    const desired: AppPlan = makeAppPlanFixture({
       ...old,
       id: AppId.make("renamed"),
       name: "renamed",
-      // Start reconciles a rename to the data name the folder already uses.
       identity: {
         ...old.identity,
         appRoot: plan.root,
@@ -52,7 +53,7 @@ test.each(
         dataName: "previous",
       },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           serviceTypeId: "node",
           home: { state: "persisted", target: "/home/node", store: "new-home", user: "node" },
@@ -65,13 +66,14 @@ test.each(
               readOnly: false,
             },
           ],
-        },
+        }),
       },
       stores: [
         { name: "new-home", kind: "data", scope: "service" },
         { name: "new-data", kind: "data", scope: "service" },
       ],
-    };
+      primaryService: old.primaryService,
+    });
     const applied = [
       ...Array.from({ length: count }, (_, index) => ({ ...old, id: AppId.make(`previous-${index}`) })),
       ...(withCurrent ? [desired] : []),

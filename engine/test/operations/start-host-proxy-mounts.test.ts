@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, PortablePath } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withHostProxyRunLando } from "../../src/operations/start-host-proxy.ts";
 import type { HostProxyRunLandoSession } from "../../src/subsystems/host-proxy/transport.ts";
@@ -24,10 +25,10 @@ const eligible = {
 
 test("host-proxy mounts are sorted with existing mounts", async () => {
   // Given an eligible service with a deep user mount.
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...eligible,
         environment: {
           KEEP: "yes",
@@ -36,9 +37,10 @@ test("host-proxy mounts are sorted with existing mounts", async () => {
           LANDO_HOST_PROXY_APP: "old-app",
         },
         mounts: [{ type: "tmpfs", target: PortablePath.make("/a/b/c/d/e"), readOnly: false }],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   // When the host-proxy overlay is applied.
   const result = await Effect.runPromise(withHostProxyRunLando(input, session));
   // Then helper mounts precede the deeper user mount.
@@ -61,10 +63,10 @@ test.each(["/usr/local/bin/lando", "/run/lando/host-proxy"])(
   "host-proxy rejects a collision with a user mount at %s",
   async (target) => {
     // Given a user mount at a helper destination.
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...eligible,
           mounts: [
             {
@@ -76,9 +78,10 @@ test.each(["/usr/local/bin/lando", "/run/lando/host-proxy"])(
               readOnly: false,
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     // When the overlay tries to claim the same destination.
     const result = await Effect.runPromise(
       withHostProxyRunLando(stripHostProxyRunLando(input), session).pipe(Effect.result),
@@ -91,10 +94,10 @@ test.each(["/usr/local/bin/lando", "/run/lando/host-proxy"])(
 
 test("host-proxy skips its command binds beneath an authored mount and keeps its directory bind", async () => {
   // Given a user bind that owns /usr/local/bin.
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...eligible,
         mounts: [
           {
@@ -106,9 +109,10 @@ test("host-proxy skips its command binds beneath an authored mount and keeps its
             readOnly: false,
           },
         ],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   // When the host-proxy overlay is applied.
   const result = await Effect.runPromise(withHostProxyRunLando(input, session));
   // Then no command mountpoint lands inside the user's host directory.
@@ -120,15 +124,16 @@ test("host-proxy skips its command binds beneath an authored mount and keeps its
 
 test("host-proxy keeps its command binds beneath an authored tmpfs", async () => {
   // Given a user tmpfs at /usr/local/bin, which persists nothing.
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...eligible,
         mounts: [{ type: "tmpfs", target: PortablePath.make("/usr/local/bin"), readOnly: false }],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   // When the host-proxy overlay is applied.
   const result = await Effect.runPromise(withHostProxyRunLando(input, session));
   // Then the commands still mount beneath it.

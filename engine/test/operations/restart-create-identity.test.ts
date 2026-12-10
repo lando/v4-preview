@@ -10,13 +10,13 @@ import {
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { ServiceName, landoAppNetworkName, landoSharedNetworkName } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { restartApp } from "../../src/operations/restart.ts";
 import { serviceWithArtifact } from "../../src/services/build-artifact-runner.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const declared: ServicePlan = {
+const declared: ServicePlan = makeServicePlanFixture({
   ...web,
   artifact: { kind: "ref", ref: "postgres:17" },
   environment: { PASSWORD: { _tag: "SecretRef", reference: "AUTHORING_DB" } },
@@ -25,16 +25,24 @@ const declared: ServicePlan = {
       buildSteps: [{ id: "scaffold", phase: "build", command: ["mkdir", "-p", "/etc/lando"] }],
     },
   },
-};
+});
 const sibling = { ...web, name: ServiceName.make("worker") };
-const desired: AppPlan = { ...plan, services: { [web.name]: declared, [sibling.name]: sibling } };
+const desired: AppPlan = makeAppPlanFixture({
+  ...plan,
+  services: { [web.name]: declared, [sibling.name]: sibling },
+  primaryService: plan.primaryService,
+});
 const realized = serviceWithArtifact(declared, {
   providerId: plan.provider,
   ref: "lando-build-lando-web-fixture",
   digest: "sha256:built-fixture",
   origin: "build",
 });
-const applied: AppPlan = { ...desired, services: { ...desired.services, [web.name]: realized } };
+const applied: AppPlan = makeAppPlanFixture({
+  ...desired,
+  services: { ...desired.services, [web.name]: realized },
+  primaryService: desired.primaryService,
+});
 
 const runRestart = (
   options: {

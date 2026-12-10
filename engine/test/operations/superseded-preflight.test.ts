@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
 import { ManagedFileTransactionGuard, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -23,13 +23,14 @@ const operations = [startApp, restartApp, rebuildApp, destroyApp].map(
     }),
 );
 
-const old: AppPlan = {
+const old: AppPlan = makeAppPlanFixture({
   ...ordinaryPlan,
   id: AppId.make("previous"),
   name: "previous",
   slug: "previous",
   identity: { appRoot: ordinaryPlan.root, ownerKey: appIdentityKey("owner", ordinaryPlan.root) },
-};
+  primaryService: ordinaryPlan.primaryService,
+});
 
 test.each(
   operations.flatMap((operation) =>

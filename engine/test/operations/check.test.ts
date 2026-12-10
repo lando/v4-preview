@@ -8,19 +8,20 @@ import {
   UrlScanner,
   type UrlScannerShape,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { type CheckAppOptions, checkApp } from "../../src/operations/check.ts";
 import { checkScanTreeId } from "../../src/operations/start-progress.ts";
 import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const api: ServicePlan = {
+const api: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("api"),
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
   ],
-};
+});
 const applied: AppPlan = appliedPlanRecord({ ...plan, services: { [web.name]: web, [api.name]: api } });
 const webId = "http:web:http://localhost:3000/";
 const apiId = "http:api:http://localhost:4000/";

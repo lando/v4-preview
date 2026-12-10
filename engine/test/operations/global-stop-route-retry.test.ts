@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import { globalStop } from "../../src/operations/global-stop.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
@@ -18,21 +24,25 @@ test("selected global stop retries failed route cleanup after its container was 
     const base = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
         ...base.services,
-        [ServiceName.make("sibling")]: { ...service, name: ServiceName.make("sibling") },
+        [ServiceName.make("sibling")]: makeServicePlanFixture({
+          ...service,
+          name: ServiceName.make("sibling"),
+        }),
       },
       routes: ["ssh-agent", "sibling"].map((name) => ({
         hostname: `${name}.lndo.site`,
-        priority: 1,
+        priority: 2,
         scheme: "http",
         service: ServiceName.make(name),
         endpoint: 80,
         backend: { service: ServiceName.make(name), protocol: "http", port: 80 },
       })),
-    };
+      primaryService: base.primaryService,
+    });
     const containers = new Map<string, ServiceRuntimeInfo>(
       ["ssh-agent", "sibling"].map((name) => [
         name,
@@ -125,21 +135,25 @@ test("selected global stop without a selectable router stops the service and war
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
     const names = ["ssh-agent", "sibling"];
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
         ...base.services,
-        [ServiceName.make("sibling")]: { ...service, name: ServiceName.make("sibling") },
+        [ServiceName.make("sibling")]: makeServicePlanFixture({
+          ...service,
+          name: ServiceName.make("sibling"),
+        }),
       },
       routes: names.map((name) => ({
         hostname: `${name}.lndo.site`,
-        priority: 1,
+        priority: 2,
         scheme: "http",
         service: ServiceName.make(name),
         endpoint: 80,
         backend: { service: ServiceName.make(name), protocol: "http", port: 80 },
       })),
-    };
+      primaryService: base.primaryService,
+    });
     const services: ServiceRuntimeInfo[] = names.map((name) => ({
       app: plan.id,
       appRoot: plan.root,

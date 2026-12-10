@@ -9,17 +9,18 @@ import {
 } from "@lando/sdk/errors";
 import { type AppPlan, appIdentityKey } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-const applied: AppPlan = {
+const applied: AppPlan = makeAppPlanFixture({
   ...acceleratedPlan,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-};
+  primaryService: acceleratedPlan.primaryService,
+});
 const unavailable = new ProviderUnavailableError({
   providerId: "docker",
   operation: "capabilities",

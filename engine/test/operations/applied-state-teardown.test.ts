@@ -39,10 +39,15 @@ import {
   StateStore,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
-import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Schema, Stream } from "effect";
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
@@ -169,24 +174,16 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string): AppPlan => ({
-  id: AppId.make("applied-teardown"),
-  name: "applied-teardown",
-  slug: "applied-teardown",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-15T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("applied-teardown"),
+    name: "applied-teardown",
+    slug: "applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
 const retainedPlanAt = (root: string): AppPlan => {
   const base = planAt(root);
@@ -592,7 +589,12 @@ describe("applied-state teardown", () => {
   test("explicit-target stop stops the app without reading other-provider inventory", async () => {
     await withTempRoot(async (root) => {
       // Given stop removes nothing, so another provider's ownership records cannot matter
-      const appliedPlan: AppPlan = { ...planAt(root), services: { [web.name]: web } };
+      const base = planAt(root);
+      const appliedPlan = makeAppPlanFixture({
+        ...base,
+        services: { [web.name]: web },
+        primaryService: base.primaryService,
+      });
       const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
       // When
       const result = await Effect.runPromise(
@@ -701,18 +703,30 @@ describe("applied-state teardown", () => {
     ],
     [
       "canonical-root",
-      (plan: AppPlan): AppPlan => ({
-        ...plan,
-        identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
-      }),
+      (plan: AppPlan): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
+          primaryService: plan.primaryService,
+        }),
     ],
-    ["provider", (plan: AppPlan): AppPlan => ({ ...plan, provider: ProviderId.make("docker") })],
+    [
+      "provider",
+      (plan: AppPlan): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          provider: ProviderId.make("docker"),
+          primaryService: plan.primaryService,
+        }),
+    ],
     [
       "owner-key",
-      (plan: AppPlan): AppPlan => ({
-        ...plan,
-        identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
-      }),
+      (plan: AppPlan): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
+          primaryService: plan.primaryService,
+        }),
     ],
   ] as const)("destroy at a missing root rejects mismatched %s before mutation", async (detail, mutate) => {
     await withTempRoot(async (parent) => {
@@ -1462,17 +1476,20 @@ describe("Landofile events on applied-state teardown", () => {
     Effect.Error<ReturnType<typeof stopApp>> | Effect.Error<ReturnType<typeof destroyApp>>,
     Effect.Services<ReturnType<typeof stopApp>> | Effect.Services<ReturnType<typeof destroyApp>>
   > => (operation === "stop" ? stopApp() : destroyApp());
-  const withWeb = (plan: AppPlan): AppPlan => ({
-    ...plan,
-    services: { [web.name]: { ...web } },
-  });
+  const withWeb = (plan: AppPlan): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: makeServicePlanFixture({ ...web }) },
+      primaryService: plan.primaryService,
+    });
 
   test.each(["stop", "destroy"] as const)(
     "%s uses current parsed runtime sites without altering applied ownership",
     async (operation) => {
       const executed: string[] = [];
       await withTempRoot(async (root) => {
-        const appliedPlan = withWeb(planAt(root));
+        const { events: _events, ...record } = withWeb(planAt(root));
+        const appliedPlan: AppPlan = record;
         const desiredPlan = await compileAuthoredEventPlan(
           attachEffectiveTooling(appliedPlan, { cleanup: { cmd: "echo {{ vars.value }}" } }),
           {
@@ -1549,11 +1566,13 @@ describe("Landofile events on applied-state teardown", () => {
           target: PortablePath.make(`/${store}`),
           readOnly: false,
         });
-        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan => ({
-          ...plan,
-          stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
-          services: { [web.name]: { ...web, mounts: stores.map(volume) } },
-        });
+        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan =>
+          makeAppPlanFixture({
+            ...plan,
+            stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
+            services: { [web.name]: makeServicePlanFixture({ ...web, mounts: stores.map(volume) }) },
+            primaryService: plan.primaryService,
+          });
         const appliedPlan = withVolumes(planAt(root), ["data"]);
         const desiredPlan = withProjectEvents(withVolumes(planAt(root), ["aaa", "data"]), {
           [event]: [{ cmd: "cleanup", service: String(web.name), ephemeral: true }],

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import {
   globalCreateProviderId,
   globalObserveProviderId,
@@ -18,20 +18,16 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { globalPolicyFixture } from "./global-policy-fixture.ts";
 
 const root = AbsolutePath.make("/tmp/global-placement/global");
-const plan = (provider: string): AppPlan => ({
-  id: AppId.make("global"),
-  name: "global",
-  slug: "global",
-  root,
-  identity: { appRoot: root, ownerKey: "global-owner" },
-  provider: ProviderId.make(provider),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-});
+const plan = (provider: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("global"),
+    name: "global",
+    slug: "global",
+    root,
+    identity: { appRoot: root, ownerKey: "global-owner" },
+    provider: ProviderId.make(provider),
+    services: {},
+  });
 const layers = (plans: ReadonlyArray<AppPlan>, globalRoot: AbsolutePath = root) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "docker" });
   return Layer.mergeAll(

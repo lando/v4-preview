@@ -4,56 +4,42 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type PlanMetadata,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import { infoForPlan } from "../../src/operations/info.ts";
 
 const root = AbsolutePath.make("/tmp/info-applied-state");
 const providerId = ProviderId.make("docker");
-const metadata: PlanMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-  source: "info-applied-state.test",
-  runtime: 4,
-};
 
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "web",
   provider: providerId,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-
-const demoPlan = (): AppPlan => ({
-  id: AppId.make("demo"),
-  name: "demo",
-  slug: "demo",
-  root,
-  identity: { appRoot: root, ownerKey: "demo-owner" },
-  provider: providerId,
-  primaryService: service.name,
-  services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
 });
+
+const demoPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("demo"),
+    name: "demo",
+    slug: "demo",
+    root,
+    identity: { appRoot: root, ownerKey: "demo-owner" },
+    provider: providerId,
+    primaryService: service.name,
+    services: { [service.name]: service },
+  });
 
 const runInfo = async (registry: ReturnType<typeof makeTestRuntimeProviderRegistry>) =>
   Effect.runPromise(infoForPlan(demoPlan()).pipe(Effect.provideService(RuntimeProviderRegistry, registry)));
