@@ -296,7 +296,6 @@ const resolvePlanServices = Effect.fnUntraced(function* (
 > {
   const resolution = target === undefined ? yield* resolveAppliedLogsTarget : undefined;
   const observedTarget = resolution?.target;
-  // Logs read containers the app already has, so a capability withheld for new creates never stops them.
   const initialPlan = observedTarget?.plan ?? target?.plan ?? (yield* planExistingApp).plan;
   const recorded =
     observedTarget !== undefined || (resolution?.exact === true && resolution.root === initialPlan.root)

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, GlobalConfig, type LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { GlobalConfig, type LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   ConfigService,
@@ -16,8 +16,14 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Result, Schema, Stream } from "effect";
-import { resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
+import { Effect, Layer, Schema, Stream } from "effect";
+import {
+  loadUserLandofile,
+  planLoadedApp,
+  plannedAppTarget,
+  resolveDesiredAppTarget,
+} from "../../src/landofile/app-resolution.ts";
+import { reconcileAppDataIdentity } from "../../src/operations/data-identity-reconcile.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { logsApp } from "../../src/operations/logs.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -27,6 +33,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
@@ -110,9 +117,9 @@ const harness = async () => {
     ),
     Layer.succeed(RuntimeProviderRegistry, registry),
     Layer.succeed(HostProviderOverride, providerId),
+    makeTestStateStore().layer,
   );
   return {
-    root: AbsolutePath.make(root),
     calls,
     targets,
     layer,
@@ -173,14 +180,34 @@ test("planning for creation still refuses the knob the provider withholds", asyn
       resolveDesiredAppTarget("live").pipe(Effect.provide(h.layer), Effect.result),
     );
     // Then start, restart, and rebuild still refuse what they cannot create
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result))
-      expect(result.failure).toMatchObject({
-        _tag: "CapabilityError",
-        capability: "composeSpec",
-        key: "deploy.resources",
-      });
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
+    });
     expect(h.calls).toHaveLength(0);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("activation re-plans a target built from an existing-container plan", async () => {
+  // Given a plan made for the containers this app already has, against live capabilities
+  const h = await harness();
+  try {
+    // When activation reconciles the target a caller built from it
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const landofile = yield* loadUserLandofile(yield* LandofileService);
+        const plan = yield* planLoadedApp(landofile, { capabilities: "live", purpose: "existing" });
+        const target = plannedAppTarget(plan, landofile, { capabilities: "live", purpose: "existing" });
+        return yield* reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(Effect.result);
+      }).pipe(Effect.provide(h.layer)),
+    );
+    // Then it replans for creation and refuses the withheld knob instead of creating from the plan
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
+    });
   } finally {
     await h.cleanup();
   }

@@ -51,7 +51,7 @@ import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { assertServiceResourcesCreateAdmission } from "./plan-admission.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
-import { creationOnlyFailures } from "./plan-purpose.ts";
+import { creationOnly } from "./plan-purpose.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
@@ -532,7 +532,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       name,
       published: routedServicePlan.endpoints.some((endpoint) => endpoint.kind === "published"),
     });
-    yield* creationOnlyFailures(purpose, publicationError === undefined ? [] : [publicationError]);
+    if (publicationError !== undefined) yield* creationOnly(purpose, Effect.fail(publicationError));
 
     serviceHostnames[name] = hostnames;
     environments.consumers.set(name, routedServicePlan);

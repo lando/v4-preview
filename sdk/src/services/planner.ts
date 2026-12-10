@@ -83,7 +83,8 @@ export type PlanCapabilitySource =
  *
  * A refusal a plan field depends on, such as a service type that resolves only with a capability,
  * a project-user mapping, or data-tree ownership, fails planning for either purpose. A plan made
- * for `existing` is never an activation target: start, restart, and rebuild plan `create`.
+ * for `existing` is never an activation target: start, restart, and rebuild plan `create`, and
+ * activation replans a target built from a plan it did not make for creation.
  */
 export type AppPlanPurpose = "create" | "existing";
 

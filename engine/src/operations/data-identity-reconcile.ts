@@ -59,11 +59,11 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
   }
 
   const planner = yield* AppPlanner;
-  const plan = yield* planner.plan(landofile, { ...options, kind: "user", dataName });
+  const plan = yield* planner.plan(landofile, { ...options, kind: "user", dataName, purpose: "create" });
   const { capabilities: _previous, ...unplaced } = target;
   return {
     ...unplaced,
-    ...plannedAppTarget(plan, landofile, options.capabilities),
+    ...plannedAppTarget(plan, landofile, { capabilities: options.capabilities, purpose: "create" }),
     app: { ...target.app, id: plan.id, root: plan.root },
   } satisfies ResolvedAppTarget;
 });

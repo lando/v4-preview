@@ -33,8 +33,4 @@ export const creationOnly = <E extends CapabilityRefusal>(
 export const creationOnlyFailures = <E extends CapabilityRefusal>(
   purpose: AppPlanPurpose,
   failures: ReadonlyArray<E>,
-): Effect.Effect<void, E> =>
-  creationOnly(
-    purpose,
-    failures.length === 0 ? Effect.void : Effect.forEach(failures, Effect.fail, { discard: true }),
-  );
+): Effect.Effect<void, E> => creationOnly(purpose, Effect.forEach(failures, Effect.fail, { discard: true }));

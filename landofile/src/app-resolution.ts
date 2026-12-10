@@ -27,7 +27,10 @@ export interface ResolvedAppTarget {
   readonly root: AbsolutePath;
   readonly app: AppRef;
   readonly landofile?: LoadScopedLandofile;
-  /** Set when `plan` was planned against its provider's live capabilities, which activation needs. */
+  /**
+   * Set when `plan` was planned against its provider's live capabilities for creation, which is
+   * what activation trusts.
+   */
   readonly capabilities?: "live";
 }
 

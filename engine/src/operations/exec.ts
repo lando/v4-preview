@@ -184,8 +184,6 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
     plan = appTarget.plan;
     landofile = appTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, appTarget.root));
   } else {
-    // Exec runs in the containers this app already has, so a capability it withholds for new
-    // creates never stops the command.
     ({ plan, landofile } = yield* planExistingApp);
   }
 
