@@ -1,6 +1,7 @@
-import { basename, dirname, posix } from "node:path";
-import { parseLandofile } from "@lando/landofile/parser";
+import { basename, dirname, posix, resolve } from "node:path";
+import { classify } from "@lando/landofile/include-source";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
 import {
   IncludeEntry,
@@ -10,12 +11,13 @@ import {
   validationIssuesFromSchemaIssue,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { landofileSyntax } from "./document.ts";
 import { prepareConfigEdit } from "./prepare-edit.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
-import { locateYamlEdit, scanYamlLines } from "./yaml-locate.ts";
+import { locateYamlEdit, readEditDocument } from "./yaml-locate.ts";
 
 const decodeIncludeList = Schema.decodeUnknownResult(Schema.Array(IncludeEntry));
-const editCommand = "lando app:config edit";
+const configCommand = "lando app:config";
 const windowsDevice = /^(?:con(?:in\$|out\$)?|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/iu;
 
 const isRelativeYamlPath = (path: string): boolean =>
@@ -46,7 +48,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       }),
     );
   const editManually = (path: ValidationIssuePath, reason: string) =>
-    fail([validationIssue(path, reason)], `Use \`${editCommand}\` or edit the file by hand.`);
+    fail([validationIssue(path, reason)], `Use \`${configCommand} edit\` or edit the file by hand.`);
   const normalized = posix.normalize(includePath);
   if (!isRelativeYamlPath(includePath) || normalized.toLowerCase() === basename(file).toLowerCase())
     return yield* fail([validationIssue([key], "Use a literal, project-relative YAML fragment path.")]);
@@ -58,15 +60,8 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       : "template";
   if (rootForm !== undefined) return { kind: "manual" as const, rootForm, rootPath: file, includePath };
 
-  const parse = (content: string) =>
-    parseLandofile({ file, content, cwd: dirname(file) }).pipe(
-      Effect.flatMap((tree) =>
-        isPlainRecord(tree)
-          ? Effect.succeed(tree)
-          : fail([validationIssue([], "Expected a Landofile mapping.")]),
-      ),
-    );
-  const tree = yield* parse(source);
+  const syntax = landofileSyntax(file);
+  const tree = yield* syntax.parse(source);
   const includes = Object.hasOwn(tree, key) ? tree[key] : [];
   if (isMergeDirective(includes))
     return yield* editManually([key], "Cannot append to a list with an !override or !reset directive.");
@@ -81,11 +76,14 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       })),
     );
 
+  // Lexical equivalence: the loader resolves a local source against the declaring file's directory.
+  const root = dirname(file);
+  const target = resolve(root, includePath);
   const matches = (value: unknown): boolean =>
     typeof value === "string" &&
-    !value.startsWith("git@") &&
-    !/[:\\]/u.test(value) &&
-    posix.normalize(value) === normalized;
+    !containsExpressionOpener(value) &&
+    classify(value) === "local" &&
+    resolve(root, value) === target;
   let duplicate = false;
   for (const [index, entry] of decoded.success.entries()) {
     if (!matches(typeof entry === "string" ? entry : entry.source)) continue;
@@ -124,22 +122,23 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   }
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
-    const located = Result.flatMap(scanYamlLines(source), (lines) => locateYamlEdit(lines, [key]));
-    if (Result.isFailure(located)) return yield* editManually([key], located.failure.reason);
+    const located = Result.flatMap(readEditDocument(source, syntax.policy), (doc) =>
+      locateYamlEdit(doc, [key], "append"),
+    );
+    if (Result.isFailure(located)) return yield* editManually([key], located.failure.message);
     return { kind: "duplicate" as const };
   }
 
   const content = yield* prepareConfigEdit({
     file,
     key,
-    path: [key],
+    path: [key, includes.length],
     source,
     tree,
     next: { ...tree, [key]: [...includes, includePath] },
-    editCommand,
-    parse,
-    operation: "append",
-    value: includePath,
+    configCommand,
+    syntax,
+    operation: "set",
   });
   return { kind: "inserted" as const, content };
 });

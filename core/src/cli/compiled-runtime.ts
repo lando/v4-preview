@@ -20,21 +20,22 @@ import {
   commandErrorMessage,
   getActiveCommandInvocation,
 } from "./compiled-session";
+import type { RenderedResult } from "./diagnostic-report";
 import { type RenderContext, runWithRendererHandling } from "./renderer-boundary";
 import { activeRendererMode } from "./renderer-mode-state";
 import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-base";
 import { activeTrace } from "./trace-selection";
 
-type CompiledRuntimeFactory = (bootstrap: BootstrapLevel) => ReturnType<typeof makeLandoRuntime>;
+type CompiledRuntimeFactory = (
+  bootstrap: BootstrapLevel,
+  context?: CliInvocationContext,
+) => ReturnType<typeof makeLandoRuntime>;
 
 const makeCompiledRuntime = (bootstrap: BootstrapLevel, context?: CliInvocationContext) =>
-  makeLandoRuntime(cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env));
+  makeLandoRuntime(
+    cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env, context?.coldConfig),
+  );
 
-export {
-  flagTokenOf,
-  invocationParityError,
-  rejectInvalidInvocation,
-} from "./compiled-invocation-parity";
 export {
   type CompiledCommandInput,
   type JsonControl,
@@ -75,15 +76,26 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
     invocation.flags["dry-run"] === true
   ) {
     return makeLandoRuntime(
-      cliRuntimeOptions({
-        bootstrap: "plugins",
-        plugins: { policy: "bundled-only" },
-        telemetry: false,
-      }),
+      cliRuntimeOptions(
+        {
+          bootstrap: "plugins",
+          plugins: { policy: "bundled-only" },
+          telemetry: false,
+        },
+        context?.env,
+        context?.coldConfig,
+      ),
     );
   }
-  const effectiveBootstrap = resolveEffectiveCliBootstrap(commandId, declaredBootstrap, context?.env);
-  return effectiveBootstrap === declaredBootstrap ? runtime : runtimeForBootstrap(effectiveBootstrap);
+  const effectiveBootstrap = resolveEffectiveCliBootstrap(
+    commandId,
+    declaredBootstrap,
+    context?.env,
+    context?.coldConfig,
+  );
+  return effectiveBootstrap === declaredBootstrap
+    ? runtime
+    : runtimeForBootstrap(effectiveBootstrap, context);
 };
 
 export const compiledCommandTransportOptions = (
@@ -99,7 +111,7 @@ export const compiledCommandTransportOptions = (
 export const runCompiledCommand = <A, E, R, RE>(
   operation: Effect.Effect<A, E, R>,
   runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>,
-  render: (value: A, ctx: RenderContext) => string | undefined,
+  render: (value: A, ctx: RenderContext) => RenderedResult,
   options: {
     readonly deprecationWarnings?: boolean;
     readonly suppressDeprecationDiagnostics?: boolean;
@@ -134,7 +146,7 @@ export const runCompiledCommand = <A, E, R, RE>(
           commandId,
           spec.bootstrap,
           runtime,
-          options.runtimeForBootstrap ?? ((bootstrap) => makeCompiledRuntime(bootstrap, options.context)),
+          options.runtimeForBootstrap,
           options.context,
         );
   const redactionTokens = options.redactionTokens ?? spec?.redactionTokens;
@@ -187,7 +199,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     formatError: (
       failure: import("@lando/sdk/command-result").ProjectedFailure,
       redactor: import("@lando/sdk/secrets").Redactor,
-    ) => commandErrorMessage(failure, commandId, redactor, options.context?.env, options.usage === true),
+    ) => commandErrorMessage(failure, commandId, redactor, options.context, options.usage === true),
     formatErrorAlreadyRedacted: true,
     ...(options.tracer === undefined ? {} : { tracer: options.tracer }),
   };

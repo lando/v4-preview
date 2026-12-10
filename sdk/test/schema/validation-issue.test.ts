@@ -12,6 +12,7 @@ import {
   deriveAuthoringAst,
   formatValidationIssueLine,
   formatValidationIssuePath,
+  parseConfigSelector,
   parseValidationIssuePath,
   schemaIssueLeaves,
   suggestionForUnknownKey,
@@ -75,6 +76,8 @@ describe("validation issues", () => {
     const issue = {
       path: ["services", "web", "dependsOn", 1, "condition"],
       message: "Invalid dependency condition.",
+      line: 12,
+      column: 9,
       source: {
         file: ".lando.local.yml",
         layer: "local",
@@ -101,10 +104,33 @@ describe("validation issues", () => {
   });
 
   test.each([
+    { layer: "recipe", recipe: "lamp", path: ["variants", 0, "when"] },
+    {
+      layer: "recipe",
+      recipe: "base",
+      file: "/recipes/base/recipe.yml",
+      path: ["options", "php", "default"],
+    },
+  ])("round-trips a recipe declaration source with or without its file %j", (source) => {
+    // Given
+    const issue = {
+      path: source.path,
+      reason: "config-invalid",
+      message: "Expected string",
+      source,
+    } satisfies typeof ValidationIssue.Encoded;
+    // When
+    const decoded = Schema.decodeUnknownSync(ValidationIssue)(issue, authoredDecode);
+    // Then
+    expect(Schema.encodeSync(ValidationIssue)(decoded)).toEqual(issue);
+  });
+
+  test.each([
     { layer: "local", path: [] },
     { file: ".lando.yml", path: [] },
     { file: ".lando.yml", layer: "canonical" },
     { file: ".lando.yml", layer: "unknown", path: [] },
+    { layer: "recipe", file: "/recipes/base/recipe.yml", path: [] },
   ])("rejects an incomplete or unknown source location %j", (source) => {
     // Given / When
     const result = Schema.decodeUnknownResult(ValidationIssue)(
@@ -129,9 +155,22 @@ describe("validation issues", () => {
     expect(Result.isFailure(result)).toBe(true);
   });
 
-  test("suggests image for imgae and stays silent past distance 2", () => {
-    expect(suggestionForUnknownKey("imgae", ["image", "type"])).toBe('Did you mean "image"?');
-    expect(suggestionForUnknownKey("zzzzzz", ["image", "type"])).toBeUndefined();
+  // A typed name of four characters or fewer allows one edit and a longer one two.
+  test.each([
+    ["imgae", ["image", "type"], "image"],
+    ["lowr", ["lower", "upper"], "lower"],
+    ["enviroment", ["environment", "entrypoint"], "environment"],
+    ["servce", ["service", "services"], "service"],
+    ["tpye", ["type", "image"], "type"],
+    ["webrot", ["webroot", "webserver"], "webroot"],
+    ["nope", ["ne", "not"], undefined],
+    ["settt", ["set", "get", "unset"], "set"],
+    ["ab", ["xy", "cd"], undefined],
+    ["zzzzzz", ["image", "type"], undefined],
+  ])("suggests for %s among %j: %s", (unknown, allowed, expected) => {
+    expect(suggestionForUnknownKey(unknown, allowed)).toBe(
+      expected === undefined ? undefined : `Did you mean "${expected}"?`,
+    );
   });
 
   test("closestKeys ranks candidates within the distance cap, ties lexically", () => {
@@ -186,8 +225,83 @@ describe("validation issues", () => {
     expect(parseValidationIssuePath(text)).toEqual(path);
   });
 
-  test.each(["services..web", "services.", 'services.["x"]', 'services["\\q"]', "services[0]routes"])(
-    "rejects malformed path %j",
+  test.each([
+    "services..web",
+    "services.",
+    'services.["x"]',
+    'services["\\q"]',
+    "services[0]routes",
+    "list[+]",
+  ])("rejects malformed path %j", (text) => expect(parseValidationIssuePath(text)).toBeUndefined());
+
+  test.each([
+    ["list[+]", [{ _tag: "Key", key: "list", bare: true }, { _tag: "Append" }]],
+    [
+      'a.0["1"][2][+]',
+      [
+        { _tag: "Key", key: "a", bare: true },
+        { _tag: "Key", key: "0", bare: true },
+        { _tag: "Key", key: "1", bare: false },
+        { _tag: "Index", index: 2 },
+        { _tag: "Append" },
+      ],
+    ],
+    ['["+"]', [{ _tag: "Key", key: "+", bare: false }]],
+    [
+      "list.+",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Key", key: "+", bare: true },
+      ],
+    ],
+    [
+      "schedule[name=report].every",
+      [
+        { _tag: "Key", key: "schedule", bare: true },
+        { _tag: "Match", field: "name", value: "report" },
+        { _tag: "Key", key: "every", bare: true },
+      ],
+    ],
+    ["[hostname=api.lndo.site]", [{ _tag: "Match", field: "hostname", value: "api.lndo.site" }]],
+    ["[name=a=b c]", [{ _tag: "Match", field: "name", value: "a=b c" }]],
+    ["[x-id=[1]", [{ _tag: "Match", field: "x-id", value: "[1" }]],
+    [String.raw`["a.b\"c"=v]`, [{ _tag: "Match", field: 'a.b"c', value: "v" }]],
+    [String.raw`[name="x]\"y \u0041"]`, [{ _tag: "Match", field: "name", value: 'x]"y A' }]],
+    ['[name=""]', [{ _tag: "Match", field: "name", value: "" }]],
+    ['["name=x"]', [{ _tag: "Key", key: "name=x", bare: false }]],
+    [
+      "list[name=a][0][name=b]",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Match", field: "name", value: "a" },
+        { _tag: "Index", index: 0 },
+        { _tag: "Match", field: "name", value: "b" },
+      ],
+    ],
+  ] as const)("reads the written segments of selector %j", (text, segments) => {
+    expect(parseConfigSelector(text)).toEqual(segments);
+  });
+
+  test.each([
+    "list.[+]",
+    "list[ + ]",
+    "list[+1]",
+    "list[+]x",
+    "list.[name=a]",
+    "list[name=]",
+    "list[name= a]",
+    "list[name=a ]",
+    'list[name=a"b]',
+    "list[=a]",
+    "list[0name=a]",
+    "list[na.me=a]",
+    'list[name="a]',
+    String.raw`list[name="\q"]`,
+    "list[name=a]x",
+  ])("rejects malformed selector %j", (text) => expect(parseConfigSelector(text)).toBeUndefined());
+
+  test.each(["list[name=a]", "list[name=a].every", 'list["name"="a"]'])(
+    "gives %j no diagnostic path until a document resolves it",
     (text) => expect(parseValidationIssuePath(text)).toBeUndefined(),
   );
 });
@@ -361,23 +475,117 @@ describe("schema issue traversal", () => {
     expect(messages).toEqual([{ path: ["enabled"], message: "Expected boolean", kind: "type" }]);
   });
 
-  test.each([
-    ["{{ env.FLAG", "Invalid expression syntax."],
-    ["{{ unknown.flag }}", "Expression references an unknown scope."],
-    ["{{ frobnicate(env.FLAG) }}", "Expression calls an unknown helper."],
-    ["{{ length(env.FLAG) }}", "Expression has static type number."],
-  ])("keeps a legitimate expression diagnostic for %s", (allowOverride, detail) => {
+  // Issue #3170: a site with several value kinds must not repeat one expression defect per kind.
+  const expressionSites = {
+    "an environment value": {
+      path: ["environment", "NOTE"],
+      at: (value: string) => ({ environment: { NOTE: value } }),
+    },
+    "a boolean field": { path: ["allowOverride"], at: (value: string) => ({ allowOverride: value }) },
+  } as const;
+  const checkScope = "Check the scope name. Common scopes are env, app, recipe, and services.";
+  test.each(
+    (
+      [
+        ["{{ env.FLAG +}}", 'Unexpected token "+" in expression.', undefined],
+        ["${FLAG:=x}", 'Unsupported shell parameter operator ":=".', undefined],
+        ['{{ default(env.FLAG, "a\\q") }}', "Invalid escape in expression string.", undefined],
+        ["x {{ unknown.flag }}", 'Expression references unknown scope "unknown".', checkScope],
+        [
+          "{{ srvices.db.url }}",
+          'Expression references unknown scope "srvices".',
+          'Did you mean "services"?',
+        ],
+        ["{{ lowr(app.name) }}", 'Expression calls unknown helper "lowr".', 'Did you mean "lower"?'],
+      ] as const
+    ).flatMap(([source, message, suggestion]) =>
+      (["an environment value", "a boolean field"] as const).flatMap((site) =>
+        [true, false].map((withInput) => [source, site, withInput, message, suggestion] as const),
+      ),
+    ),
+  )("reports %s once at %s (input given: %p)", (source, site, withInput, message, suggestion) => {
     // Given
-    const issue = issuesFor(LandofileAuthoringFragmentNative, { services: { api: { allowOverride } } });
+    const input = { services: { api: expressionSites[site].at(source) } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
     // When
-    const messages = validationIssuesFromSchemaIssue(issue);
+    const messages = validationIssuesFromSchemaIssue(issue, withInput ? { input } : undefined);
     // Then
-    expect(messages).toEqual([
-      {
-        path: ["services", "api", "allowOverride"],
-        message: `boolean authoring site: ${detail}`,
-        kind: "value",
-      },
+    expect(messages.map(({ path, message, suggestion }) => ({ path, message, suggestion }))).toEqual([
+      { path: ["services", "api", ...expressionSites[site].path], message, suggestion },
     ]);
   });
+
+  const composite = [
+    "This field does not take text, but this template builds text.",
+    "Use one {{ }} with nothing around it.",
+  ] as const;
+  const planTimeFix = "Use a literal, or an expression that reads only recipe and env.";
+  const convert = "Convert the result with a helper such as number(), boolean(), or join().";
+  test.each([
+    [
+      "environment",
+      '{{ split(env.FLAG, ",") }}',
+      "The expression returns an array, which this field does not accept.",
+      convert,
+    ],
+    [
+      "environment",
+      '{{ eq(app.name, "web") }}',
+      'Plan-time scope "app" can only fill text fields, but the expression returns a boolean.',
+      planTimeFix,
+    ],
+    ["mailFrom", "x {{ env.FLAG }}", ...composite],
+    ["mailFrom", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.', planTimeFix],
+    [
+      "mailFrom",
+      "{{ lower(env.FLAG) }}",
+      "The expression returns a string, which this field does not accept.",
+      convert,
+    ],
+    ["allowOverride", "x {{ env.FLAG }}", ...composite],
+    ["allowOverride", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.', planTimeFix],
+    [
+      "allowOverride",
+      "{{ lower(app.name) }}",
+      'Plan-time scope "app" can only fill text fields.',
+      planTimeFix,
+    ],
+    [
+      "allowOverride",
+      "{{ length(app.name) }}",
+      'Plan-time scope "app" can only fill text fields.',
+      planTimeFix,
+    ],
+    [
+      "allowOverride",
+      "{{ length(env.FLAG) }}",
+      "The expression returns a number, which this field does not accept.",
+      convert,
+    ],
+  ] as const)("reports a %s value kind mismatch once for %s", (field, value, message, suggestion) => {
+    // Given: environment and mailFrom accept several value kinds; allowOverride accepts one.
+    const service = field === "environment" ? { environment: { NOTE: value } } : { [field]: value };
+    const input = { services: { api: service } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
+    // When
+    const messages = validationIssuesFromSchemaIssue(issue, { input });
+    // Then
+    expect(messages.map(({ path, message, suggestion }) => ({ path, message, suggestion }))).toEqual([
+      { path: ["services", "api", field, ...(field === "environment" ? ["NOTE"] : [])], message, suggestion },
+    ]);
+  });
+
+  // A planner text site renders a finite number as text.
+  test.each([[{ environment: { NOTE: "{{ length(app.name) }}" } }], [{ webroot: "{{ length(app.name) }}" }]])(
+    "accepts a plan-time number at a text field: %j",
+    (service) => {
+      // Given / When
+      const result = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(
+        { services: { api: service } },
+        authoredDecode,
+      );
+      // Then
+      expect(Result.isSuccess(result)).toBe(true);
+    },
+  );
 });

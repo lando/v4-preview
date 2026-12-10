@@ -93,14 +93,14 @@ If you are looking for a public surface or policy:
 | Container create-config identity and ordinary apply recreate | 05 | §5.3.2 |
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v17 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flags, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v19 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Provider extensions and error family, including `AppliedStateVersionError` and `ServiceStartError.publishRefusal` | 05 | §5.6 + §5.7 |
 | Bundled providers (managed init helper ownership, `0.1.7` bridge, existing-runtime rescue) and multi-provider non-goal | 05 | §5.8 + §5.9 |
 | Service bases and common service schema, including `extraArgs` | 06 | §6.1 + §6.2 |
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, and signal guarantees | 06 | §6.2.1 |
-| Scheduled jobs: per-service `schedule`, cadence, timezone, identity, sidecar grouping and naming, scheduler acquisition, and the `schedule:list` / `schedule:run` commands | 01 + 06 + 08 + 11 | §1.4 + §6.2.2 + §8.2.8 + §10.14 |
+| Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
@@ -115,17 +115,18 @@ If you are looking for a public surface or policy:
 | Certificates and trust injection | 06 | §6.8 |
 | Reserved service environment variables and agent context | 06 | §6.9 |
 | `ServiceInfo`, scoped `ServiceConnection`, `ServiceRoute`, and `ScratchPublishedRoute` | 06 + 19 | §6.10 + §21.10 |
+| `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
 | Provider-independent service/app endpoint declarations (`EndpointDeclaration.Encoded`, strict decode once, tagged feature failures), effective numeric route declarations before application, finalization replay from original inputs, immutable selection facts, and non-endpoint application | 06 | §6.11.0 + §6.11.4 |
 | Read-only service-type resolution metadata in app-feature declaration and application | 06 | §6.11.4 |
-| Generated companion services: `addClonedService`, `AppFeatureCloneError`, shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
+| Generated companion services: `addClonedService`, `AppFeatureCloneError`, the shell requirement (`extraBuildSteps`, `requiresShell`), shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
 | In-build acquisition of pinned third-party artifacts by Lando-contributed build steps | 06 + 11 | §6.13.3 + §10.3.3 |
 | Final effective feature validation, explicit field claims and structured feature issues | 06 | §6.11.0 + §6.11.4 |
 | Service-type configuration issues and service-relative paths | 06 | §6.11 |
 | Explicit webroot declarations, pre-cache diagnostics, and language root context | 06 | §6.11.0 + §6.12.2 |
 | Authored versus resolved service credentials and explicit credential claims | 06 | §6.11 + §6.12.4 |
-| Catalog database credential convergence on activation, managed `lando_admin`, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
+| Catalog database credential convergence on activation, managed `lando_admin`, MySQL/MariaDB scoped test-schema grants, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
 | Credential-free catalog database liveness probes and SQL Server stock process/health | 06 | §6.7 + §6.12.1 |
 | Default database name, system-database refusal, `service.system-database`, remembered convergence failures, and `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` | 06 + 07 + 08 + 11 + 12 | §6.12.4 + §7.8 + §8.2.1 + §8.11.1 + §10.7 + §12.4 + §12.7.2 |
 | `DatabaseCredentialConvergence` SDK port and `UserAppResolver` | 03 + 09 + 10 | §3.2 + §3.4 + §9.2 + §16.3 |
@@ -134,15 +135,18 @@ If you are looking for a public surface or policy:
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, security baseline, and Mailpit sender diagnostics | 06 | §6.12.5 |
+| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key, and Mailpit sender diagnostics | 06 | §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
 | `BuildOrchestrator`, `BuildPlan`, owner-scoped results and transcripts, app-step settlement, container-bound app-step reuse, and errors | 06 + 05 + 12 | §6.13 + §5.3 + §12.1 |
 | Whole-app and selected start, convergence, failure warning, restart, rebuild, selected stop, and physical-volume lock policy | 06 | §6.15 |
+| Parked services: `start --park`, `StartAppOptions.park`, tooling `whenStopped`, refusals (`ServiceParkError`), the parked process contract and holder, `parkedServices` capability, parked observation, and convergence | 06 + 05 + 08 + 09 + 11 | §6.2.6 + §5.3 + §5.3.2 + §5.4 + §8.2 + §8.5.1 + §8.6 + §16.3 + §10.6.3 |
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
+| Storage inventory and prune (`storage:list`, `storage:prune`, `App.storage.list`/`prune`, doctor `unused-volumes`): opaque approval tokens for exact prune consent via CLI, library, or MCP; `unmatchedApprovals` result | 06 + 05 + 08 + 09 + 11 + 12 | §6.15 + §5.3.1 + §8.2 + §16.2 + §10.9 + §10.14 + §12 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
+| Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
 | Pathless console aliases, pipe selection, file followers, and PHP Apache/FPM routing | 06 | §6.10 + §6.14 |
 | Landofile discovery and file forms | 07 | §7.1 |
@@ -155,29 +159,30 @@ If you are looking for a public surface or policy:
 | Top-level Landofile and Compose-subset keys, per-folder data identity, rename reconciliation, and retirement notices | 07 | §7.4 |
 | Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
-| Global config keys, load warnings, root defaults, and pure path resolution | 07 | §7.5 + §7.5.1 |
+| Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
 | Includes, fragments, lockfile, cache, and security | 07 | §7.7 |
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
 | Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
+| Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
 | Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
 | Node runtime inference versus package-manager selection, offline launchers, BYO toolchains, and project-file validation headlines | 06 + 07 + 12 + 13 | §6.11.0 + §6.12.1 + §6.13.3 + §7.8 + §12.1 + §13.1 |
 | Dependency environments: sharing, preparation, scheduling and cancellation, logs, storage and offline reuse, recipes, and scratch exclusion | 05 + 06 + 08 + 11 + 12 + 13 + 14 + 17 + 19 | §5.3 + §6.5.1 + §6.12.1 + §6.15 + §8.2 + §8.5 + §8.8.10 + §10.6 + §12.4 + §12.6 + §13.1 + §15.C + §15.E + §19.9 + §21.7 |
-| Canonical Landofile parser and serializer | 07 | §7.8.1 |
+| Shared YAML reader policies, configurable size and depth limits, parse locations, and the Landofile serializer | 07 | §7.5 + §7.8.1 |
 | Command kinds and namespaces | 08 | §8.1 |
-| Top-level aliases and collision errors | 08 | §8.1.2 |
-| Tooling tasks shadowed by built-ins, `built-in-command-id`/`built-in-alias`, `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
+| Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
+| Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, command input, and command errors | 08 | §8.3 |
 | CLI-owned `--yes`/`-y` confirmation flags | 08 | §8.3.1 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
-| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; unknown-flag rejection | 08 | §8.3, §8.5 |
+| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; short-option bundles; unknown-flag rejection | 08 | §8.3, §8.5 |
 | Tooling schemas, named-first binding, boolean projection, sensitivity, retained input revisions, and live MCP catalog replacement | 08 | §8.5.1 |
 | Tooling steps, expressions, events, and scripts | 08 | §8.5 |
 | Service-contributed tooling precedence and ambiguous Node manager tasks | 06 + 08 | §6.11.3 + §8.5 |
@@ -190,10 +195,11 @@ If you are looking for a public surface or policy:
 | Recipe messages and the removal of recipe-run actions | 08 | §8.8.8 |
 | Single preparation, immutable pre-publication review, and unattended init paths | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
+| Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
-| Host color opt-out (`NO_COLOR`, `TERM=dumb`) for narration, result decoration, help, and hyperlinks | 08 | §8.4.2 + §8.9 |
+| Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |
 | `InteractionService`, prompt schemas, and interaction errors | 08 | §8.10 |
-| Command completion, result projection, machine envelopes, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
+| Command completion, result projection, machine envelopes, early-failure output format and stream, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |
 | Command warnings: publication, identity, limits, renderer catch-up, SDK fitting, and MCP call isolation | 03 + 08 + 11 | §11.1 + §8.9 + §8.11.1 + §10.14 |
@@ -230,7 +236,7 @@ If you are looking for a public surface or policy:
 | Setup and host integration | 11 | §10.8 |
 | Doctor diagnostics and resilience | 11 | §10.9 |
 | Host-proxy protocol and errors | 11 | §10.10 |
-| In-container helper: static Go client, Lando-built toolchain, embedding | 02 + 11 + 15 | §2.1 + §10.10.2 + §17.3 |
+| In-container helper: static Go client, Lando-built toolchain, embedding, `exec-run` / `service-run` / scheduler role contracts | 02 + 05 + 11 + 15 | §2.1 + §5.3 + §10.10.2 + §17.3 |
 | Host-proxy worker reuse, contract recreation, and selected restart and rebuild | 11 | §10.10.1 + §12.4 |
 | `DataMover`, endpoints, typed provider volume archives, role-aware host-file diagnostics, owner-keyed snapshot sidecars, handle-only mutations, and orphan GC | 11 | §10.11 |
 | Remote source and dataset contracts | 11 | §10.12 |
@@ -241,6 +247,8 @@ If you are looking for a public surface or policy:
 | Browser authorization (loopback PKCE, device flow) | 11 | §10.3.5 |
 | Scope-owned per-service environment overrides | 06 | §6.9 |
 | `LANDO_PHPUNIT_ENV_SHADOWED` and `service.phpunit-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
+| `LANDO_RAILS_DATABASE_CONFIG` and `service.rails-database` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
+| `LANDO_FRAMEWORK_ENV_SHADOWED` and `service.framework-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
 | Managed-file ownership, ledger, and errors | 11 | §10.13 |
 | MCP service, catalog, transport, and errors | 11 | §10.14 |
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |
@@ -255,12 +263,12 @@ If you are looking for a public surface or policy:
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
 | Test and contract-suite layers | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.4 |
-| Distribution forms, CI matrix, and release channels | 13 | §13.5 + §13.7 |
+| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, offline catalog generation, and automation failure reporting | 15 | §17.2 |
+| Paired Tomcat image/config maintenance, offline catalog generation, and automation and main CI failure reporting | 15 | §17.2 |
 | Signing, supply chain, update, and installation | 15 | §17.4 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection | 16 | §18.1 |
@@ -308,7 +316,7 @@ If you are looking for a public surface or policy:
 | Template plugin contributions and persistence | 21 | §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
 | Service profiles (`profiles`, `--profile`, `LANDO_PROFILES`) and dependency-closure rules | 06 + 22 | §6.2.4 + §24.2 |
-| `AgentProvider` plugin abstraction (`provides.agentProviders`), Landofile `agent:`, sandbox synthesis, and `app:agent:*` commands | 04 + 07 + 08 + 10 + 22 | §4.2 + §7.4 + §8.2 + §9.5 + §24.3 |
+| `AgentProvider` plugin abstraction (`contributes.agentProviders`), Landofile `agent:`, sandbox synthesis, and `app:agent:*` commands | 04 + 07 + 08 + 10 + 22 | §4.2 + §7.4 + §8.2 + §9.5 + §24.3 |
 | Sandboxed `EgressProxy`, `internalNetwork` fail-closed capability, ephemeral egress CA, host-side `SecretStore` header injection, and full-posture §7.9 approval | 05 + 07 + 12 + 22 | §5.4 + §7.9 + §12.4 + §24.4 |
 | Streamable HTTP MCP (`--transport http` with mandatory bearer auth and sandbox-bridged Unix socket, `Host`/`Origin` validation, restricted sandbox allowlist) | 08 + 11 + 22 | §8.2.6 + §10.14 + §24.5 |
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |
@@ -320,7 +328,7 @@ If you are looking for a public surface or policy:
 
 ## Plugin implementation plans
 
-- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned optional integration, evaluated against the completed execution-foundation contracts (§22). It is not a shipped feature, a new spec part, or a release commitment.
+- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned integration, evaluated against the completed execution-foundation contracts (§22). Its offline `github-actions:list` and `github-actions:plan` slices ship in the bundled, lazy-loaded plugin and are MCP tools by default; execution and the remote runner are not shipped, a new spec part, or a release commitment.
 
 ---
 
@@ -345,6 +353,7 @@ Canonical owners:
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).
 - Landofile literal expression encoding: `encodeExpressionLiteral` on `@lando/sdk/expressions` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
+- Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).
 - Acceptance checklist items: stable ids mapped to tests and public surfaces (§15, §17.9).
 - Deprecation notices: schema annotations, contract fields, manifest fields, or TSDoc tags per §18.5, merged by `DeprecationService` (§18.3) and published as `dist/schemas/deprecation-notice.json` (§18.2).

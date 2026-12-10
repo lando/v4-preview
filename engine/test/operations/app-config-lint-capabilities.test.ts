@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import type { CapabilityError } from "@lando/sdk/errors";
 import { type ProviderCapabilities, ProviderId } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { loadUserLandofileFile } from "../../src/landofile/app-resolution.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -41,7 +41,7 @@ const planWith = (root: string, selected: ProviderCapabilities, capabilities: De
       if (snapshot.resolved === undefined) throw new Error("Expected a resolved lint snapshot");
       const landofile = snapshot.resolved;
       const registry = yield* PluginRegistry;
-      return yield* Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, selected)).pipe(
+      return yield* planWithCapabilities(landofile, selected).pipe(
         Effect.provide(
           Planner.layer.pipe(
             Layer.provide(
@@ -334,7 +334,7 @@ test.each(["always", "never"])(
 );
 
 test.each([
-  ["limits.cpus", "cpus: 1e308"],
+  ["limits.cpus", "cpus: 10000000"],
   ["limits.cpus", 'cpus: "half"'],
   ["limits.pids", 'pids: "9007199254740993"'],
   ["limits.memory", "memory: -1"],

@@ -16,6 +16,7 @@ import {
   boxSeparator,
   boxTop,
   dimText,
+  escapeTerminalControls,
   fieldLabelWidth,
   hyperlink,
   paintTone,
@@ -139,7 +140,10 @@ export const redactSummaryDocument = (
 // Expand only renderer-owned vocabulary after redacting every arbitrary string.
 // A runtime caller outside TypeScript cannot turn this into a trusted-text escape.
 const prepareSummaryDocument = (doc: SummaryDocument, options: FormatSummaryOptions): SummaryDocument => {
-  const prepared = options.redact === undefined ? doc : redactSummaryDocument(doc, options.redact);
+  const redact = options.redact;
+  const prepared = redactSummaryDocument(doc, (text) =>
+    escapeTerminalControls(redact === undefined ? text : redact(text)),
+  );
   const commands = (prepared.nextCommands ?? []).flatMap((command) =>
     Object.hasOwn(BUILTIN_NEXT_COMMANDS, command) ? [BUILTIN_NEXT_COMMANDS[command]] : [],
   );

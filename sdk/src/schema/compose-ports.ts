@@ -1,6 +1,6 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
-import { BindAddress } from "./endpoint.ts";
+import { BindAddress } from "./bind-address.ts";
 import { layerMerge } from "./layer-merge.ts";
 import { PortNumber } from "./primitives.ts";
 

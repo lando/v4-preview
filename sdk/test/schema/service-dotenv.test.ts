@@ -8,9 +8,17 @@ const strictDecode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, in
 describe("ServiceDotenvConfig", () => {
   test("stringifies authored scalars and keeps text as written", () => {
     const decoded = Schema.decodeUnknownSync(SDK.ServiceDotenvConfig)({
-      values: { A: "x", PORT: 3306, FLAG: true },
+      values: { A: "1e-7", PORT: 3306, FLAG: true, SMALL: 1e-7, BIG: 1e21, ZERO: -0, HALF: 1.5 },
     });
-    expect(decoded.values).toEqual({ A: "x", PORT: "3306", FLAG: "true" });
+    expect(decoded.values).toEqual({
+      A: "1e-7",
+      PORT: "3306",
+      FLAG: "true",
+      SMALL: "0.0000001",
+      BIG: "1000000000000000000000",
+      ZERO: "0",
+      HALF: "1.5",
+    });
   });
 
   test("requires values and rejects unknown members", () => {

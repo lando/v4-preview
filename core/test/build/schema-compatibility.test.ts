@@ -8,8 +8,7 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "../../../scripts/schema-compatibility/classifier.ts";
-import { parseCompatibilityExceptions } from "../../../scripts/schema-compatibility/exceptions.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { draftedChanges, justify } from "./fixtures/exception-drafts.ts";
 
 const objectSchema = (
   properties: Readonly<Record<string, JsonSchema>>,
@@ -296,17 +295,14 @@ describe("schema compatibility classifier", () => {
       );
     const unreviewed = compareArtifactSets(artifacts(before), artifacts(after), { exceptions: [] });
 
-    // When the printed suggestion lists two of them and is recorded.
-    const [suggestion] = suggestCompatibilityExceptions(
-      unreviewed.filter((entry) => entry.surface !== "schema:Varnish"),
-      [],
-    );
-    if (suggestion === undefined) throw new Error("expected a suggestion");
-    const exceptions = [{ ...suggestion, justification: "Ports accept numeric strings." }];
+    // When the fixer drafts two of them and a reviewer justifies the draft.
+    const [drafted] = draftedChanges(unreviewed.filter((entry) => entry.surface !== "schema:Varnish"));
+    if (drafted === undefined) throw new Error("expected a drafted change");
+    const exceptions = justify([drafted], "Ports accept numeric strings.");
     const findings = compareArtifactSets(artifacts(before), artifacts(after), { exceptions });
 
     // Then one entry accepts both listed surfaces, and the unlisted one still needs review.
-    expect(suggestion.locations).toEqual([
+    expect(drafted.locations).toEqual([
       { surface: "schema:Mailpit", path: "$.endpoints.items.port.anyOf" },
       { surface: "schema:Proxy", path: "$.endpoints.items.port.anyOf" },
     ]);
@@ -315,34 +311,6 @@ describe("schema compatibility classifier", () => {
       ["schema:Proxy", true],
       ["schema:Varnish", false],
     ]);
-  });
-
-  test("prints a ready-to-paste entry that merges new locations into an existing review", () => {
-    // Given a recorded review and an unreviewed second surface with the same change.
-    const findings = classifySchemaChange(
-      objectSchema({ name: { type: "string" }, port: { type: "number" } }),
-      objectSchema({ name: { type: "string" } }),
-      "output",
-    );
-    const existing = reviewed("command:app:info", findings, "The command never populated this field.");
-    const located = ["command:app:info", "command:app:list"].flatMap((surface) =>
-      acceptCompatibilityExceptions(surface, findings, [existing]).map((entry) => ({ ...entry, surface })),
-    );
-
-    // When suggestions are built for what remains unreviewed.
-    const suggestions = suggestCompatibilityExceptions(located, [existing]);
-
-    // Then the suggestion replaces the entry with both locations, and a new change needs a justification.
-    expect(suggestions).toEqual([
-      {
-        ...existing,
-        locations: [...existing.locations, { surface: "command:app:list", path: "$.port" }],
-      },
-    ]);
-    const fresh = suggestCompatibilityExceptions(located, []);
-    expect(fresh.map((entry) => entry.justification)).toEqual([""]);
-    expect(() => parseCompatibilityExceptions(JSON.stringify(fresh), "fixture")).toThrow();
-    expect(parseCompatibilityExceptions(JSON.stringify(suggestions), "fixture")).toEqual(suggestions);
   });
 
   test("counts every current surface skipped when a base artifact family is unavailable", () => {

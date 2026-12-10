@@ -5,6 +5,7 @@ import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client"
 import {
   isManagedPodmanLaunchStage,
   managedPodmanGlobalArgs,
+  managedPodmanSocketUrl,
 } from "@lando/container-runtime/podman/managed-invocation";
 import {
   managedRuntimeDirForTeardown,
@@ -134,7 +135,9 @@ const ownedRuntimePid = Effect.fnUntraced(function* (
   if (!alive) return undefined;
 
   const argv = yield* processSeam.readCmdline(pid).pipe(Effect.catch(() => Effect.succeed(emptyArgv)));
-  return isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args]) ? pid : undefined;
+  return isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args], undefined, spec.socketPath)
+    ? pid
+    : undefined;
 });
 
 const bestEffortUnlink = (fsSeam: FsSeam, path: string): Effect.Effect<void> =>
@@ -148,7 +151,7 @@ export const buildManagedRuntimeServiceArgs = (
     "system",
     "service",
     "--time=0",
-    `unix://${parts.providerSocketPath}`,
+    managedPodmanSocketUrl(parts.providerSocketPath),
   ];
 };
 

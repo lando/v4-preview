@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type PhpVia, phpImageFor } from "../src/services/default-images.ts";
 import { SUPPORTED_PHP_VERSIONS } from "../src/services/php.ts";
 import {
+  PHP_DEVELOPMENT_DEFAULTS,
   PHP_SECURITY_BASELINE,
   phpBaselineIniCommand,
   renderPhpBaselineIni,
@@ -25,12 +26,16 @@ const dockerEnv = (): NodeJS.ProcessEnv => {
   return { ...process.env, DOCKER_HOST: host };
 };
 
+const baselineSettings = [...PHP_DEVELOPMENT_DEFAULTS, ...PHP_SECURITY_BASELINE];
+
 const phpAssertion = (): string =>
-  PHP_SECURITY_BASELINE.map((entry) => {
-    const setting = JSON.stringify(entry.setting);
-    const expected = JSON.stringify(entry.value);
-    return `$actual = ini_get(${setting}); if ($actual !== ${expected}) { fwrite(STDERR, ${setting} . '=' . var_export($actual, true) . "\\n"); exit(1); } echo ${setting}, '=', $actual, "\\n";`;
-  }).join(" ");
+  baselineSettings
+    .map((entry) => {
+      const setting = JSON.stringify(entry.setting);
+      const expected = JSON.stringify(entry.value);
+      return `$actual = ini_get(${setting}); if ($actual !== ${expected}) { fwrite(STDERR, ${setting} . '=' . var_export($actual, true) . "\\n"); exit(1); } echo ${setting}, '=', $actual, "\\n";`;
+    })
+    .join(" ");
 
 const runImage = async (
   docker: string,
@@ -66,7 +71,7 @@ const matrix = SUPPORTED_PHP_VERSIONS.flatMap((version) =>
   servingModes.map((via) => ({ version, via, image: phpImageFor(version, via) })),
 );
 
-describe("PHP security baseline — official images", () => {
+describe("PHP baseline — official images", () => {
   test.skipIf(dockerHost === undefined).each(matrix)(
     "applies the baseline on $image without PHP Warning or PHP Startup",
     async ({ image }) => {
@@ -81,7 +86,7 @@ describe("PHP security baseline — official images", () => {
       expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
       expect(result.stderr).not.toMatch(/PHP Warning/);
       expect(result.stderr).not.toMatch(/PHP Startup/);
-      for (const entry of PHP_SECURITY_BASELINE) {
+      for (const entry of baselineSettings) {
         expect(result.stdout).toContain(`${entry.setting}=${entry.value}`);
       }
     },

@@ -12,7 +12,7 @@ Read the root [repository instructions](../../AGENTS.md) and any package-specifi
 
 ## Build from source
 
-You need Git and Bun. Use the version pinned in [`.bun-version`](../../.bun-version); the current minimum is Bun 1.4.3. Node is not a supported host runtime. Use Bun for dependency installation, scripts, and tests.
+You need Git and Bun. Use the version pinned in [`.bun-version`](../../.bun-version). The minimum is `engines.bun` in the root [`package.json`](../../package.json). Node is not a supported host runtime. Use Bun for dependency installation, scripts, and tests.
 
 Don't export `NODE_PRESERVE_SYMLINKS` in your shell profile. With it set, Bun loads each workspace package twice, so error checks fail in confusing ways. Repo commands, tests, the source CLI, and compiled builds refuse to run until you remove it. To clear it for a single command, put `env -u NODE_PRESERVE_SYMLINKS` in front.
 
@@ -27,9 +27,12 @@ In a fresh checkout or a new `git worktree`, run one command from its root:
 bun run bootstrap
 ```
 
-It installs dependencies, runs `bun run codegen`, builds the SDK, and restores the
-container helper from a per-user cache when any checkout on this machine already
-built it for the same sources. It ends with a short report, or a JSON one with
+It first checks the running Bun: below the `engines.bun` floor it stops and names
+the install command for the pinned version, and a version other than the pin gets a
+warning because CI and release builds use the pin. It then installs dependencies,
+runs `bun run codegen`, builds the SDK, and restores the container helper from a
+per-user cache when any checkout on this machine already built it for the same
+sources. It ends with a short report, or a JSON one with
 `--json`. A `Ready` line means `bun run typecheck`, `bun test`, and
 `cd core && bun run build` will work. When no cached helper matches, it exits
 nonzero and names the next command, `bun run bootstrap --build-helper`, which
@@ -87,21 +90,25 @@ The implementation lives in [`engine/src/scratch-app/`](../../engine/src/scratch
 
 The agent-facing rules are in [`core/AGENTS.md`](../../core/AGENTS.md#engine-operations-tier).
 
-### Work on the optional GitHub Actions package
+### Work on the GitHub Actions package
 
-[`plugins/github-actions/`](../../plugins/github-actions/) is the optional
-`@lando/github-actions` plugin. It is not bundled with Lando and is not
-published to npm; a user builds and links its artifact from a source checkout, as described in
-[Inspect GitHub Actions workflows with Lando](../guides/plugins/github-actions-inspection.mdx).
-It contributes one command, `github-actions:list`, and exports the public
-inspection operation `listWorkflows` from `@lando/github-actions/operations`,
-with its input and report schemas under `/schema` and its tagged error under
-`/errors`.
+[`plugins/github-actions/`](../../plugins/github-actions/) is the bundled
+`@lando/github-actions` plugin. It ships with Lando, is not published to npm,
+and loads its commands lazily: until you run one, it adds only its command
+descriptors to startup.
+It contributes `github-actions:list` and `github-actions:plan`, and exports the
+public operations `listWorkflows` and `planWorkflows` from
+`@lando/github-actions/operations`, with their input and report schemas under
+`/schema` and their tagged errors under `/errors`.
+The command modules resolve the default `--root` and relative paths against
+`RuntimeCwd` from `@lando/sdk/services`, never `process.cwd()`: the CLI, an MCP
+call's `appPath`, and guide scenarios each supply their own directory.
 
-Inspection is offline and read-only. It reads bounded workflow files under
-`.github/workflows/`, reports source-located facts and diagnostics, and never
-executes a workflow, evaluates expressions, fetches a reusable workflow, reads a
-Landofile, or uses a provider or the network. Keep that boundary when changing
+Inspection and planning are offline and read-only. They read bounded workflow
+files under `.github/workflows/`, report source-located facts and diagnostics,
+and never execute a workflow, fetch an action or a reusable workflow, read git
+or a Landofile, or use a provider or the network. Planning evaluates
+expressions only against the event facts the caller supplies. Keep that boundary when changing
 the package: reports carry names, identities, positions and declared requirements;
 errors carry safe codes and remediation, never scripts, environment/input values
 or raw upstream messages. Review essential metadata before sharing it. `assessment` stays
@@ -115,13 +122,12 @@ bun run --filter='@lando/github-actions' typecheck
 bun run test:affected --run
 ```
 
-The last command selects `docs/guides/plugins/github-actions-inspection.mdx`
-for any change under `plugins/github-actions/src/`, because that guide is the
-package's home guide, and runs its scenarios after the affected unit tests.
-The guide scenarios call `listWorkflows` directly against fixtures. To exercise
-the linked command, build the distribution with
-`bun run --filter='@lando/github-actions' build:artifact` and set
-`LANDO_ACTIONS_TEST_BINARY` to that binary before running the package tests.
+The last command selects `docs/guides/plugins/github-actions-inspection.mdx` or
+`docs/guides/plugins/github-actions-planning.mdx` for changes to the sources
+each guide owns, and runs their scenarios after the affected unit tests. The
+guide scenarios run `lando github-actions:list` and `lando github-actions:plan`
+against fixtures, so they own command flags, rendering, and the JSON envelope;
+package tests own the operations and their edge cases.
 
 Running Lando commands inside GitHub-hosted CI is a separate, existing workflow;
 follow [Run Lando in GitHub Actions](../guides/install/ci-github-actions.mdx).

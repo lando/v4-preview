@@ -1,16 +1,11 @@
 import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import {
-  RecipeExtendsError,
-  type RecipeManifestParseError,
-  RecipeManifestValidationError,
-  type RecipeSourceError,
-} from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { RecipeExtendsError, RecipeManifestValidationError, type RecipeSourceError } from "@lando/sdk/errors";
+import { type LandoCommandWarning, validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
-import { BUNDLED_RECIPES } from "../bundled";
 import type {
   RecipeTransportEvidence,
   ResolvedAuthoredSource,
@@ -19,6 +14,8 @@ import type {
 import { localParentPath, parentNotFound, readLocalParent } from "../source-parent-local";
 import { validateRecipeSourceObject } from "../source-parse";
 import { recipePathEscapes } from "../source-support";
+import type { RecipeTsConsent } from "../ts-consent";
+import type { RecipeTsError } from "../ts-loader";
 import { composeRecipeSources } from "./merge";
 import type { RecipeDeclarationOrigin } from "./origins";
 import { readRemoteParent } from "./parent-source";
@@ -26,7 +23,7 @@ import { readRemoteParent } from "./parent-source";
 export const MAX_RECIPE_EXTENDS_DEPTH = 3;
 
 export interface FlattenRecipeContext {
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   readonly hops: number;
   readonly chain: readonly string[];
   /** Required when any hop may resolve a remote parent (git/npm/registry). */
@@ -35,17 +32,14 @@ export interface FlattenRecipeContext {
   readonly signal?: AbortSignal;
   readonly registryUrl?: string;
   readonly allowRecipeTs?: boolean;
+  readonly recipeTsConsent: RecipeTsConsent;
   readonly jailRoot?: string;
   readonly evaluation?: "declarative" | "typescript";
   readonly content?: string;
   readonly transport?: RecipeTransportEvidence;
 }
 
-type FlattenError =
-  | RecipeExtendsError
-  | RecipeManifestParseError
-  | RecipeManifestValidationError
-  | RecipeSourceError;
+type FlattenError = RecipeExtendsError | RecipeTsError | RecipeManifestValidationError | RecipeSourceError;
 
 const isRemote = (ref: string) => /^(?:github:|git\+|git@|git:\/\/|npm:|registry:)/u.test(ref);
 const isLocal = (ref: string) => isAbsolute(ref) || /^(?:\.\.?\/|~\/)/u.test(ref);
@@ -106,6 +100,7 @@ const flattenRaw = Effect.fnUntraced(function* (
         return {
           kind: "directory" as const,
           root,
+          file: join(root, basename(source)),
           ...(acquisitionRoot === undefined ? {} : { acquisitionRoot }),
         };
       },
@@ -118,7 +113,7 @@ const flattenRaw = Effect.fnUntraced(function* (
       new RecipeManifestValidationError({
         source,
         message: "Remote recipe trees cannot evaluate TypeScript.",
-        issues: [validationIssue([], "remote extends hops load YAML only")],
+        issues: [validationIssue(["extends"], "Remote extends hops load YAML only.")],
       }),
     );
   const { extends: _extends, ...portableSource } = value;
@@ -126,6 +121,9 @@ const flattenRaw = Effect.fnUntraced(function* (
     value,
     origin,
     evaluation,
+    ...(origin.kind === "directory" && evaluation === "declarative" && ctx.content !== undefined
+      ? { authoredYaml: { form: "plain-yaml", content: ctx.content } }
+      : {}),
     evidence: {
       contentDigest: `sha256:${sha256Hex(canonicalJson(portableSource))}`,
       ...(ctx.content === undefined ? {} : { rawDigest: `sha256:${sha256Hex(ctx.content)}` }),
@@ -170,7 +168,10 @@ const flattenRaw = Effect.fnUntraced(function* (
   return composeRecipeSources(ancestors.sources, declaration);
 });
 
-export const flattenRecipe = (source: string, parsed: unknown, ctx: Partial<FlattenRecipeContext> = {}) =>
+export type FlattenRecipeOptions = Partial<FlattenRecipeContext> &
+  Pick<FlattenRecipeContext, "recipeTsConsent">;
+
+export const flattenRecipe = (source: string, parsed: unknown, ctx: FlattenRecipeOptions) =>
   flattenRaw(source, parsed, {
     ...ctx,
     hops: ctx.hops ?? 0,

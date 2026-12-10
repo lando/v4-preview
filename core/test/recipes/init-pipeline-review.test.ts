@@ -21,12 +21,11 @@ const fixture = async () => {
     {
       ...testSource,
       files: [{ src: "asset", dest: "nested/asset" }],
-      postInit: [{ type: "message", text: "ready" }],
+      messages: [{ text: "ready" }],
     },
     root,
     appRoot,
   );
-  let childCalls = 0;
   return {
     root,
     appRoot,
@@ -35,16 +34,11 @@ const fixture = async () => {
       prepared,
       privateFileAccess: ownerOnlyFileAccess,
       journalRoot: () => join(root, "journal"),
-      runPostInit: async () => {
-        childCalls++;
-        return { executed: [] };
-      },
     },
-    childCalls: () => childCalls,
   };
 };
 
-test("awaits review before any destination, lock, journal, stage, or post-init work", async () => {
+test("awaits review before any destination, lock, journal, or stage work", async () => {
   // Given
   const f = await fixture();
   const entered = Promise.withResolvers<void>();
@@ -62,13 +56,13 @@ test("awaits review before any destination, lock, journal, stage, or post-init w
   await entered.promise;
   try {
     expect(await readdir(f.root, { recursive: true })).toEqual(before);
-    expect(f.childCalls()).toBe(0);
   } finally {
     release.resolve();
   }
   const result = await completion;
   // Then
   expect(result.receipt.written).toEqual([".lando.yml", "nested/asset"]);
+  expect(result.messages).toEqual(["ready"]);
   expect(await Bun.file(join(f.appRoot, "nested/asset")).text()).toBe("approved");
 });
 
@@ -84,7 +78,6 @@ test("preserves a generic hook failure by identity without publication", async (
   // Then
   expect(Result.isFailure(result) && result.failure).toBe(sentinel);
   expect(await readdir(f.root, { recursive: true })).toEqual(before);
-  expect(f.childCalls()).toBe(0);
 });
 
 test("interrupts a pending hook without publication or child work", async () => {
@@ -109,7 +102,6 @@ test("interrupts a pending hook without publication or child work", async () => 
   // Then
   expect(Exit.isFailure(result)).toBe(true);
   expect(await readdir(f.root, { recursive: true })).toEqual(before);
-  expect(f.childCalls()).toBe(0);
 });
 
 test.each(["nested/asset", ".lando.ts"])(
@@ -135,7 +127,6 @@ test.each(["nested/asset", ".lando.ts"])(
     });
     expect(await Bun.file(join(f.appRoot, path)).text()).toBe("competitor");
     expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(false);
-    expect(f.childCalls()).toBe(0);
   },
 );
 
@@ -162,7 +153,6 @@ test.each(["parent", "nested"])(
     // Then
     expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "RecipeInitCommitError" });
     expect(await readdir(outside)).toEqual([]);
-    expect(f.childCalls()).toBe(0);
   },
 );
 
@@ -208,7 +198,6 @@ test("rejects replacement of the observed destination parent by a different real
     reason: "path",
   });
   expect(await readdir(join(f.root, "parent"))).toEqual([]);
-  expect(f.childCalls()).toBe(0);
 });
 
 test("keeps the original whole-set skip when an occupied auxiliary file disappears during review", async () => {

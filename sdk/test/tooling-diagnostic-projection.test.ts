@@ -59,9 +59,16 @@ test("redacts all authored diagnostic strings including credential keys and rela
         path: ["tooling", secret, "flags", `password=${secret}`, 0],
         message: `Bearer ${secret}`,
         reason: secret,
+        line: 4,
+        column: 7,
         suggestion: `Remove ${secret}`,
         source: { layer: "canonical", file: `/${secret}.yml`, path: [secret] },
         related: [{ path: [secret], source: { layer: "env", variable: secret, path: [secret] } }],
+      },
+      {
+        path: [secret],
+        message: "Invalid recipe declaration.",
+        source: { layer: "recipe", recipe: secret, file: `/${secret}/recipe.yml`, path: [secret] },
       },
     ],
   });
@@ -74,8 +81,19 @@ test("redacts all authored diagnostic strings including credential keys and rela
       {
         path: ["tooling", "[redacted]", "flags", "password=[redacted]", 0],
         reason: "[redacted]",
+        line: 4,
+        column: 7,
         source: { file: "/[redacted].yml", path: ["[redacted]"] },
         related: [{ path: ["[redacted]"], source: { variable: "[redacted]", path: ["[redacted]"] } }],
+      },
+      {
+        path: ["[redacted]"],
+        source: {
+          layer: "recipe",
+          recipe: "[redacted]",
+          file: "/[redacted]/recipe.yml",
+          path: ["[redacted]"],
+        },
       },
     ],
   });

@@ -134,7 +134,7 @@ const emitMapEntries = (
   const pad = INDENT.repeat(indent);
   for (const [key, value] of entriesOf(object, path, state)) {
     const keyPath = childPath(path, key);
-    const keyText = yamlMappingKeyText(key);
+    const keyText = yamlMappingKeyText(key, pad);
     emitMember(value, { prefix: `${pad}${keyText}:`, indent: indent + 1, path: keyPath, lines, state });
   }
   state.seen.delete(object);
@@ -158,7 +158,7 @@ const emitListItemMap = (
   }
   const [firstKey, firstValue] = firstEntry;
   const firstPath = childPath(path, firstKey);
-  const firstKeyText = yamlMappingKeyText(firstKey);
+  const firstKeyText = yamlMappingKeyText(firstKey, `${pad}${INDENT}`);
 
   emitMember(firstValue, {
     prefix: `${pad}- ${firstKeyText}:`,

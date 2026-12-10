@@ -2,8 +2,9 @@
  * Shared facts about the static in-container helper executable. One Go binary
  * per Linux architecture, bind-mounted read-only at creation, serves the
  * host-proxy client (`lando`), provider log-file follow (`log-file`), the
- * supervised exec process tree (`exec-run`), and the scaffold engine exposed as
- * stable PATH commands `/usr/local/bin/lando-create-project`,
+ * supervised exec process tree (`exec-run`), the service command supervisor
+ * (`service-run`), the job scheduler (`schedule-serve`, `schedule-run`), and the scaffold
+ * engine exposed as stable PATH commands `/usr/local/bin/lando-create-project`,
  * `/usr/local/bin/lando-drupal-scaffold`, `/usr/local/bin/lando-drupal-cms-scaffold`,
  * and `/usr/local/bin/lando-drupal-contrib-sync`.
  *
@@ -43,6 +44,16 @@ export const containerHelperDelivery = (helper: ContainerHelperArtifact) => {
     executable: `${CONTAINER_HELPER_TARGET}/${relative(source, helper.path).replaceAll("\\", "/")}`,
   };
 };
+
+/** Whether inspected mounts hold the read-only helper directory bind from `containerHelperDelivery`. */
+export const hasContainerHelperMount = (
+  mounts: ReadonlyArray<{ readonly Source?: string; readonly Destination: string; readonly RW?: boolean }>,
+  delivery: { readonly source: string; readonly target: string },
+): boolean =>
+  mounts.some(
+    (mount) =>
+      mount.Destination === delivery.target && mount.Source === delivery.source && mount.RW === false,
+  );
 
 export type ContainerHelperArch = "x64" | "arm64";
 
@@ -102,6 +113,21 @@ export const CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE = containerHelperCommandEng
   CONTAINER_HELPER_SERVICE_RUN,
 );
 
+/**
+ * Role link for scheduled jobs: a schedule sidecar's process is
+ * `schedule-serve`, and `lando schedule:run` execs `schedule-run`, which runs
+ * the job once under the scheduler's admission. Like the service-run link, its
+ * path is stable and no helper digest enters create identity.
+ */
+export const CONTAINER_HELPER_SCHEDULER = "lando-scheduler";
+
+export const CONTAINER_HELPER_SCHEDULER_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_SCHEDULER);
+
+// A parked container's holder; like `service-run`, a role link only a helper that knows `park` publishes.
+export const CONTAINER_HELPER_PARK = "lando-park";
+
+export const CONTAINER_HELPER_PARK_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_PARK);
+
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;
 
@@ -113,6 +139,13 @@ export const containerHelperCommandMounts = (helper: ContainerHelperArtifact) =>
     source: containerHelperCommandMount(helper, name),
     target: `/usr/local/bin/${name}`,
   }));
+
+/** Whether apply has bound the helper directory into the service, so its role links can run. */
+export const hasContainerHelperBind = (mounts: ReadonlyArray<MountPlan>): boolean =>
+  mounts.some(
+    (mount) =>
+      mount.type === "bind" && mount.origin === "integration" && mount.target === CONTAINER_HELPER_TARGET,
+  );
 
 /**
  * The mount strictly above a Lando file bind such as `/usr/local/bin/<name>` or the

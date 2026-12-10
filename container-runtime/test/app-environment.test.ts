@@ -179,6 +179,36 @@ test("lists every call, caches immutable Ids across callers and requested names,
   ]);
 });
 
+test("a read that requests no names makes no engine request and drops the app's cached environments", async () => {
+  const requests: string[] = [];
+  const api: EngineHttpApi = {
+    request: (request) =>
+      Effect.sync(() => {
+        requests.push(request.path);
+        return {
+          status: 200,
+          body: JSON.stringify(
+            request.path.startsWith("/containers/json?")
+              ? [{ Id: "cache-dropped", Labels: labels }]
+              : { Config: { Env: ["API_VALUE=first"] } },
+          ),
+        };
+      }),
+  };
+  const read = (requested: Readonly<Record<string, ReadonlyArray<string>>>) =>
+    Effect.runPromise(readAppEnvironment({ app }, requested, { api, ctx }));
+  await read(names);
+  requests.length = 0;
+
+  expect(await read({ web: [], other: [] })).toEqual([]);
+  expect(requests).toEqual([]);
+
+  await read(names);
+  expect(requests.filter((path) => !path.startsWith("/containers/json?"))).toEqual([
+    "/containers/cache-dropped/json",
+  ]);
+});
+
 test("transport failures discard their cause and response data", async () => {
   const api: EngineHttpApi = {
     request: () =>

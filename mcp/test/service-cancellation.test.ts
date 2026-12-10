@@ -156,8 +156,8 @@ test("does not start semaphore-waiting work when cancellation arrives before exe
         yield* client.sendRequest("tools/call", { name: command.id }, "waiting");
         yield* client.cancel("waiting");
         yield* client.request("ping");
-        yield* client.close;
-        yield* Fiber.join(client.fiber);
+        // The running call never ends, so stop the session instead of letting EOF drain it.
+        yield* Fiber.interrupt(client.fiber);
         return yield* client.messages;
       }),
     ),

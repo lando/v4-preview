@@ -68,7 +68,6 @@ test("settles declared artifact tasks when interrupted after tree-start delivery
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
 import {
@@ -54,14 +53,12 @@ test("renaming retains every derived store and database credential while runtime
   };
   const plan = (name: string, extra = {}) =>
     Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(
-          literalTestLandofile(
-            Schema.decodeUnknownSync(LandofileShape)({ name, services: { ...services, ...extra } }),
-            root,
-          ),
-          TestRuntimeProvider.capabilities,
+      planWithCapabilities(
+        literalTestLandofile(
+          Schema.decodeUnknownSync(LandofileShape)({ name, services: { ...services, ...extra } }),
+          root,
         ),
+        TestRuntimeProvider.capabilities,
       ).pipe(Effect.provide(layer)),
     );
   try {
@@ -106,9 +103,9 @@ test("corrupt user records fail closed while scratch and global planning ignore 
     );
     const plan = (kind: "user" | "scratch" | "global") =>
       Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(landofile, TestRuntimeProvider.capabilities, { kind }),
-        ).pipe(Effect.provide(layer)),
+        planWithCapabilities(landofile, TestRuntimeProvider.capabilities, { kind }).pipe(
+          Effect.provide(layer),
+        ),
       );
 
     await mkdir(join(makeLandoPaths().scratchDir, "current", "root"), { recursive: true });

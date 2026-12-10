@@ -221,7 +221,8 @@ test("removing a tooling task does not grant its implicit allowance to a selecte
           serverLayer({
             toolingEntries: [{ kind: "tooling" as const, spec }],
             apps: Effect.succeed({ acquire: () => Effect.succeed(generation) }),
-            toolingCatalog: () => Effect.succeed({ revision: "removed", entries: [], unavailable: [] }),
+            toolingCatalog: () =>
+              Effect.succeed({ revision: "removed", entries: [], unavailable: [], claims: [] }),
           }),
         ),
       ),

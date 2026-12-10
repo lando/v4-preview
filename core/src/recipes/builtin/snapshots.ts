@@ -1,5 +1,5 @@
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import type { RecipeSnapshot } from "@lando/sdk/schema";
-import { BUNDLED_RECIPES } from "../bundled.ts";
 
 export const BUILTIN_RECIPE_SNAPSHOTS: ReadonlyMap<string, RecipeSnapshot> = new Map(
   BUNDLED_RECIPES.map(({ id, manifest }) => [id, manifest.snapshot]),

@@ -112,7 +112,6 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(undefined),
         resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [ownership] }),

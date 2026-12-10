@@ -20,6 +20,7 @@ export const LayerMergeRule = Schema.Union([
       "endpoint-name",
       "port-name",
       "filter-name-or-kind",
+      "schedule-name",
     ]).annotate({ description: "Named authored-value projection and atomic key implementation." }),
     whenUnkeyed: Schema.Literal("replace").annotate({
       description: "Replace when either collection has an unkeyed entry.",

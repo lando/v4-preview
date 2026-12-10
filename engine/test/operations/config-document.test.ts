@@ -3,7 +3,7 @@ import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import type { ConfigDocument } from "../../src/config-write/document.ts";
+import { type ConfigDocument, configYamlSyntax } from "../../src/config-write/document.ts";
 import { runEditVerb, runSetVerb } from "../../src/config-write/verbs.ts";
 
 const file = "/tmp/config-document.yml";
@@ -13,11 +13,14 @@ const fixture = (source = "name: app\nport: 80\n") => {
   const io = {
     file,
     readText: Effect.succeed(source),
-    parse: (text: string) => {
-      parsed.push(text);
-      return parseMinimalYaml(text);
+    syntax: {
+      ...configYamlSyntax,
+      parse: (text: string) => {
+        parsed.push(text);
+        return configYamlSyntax.parse(text);
+      },
     },
-    editCommand: "lando config edit",
+    configCommand: "lando config",
     decode: (tree: unknown) =>
       Schema.decodeUnknownResult(
         Schema.Struct({ name: Schema.String, port: Schema.optionalKey(Schema.Number) }),
@@ -34,7 +37,7 @@ test.each([false, true])(
   "set skips serialization and writes when authored trees match (dryRun=%s)",
   async (dryRun) => {
     // Given formatting that must remain untouched, including nested collection values.
-    const source = '# keep\nname: "app"\nport: 80\noptions: {"a": [1, 2], "b": true}\n';
+    const source = '# keep\nname: "app"\nport: 80\noptions:\n  "a": [1, 2]\n  "b": true\n';
     const { io, writes, parsed } = fixture(source);
     // When an equivalent authored tree has a different mapping-key order.
     const result = await Effect.runPromise(

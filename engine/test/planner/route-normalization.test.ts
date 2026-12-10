@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError, RouteInputError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -11,11 +10,8 @@ import { compileTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
 const plan = (input: unknown) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    compileTestLandofile(input).pipe(
-      Effect.flatMap((compiled) => planner.plan(compiled, TestRuntimeProvider.capabilities)),
-    ),
-  ).pipe(
+  compileTestLandofile(input).pipe(
+    Effect.flatMap((compiled) => planWithCapabilities(compiled, TestRuntimeProvider.capabilities)),
     Effect.provide(
       AppPlannerLayer.layer.pipe(
         Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
@@ -256,6 +252,7 @@ test("rejects expression-produced template text instead of evaluating it again",
     expect(result.failure).toMatchObject({
       issues: [{ path: ["services", "web", "routes", 0, "hostname"] }],
     });
-    expect(result.failure.message).toContain("{{ app.name }}");
+    if (!(result.failure instanceof LandofileValidationError)) throw result.failure;
+    expect(result.failure.issues[0]?.message).toContain("{{ app.name }}");
   }
 });

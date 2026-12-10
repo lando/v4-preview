@@ -30,7 +30,7 @@ lando plugin:trust list
 Trusted names persist in `<userConfRoot>/plugin-trust.yml`. Organization
 wildcards are not supported.
 
-`--trust` and `-y` on `plugin:add` also persist that name. Non-interactive add without `--trust` fails with InteractionRequiredError when the package has no `scripts.postinstall` (the same prompt path as explicit `--trust`). If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+`--trust` on `plugin:add` also persists that name; `plugin:add` has no `--yes`. A non-interactive add without `--trust` fails with `PluginTrustRequiredError` (reason `non-interactive`) when the package has no `scripts.postinstall`, and nothing is installed. If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
 
 ## Trust a checkout
 
@@ -63,6 +63,34 @@ lando plugin:trust @lando/plugin-php
 ```
 
 Then add with `--trust` only for packages you want to run as host code.
+
+<Guide>
+  <Scenario id="invalidate-invocation-tooling-cache" render={false} reason="Cover tooling invalidation under an isolated invocation cache root">
+    <Step name="trust-plugin">
+      <Run runtime="library" displayCode="lando meta:plugin:trust cache-root-demo --format=json" code={`const { readdir, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const cacheRoot = join(context.testDir, "invocation-cache");
+const env = { LANDO_USER_CACHE_ROOT: cacheRoot };
+yield* Effect.promise(() => writeFile(join(context.testDir, ".lando.yml"), [
+  "name: cache-root-demo",
+  "tooling:",
+  "  witness:",
+  '    service: ":host"',
+  "    cmd: echo witness",
+  "",
+].join(String.fromCharCode(10))));
+const refreshed = yield* context.runCli(["app:cache:refresh", "--format=json"], { env });
+expect(refreshed.exitCode, refreshed.stdout + refreshed.stderr).toBe(0);
+const toolingDirs = () => Effect.promise(async () =>
+  (await readdir(join(cacheRoot, "apps"))).filter((entry) => entry.startsWith("tooling-")));
+expect((yield* toolingDirs())).toHaveLength(1);
+const trusted = yield* context.runCli(["meta:plugin:trust", "cache-root-demo", "--format=json"], { env });
+expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
+expect((yield* toolingDirs())).toEqual([]);
+`} />
+    </Step>
+  </Scenario>
+</Guide>
 
 ## Next
 

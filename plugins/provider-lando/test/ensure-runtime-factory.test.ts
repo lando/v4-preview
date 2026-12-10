@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
@@ -31,6 +31,7 @@ import { LEGACY_NATIVE_INIT_BRIDGE_VERSION, catatonitFixture } from "./fixtures/
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 import { runScoped, runScopedExit } from "./scope-helpers.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const fastReadinessPolicy: RetryPolicy = {
   maxAttempts: 5,
@@ -242,11 +243,7 @@ const withRuntimeProvider = async <A>(
       preexistingContainer,
     );
     const init = catatonitFixture();
-    await mkdir(join(tempDir, "bin"), { mode: 0o700 });
-    await writeFile(
-      join(tempDir, "bin", ".runtime-installed-version"),
-      `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-    );
+    await installLinuxRuntimeFixture(join(tempDir, "bin"), LEGACY_NATIVE_INIT_BRIDGE_VERSION);
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         sanitizeAppliedPlan: stripHostProxyRunLando,
@@ -297,7 +294,10 @@ describe("provider-lando ensureRuntime factory wiring", () => {
       );
       expect(Array.from(logs).map((entry) => entry.line)).toEqual(["ok"]);
       expect(await readdir(tempDir)).toEqual(["bin"]);
-      expect(await readdir(join(tempDir, "bin"))).toEqual([".runtime-installed-version"]);
+      expect((await readdir(join(tempDir, "bin"))).toSorted()).toEqual([
+        ".runtime-installed-version",
+        "podman",
+      ]);
     });
     // Then: only the existing transport is used; no runtime preparation occurs.
     expect(events.filter((event) => event === "service.launch")).toHaveLength(0);
@@ -360,7 +360,10 @@ describe("provider-lando ensureRuntime factory wiring", () => {
         );
         expect(result).toEqual({ exitCode: 0, stdout: "ok\n", stderr: "" });
         expect(await readdir(tempDir)).toEqual(["bin"]);
-        expect(await readdir(join(tempDir, "bin"))).toEqual([".runtime-installed-version"]);
+        expect((await readdir(join(tempDir, "bin"))).toSorted()).toEqual([
+          ".runtime-installed-version",
+          "podman",
+        ]);
       },
       1,
       1,

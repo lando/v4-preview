@@ -122,6 +122,7 @@ describe("fixture snippet lint", () => {
     async ({ meta, page = guide, reference = true, files, directory, link, code, tokens }) => {
       const root = await mkdtemp(join(tmpdir(), "lando-snippet-lint-"));
       try {
+        expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: root }).exitCode).toBe(0);
         const content = [
           "---",
           "id: snippet-demo",
@@ -151,6 +152,10 @@ describe("fixture snippet lint", () => {
           await mkdir(dirname(join(root, link)), { recursive: true });
           await symlink(join(root, "outside.txt"), join(root, link), "file");
         }
+        // Each fixture directory carries a stop marker so the docs serializer can print it.
+        for (const path of [...Object.keys(files ?? {}), directory, link])
+          if (path?.includes("/fixtures/") === true)
+            await writeFile(join(root, dirname(path), ".lando.stop"), "");
 
         const { diagnostics } = await lintGuides(root);
 

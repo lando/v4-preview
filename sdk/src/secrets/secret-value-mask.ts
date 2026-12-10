@@ -12,10 +12,25 @@ import { isCompleteEnvReference } from "./env-placeholder.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { SENTINEL, type StopCode, countBackslashes, isQuoteCode } from "./secret-lexeme.ts";
 
+const BACKSLASH = 92;
+
 /** Bare member values spelled as a JSON/Python boolean or null are typed syntax, not strings. */
 export const MEMBER_TYPED_LITERAL = /^(?:true|false|null)$/iu;
 /** YAML also spells null as `~`. */
 export const YAML_TYPED_LITERAL = /^(?:true|false|null|~)$/iu;
+
+/** An empty quoted string (`""`, `''`, or escaped `\"\"`) holds no secret bytes. */
+export const isEmptyQuotedValue = (value: string): boolean => {
+  if (value.length === 2) return value === '""' || value === "''";
+  if (value.length < 4 || value.charCodeAt(0) !== BACKSLASH) return false;
+  const run = countBackslashes(value, 0);
+  const quote = value.charCodeAt(run);
+  if (!isQuoteCode(quote) || value.length !== 2 * (run + 1)) return false;
+  for (let offset = 0; offset < run; offset += 1) {
+    if (value.charCodeAt(run + 1 + offset) !== BACKSLASH) return false;
+  }
+  return value.charCodeAt(value.length - 1) === quote;
+};
 
 /** A complete environment or secret reference at a verified terminator stays readable. */
 export const keepsReference = (value: string, terminatorCode: number, isStop: StopCode): boolean =>

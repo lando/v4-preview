@@ -314,7 +314,6 @@ const appLayer = (
                 Effect.orDie,
               ),
             list: Effect.succeed([ProviderId.make(fixtureProvider.id)]),
-            capabilities: Effect.succeed(fixtureProvider.capabilities),
             select: () => Effect.succeed(fixtureProvider),
           }),
         ),
@@ -1440,7 +1439,6 @@ describe("App handle managed lifecycle scopes", () => {
                     RuntimeProviderRegistry,
                     makeTestRuntimeProviderRegistry({
                       list: Effect.succeed([ProviderId.make(fixtureProvider.id)]),
-                      capabilities: Effect.succeed(fixtureProvider.capabilities),
                       select: () => Effect.succeed(fixtureProvider),
                     }),
                   ),

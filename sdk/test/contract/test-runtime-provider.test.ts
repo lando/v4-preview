@@ -68,6 +68,48 @@ test("the lifecycle suite does not provision storage on a provider without persi
   );
 });
 
+test("the lifecycle suite does not park services on a provider without parked services", async () => {
+  const provider = makeTestRuntimeProvider();
+  await Effect.runPromise(
+    runProviderContract({
+      ...provider,
+      capabilities: { ...provider.capabilities, parkedServices: false },
+      apply: (plan, options) =>
+        Object.values(plan.services).some((service) => service.parked === true)
+          ? Effect.die(new Error("parked services are unsupported"))
+          : provider.apply(plan, options),
+    }),
+  );
+});
+
+test("the provider contract rejects a runtime that advertises parking but runs the service's program", async () => {
+  const provider = makeTestRuntimeProvider();
+  const error = await Effect.runPromise(
+    Effect.flip(
+      runProviderContract({
+        ...provider,
+        apply: (plan, options) =>
+          provider.apply(
+            {
+              ...plan,
+              services: Object.fromEntries(
+                Object.entries(plan.services).map(([name, { parked: _parked, ...service }]) => [
+                  name,
+                  service,
+                ]),
+              ),
+            },
+            options,
+          ),
+      }),
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "ContractFailure",
+    assertion: "a parked service is observed running and parked",
+  });
+});
+
 test("the provider contract rejects a runtime that advertises but ignores the continuation", async () => {
   const provider = makeTestRuntimeProvider();
   const error = await Effect.runPromise(
@@ -228,6 +270,54 @@ test("apply observes only its services, preserves a running start time and isola
   });
   expect(result.again.containerId).toBe(result.first.containerId);
   expect(result.again.lastStartedAt).toEqual(result.first.lastStartedAt);
+});
+
+test("switching a service between parked and normal replaces its container; reapplying keeps it", async () => {
+  const provider = makeTestRuntimeProvider();
+  const web = plan.services[target.service];
+  if (web === undefined) throw new Error("fixture requires web");
+  const parked = {
+    ...plan,
+    services: { ...plan.services, [target.service]: { ...web, parked: true as const } },
+  };
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* provider.apply(parked, { reconcile: true });
+        const first = yield* provider.inspect(target);
+        yield* provider.apply(parked, { reconcile: true });
+        const again = yield* provider.inspect(target);
+        const [listed] = yield* provider.list({ app: plan.id });
+        yield* provider.bringDownObserved(again, "stop");
+        const stopped = yield* provider.inspect(target);
+        yield* provider.apply(plan, { reconcile: true });
+        const normal = yield* provider.inspect(target);
+        yield* provider.apply(plan, { reconcile: true });
+        const normalAgain = yield* provider.inspect(target);
+        yield* provider.apply(parked, { reconcile: true });
+        return {
+          first,
+          again,
+          listed,
+          stopped,
+          normal,
+          normalAgain,
+          reparked: yield* provider.inspect(target),
+        };
+      }),
+    ),
+  );
+  expect(result.first).toMatchObject({ status: "running", parked: true });
+  expect(result.listed).toMatchObject({ status: "running", parked: true });
+  expect(result.again.containerId).toBe(result.first.containerId);
+  expect(result.stopped.status).toBe("exited");
+  expect(result.stopped).not.toHaveProperty("parked");
+  expect(result.normal.status).toBe("running");
+  expect(result.normal).not.toHaveProperty("parked");
+  expect(result.normal.containerId).not.toBe(result.first.containerId);
+  expect(result.normalAgain.containerId).toBe(result.normal.containerId);
+  expect(result.reparked).toMatchObject({ status: "running", parked: true });
+  expect(result.reparked.containerId).not.toBe(result.normal.containerId);
 });
 
 test("restart resumes a container that bring-down stopped", async () => {

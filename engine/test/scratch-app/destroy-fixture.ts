@@ -35,6 +35,7 @@ import {
   type OwnedResourcesCleanupOptions,
   PathsService,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ScratchAppService,
   StateStore,
@@ -51,7 +52,6 @@ import {
   type ForgetEngineRecordsInput,
   type ForgottenEngineRecords,
 } from "../../src/providers/engine-records.ts";
-import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { SCRATCH_DESIRED_PLAN_VERSION } from "../../src/scratch-app/plan.ts";
 import {
@@ -377,7 +377,6 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       listResourceOwnership: (provider) =>
         Effect.sync(() => ownership.filter((hints) => hints.providerId === provider)),
       list: Effect.succeed([ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

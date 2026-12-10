@@ -11,6 +11,8 @@ import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-
 import { type Report, lowerText } from "./lowering-report.ts";
 
 const POSITIONAL_TOKEN = /\[([^\]\s]+)\]|<([^>\s]+)>/gu;
+/** A flag name an expression can read as `flags.<name>`; any other needs `flags["<name>"]`. */
+const FLAG_MEMBER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 const isScalar = (value: unknown): value is string | number | boolean =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean";
@@ -103,11 +105,12 @@ export const lowerFlags = (
   options: Record<string, unknown>,
   path: Lando3Path,
   report: Report,
-  serviceFlag: { readonly source: string; readonly target: string } | undefined,
+  serviceFlags: ReadonlyMap<string, string>,
 ): V4Wire | undefined => {
   const flags: Record<string, unknown> = {};
   for (const [name, spec] of Object.entries(options)) {
     const flagPath = [...path, name];
+    const target = serviceFlags.get(name);
     if (!hasPlainObjectPrototype(spec)) {
       report(
         "dropped",
@@ -137,7 +140,17 @@ export const lowerFlags = (
           break;
         }
         case "boolean":
+          break;
         case "passthrough":
+          if (value === true && target !== undefined) {
+            const read = FLAG_MEMBER.test(target) ? `flags.${target}` : `flags[${JSON.stringify(target)}]`;
+            report(
+              "needs-review",
+              [...flagPath, key],
+              `Lando 3 chose the service from this option and also passed it to the command as --${name}=<value>. Lando 4 only chooses the service from it.`,
+              `Add --${name}={{ ${read} }} to every command that reads the option.`,
+            );
+          }
           break;
         case "demandOption":
         case "required":
@@ -181,13 +194,16 @@ export const lowerFlags = (
       }
     }
     reconcile(out, spec, flagPath, report);
-    flags[serviceFlag?.source === name ? serviceFlag.target : name] = out;
+    flags[target ?? name] = out;
   }
   if (Object.keys(flags).length === 0) return undefined;
+  const selector = [...serviceFlags.values()]
+    .map((target) => ` The --${target} flag chooses the service and is not forwarded.`)
+    .join("");
   report(
     "needs-review",
     path,
-    "Options became flags. Lando 4 forwards every flag that has a value to the command as --name=value and rejects flags the task does not declare.",
+    `Options became flags. Lando 4 forwards unconsumed declared flags that have a value to the command as --name=value and rejects flags the task does not declare.${selector}`,
     "Review the flags and how the command reads them.",
   );
   return flags;

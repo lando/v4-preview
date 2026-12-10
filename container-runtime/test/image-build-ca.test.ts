@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
@@ -25,8 +25,8 @@ const metadata = {
   source: "image-build-ca.test.ts",
   runtime: 4 as const,
 };
-const trustStoreCommand =
-  "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem";
+// A stand-in: this package renders a feature's trust-store command verbatim and never reads it.
+const trustStoreCommand = "install-lando-cas";
 
 type TarEntry = { readonly name: string; readonly mode: number; readonly content: Uint8Array };
 
@@ -140,16 +140,14 @@ test.each([
     };
     const result = await Effect.runPromise(
       Effect.result(
-        prepareDerivedBuild(
-          input,
-          providerId,
-          acquisitions.map(({ contextName, destination }) => ({
+        prepareDerivedBuild(input, providerId, {
+          contextTrees: acquisitions.map(({ contextName, destination }) => ({
             contextName,
             destination,
             root,
             digest: hex,
           })),
-        ),
+        }),
       ),
     );
     if (scenario !== "valid") {
@@ -246,11 +244,8 @@ test("packs verified CAs and renders COPY before the owning trust-store RUN", as
     expect(dockerfile).toContain(
       `COPY .lando-ca/${ca.archiveName} /usr/local/share/ca-certificates/${ca.archiveName}`,
     );
+    expect(dockerfile).toContain(`RUN ${trustStoreCommand}`);
     expect(dockerfile.indexOf("COPY ")).toBeLessThan(dockerfile.indexOf(`RUN ${trustStoreCommand}`));
-    expect(dockerfile).toContain("mkdir -p /etc/lando/certs");
-    expect(dockerfile).toContain("update-ca-certificates");
-    expect(dockerfile).toContain("update-ca-trust extract");
-    expect(dockerfile).toContain("> /etc/lando/certs/ca-bundle.pem");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -351,6 +346,139 @@ test.each([
     expect(failure._tag).toBe("ProviderInternalError");
     expect(failure.operation).toBe("buildArtifact");
     expect(requests).toBe(0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const fileBytes = new TextEncoder().encode("#!/bin/sh\necho tool\n");
+const fileSha256 = createHash("sha256").update(fileBytes).digest("hex");
+const fileAcquisition = (executable: boolean) => ({
+  kind: "file",
+  url: "https://downloads.test/tool",
+  sha256: fileSha256,
+  contextName: "tool-1.0.0",
+  path: "/usr/local/bin/tool",
+  executable,
+});
+const fileStepService = (acquisitions: ReadonlyArray<Readonly<Record<string, unknown>>>): ServicePlan => ({
+  ...service({ kind: "ref", ref: "debian:12" }, []),
+  extensions: {
+    "@lando/core/service-features": {
+      buildSteps: [{ phase: "build", command: "tool --version", acquisitions }],
+    },
+  },
+});
+
+test.each([
+  [true, 0o755],
+  [false, 0o644],
+] as const)(
+  "copies a pinned file (executable %p) to its image path before the step's RUN",
+  async (executable, mode) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-image-file-")));
+    try {
+      // Given
+      const source = join(root, "blob");
+      await writeFile(source, fileBytes);
+      const postBodies: Uint8Array[] = [];
+      const api = {
+        request: (request: ContainerBuildHttpRequest) =>
+          Effect.promise(async () => {
+            if (request.method === "POST") postBodies.push(await collect(request.stdin));
+            return {
+              status: 200,
+              body: request.method === "GET" ? "{}" : '{"aux":{"ID":"sha256:base-image"}}',
+            };
+          }),
+      };
+
+      // When
+      await Effect.runPromise(
+        buildContainerArtifact(
+          {
+            app: appId,
+            service: serviceName,
+            plan: plan(fileStepService([fileAcquisition(executable)])),
+            buildKey: "file-ref",
+            labels: { "dev.lando.test": "file" },
+            ref: "lando-build-docker-web-file-ref",
+            contextFiles: [
+              { contextName: "tool-1.0.0", path: "/usr/local/bin/tool", source, sha256: fileSha256 },
+            ],
+          },
+          { providerId, api, sourceEnv: {} },
+        ),
+      );
+
+      // Then
+      const entries = tarEntries(postBodies[0] ?? new Uint8Array());
+      const staged = entries.find((entry) => entry.name === ".lando-files/tool-1.0.0");
+      expect({ mode: staged?.mode, content: staged?.content }).toEqual({
+        mode,
+        content: Buffer.from(fileBytes),
+      });
+      const dockerfile = new TextDecoder().decode(
+        entries.find((entry) => entry.name === "Dockerfile")?.content,
+      );
+      const copy = 'COPY [".lando-files/tool-1.0.0","/usr/local/bin/tool"]';
+      expect(dockerfile.indexOf(copy)).toBeGreaterThan(-1);
+      expect(dockerfile.indexOf(copy)).toBeLessThan(dockerfile.indexOf("RUN "));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([
+  ["SHA-256 mismatch", /SHA-256 mismatch/u],
+  ["no realized file", /do not match declared acquisitions/u],
+  ["path inside a tree destination", /Conflicting derived build context/u],
+] as const)("rejects a pinned file with %s before dispatch", async (scenario, reason) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-image-file-reject-")));
+  try {
+    // Given
+    const source = join(root, "blob");
+    await writeFile(source, scenario === "SHA-256 mismatch" ? "other bytes" : fileBytes);
+    const tree = join(root, "tree");
+    await mkdir(tree);
+    const treeDigest = createSourceTreeDigest().hex();
+    const file = fileAcquisition(true);
+    const overlapping = scenario === "path inside a tree destination";
+    const acquisitions = overlapping
+      ? [
+          {
+            kind: "npm",
+            name: "manager",
+            version: "1.0.0",
+            contextName: "manager",
+            destination: "/usr/local/bin",
+          },
+          file,
+        ]
+      : [file];
+    const realized = {
+      ...(overlapping
+        ? {
+            contextTrees: [
+              { contextName: "manager", destination: "/usr/local/bin", root: tree, digest: treeDigest },
+            ],
+          }
+        : {}),
+      contextFiles:
+        scenario === "no realized file"
+          ? []
+          : [{ contextName: file.contextName, path: file.path, source, sha256: fileSha256 }],
+    };
+
+    // When
+    const result = await Effect.runPromise(
+      Effect.result(prepareDerivedBuild(fileStepService(acquisitions), providerId, realized)),
+    );
+
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderInternalError" } });
+    expect(result._tag === "Failure" ? result.failure.message : "").toMatch(reason);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import type { StartAppResult } from "@lando/sdk/app";
 import type { ServiceRoute } from "@lando/sdk/schema";
-import { startSpec } from "../../src/cli/command-specs/app/start.ts";
+import { startOptionsFromInput, startSpec } from "../../src/cli/command-specs/app/start.ts";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections, routeRow } from "./connection-fixtures";
@@ -27,7 +27,7 @@ const expectQuiet = (text: string, width: number): void => {
 const visible = (text: string): string => stripAnsi(text);
 
 const decorated = (columns = 80): RenderContext => ({
-  noColor: false,
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,
@@ -425,7 +425,7 @@ describe("renderStartAppResult non-decorated compatibility", () => {
 
   test("stays a plain line in non-TTY lando mode", () => {
     const out = renderStartAppResult(readyResult, {
-      noColor: false,
+      colorMode: "auto",
       mode: "lando",
       format: "text",
       columns: 80,
@@ -439,7 +439,7 @@ describe("renderStartAppResult non-decorated compatibility", () => {
 
   test("stays a plain line in plain TTY mode", () => {
     const out = renderStartAppResult(readyResult, {
-      noColor: false,
+      colorMode: "auto",
       mode: "plain",
       format: "text",
       columns: 80,
@@ -471,5 +471,47 @@ describe("startSpec render wiring", () => {
     expect(out).toBeDefined();
     expectQuiet(out ?? "", 72);
     expect(visible(out ?? "")).toContain("Started");
+  });
+});
+
+describe("parked start", () => {
+  const parkedResult: StartAppResult = {
+    app: "my-app",
+    servicesStarted: [
+      { name: "db", state: "ready", connections: [], routes: [] },
+      { name: "web", state: "running", parked: true, connections: [], routes: [] },
+    ],
+  };
+
+  test("never calls an app with a parked service ready and says how to run its own process", () => {
+    const line = renderStartAppResult(parkedResult);
+    expect(line.startsWith("started: my-app")).toBe(true);
+    expect(line).toContain("web (running, parked)");
+    expect(line).toContain("run `lando start`");
+    const summary = visible(renderStartAppResult(parkedResult, decorated()));
+    expect(summary).not.toContain("is ready");
+    expect(summary).toContain("Parked");
+    expect(summary).toContain("lando start");
+  });
+
+  test("--park carries into the start options only when set", () => {
+    expect(startOptionsFromInput({ flags: { service: ["web"], park: true } })).toMatchObject({
+      services: ["web"],
+      park: true,
+    });
+    expect(startOptionsFromInput({ flags: { service: ["web"] } })).not.toHaveProperty("park");
+  });
+
+  test.each([
+    { flags: { park: true }, refused: true },
+    { flags: { park: true, service: ["web"] }, refused: false },
+    { flags: {}, refused: false },
+  ])("--park without --service is refused before the command runs ($flags)", ({ flags, refused }) => {
+    const error = startSpec.validateInput({ flags });
+    if (!refused) {
+      expect(error).toBeUndefined();
+      return;
+    }
+    expect(error).toMatchObject({ _tag: "CommandInputValidationError", field: "park", target: "app:start" });
   });
 });

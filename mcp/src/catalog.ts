@@ -6,6 +6,11 @@
  * effective set is the generated default allowlist plus `allow`/`--allow`,
  * minus `deny`/`--deny` (deny wins over allow).
  */
+import {
+  type BuiltInCommandFacts,
+  type CommandOwnerSource,
+  resolveCommandNamespace,
+} from "@lando/engine/commands/ownership";
 import type { McpCatalog, McpCatalogOptions, McpToolDescriptor } from "@lando/sdk/schema";
 
 import { filterMcpDefaultAllowlist, isMcpDestructiveCommand, isMcpNeverAllowed } from "./allowlist";
@@ -95,18 +100,53 @@ export const toDescriptor = (spec: McpCommandSpec): McpToolDescriptor => ({
   inputSchema: deriveToolInputSchema(spec),
 });
 
+/**
+ * What decides who holds a tool id besides the entries themselves. `builtInCommands` are the host
+ * dispatcher's built-in ids and aliases: a plugin id that spells either never routes to the plugin.
+ * `toolingClaims` lists every task the app's index holds, including internal and disabled ones that
+ * are never tools but still keep their ids from a plugin.
+ */
+export interface McpOwnershipFacts {
+  readonly builtInCommands: BuiltInCommandFacts;
+  readonly toolingClaims?: ReadonlyArray<string> | undefined;
+}
+
+/**
+ * One owner per tool id, by the precedence dispatch gives canonical ids: a built-in command, then a
+ * tooling task, then a plugin command. Built-in entries add their ids to the built-in facts, so an
+ * MCP-only view such as `app:config:get` keeps its id like any built-in.
+ */
 export const selectMcpOwners = <
   A extends {
     readonly kind: "command" | "tooling";
     readonly spec: { readonly id: string };
+    readonly plugin?: unknown;
   },
 >(
   entries: readonly (A | undefined)[],
+  facts: McpOwnershipFacts,
 ): readonly A[] => {
+  const present = entries.filter((entry): entry is A => entry !== undefined);
+  const sourceOf = (entry: A): CommandOwnerSource =>
+    entry.kind === "tooling" ? "tooling" : entry.plugin === undefined ? "built-in" : "plugin";
+  const ids = (source: CommandOwnerSource) =>
+    present.filter((entry) => sourceOf(entry) === source).map((entry) => entry.spec.id);
+  const namespace = resolveCommandNamespace({
+    builtIns: { ...facts.builtInCommands, ids: [...facts.builtInCommands.ids, ...ids("built-in")] },
+    tooling: [...new Set([...ids("tooling"), ...(facts.toolingClaims ?? [])])].map((id) => ({
+      id,
+      sourceKind: "tooling" as const,
+    })),
+    plugins: ids("plugin").map((id) => ({ id, pluginName: "", provenance: "", aliases: [] })),
+  });
   const owners = new Map<string, A>();
-  for (const entry of entries) {
-    if (entry === undefined) continue;
-    if (entry.kind === "tooling" || owners.get(entry.spec.id)?.kind !== "tooling")
+  for (const entry of present) {
+    const ownership = namespace.lookup(entry.spec.id);
+    if (
+      !owners.has(entry.spec.id) &&
+      ownership.kind === "command" &&
+      ownership.owner.source === sourceOf(entry)
+    )
       owners.set(entry.spec.id, entry);
   }
   return [...owners.values()];
@@ -119,6 +159,8 @@ export interface BuildCatalogInput {
   readonly toolingEntries?: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "tooling" }>> | undefined;
   readonly effective: EffectiveAllowlist;
   readonly options?: McpCatalogOptions | undefined;
+  /** The host dispatcher's built-in ids and aliases. */
+  readonly builtInCommands: BuiltInCommandFacts;
 }
 
 /**
@@ -128,10 +170,10 @@ export interface BuildCatalogInput {
  */
 export const buildCatalog = (input: BuildCatalogInput): McpCatalog => {
   const tools: McpToolDescriptor[] = [];
-  const entries = selectMcpOwners([
-    ...input.commandEntries,
-    ...(input.options?.tooling === true ? (input.toolingEntries ?? []) : []),
-  ]);
+  const entries = selectMcpOwners(
+    [...input.commandEntries, ...(input.options?.tooling === true ? (input.toolingEntries ?? []) : [])],
+    { builtInCommands: input.builtInCommands },
+  );
   for (const entry of entries) {
     if (input.effective.ids.has(entry.spec.id)) tools.push(toDescriptor(entry.spec));
   }

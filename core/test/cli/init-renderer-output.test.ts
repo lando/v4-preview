@@ -6,12 +6,11 @@ import { join, resolve } from "node:path";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { EventService, Renderer } from "@lando/sdk/services";
+import { EventService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
-import { makeInitOutput } from "../../src/cli/commands/init-output.ts";
+import { makeInitWarning, renderInitCompletion } from "../../src/cli/commands/init-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { runPostInit } from "../../src/recipes/post-init/runtime.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 
 const redaction = Layer.effect(
@@ -63,7 +62,7 @@ const screenText = (chunks: readonly string[], columns: number): string => {
 };
 
 describe("init recipe output through the command renderer", () => {
-  test("retains the real Drupal CMS post-init message above one completed TTY tree", async () => {
+  test("prints a Drupal CMS next step once with one completed TTY tree", async () => {
     await withTemp(async (root) => {
       const chunks: string[] = [];
       const resize = new EventEmitter();
@@ -103,7 +102,6 @@ describe("init recipe output through the command renderer", () => {
       await runWithRendererHandling(
         Effect.gen(function* () {
           const events = yield* EventService;
-          const postInitIO = yield* makeInitOutput("text");
           return yield* Effect.tryPromise(() =>
             initApp({
               cwd: root,
@@ -114,7 +112,6 @@ describe("init recipe output through the command renderer", () => {
               yes: true,
               nonInteractive: true,
               events,
-              postInitIO,
             }),
           );
         }),
@@ -133,37 +130,38 @@ describe("init recipe output through the command renderer", () => {
           },
           formatError: ({ error }) => String(error),
           setExitCode: () => undefined,
-          render: () => undefined,
+          render: (result) => renderInitCompletion(result, false),
         },
       );
       const screen = screenText(chunks, 120);
       expect(screen).toContain("Run 'lando start'");
       expect(screen.match(/\u256D\u2500 apps:init/g)).toHaveLength(1);
-      expect(screen.indexOf("Run 'lando start'")).toBeLessThan(screen.indexOf("\u256D\u2500 apps:init"));
-      expect(screen).toContain("Rendered 2 files");
-      expect(screen).toContain("Ran 1 action");
+      expect(screen.match(/Run 'lando start'/g)).toHaveLength(1);
+      expect(screen).toMatch(/Rendered 1 file\b/);
       expect(base.stdout()).toContain("Run 'lando start'");
       expect(base.stdout()).not.toContain("apps:init");
     });
   });
 
+  const secretWarning = {
+    code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+    message: "No --checksum supplied for tarball recipe https://example.test/private-token.tgz.",
+    remediation: "Pass --checksum to verify the archive on future runs.",
+    context: { source: "https://example.test/private-token.tgz", sha256: "a".repeat(64) },
+  } as const;
+
   test.each(["json", "yaml", "ndjson"] as const)(
-    "preserves %s stdout and redacts both recipe channels",
+    "reports recipe warnings as redacted coded warnings in the %s document",
     async (format) => {
       const io = createBufferedRendererIO();
       await runWithRendererHandling(
         Effect.gen(function* () {
-          const output = yield* makeInitOutput(format);
-          yield* Effect.promise(async () => {
-            await output.out("recipe private-token");
-          });
-          yield* Effect.promise(async () => {
-            await output.err("warning private-token");
-          });
+          const warn = yield* makeInitWarning();
+          yield* Effect.promise(() => warn(secretWarning));
           return {};
         }),
         {
-          runtime: redaction,
+          runtime: Layer.merge(LandoEventService.layer, redaction),
           rendererMode: "lando",
           resultFormat: format,
           io,
@@ -172,28 +170,52 @@ describe("init recipe output through the command renderer", () => {
           render: () => undefined,
         },
       );
-      expect(io.stderr()).toContain("recipe [redacted]");
-      expect(io.stderr()).toContain("warning [redacted]");
-      expect(io.stderr()).not.toContain("private-token");
-      expect(io.stdout()).not.toContain("recipe");
-      if (format === "json") expect(JSON.parse(io.stdout())).toHaveProperty("ok", true);
+      expect(io.stdout()).toContain("LANDO_RECIPE_CHECKSUM_UNVERIFIED");
+      expect(io.stdout()).toContain("https://example.test/[redacted].tgz");
+      expect(io.stdout() + io.stderr()).not.toContain("private-token");
+      if (format === "json")
+        expect(JSON.parse(io.stdout()).warnings).toEqual([
+          expect.objectContaining({
+            code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+            context: { source: "https://example.test/[redacted].tgz", sha256: "a".repeat(64) },
+          }),
+        ]);
     },
   );
 
-  test("JSON renderer keeps recipe messages as structured stderr events", async () => {
+  test("text renderer prints redacted recipe warnings with their remediation on stderr", async () => {
     const io = createBufferedRendererIO();
     await runWithRendererHandling(
       Effect.gen(function* () {
-        const output = yield* makeInitOutput("text");
-        yield* Effect.promise(async () => {
-          await output.out("recipe private-token");
-        });
-        yield* Effect.promise(async () => {
-          await output.err("warning private-token");
-        });
+        const warn = yield* makeInitWarning();
+        yield* Effect.promise(() => warn(secretWarning));
       }),
       {
-        runtime: redaction,
+        runtime: Layer.merge(LandoEventService.layer, redaction),
+        rendererMode: "plain",
+        io,
+        formatError: ({ error }) => String(error),
+        setExitCode: () => undefined,
+        render: () => undefined,
+      },
+    );
+    expect(io.stdout()).toBe("");
+    expect(io.stderr()).toContain(
+      "No --checksum supplied for tarball recipe https://example.test/[redacted].tgz.",
+    );
+    expect(io.stderr()).toContain("Pass --checksum to verify the archive on future runs.");
+    expect(io.stderr()).not.toContain("private-token");
+  });
+
+  test("JSON renderer streams recipe warnings as coded stderr events", async () => {
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(
+      Effect.gen(function* () {
+        const warn = yield* makeInitWarning();
+        yield* Effect.promise(() => warn(secretWarning));
+      }),
+      {
+        runtime: Layer.merge(LandoEventService.layer, redaction),
         rendererMode: "json",
         io,
         formatError: ({ error }) => String(error),
@@ -204,67 +226,29 @@ describe("init recipe output through the command renderer", () => {
     expect(io.stdout()).toBe("");
     const events = io.stderrLines().map((line) => JSON.parse(line).payload);
     expect(events).toContainEqual(
-      expect.objectContaining({ _tag: "message.info", body: "recipe [redacted]" }),
-    );
-    expect(events).toContainEqual(
-      expect.objectContaining({ _tag: "message.warn", body: "warning [redacted]" }),
+      expect.objectContaining({
+        _tag: "message.warn",
+        code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+        body: "No --checksum supplied for tarball recipe https://example.test/[redacted].tgz.",
+      }),
     );
   });
 
-  test("post-init waits for asynchronous renderer output before completing", async () => {
-    const lines: string[] = [];
-    const delayed = (chunk: string | Uint8Array) =>
-      Effect.promise(async () => {
-        await Bun.sleep(10);
-        lines.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+  test("quotes controls in human recipe messages but preserves line breaks", async () => {
+    await withTemp(async (root) => {
+      const result = await initApp({
+        cwd: root,
+        userDataRoot: join(root, "data"),
+        recipe: "drupal-cms",
+        name: "cms-messages",
+        full: false,
+        yes: true,
+        nonInteractive: true,
       });
-    const renderer = Renderer.of({
-      id: "plain",
-      capabilities: { color: false, animation: false, interactive: false, notifications: false },
-      message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-      output: { stdout: delayed, stderr: delayed },
+      const messages = ["First\rline\nSecond"];
+      expect(renderInitCompletion({ ...result, messages }, false)).toContain("First\\u000dline\nSecond");
+      expect(messages).toEqual(["First\rline\nSecond"]);
     });
-    const io = await Effect.runPromise(
-      makeInitOutput("text").pipe(Effect.provide(Layer.merge(redaction, Layer.succeed(Renderer, renderer)))),
-    );
-    await runPostInit({
-      runBun: async () => {
-        throw new TypeError("Unexpected Bun action");
-      },
-      actions: [
-        { type: "message", text: "first" },
-        { type: "message", text: "second" },
-      ],
-      destination: "/tmp",
-      recipeId: "output",
-      appName: "output",
-      answers: {},
-      io,
-    });
-    expect(lines).toEqual(["first\n", "second\n"]);
-  });
-
-  test("post-init awaits an asynchronous warning before running its command", async () => {
-    let warned = false;
-    await runPostInit({
-      actions: [{ type: "bun", verb: "x", spec: "prettier" }],
-      destination: "/tmp",
-      recipeId: "output",
-      appName: "output",
-      answers: {},
-      io: {
-        out: () => undefined,
-        err: async () => {
-          await Bun.sleep(10);
-          warned = true;
-        },
-      },
-      runBun: async () => {
-        expect(warned).toBe(true);
-        return { exitCode: 0, stdout: "", stderr: "" };
-      },
-    });
-    expect(warned).toBe(true);
   });
 
   test("native dispatcher emits a parseable JSON envelope for real Drupal CMS init", async () => {
@@ -294,8 +278,10 @@ describe("init recipe output through the command renderer", () => {
         new Response(child.stderr).text(),
       ]);
       expect(code).toBe(0);
-      expect(JSON.parse(stdout)).toHaveProperty("ok", true);
-      expect(stderr).toContain("Run 'lando start'");
+      const output = JSON.parse(stdout);
+      expect(output.ok).toBe(true);
+      expect(output.result.messages.join("\n")).toContain("Run 'lando start'");
+      expect(stderr).not.toContain("Run 'lando start'");
     });
   });
 });

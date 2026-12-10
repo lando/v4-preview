@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { type RendererIO, createBufferedRendererIO } from "@lando/renderer/io";
 import {
+  CliCommandErrorEvent,
   CliCommandInitEvent,
   CliCommandRunEvent,
   type LandoEvent,
@@ -59,6 +60,21 @@ const cliRun = (commandId: string, invocationId: string): LandoEvent =>
     invocationId,
     timestamp: ts,
     exitCode: 0,
+    durationMs: 10,
+  });
+
+const cliError = (commandId: string, invocationId: string): LandoEvent =>
+  Schema.decodeUnknownSync(CliCommandErrorEvent)({
+    _tag: `cli-${commandId}-error`,
+    commandId,
+    argv: [commandId],
+    args: {},
+    flags: {},
+    cwd: "/tmp",
+    invocationId,
+    timestamp: ts,
+    exitCode: 1,
+    failureTag: "TestFailure",
     durationMs: 10,
   });
 
@@ -396,7 +412,39 @@ describe("provisional first paint via the production TTY consumer", () => {
     expect(text).toContain("web service");
   });
 
-  test("matching terminal without a tree clears the footer without scrollback", async () => {
+  for (const [outcome, terminal] of [
+    ["success", cliRun],
+    ["failure", cliError],
+  ] as const) {
+    test(`matching ${outcome} without a tree clears the footer without scrollback`, async () => {
+      const fixture = makeLiveRegionFixture();
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            yield* events.publish(cliInit("app:start", "inv-1"));
+            yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ start"));
+            const beforeTerminal = fixture.writes.length;
+            yield* events.publish(terminal("app:start", "inv-1"));
+            yield* waitForConsumer(() => fixture.writes.length > beforeTerminal);
+            expect(fixture.writes.slice(beforeTerminal)).toEqual([`\r${ESC}[1A${ESC}[J`]);
+          }).pipe(
+            Effect.provide(
+              Layer.provideMerge(
+                makeLandoEventConsumer(ttyIo(), {
+                  createLiveRegion: (options) => createTestLiveRegionController(fixture, options),
+                }),
+                LandoEventService.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(stripAnsi(written(fixture))).toContain("╭─ start");
+    });
+  }
+
+  test("scope shutdown erases a provisional title if no terminal event arrived", async () => {
     const fixture = makeLiveRegionFixture();
     await Effect.runPromise(
       Effect.scoped(
@@ -404,8 +452,6 @@ describe("provisional first paint via the production TTY consumer", () => {
           const events = yield* EventService;
           yield* events.publish(cliInit("app:start", "inv-1"));
           yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ start"));
-          yield* events.publish(cliRun("app:start", "inv-1"));
-          yield* waitForConsumer(() => fixture.writes.length > 0);
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
@@ -418,7 +464,7 @@ describe("provisional first paint via the production TTY consumer", () => {
         ),
       ),
     );
-    expect(stripAnsi(written(fixture))).toContain("╭─ start");
+    expect(fixture.writes.at(-1)).toBe(`\r${ESC}[1A${ESC}[J`);
   });
 
   test("prompt-first and nested inits do not acquire or paint", async () => {
@@ -437,7 +483,11 @@ describe("provisional first paint via the production TTY consumer", () => {
           ]) {
             yield* events.publish(event);
           }
-          yield* Effect.sleep("20 millis");
+          // Wait for an allowed event queued behind the excluded ones, not a wall-clock delay.
+          yield* events.publish(cliInit("app:restart", "inv-7"));
+          yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ restart"));
+          expect(acquisitions).toBe(1);
+          expect(stripAnsi(written(fixture))).toBe("╭─ restart\r\n");
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
@@ -453,7 +503,6 @@ describe("provisional first paint via the production TTY consumer", () => {
         ),
       ),
     );
-    expect(acquisitions).toBe(0);
-    expect(fixture.writes).toEqual([]);
+    expect(acquisitions).toBe(1);
   });
 });

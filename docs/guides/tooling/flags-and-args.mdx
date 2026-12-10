@@ -61,21 +61,17 @@ Runs `echo` on the host.
 
 The program name appears only when the task is a single step whose command is one simple program: the first item of an argv list, or the first word of shell text after any leading `NAME=value` assignments, as long as nothing in the text could start a second command (an unquoted operator such as `&&` or `|`, `$(...)`, backticks, or a line break). Quoted arguments are fine, so `echo "version {{ vars.VERSION }}"` still reports `echo`. Otherwise the sentence describes the shape instead: `Runs a command on the host.`, `Runs a command in the service named by --service.`, `Runs 2 commands in web and on the host.`, or `Runs .lando/scripts/deploy.bun.sh on the host.` for a script. `lando help greet --format=json` carries the same data as `result.target.runs`: `{ "kind": "commands", "steps": 1, "targets": [{ "kind": "service", "name": "web" }], "program": "echo" }`, where a target is a named `service`, `host`, `flag` (with the flag name), `primary`, or `dynamic`, and a script reports `{ "kind": "script", "path": ".lando/scripts/deploy.bun.sh" }`. Help never runs the task, and it redacts this data like the rest of the page.
 
-Host `.bun.sh` scripts support the same nested input declarations in their comment front matter. Use `LANDO_FLAG_<NAME>` and `LANDO_ARG_<NAME>` inside those scripts to read the resolved values. See [Declare flags and read inputs by name](../bun-shell-scripts/#declare-flags-and-read-inputs-by-name) for a working host example; service-targeted scripts still require a Landofile task.
+Host `.bun.sh` scripts support the same nested input declarations in their comment front matter. Use `LANDO_FLAG_<NAME>` and `LANDO_ARG_<NAME>` inside those scripts to read the resolved values. See [Declare flags and read inputs by name](./bun-shell-scripts.mdx#declare-flags-and-read-inputs-by-name) for a working host example; service-targeted scripts still require a Landofile task.
 
 ## Declare flags
 
 Each key under `flags:` is one `--flag`. Every option is optional; an empty object still declares the flag.
 
-| Key | What it does |
-| --- | --- |
-| `alias` | Short form, so `-n` means `--name` |
-| `default` | Value used when the flag isn't passed |
-| `choices` | Allowed values; anything else is rejected |
-| `required` | Fails the run when the flag is missing and there's no default |
-| `boolean` | Boolean input: `--flag` means `true`; `--flag=true` and `--flag=false` set it explicitly |
-| `description` | Help text for `lando <task> --help` |
-| `sensitive` | `true` protects supplied values in Lando output, errors, events, and traces |
+See the [tooling flag fields](../../reference/schemas/tooling-flag-shape.mdx) for the available options. An alias such as `n` lets you use `-n` instead of `--name`. When a required flag has no default, omitting it fails the run.
+
+Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
+
+Lando's help and version letters (`h`, `v`, and `V`) can appear in a bundle only when they are aliases declared by the task itself.
 
 A `boolean` flag can't take `choices` or a string `default`, a `default` has to be one of the `choices`, and two flags can't share an `alias`. Break one of these rules and Lando refuses that task; see [Fix an unavailable task](#fix-an-unavailable-task). Explicit false overrides a true default, both on the CLI and in named JSON input. For example, to default `loud` to true in the task above, use:
 
@@ -109,7 +105,7 @@ args:
     default: latest
 ```
 
-`choices`, `default`, `required`, `description`, and `sensitive` behave the same as they do for flags. A few layout rules apply on top:
+See the [tooling argument fields](../../reference/schemas/tooling-arg-shape.mdx) for the available options. A few layout rules apply on top:
 
 - Either every arg declares `order` or none do. Leave them all out and the order follows the YAML key order; mix the two and Lando refuses the task.
 - Two args can't share an `order`. Gaps are fine: `0` and `5` work, `0` and `0` don't.
@@ -137,7 +133,7 @@ tooling:
 
 `lando tag v1` runs with `channel=stable`, and `lando tag v1 beta` runs with `channel=beta`. Plain `lando tag` fails: `channel` picks up `stable` from its default while `label` has nothing, and the error names `label` in its `field`. Supply the label, give it a default, or remove the later default if omission is intended.
 
-A `.bun.sh` script is map-capable instead: MCP can send only `args.channel` and the script receives that value in `LANDO_ARG_CHANNEL` while `label` stays absent from `LANDO_INPUT.args`. No positional gap is compacted and no argv is synthesized. Required arguments still must be supplied. See [Drive Lando through MCP](../../agent-native/mcp/).
+A `.bun.sh` script is map-capable instead: MCP can send only `args.channel` and the script receives that value in `LANDO_ARG_CHANNEL` while `label` stays absent from `LANDO_INPUT.args`. No positional gap is compacted and no argv is synthesized. Required arguments still must be supplied. See [Drive Lando through MCP](../agent-native/mcp.mdx).
 
 ## Use inputs in the command
 
@@ -159,11 +155,11 @@ Unknown references such as `flags.naem` are `landofile.tooling` lint findings wi
 
 Set `sensitive: true` on a flag or argument, including one named `note` or another name that does not suggest a credential. The existing secret-name heuristic also marks inputs sensitive; `sensitive: false` is not an opt-out. Lando rejects defaults and choices on effectively sensitive declarations so credential literals cannot enter cached metadata or catalogs. The declaration exposes sensitivity safely, including `writeOnly: true` in MCP's input schema.
 
-Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](../bun-shell-scripts/#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
+Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](./bun-shell-scripts.mdx#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
 
 ## Use a flag name Lando also has
 
-Lando has flags of its own: `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the task name they're always Lando's. After the task name, a flag your task declares belongs to the task, even when Lando has one with the same spelling:
+Lando has flags of its own: `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--color`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the task name they're always Lando's. After the task name, a flag your task declares belongs to the task, even when Lando has one with the same spelling:
 
 ```yaml
 tooling:
@@ -511,6 +507,8 @@ tooling:
 
 Lando refuses a disabled task before it reads the declaration. A disabled task with a mistake in its flags stays hidden, isn't listed as unavailable, and still fails with `ToolingDisabledError`.
 
+The refusal is reported in the format you asked for, by [the usual order](../scripting-with-json.mdx): an explicit `--format` first, then `-j`, `--json`, or `--jq`. After the disabled task's name those flags only pick the format. `--json` doesn't list keys there, and `--json=<keys>` and `--jq` select nothing.
+
 This object can merge with an object task from a lower config layer. An authored task always replaces a service-type task of the same name, so this does not preserve a service type's definition. Deleting the key lets an inherited task return; use `false` when it must stay off.
 
 For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. From the next invocation on, it is hidden from listings, help, and the MCP tooling catalog, and direct calls fail with `ToolingDisabledError` without running the body.
@@ -621,7 +619,7 @@ expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCo
 expect(lastRun.exitCode).toBe(1);
 const path = ["services", "web", "command"];
 expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidationError", issues: [{ path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } }] });`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.web\\.command: Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
     </Step>
     <Step name="accept-declared-marker">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />
@@ -676,7 +674,13 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     <Step name="run-greet">
       <Verify command="lando greet dev -n team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
       <Verify command="lando greet prod --loud --format=json" expect={{ stdout: { regex: "hello WORLD from prod via app:greet" } }} />
+      <Verify command="lando greet dev -n=team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
     </Step>
+    <Hidden reason="An attached short alias value binds just like its separated form">
+      <Step name="alias-attached-value">
+        <Verify command="lando greet dev -nteam --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -723,6 +727,13 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     <Step name="run-deploy-with-default">
       <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"deploy\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
     </Step>
+    <Hidden reason="The command line carries neither the selector flag nor its value, whether typed, aliased, or defaulted">
+      <Step name="selector-never-reaches-the-command">
+        <Verify command="lando deploy -s worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --service=worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -740,6 +751,12 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Run command="lando legacy --help --format=json" expectExit={1} />
       <Verify errorTag="ToolingDisabledError" expect={{ regex: "legacy" }} />
     </Step>
+    <Hidden reason="A disabled task uses the last explicit format and does not run after-name selections">
+      <Step name="legacy-refusal-output-mode">
+        <Verify command="lando --format=json legacy --format=text -j" expectExit={1} expect={{ stdout: "", stderr: { regex: "code: ToolingDisabledError" } }} />
+        <Verify command="lando legacy --jq=false" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ToolingDisabledError\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>

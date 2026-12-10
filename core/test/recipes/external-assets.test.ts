@@ -22,7 +22,6 @@ const fixture = async () => {
       name: "external-app",
       destination: join(root, "app"),
       nonInteractive: true,
-      runPostInit: false,
       userDataRoot: join(root, "data"),
     },
   };
@@ -102,7 +101,7 @@ test("normalized duplicate destinations fail before any scaffold write", async (
   expect(await Bun.file(join(options.destination, ".lando.yml")).exists()).toBe(false);
 });
 
-test("raw secret bytes in an auxiliary asset block the Landofile commit", async () => {
+test("raw secret answers block the Landofile commit", async () => {
   // Given
   const { root, options } = await fixture();
   const recipe = join(root, "external");
@@ -116,10 +115,9 @@ test("raw secret bytes in an auxiliary asset block the Landofile commit", async 
         options: {
           token: {
             type: { kind: "secret" },
-            disposition: { kind: "init-only", sink: { kind: "secretEnv", name: "AUTH" } },
+            disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
           },
         },
-        postInit: [{ type: "bun", verb: "run", script: "setup", secretEnv: { AUTH: "token" } }],
       }),
     ),
   );
@@ -133,8 +131,8 @@ test("raw secret bytes in an auxiliary asset block the Landofile commit", async 
       interaction: makePromiseInteractionPrompter(interaction.service),
     }),
   ).rejects.toMatchObject({
-    _tag: "RecipeInitBlockedError",
-    stage: "validate",
+    _tag: "RecipePromptValidationError",
+    promptName: "token",
   });
   expect(interaction.transcript()).toContainEqual(expect.objectContaining({ name: "token", type: "secret" }));
   expect(await Bun.file(join(options.destination, ".lando.yml")).exists()).toBe(false);

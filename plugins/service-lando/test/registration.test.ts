@@ -3,15 +3,29 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { AppPlan, LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { LandofileValidationError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
+import {
+  AppPlan,
+  LandofileShape,
+  PortablePath,
+  ProviderId,
+  type ServiceConfig,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { globalServices, services } from "../src/index.ts";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
+import { SUPPORTED_GO_FRAMEWORKS } from "../src/services/go.ts";
 import { mssqlHealthcheck } from "../src/services/mssql-healthcheck.ts";
+import { SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
 import { rabbitmqProbes } from "../src/services/rabbitmq-probes.ts";
+import { SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
 import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
@@ -56,9 +70,7 @@ const registryLayer = Layer.mergeAll(services, PluginRegistryLayer.layer, BunFil
 
 const plan = (landofile: LandofileShape) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (appPlanner) =>
-      appPlanner.plan(compileTestLandofile(landofile), providerCapabilities),
-    ).pipe(
+    planWithCapabilities(compileTestLandofile(landofile), providerCapabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
@@ -323,13 +335,12 @@ describe("@lando/service-lando registration", () => {
               service,
               appName: "tooling-app",
               appRoot: "/srv/apps/tooling-app",
-              provider: ProviderId.make("lando"),
               metadata: {
                 resolvedAt: "2026-05-18T08:00:00Z",
                 source: "@lando/service-lando/test/registration",
                 runtime: 4,
               },
-              capabilities: providerCapabilities,
+              placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities },
             }),
           ),
         ).pipe(Effect.provide(registryLayer)),
@@ -524,24 +535,35 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("python:3.12");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("python:3.12");
-    expect(web.environment.DJANGO_SETTINGS_MODULE).toBe("config.settings");
+    expect(web.environment.DJANGO_SETTINGS_MODULE).toBeUndefined();
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(8000);
 
     expect(api.type).toBe("python:3.12");
-    expect(api.environment.FLASK_APP).toBe("app");
+    expect(api.environment.FLASK_APP).toBeUndefined();
+    expect(api.environment.FLASK_RUN_HOST).toBe("0.0.0.0");
     expect(api.healthcheck).toBeUndefined();
     expect(firstEndpointPort(api)).toBe(5000);
   });
 
   test("AppPlanner rejects unsupported python versions with Python-family remediation", async () => {
-    await expect(
-      plan({
-        name: "py-bad",
-        runtime: 4,
-        services: { [ServiceName.make("web")]: { type: "python:3.11" } },
-      }),
-    ).rejects.toThrow(/Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/);
+    const pending = plan({
+      name: "py-bad",
+      runtime: 4,
+      services: { [ServiceName.make("web")]: { type: "python:3.11" } },
+    });
+    const failure = await pending.catch((error: unknown) => {
+      if (!(error instanceof LandofileValidationError)) throw error;
+      return error;
+    });
+    if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
+    expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
+    expect(failure.issues[0]?.message).toMatch(
+      /Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/,
+    );
+    expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toMatch(
+      /services\.web\.type:.*Supported alternatives:.*python:3\.12/,
+    );
   });
 
   test.each(["8.0", "9.0"])(
@@ -553,11 +575,19 @@ describe("@lando/service-lando registration", () => {
           runtime: 4,
           services: { [ServiceName.make("web")]: { type: `php:${version}` } },
         }),
-      ).rejects.toThrow(
-        new RegExp(
-          `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
-        ),
-      );
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            path: ["services", "web", "type"],
+            message: expect.stringMatching(
+              new RegExp(
+                `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
+              ),
+            ),
+          }),
+        ],
+      });
     },
   );
 
@@ -577,7 +607,8 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("ruby:3.3");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("ruby:3.3");
-    expect(web.environment.RAILS_ENV).toBe("development");
+    expect(web.environment.RAILS_ENV).toBeUndefined();
+    expect(web.environment.RAILS_LOG_TO_STDOUT).toBe("true");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/public");
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(3000);
@@ -595,7 +626,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "ruby:3.2" } },
       }),
-    ).rejects.toThrow(/Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves go:1.22 and go:1.23 through PluginRegistry with framework=none defaults", async () => {
@@ -633,7 +674,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "go:1.21" } },
       }),
-    ).rejects.toThrow(/Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves explicit static:nginx through PluginRegistry as static:nginx alias", async () => {
@@ -656,9 +707,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "totally-fake-type" } },
       }),
-    ).rejects.toThrow(
-      /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
-    );
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner composes Tomcat and Varnish through PluginRegistry", async () => {
@@ -794,5 +853,47 @@ describe("@lando/service-lando registration", () => {
     };
 
     await expect(plan(landofile)).rejects.toThrow(/missing service missing.*service_healthy/);
+  });
+
+  test("no language service type or framework preset exports framework/entrypoint selector env vars", async () => {
+    const forbiddenSelectorEnv = [
+      "NODE_ENV",
+      "RAILS_ENV",
+      "DJANGO_SETTINGS_MODULE",
+      "FLASK_APP",
+      "APP_ENV",
+      "SYMFONY_ENV",
+    ] as const;
+
+    const servicesToCheck: Record<ServiceName, ServiceConfig> = {
+      [ServiceName.make("node-svc")]: { type: "node:22" },
+      [ServiceName.make("php-svc")]: { type: "php:8.3" },
+      [ServiceName.make("dotnet-svc")]: { type: "dotnet:9.0" },
+    };
+
+    for (const framework of SUPPORTED_PYTHON_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`python-${framework}`)] = { type: "python:3.12", framework };
+    }
+    for (const framework of SUPPORTED_RUBY_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`ruby-${framework}`)] = { type: "ruby:3.3", framework };
+    }
+    for (const framework of SUPPORTED_GO_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`go-${framework}`)] = { type: "go:1.22", framework };
+    }
+
+    const appPlan = await plan({
+      name: "selector-env-check",
+      runtime: 4,
+      services: servicesToCheck,
+    });
+
+    for (const [serviceName, servicePlan] of Object.entries(appPlan.services)) {
+      for (const envKey of forbiddenSelectorEnv) {
+        expect(
+          Object.hasOwn(servicePlan.environment, envKey),
+          `service ${serviceName} (${servicePlan.type}) must not export ${envKey}`,
+        ).toBe(false);
+      }
+    }
   });
 });

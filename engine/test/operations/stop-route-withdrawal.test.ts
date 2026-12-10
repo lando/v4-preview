@@ -19,6 +19,7 @@ import { TestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import { routeOwnerFromRoot } from "../../src/lifecycle/route-owner.ts";
+import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { executeTeardown } from "../../src/operations/destroy-execute.ts";
 import type { TeardownPlan } from "../../src/operations/destroy-plan.ts";
 import { destroyTreeId } from "../../src/operations/destroy-progress.ts";
@@ -26,7 +27,10 @@ import { haltAppRuntime, stopAppForTarget } from "../../src/operations/stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { layerUnavailable } from "../../src/subsystems/proxy/api.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
-import { makeHarness as makeDestroyHarness } from "./destroy-progress-topology-support.ts";
+import {
+  plan as destroyPlan,
+  makeHarness as makeDestroyHarness,
+} from "./destroy-progress-topology-support.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const recordingRouter = (calls: string[]) => ({
@@ -35,7 +39,23 @@ const recordingRouter = (calls: string[]) => ({
   prepare: () => Effect.die("route withdrawal must not prepare the router"),
   applyRoutes: () => Effect.die("route withdrawal must not apply routes"),
   removeRoutes: (owner: AppRouteOwner) => Effect.sync(() => void calls.push(`remove:${owner.ownerKey}`)),
+  reconcileAppNetworks: Effect.sync(() => {
+    calls.push("networks");
+    return { failed: [] };
+  }),
 });
+
+const route = (app: AppPlan): AppPlan["routes"][number] => {
+  const service = Object.values(app.services)[0];
+  if (service === undefined) throw new TypeError("fixture plan has no service");
+  return {
+    hostname: `${app.slug}.lndo.site`,
+    priority: 2,
+    scheme: "http",
+    service: service.name,
+    backend: { service: service.name, protocol: "http", port: 80 },
+  };
+};
 
 const withBase = async (use: (base: string) => Promise<void>) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), "lando-stop-route-withdrawal-")));
@@ -67,8 +87,36 @@ describe("public stop route withdrawal", () => {
       ),
     );
 
-    // Then containers go first and routes are withdrawn once by the canonical owner key
-    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`]);
+    // Then containers go first, routes are withdrawn once by the canonical owner key, and the
+    // router's app-network membership is reconciled
+    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, "networks"]);
+  });
+
+  test("stopping a routed app reconciles the router's app networks after withdrawing its routes", async () => {
+    // Given a running applied app that publishes an exact hostname
+    const calls: string[] = [];
+    const routed: AppPlan = { ...plan, routes: [route(plan)] };
+    const harness = makeHarness({
+      plannedApp: routed,
+      appliedPlans: [routed],
+      onDestroy: () => void calls.push("destroy"),
+    });
+    const target = {
+      plan: routed,
+      root: routed.root,
+      app: { kind: "user" as const, id: routed.id, root: routed.root },
+    };
+
+    // When the public stop runs
+    await Effect.runPromise(
+      stopAppForTarget({}, target).pipe(
+        Effect.provideService(RouterService, recordingRouter(calls)),
+        Effect.provide(harness.layer),
+      ),
+    );
+
+    // Then the router's app networks are reconciled after its routes are withdrawn
+    expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, "networks"]);
   });
 
   test("halting the runtime for restart or rebuild retains published routes", async () => {
@@ -125,8 +173,9 @@ describe("public stop route withdrawal", () => {
           ),
         );
 
-        // Then nothing is destroyed and the root-derived definition is withdrawn
-        expect(calls).toEqual([`remove:${routeOwnerFromRoot(desired.id, root).ownerKey}`]);
+        // Then nothing is destroyed, the root-derived definition is withdrawn, and the router's
+        // app-network membership is reconciled even without an applied plan
+        expect(calls).toEqual([`remove:${routeOwnerFromRoot(desired.id, root).ownerKey}`, "networks"]);
       });
     },
   );
@@ -229,10 +278,31 @@ describe("destroy route withdrawal without an applied plan", () => {
       ),
     );
 
-    // Then the root-owned definition is withdrawn under a completed routes task
-    expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`]);
+    // Then the root-owned definition is withdrawn under a completed routes task, and the router
+    // leaves the networks of apps that are gone
+    expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`, "networks"]);
     expect(byTag(harness.events, "task.complete").map((event) => event.taskId)).toContain(
       startChildTaskId(destroyTreeId(String(appId)), "routes"),
     );
+  });
+});
+
+describe("destroy reconciles the router's app networks", () => {
+  test("destroying a routed app withdraws its routes, then reconciles the router's app networks", async () => {
+    // Given an applied app that publishes an exact hostname
+    const calls: string[] = [];
+    const routed: AppPlan = { ...destroyPlan, routes: [route(destroyPlan)] };
+    const harness = makeDestroyHarness({ router: recordingRouter(calls) });
+
+    // When destroy runs for it
+    await Effect.runPromise(
+      destroyAppForTarget(
+        {},
+        { plan: routed, root: routed.root, app: { kind: "user", id: routed.id, root: routed.root } },
+      ).pipe(Effect.provide(harness.layer)),
+    );
+
+    // Then the router's app networks are reconciled after the routes are withdrawn
+    expect(calls).toEqual([`remove:${appIdentityKey("owner", routed.root)}`, "networks"]);
   });
 });

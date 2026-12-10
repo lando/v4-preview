@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -27,7 +28,33 @@ const fileExists = async (path: string): Promise<boolean> => {
   }
 };
 
-describe("initApp destination + runPostInit", () => {
+describe("initApp destination", () => {
+  test("rejects invalid installation config before creating the destination", async () => {
+    await withTempDir("lando-init-invalid-config-", async (cwd) => {
+      const path = join(cwd, "config.yml");
+      const destination = join(cwd, "not-created");
+      await Bun.write(path, "notes:\n\tinvalid: not a root\n");
+      await withEnvVar("LANDO_USER_CONF_ROOT", cwd, () =>
+        withEnvVar("LANDO_USER_DATA_ROOT", "", async () => {
+          await expect(
+            initApp({
+              cwd,
+              destination,
+              full: false,
+              recipe: "empty",
+              nonInteractive: true,
+            }),
+          ).rejects.toMatchObject({
+            _tag: "ConfigError",
+            path,
+            remediation: expect.stringContaining("Edit"),
+          });
+          expect(await fileExists(join(destination, ".lando.yml"))).toBe(false);
+        }),
+      );
+    });
+  });
+
   test("creates a destination directory that does not exist yet", async () => {
     // The scaffold transaction locks a canonical app root, so `--name` /
     // `--destination` targets must be created before it prepares anything.
@@ -38,7 +65,6 @@ describe("initApp destination + runPostInit", () => {
         recipe: "lamp",
         name: "not-yet-created",
         nonInteractive: true,
-        runPostInit: false,
       });
 
       expect(result.directory).toBe(join(cwd, "not-yet-created"));
@@ -56,7 +82,6 @@ describe("initApp destination + runPostInit", () => {
           recipe: "empty",
           name: "scratch-empty-abc123",
           nonInteractive: true,
-          runPostInit: false,
         });
 
         expect(result.directory).toBe(destination);
@@ -71,23 +96,6 @@ describe("initApp destination + runPostInit", () => {
     });
   });
 
-  test("runPostInit:false skips the recipe post-init actions", async () => {
-    await withTempDir("lando-init-cwd-", async (cwd) => {
-      await withTempDir("lando-init-dest-", async (destination) => {
-        const result = await initApp({
-          cwd,
-          destination,
-          full: false,
-          recipe: "empty",
-          name: "scratch-empty-def456",
-          nonInteractive: true,
-          runPostInit: false,
-        });
-        expect(result.postInit.executed).toEqual([]);
-      });
-    });
-  });
-
   test("defaults the app name from the destination basename, not cwd", async () => {
     await withTempDir("lando-init-parent-dir-", async (cwd) => {
       const destination = join(cwd, "my-site");
@@ -98,7 +106,6 @@ describe("initApp destination + runPostInit", () => {
         recipe: "empty",
         yes: true,
         nonInteractive: true,
-        runPostInit: false,
       });
 
       expect(result.appName).toBe("my-site");

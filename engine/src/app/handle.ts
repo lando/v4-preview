@@ -10,6 +10,7 @@ import type {
   InfoAppOptions,
   LandoRuntimeServices,
   LogsAppOptions,
+  PruneStorageOptions,
   PullAppOptions,
   PushAppOptions,
   RebuildAppOptions,
@@ -168,13 +169,14 @@ export const makeAppHandle = (
       ),
     tooling: (id: string, options?: ToolingOptions) =>
       ops.runTooling({ name: id, cwd: root, ...options }, target).pipe(
-        Effect.map(({ tool, service, exitCode, stdout, stderr, started }) => ({
+        Effect.map(({ tool, service, exitCode, stdout, stderr, started, parked }) => ({
           tool,
           service,
           exitCode,
           ...(stdout === undefined ? {} : { stdout }),
           ...(stderr === undefined ? {} : { stderr }),
           ...(started === undefined ? {} : { started }),
+          ...(parked === undefined ? {} : { parked }),
         })),
         provide,
       ),
@@ -205,6 +207,9 @@ export const makeAppHandle = (
       },
     },
     storage: {
+      list: Effect.fn("App.storage.list")(() => ops.listAppStorage(target).pipe(provide)),
+      prune: (options?: PruneStorageOptions) =>
+        lifecycle.serialize(ops.pruneAppStorage(options, target).pipe(provide)),
       reset: Effect.fn("App.storage.reset")(function* (options: ResetStorageOptions) {
         const current = yield* lifecycle.current;
         if (current !== undefined)

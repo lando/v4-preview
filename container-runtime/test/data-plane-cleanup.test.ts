@@ -1024,7 +1024,7 @@ describe("failed-create compensation", () => {
     });
     const inner = await Effect.runPromise(
       Effect.gen(function* () {
-        // On Effect 4.1.7, runDrain reports only the pending interrupt. The first pull
+        // On Effect 4.2.1, runDrain reports only the pending interrupt. The first pull
         // retains both that interrupt and the typed create failure after compensation.
         const attempt =
           mode === "streamed"

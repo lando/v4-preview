@@ -8,6 +8,8 @@ export const SERVICE_OBSERVATION_BUDGET = Duration.seconds(1);
 export interface ServiceObservation {
   readonly status: ServiceRuntimeInfo["status"];
   readonly containerId?: string;
+  /** The container holds Lando's process in place of the service's own. */
+  readonly parked?: true;
 }
 
 /**
@@ -30,10 +32,11 @@ export const observeServices = <E, R>(
         (service) =>
           Effect.suspend(() => provider.inspect({ app: plan.id, service, plan })).pipe(
             Effect.map(
-              (runtime): ServiceObservation =>
-                runtime.containerId === undefined
-                  ? { status: runtime.status }
-                  : { status: runtime.status, containerId: runtime.containerId },
+              (runtime): ServiceObservation => ({
+                status: runtime.status,
+                ...(runtime.containerId === undefined ? {} : { containerId: runtime.containerId }),
+                ...(runtime.parked === true ? { parked: true } : {}),
+              }),
             ),
             Effect.catchTag("ServiceNotFoundError", () =>
               Effect.succeed<ServiceObservation>({ status: "absent" }),

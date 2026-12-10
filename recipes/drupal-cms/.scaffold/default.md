@@ -50,7 +50,7 @@ lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output
 
 Each prints `200`. Anything else means Drupal didn't render the page, so check `lando logs -s appserver`.
 
-The generated Drush task uses the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or pass Drush `--uri` to choose another URL.
+The generated `drush` and `dr` tasks use the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` to choose another URL. For one command, pass `--uri` to Drush or `--url` to `dr`.
 
 Every flag after `lando drush` goes to Drush, including ones Lando also has: `lando drush status --format=json` passes `--format=json` to Drush. Put Lando's own flags before `drush`, as in `lando --format=json drush status`.
 
@@ -70,7 +70,7 @@ writes to the Windows bind mount faster.
 
 `--yes` uses PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome when scaffolding a new site. To use PHP 8.6, pass `--answer=php=8.6`.
 
-The generated `.lando/php/drupal-cms.ini` sets a 512M PHP memory limit for Drush and web requests. Edit that file to change the limit.
+Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 512M memory limit for Drush and web requests and accepts 100 MB uploads. Set them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 1G`, then run `lando restart`.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -82,6 +82,8 @@ lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.5 -
 Run that optional command from the parent directory, then `cd my-drupal-cms-app` before `lando start`.
 
 `lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+
+Pass `--answer=cron=true` at init to run project-local Drush cron hourly as `www-data`. Scheduled cron is off by default. After installing Drupal CMS, `lando schedule:run drupal-cron` runs the job once. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval.
 
 For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](/guides/recipes/drupal-cms-workflow/).
 

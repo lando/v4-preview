@@ -261,7 +261,6 @@ describe("openForPlan", () => {
             resolveAppliedPlan: () => Effect.succeed(plan),
             appliedPlansFor: () => Effect.succeed([plan]),
             resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
-            capabilities: Effect.succeed(provider.capabilities),
             list: Effect.succeed([providerId]),
             select: () => Effect.succeed(provider),
           }),
@@ -607,7 +606,7 @@ describe("renderOpenAppResult", () => {
     ],
     launch: "printed" as const,
   };
-  const tty: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true, noColor: false };
+  const tty: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true, colorMode: "auto" };
   const qrFor = (url: string): string => {
     const qr = renderTerminalQr(url);
     expect(qr).toBeDefined();

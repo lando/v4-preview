@@ -14,6 +14,7 @@ import { DEFAULT_MAX_PIECE_BYTES, EMPTY, createBytesChannel } from "./live-chann
 /** One chunk the sink may write now; retain it until the write commits. */
 export interface DeliveredChunk {
   readonly chunk: string;
+  readonly timestamp?: number;
   /** True when redaction altered the text, so retained capture must fail closed. */
   readonly changed: boolean;
 }
@@ -27,6 +28,8 @@ export interface LiveChannelOptions {
   /** Exact values, read before every write so later registrations apply. */
   readonly payloadValues: () => Iterable<string> | TieredRedactionValues;
   readonly timeBound?: LineStreamTimeBound;
+  /** Record channels may retain the first contributing record's timestamp. */
+  readonly trackTimestamps?: boolean;
   /**
    * Bytes only: redact the value layer and hand every write straight through.
    * Interactive output is not a live surface and never holds a construct.
@@ -69,7 +72,7 @@ export interface LiveBytesChannel extends ChannelBase {
 export interface LiveRecordChannel extends ChannelBase {
   readonly kind: "record";
   /** Feed one complete line, without a terminator. */
-  readonly feed: (line: string) => void;
+  readonly feed: (line: string, timestamp?: number) => void;
 }
 
 export type LiveChannel = LiveBytesChannel | LiveRecordChannel;
@@ -80,6 +83,7 @@ const createRecordChannel = (
   options: LiveChannelOptions,
   queue: DeliveredChunk[],
 ): Omit<LiveRecordChannel, "queue" | "shift"> => {
+  const timestamps: Array<number | undefined> = [];
   const output = createOutputLineRedactor(
     { redactor: options.redactor, payloadValues: options.payloadValues },
     {
@@ -87,6 +91,9 @@ const createRecordChannel = (
       // Records are already framed by their producer, so this framer only
       // splits the appended terminator and must not re-bound a long record.
       maxLineBytes: Number.MAX_SAFE_INTEGER,
+      ...(options.trackTimestamps === true
+        ? { onReleaseSource: (source: number | undefined) => timestamps.push(source) }
+        : {}),
     },
   );
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -94,22 +101,24 @@ const createRecordChannel = (
   // A record is one producer-bounded line, but the sink may still need each
   // delivered chunk bounded. The terminator stays on the final piece.
   const release = (lines: readonly string[], changed: boolean): void => {
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
+      const timestamp = timestamps[index];
       const bytes = encoder.encode(`${line}\n`);
       let offset = 0;
       while (offset < bytes.length) {
         const end = Math.min(bytes.length, offset + maxPieceBytes);
         const text = decoder.decode(bytes.subarray(offset, end), { stream: true });
         offset = end;
-        queue.push({ chunk: text, changed });
+        queue.push({ chunk: text, changed, ...(timestamp === undefined ? {} : { timestamp }) });
       }
     }
+    timestamps.length = 0;
   };
   return {
     kind: "record",
-    feed: (line) => {
+    feed: (line, timestamp) => {
       const heldBefore = output.retainedBytes() > 0;
-      const lines = output.write(encoder.encode(`${line}\n`));
+      const lines = output.write(encoder.encode(`${line}\n`), timestamp);
       const inputLines = line.split("\n");
       const changed =
         heldBefore ||

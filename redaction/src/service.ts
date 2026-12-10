@@ -13,11 +13,7 @@ import { Context, Effect, Inspectable, Layer, Redactable } from "effect";
 import { expandRedactionValues } from "./exact-values.ts";
 import { collectSecretEnvValues } from "./heuristic-values.ts";
 
-export {
-  collectPublicCredentialValues,
-  collectSecretEnvValues,
-  collectSecretStructuralValues,
-} from "./heuristic-values.ts";
+export { collectSecretEnvValues, collectSecretStructuralValues } from "./heuristic-values.ts";
 
 export interface RedactionForProfileOptions {
   readonly redactionTokens?: Iterable<string> | undefined;
@@ -216,7 +212,7 @@ const makeRegisteredRedactor = (
     toJSON: () => REDACTED,
     toString: () => REDACTED,
     redactString: (value) => current().redactString(value),
-    redactPrefix: (value) => current().redactPrefix(value),
+    redactPrefix: (value, onLineMerge) => current().redactPrefix(value, onLineMerge),
     redactStringBounded: (value, maxBytes) => current().redactStringBounded?.(value, maxBytes),
     redactValue: (value) => current().redactValue(value),
   };

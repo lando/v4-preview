@@ -7,13 +7,12 @@ import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, ServiceName } from "@lando/sdk/schema";
 import {
   type AppFeatureDefinition,
-  AppPlanner,
   PathsService,
   PluginRegistry,
   type ServiceFeatureDefinition,
   type ServiceType,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -112,7 +111,7 @@ test.each(cases)("lint validates %s feature init=%s in final planning", async (s
     if (snapshot.resolved === undefined) throw new Error("Expected resolved snapshot");
     const landofile = snapshot.resolved;
     const planned = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
+      planWithCapabilities(landofile, capabilities).pipe(
         Effect.result,
         Effect.provide(Planner.layer),
         Effect.provideService(PathsService, makeLandoPaths()),
@@ -169,7 +168,7 @@ test.each(cases)(
       if (snapshot.resolved === undefined) throw new Error("Expected resolved snapshot");
       const landofile = snapshot.resolved;
       const planned = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
+        planWithCapabilities(landofile, capabilities).pipe(
           Effect.result,
           Effect.provide(Planner.layer),
           Effect.provideService(PathsService, makeLandoPaths()),

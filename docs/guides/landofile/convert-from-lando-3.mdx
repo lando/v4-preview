@@ -131,9 +131,15 @@ A converted task with one command and no declared flags or args gets `wrapper: t
 
 Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note: Lando 4 sets typed `LANDO_DB_*` and `LANDO_SERVICE_*` variables and never adds a `LANDO_INFO` alias, so a settings file that parses it needs your eyes. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
 
+Commands that use `lando logs -t` or repeat `-s` can keep those flags. See [Read service logs](../cli/service-logs.mdx) for the output format and supported filters.
+
 A third family covers service homes. Lando 3 kept a home directory for every service it built from its own catalog. Lando 4 keeps one only when the service type knows where the planned user's home is, so the converter checks each converted service against the Lando 4 catalog and adds a `needs-review` note only when that check fails. When Lando 4 won't keep the home, the note says `Lando 3 kept this service's home, but Lando 4 won't keep it automatically: its image comes from the Landofile.` and its remediation is `Set services.<name>.home.path to keep a home.` When the converter can't tell, it says `Lando 3 kept this service's home; Lando 4 can't confirm it will keep it automatically (<reason>).` and points you at the `home` row in `lando info` after the first start. Raw Lando 3 Compose services get no note, because Lando 3 never kept their home. See [Keep a service home across rebuilds](../services/home-and-host.mdx) for what `lando info` reports.
 
 `lando pull`, `lando push`, and `lando share` are `unsupported`. Lando 4 does not emulate hoster sync. Remove the command, move the workflow to `lando remote:add` and dataset `pull`/`push`, or keep that app on Lando 3.
+
+A Lando 3 tooling task could take over a core command name, such as `pull`, `push`, `share`, or `destroy`. In Lando 4 the short name of every `app:` built-in always runs that built-in: `lando pull` runs `app:pull`, `lando destroy` runs `app:destroy`, and no `commandAliases` setting disables or remaps it. No spelling reaches a converted task with one of those names, and `lando app:config:lint` reports it. Rename the task, such as `pull` to `pull-db`, and run it by that name; to add steps around a lifecycle command such as `lando destroy`, use [events](./events.mdx).
+
+Conversion keeps bare `pre-<task>` and `post-<task>` commands without a service when the task supplies one. They follow the task's service, even when a flag selects it at runtime. A command that explicitly named a service keeps that target. See [Run steps before and after a tooling task](../events/task-events.mdx).
 
 ## What converts and what doesn't
 
@@ -147,7 +153,9 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A service type and version Lando 4 ships (`php:8.3`, `mariadb:11.4`, `redis:7`) | The same service | No |
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
 | A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
-| Supported `portforward`, override fields, `build_as_root`, `build`, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
+| Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
+| A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
+| `build_as_root` and `build`, including on a service built from a Dockerfile | `build.app` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, tooling `level`, `usage`, `examples`, and `interactive` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
@@ -155,7 +163,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` `type: l337` | A Lando 4 `compose` service. See [`l337` services](#l337-services) | No |
 | One of those variables that disagrees with `port:` or isn't a port number | `unsupported` | Yes |
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
-| `api: 4` storage with `scope: global` | `unsupported` | Yes |
+| `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent: { sidecar: false }` | No |
 | A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | `unsupported`, naming the versions you can pick | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; image build `ssh`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
@@ -165,6 +173,14 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
 
 To keep an older MariaDB, such as 10.3, convert with a shipped version and then set `type: mariadb` with `image: mariadb:10.3` on that service. See [Pin a version](../services/mariadb.mdx#pin-a-version).
+
+### Build and run hooks
+
+`build_as_root`, `build`, `run_as_root`, `run`, and their `_internal` forms become one ordered `build.app` list on the service, in Lando 3's order: build hooks before run hooks, root before your user, internal before authored. Each step runs in the service's container with your project mounted, as it did in Lando 3, so a hook such as `composer install` still finds your code. Root hooks get `user: root`; the others run as the service's `meUser` when it has one.
+
+A service built from a Dockerfile keeps its hooks too: the Dockerfile settings and the steps land in the same `build:` block. See [Add steps to a Dockerfile build](../services/build-steps.mdx#add-steps-to-a-dockerfile-build).
+
+Lando 3 ran `build` and `build_as_root` before the service started. Lando 4 runs `build.app` steps after the service's command starts, so these hooks get a `needs-review` note. If the service can't keep running without their work, for example a dev server that needs installed dependencies, move that work into the service's command. See [Choose where setup work runs](../services/build-steps.mdx#choose-where-setup-work-runs).
 
 ### Service versions
 
@@ -210,7 +226,7 @@ A variable that disagrees with the service's `port:`, or a value that isn't a po
 
 ## Mounts on `api: 4` services
 
-Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express:
+Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express. For native Lando 4 declarations, see [Choose mount and storage keys](./your-landofile.mdx#choose-mount-and-storage-keys).
 
 - `appMount`, `appmount`, and `app-mount` all set the app mount. When more than one is present, Lando 3 used the first of those three, and conversion drops the others. `mount` entries follow `mounts`, and `persistent-storage` entries follow `storage`.
 - `src` stands for `source`, and `destination` or `dest` stands for `target`.
@@ -218,13 +234,50 @@ Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the w
 - A `:ro` suffix, as in `app-mount: /app:ro` or `./config:/etc/app:ro`, becomes `readOnly: true`, and so does Compose's `read_only: true`. Lando 3 passed a camelCase `readOnly` key to Compose, which doesn't accept it, so conversion drops that key.
 - A `!path` entry in `excludes` reopened that path from the app root. On the app mount it becomes an `includes` entry. On any other mount, conversion adds a separate bind of `./path` at that location, because Lando 3 re-bound it from the app root rather than from the mount's source.
 - `type: copy` becomes a live bind with a `needs-review` note, because the files are no longer copied into the image. Ownership settings (`owner`, `user`, `group`, `permissions`) have no Lando 4 mount equivalent and are dropped; set ownership in an image build step instead.
-- `storage` keeps Lando 3's volume sharing. A service-scoped entry without a source gets its own volume named `<container>--storage--<target words>-<8-hex digest>`, so two services that both store `/data` keep separate data. `<container>` is usually `lando-<data slug>--<service>`, where the slug comes from the folder's data name (the name this folder's data was first created under, matching the current app name until you rename); target words are lowercase words joined by hyphens, capped at 48 characters, and the digest distinguishes exact target paths. `scope: app` and `scope: project` share `lando-<data slug>_<target words>--<8-hex digest>` across services using that target. For example, `/foo/bar` and `/foo-bar` have the same readable words but different digests. An explicit `source` keeps its name verbatim as `store:`. Conversion does not move data out of Lando 3 volumes. `scope: global` is `unsupported`, because Lando 4 has no global data storage scope.
+- `storage` keeps Lando 3's volume sharing. A service-scoped entry without a source gets its own volume named `<container>--storage--<target words>-<8-hex digest>`, so two services that both store `/data` keep separate data. `<container>` is usually `lando-<data slug>--<service>`, where the slug comes from the folder's data name (the name this folder's data was first created under, matching the current app name until you rename); target words are lowercase words joined by hyphens, capped at 48 characters, and the digest distinguishes exact target paths. `scope: app` and `scope: project` share `lando-<data slug>_<target words>--<8-hex digest>` across services using that target. For example, `/foo/bar` and `/foo-bar` have the same readable words but different digests. An explicit `source` keeps its name verbatim as `store:`. Conversion does not move data out of Lando 3 volumes. `scope: global` is `unsupported`, because Lando 4 does not share a data store across apps. For rebuildable data that every app should share, declare `kind: cache` with its own `key`; for data that must survive and be shared, mount a host directory with `mounts:`. See [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 - `endpoints` on an `api: 4` service did nothing in Lando 3 and is dropped.
 - `ports` entries with `/http` or `/https`, such as `5173:5173/http`, become HTTP endpoints published on the same host port. A host port of `0`, as in `0:80`, becomes a publication on a random host port, which is what Lando 3 asked Docker for.
 
 ### `l337` services
 
 An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note.
+
+## Tooling service options
+
+A Lando 3 task could take its service from an option by writing `service: :<option>`. It converts to the same task with the option as a flag:
+
+```yaml nolint
+# Lando 3 .lando.yml
+tooling:
+  node-version:
+    service: :service
+    cmd: node --version
+    options:
+      service:
+        default: web
+        alias:
+          - s
+        describe: Run node in another service
+```
+
+```yaml
+# Converted .lando.yml
+tooling:
+  node-version:
+    cmd: "node --version"
+    flags:
+      service:
+        alias: s
+        default: web
+        description: "Run node in another service"
+    service: :service
+```
+
+`lando node-version --service worker` still runs `node --version` in `worker`, and plain `lando node-version` still runs it in `web`. Unless the legacy option had `passthrough: true`, the flag only chooses the service: the command doesn't receive `--service` or its value. Nothing about the service changes, so conversion adds no note for it. [Pick the service from a flag](../tooling/flags-and-args.mdx#pick-the-service-from-a-flag) covers how Lando 4 checks the value.
+
+The same rules apply to service selectors in individual command-list entries. If your legacy selecting option had `passthrough: true`, the converter reports that Lando 4 no longer forwards it. Add an explicit expression such as `--service={{ flags.service }}` to each command that needs the value. Unconsumed declared flags are still forwarded.
+
+One option name does change. `service: ":host"` runs a task on your host in Lando 4, so an option named `host` becomes the `host-service` flag, with a `needs-review` note. Pass `--host-service` where you passed `--host`. This applies to task and step selectors. If the task already has a `host-service` option, rename that option before converting; the converter refuses the collision rather than dropping an option.
 
 ## Convert one layer
 
@@ -364,6 +417,60 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="ports-and-mounts-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tooling-service-option" render>
+    <Step name="preview-service-option">
+      <UseFixture name="lando3-service-option" />
+      <Run command="lando app:config:translate --from lando3 --format=json" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "node-version:[\\s\\S]*service: :service" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"keyPath\":\\s*\\[\\s*\"tooling\",\\s*\"node-version\",\\s*\"service\"\\s*\\]" } } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "service: :host-service[\\s\\S]*\"kind\":\\s*\"needs-review\"[\\s\\S]*The host option became the host-service flag" } }} />
+    </Step>
+    <Step name="write-and-run-in-the-chosen-service">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando start" />
+      <Verify command="lando node-version --service worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*node --version(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      <Verify command="lando node-version --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"node-version\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando node-env --host-service worker --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"node-env\"[\\s\\S]*\"service\":\\s*\"worker\"" } }} />
+    </Step>
+    <Step name="service-option-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="global-storage-refusal" render>
+    <Step name="preview-global-storage">
+      <UseFixture name="lando3-global-storage" />
+      <Run command="lando app:config:translate --from lando3 --format=json" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"keyPath\":\\s*\\[\\s*\"services\",\\s*\"utils\",\\s*\"storage\",\\s*0,\\s*\"scope\"\\s*\\]" } }} />
+    </Step>
+    <Step name="write-refused">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" expectExit={1} />
+      <Verify errorTag="ConfigTranslateError" expect={{ regex: "Cannot write translation: unsupported" }} />
+      <Verify file="lando3-global-storage/.lando.yml" expect={{ regex: "scope: global" }} />
+    </Step>
+    <Step name="global-storage-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dockerfile-hooks" render={false} reason="Build hooks beside a Dockerfile build convert to build.app steps in the same build block">
+    <Step name="preview-dockerfile-hooks">
+      <UseFixture name="lando3-dockerfile-hooks" />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*build[.]app steps run after its command starts" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"kind\":\\s*\"unsupported\"" } } }} />
+    </Step>
+    <Step name="write-dockerfile-hooks">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "app:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+- run: \"composer install\"\\n\\s+user: www-data\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+context: ./php" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="dockerfile-hooks-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

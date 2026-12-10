@@ -17,6 +17,7 @@ import type { BuiltInCommandCatalog } from "../built-in-command-catalog-service"
 import { suspendCommandProgress } from "../command-progress";
 import { shellenvSpec } from "../command-specs/meta/shellenv";
 import { uninstallOptionsFromInput } from "../command-specs/meta/uninstall";
+import type { CommandTokens } from "../command-tokens";
 import { dispatchMcpCommand, mcpFlagsFromParsed } from "../commands/meta/mcp";
 import { renderUninstallResult } from "../commands/uninstall";
 import { version as versionOperation } from "../commands/version";
@@ -25,15 +26,12 @@ import {
   activeRendererMode,
   activeResultFormat,
   commandErrorMessage,
-  emitDiagnosticLine,
   getActiveCommandInvocation,
-  rejectInvalidInvocation,
   resetActiveCommandInvocation,
   resolveCompiledCommandRuntime,
   runCompiledCommand,
   setActiveCommandId,
 } from "../compiled-runtime";
-import type { CommandTokens } from "../invocation";
 import { hostHasPromptTerminal } from "../prompt-terminal";
 
 export const runMetaUninstall = async (
@@ -41,14 +39,13 @@ export const runMetaUninstall = async (
   signal?: AbortSignal,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (await rejectInvalidInvocation("meta:uninstall", tokens.argv, context)) return;
   const input = compiledCommandInputFromArgv("meta:uninstall", tokens.argv, { tokens, context });
   const modules = bundledPluginModules();
   const prepare = makePrepareUninstallCleanup(providerPurgeHooks(modules), undefined, undefined, {
     hostEnv: context.env,
   });
   return runCompiledCommand(
-    uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }),
+    uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }, context.coldConfig),
     Layer.mergeAll(
       PrivateFileAccessService.layer,
       // sudo may ask once, before the first step, only in a terminal run.
@@ -69,15 +66,20 @@ export const runMetaMcp = async (
   signal?: AbortSignal,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (await rejectInvalidInvocation("meta:mcp", tokens.argv, context)) return;
   const input = compiledCommandInputFromArgv("meta:mcp", tokens.argv, { tokens, context });
   const flags = mcpFlagsFromParsed(input.flags);
   const commandRuntime = resolveCompiledCommandRuntime(
     "meta:mcp",
     "plugins",
     makeLandoRuntime(
-      cliRuntimeOptions({ bootstrap: "plugins", plugins: { policy: "discovery" } }, context.env),
+      cliRuntimeOptions(
+        { bootstrap: "plugins", plugins: { policy: "discovery" } },
+        context.env,
+        context.coldConfig,
+      ),
     ),
+    undefined,
+    context,
   ) as Layer.Layer<
     ConfigService | RedactionService | BuiltInCommandCatalog,
     ConfigError | LandoRuntimeBootstrapError
@@ -104,7 +106,7 @@ export const runMetaMcp = async (
       flags: input.flags,
       cwd: context.cwd,
     },
-    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context.env),
+    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context),
   });
 };
 
@@ -116,26 +118,12 @@ export const runMetaVersion = async (context?: CliInvocationContext): Promise<vo
   });
 };
 
-const SHELLENV_SHELLS = ["posix", "powershell", "pwsh"] as const;
-
 export const runMetaShellenv = async (
   tokens: CommandTokens,
   signal?: AbortSignal,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (await rejectInvalidInvocation("meta:shellenv", tokens.argv, context)) return;
   const input = compiledCommandInputFromArgv("meta:shellenv", tokens.argv, { tokens, context });
-  const shell = input.flags.shell;
-  if (tokens.argv.includes("--shell") && shell === undefined) {
-    await emitDiagnosticLine("Flag --shell expects one of these values: posix, powershell, pwsh", context);
-    context.setExitCode(2);
-    return;
-  }
-  if (shell !== undefined && !SHELLENV_SHELLS.includes(shell as (typeof SHELLENV_SHELLS)[number])) {
-    await emitDiagnosticLine(`Expected --shell=${shell} to be one of: posix, powershell, pwsh`, context);
-    context.setExitCode(2);
-    return;
-  }
   await runCompiledCommand(shellenvSpec.run(input), Layer.empty, (value) => value, {
     context,
     ...(signal === undefined ? {} : { signal }),

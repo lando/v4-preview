@@ -46,7 +46,6 @@ import { type ProviderDataPlaneOptions, makeProviderDataPlane } from "./data-pla
 import type { LifecycleDialect } from "./dialect.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { bringDown, stopAppContainers } from "./podman/bring-down.ts";
-import { type EmitComposeOptions, composePath, emitCompose, renderCompose } from "./podman/compose.ts";
 import { type ResolvedProviderOpsInput, makeResolvedProviderOps } from "./runtime-provider.ts";
 
 /**
@@ -148,7 +147,7 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
   };
 };
 
-interface ProviderBringDownRuntime {
+export interface ProviderBringDownRuntime {
   readonly api?: EngineHttpApi;
   readonly dialect?: LifecycleDialect;
 }
@@ -265,6 +264,7 @@ const makeProviderResources = (options: ProviderPlanStateOptions) => {
       : {
           dataPlane: makeProviderDataPlane({
             providerId: options.ctx.providerId,
+            ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
             api: options.api,
             capabilities: options.capabilities,
             redactor: options.redactor,
@@ -329,11 +329,3 @@ export const notImplementedError = (providerId: string, operation: string) =>
     message: `provider-${providerId} does not implement ${operation}.`,
     remediation: "Install or start the selected runtime provider, then re-run the failed command.",
   });
-
-export const composeAdaptersFor = (ctx: ProviderErrorContext) => ({
-  renderCompose: (plan: AppPlan) => renderCompose(plan, ctx),
-  emitCompose: (plan: AppPlan, options: Omit<EmitComposeOptions, "ctx">) =>
-    emitCompose(plan, { ...options, ctx }),
-  composePath: (plan: AppPlan, options: Omit<EmitComposeOptions, "ctx">) =>
-    composePath(plan, { ...options, ctx }),
-});

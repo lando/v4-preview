@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { join, resolve } from "node:path";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
@@ -14,6 +16,7 @@ import {
   prepareLaunchedManagedRuntimeDir,
   prepareManagedRuntimeDir,
   resolveManagedRuntimeDir,
+  synchronousManagedRuntimeDirFsSeam,
   terminateManagedPause,
 } from "../src/podman/managed-runtime-dir.ts";
 
@@ -328,6 +331,133 @@ describe("resolveManagedRuntimeDir / prepareManagedRuntimeDir", () => {
     expect(a).toBe(b);
     expect(a).toBe(expectedUnderXdg);
   });
+
+  test("symlinked ancestor resolves identically before and after runtimeDir is created", async () => {
+    const linkedParent = "/linked-root";
+    const realParent = "/real-root";
+    const missingRuntimeDir = `${linkedParent}/nested/runtime`;
+    const canonicalRuntimeDir = `${realParent}/nested/runtime`;
+    const expected = join(xdg, privateName(canonicalRuntimeDir));
+
+    const fsBefore = makeRuntimeFs(
+      {
+        [xdg]: { kind: "dir", uid, mode: 0o700 },
+        [realParent]: { kind: "dir", uid, mode: 0o755 },
+        [linkedParent]: { kind: "symlink", uid, mode: 0o777, target: realParent },
+      },
+      {
+        realpathFail: new Set([missingRuntimeDir, `${linkedParent}/nested`]),
+        realpathMap: { [linkedParent]: realParent },
+      },
+    );
+    const beforeCreate = await run(resolveManagedRuntimeDir(missingRuntimeDir, baseSeams(fsBefore)));
+    expect(beforeCreate).toBe(expected);
+
+    const fsAfter = makeRuntimeFs(
+      {
+        [xdg]: { kind: "dir", uid, mode: 0o700 },
+        [realParent]: { kind: "dir", uid, mode: 0o755 },
+        [linkedParent]: { kind: "symlink", uid, mode: 0o777, target: realParent },
+        [missingRuntimeDir]: { kind: "dir", uid, mode: 0o755 },
+      },
+      { realpathMap: { [missingRuntimeDir]: canonicalRuntimeDir } },
+    );
+    const afterCreate = await run(resolveManagedRuntimeDir(missingRuntimeDir, baseSeams(fsAfter)));
+    expect(afterCreate).toBe(beforeCreate);
+  });
+
+  test("sync seam omitting lstat resolves synchronously via Effect.runSync", () => {
+    const linkedParent = "/linked-root";
+    const realParent = "/real-root";
+    const missingRuntimeDir = `${linkedParent}/sub/runtime`;
+    const fsWithLstat = makeRuntimeFs(
+      {
+        [xdg]: { kind: "dir", uid, mode: 0o700 },
+        [realParent]: { kind: "dir", uid, mode: 0o755 },
+        [linkedParent]: { kind: "symlink", uid, mode: 0o777, target: realParent },
+      },
+      {
+        realpathFail: new Set([missingRuntimeDir, `${linkedParent}/sub`]),
+        realpathMap: { [linkedParent]: realParent },
+      },
+    );
+    const syncSeamWithoutLstat: ManagedRuntimeDirFsSeam = {
+      realpath: fsWithLstat.realpath,
+      stat: fsWithLstat.stat,
+      mkdir: fsWithLstat.mkdir,
+      chmod: fsWithLstat.chmod,
+    };
+
+    const resolved = Effect.runSync(
+      resolveManagedRuntimeDir(missingRuntimeDir, baseSeams(syncSeamWithoutLstat)),
+    );
+    expect(resolved).toBe(join(xdg, privateName(`${realParent}/sub/runtime`)));
+  });
+
+  test("does not climb past a dangling symlink at runtimeDir or an ancestor", async () => {
+    const realBase = "/real-base";
+    const linkedBase = "/linked-base";
+    const danglingDir = `${linkedBase}/dangling`;
+    const underDangling = `${danglingDir}/runtime`;
+
+    const fs = makeRuntimeFs(
+      {
+        [xdg]: { kind: "dir", uid, mode: 0o700 },
+        [realBase]: { kind: "dir", uid, mode: 0o755 },
+        [linkedBase]: { kind: "symlink", uid, mode: 0o777, target: realBase },
+        [danglingDir]: { kind: "symlink", uid, mode: 0o777, target: "/does/not/exist" },
+      },
+      {
+        realpathFail: new Set([underDangling, danglingDir]),
+        realpathMap: { [linkedBase]: realBase },
+      },
+    );
+
+    const directDangling = await run(resolveManagedRuntimeDir(danglingDir, baseSeams(fs)));
+    expect(directDangling).toBe(join(xdg, privateName(resolve(danglingDir))));
+
+    const nestedDangling = await run(resolveManagedRuntimeDir(underDangling, baseSeams(fs)));
+    expect(nestedDangling).toBe(join(xdg, privateName(resolve(underDangling))));
+  });
+
+  if (process.platform !== "win32") {
+    test("real temp filesystem: symlinked ancestor stays identical before and after creation with synchronousManagedRuntimeDirFsSeam", () => {
+      const root = mkdtempSync(join(tmpdir(), "lando-rtdir-"));
+      try {
+        const realParent = join(root, "real");
+        const linkParent = join(root, "link");
+        const xdgBase = join(root, "xdg");
+        mkdirSync(realParent, { recursive: true });
+        mkdirSync(xdgBase, { mode: 0o700 });
+        chmodSync(xdgBase, 0o700);
+        symlinkSync(realParent, linkParent);
+
+        const runtimeViaLink = join(linkParent, "nested", "runtime");
+        const expectedLeaf = privateName(join(realpathSync(realParent), "nested", "runtime"));
+        const seams = {
+          fs: synchronousManagedRuntimeDirFsSeam,
+          env: { XDG_RUNTIME_DIR: xdgBase },
+        };
+
+        const beforeCreate = Effect.runSync(resolveManagedRuntimeDir(runtimeViaLink, seams));
+        expect(beforeCreate === undefined ? undefined : basename(beforeCreate)).toBe(expectedLeaf);
+
+        mkdirSync(runtimeViaLink, { recursive: true });
+        const afterCreate = Effect.runSync(resolveManagedRuntimeDir(runtimeViaLink, seams));
+        expect(afterCreate).toBe(beforeCreate);
+
+        const dangling = join(linkParent, "dangling");
+        symlinkSync(join(root, "nowhere"), dangling);
+        const danglingChild = join(dangling, "runtime");
+        const danglingResolved = Effect.runSync(resolveManagedRuntimeDir(danglingChild, seams));
+        expect(danglingResolved === undefined ? undefined : basename(danglingResolved)).toBe(
+          privateName(resolve(danglingChild)),
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe("prepareLaunchedManagedRuntimeDir", () => {
@@ -399,6 +529,36 @@ describe("managedRuntimeDirForTeardown", () => {
       resolved,
     );
     expect(await run(managedRuntimeDirForTeardown(runtimeDir, seams(undefined)))).toBe(resolved);
+  });
+
+  test("canonicalizes symlinked ancestor in managedRuntimeDirForTeardown before runtimeDir exists", async () => {
+    const linkedParent = "/linked-root";
+    const realParent = "/real-root";
+    const missingRuntimeDir = `${linkedParent}/nested/runtime`;
+    const canonicalRuntimeDir = `${realParent}/nested/runtime`;
+    const recorded = join("/old/xdg", privateName(canonicalRuntimeDir));
+    const missingLaunchPath = `${missingRuntimeDir}/run/podman.pid.launch.json`;
+    const linkFs = makeRuntimeFs(
+      {
+        [`/run/user/${uid}`]: { kind: "dir", uid, mode: 0o700 },
+        [realParent]: { kind: "dir", uid, mode: 0o755 },
+        [linkedParent]: { kind: "symlink", uid, mode: 0o777, target: realParent },
+      },
+      {
+        realpathFail: new Set([missingRuntimeDir, `${linkedParent}/nested`]),
+        realpathMap: { [linkedParent]: realParent },
+      },
+    );
+    const result = await run(
+      managedRuntimeDirForTeardown(missingRuntimeDir, {
+        fs: linkFs,
+        getuid: () => uid,
+        env: {},
+        readFile: (path) =>
+          path === missingLaunchPath ? Effect.succeed(launchedWith(recorded)) : Effect.fail(missing),
+      }),
+    );
+    expect(result).toBe(recorded);
   });
 });
 

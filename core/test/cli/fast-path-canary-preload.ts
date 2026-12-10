@@ -1,7 +1,7 @@
 const CANARY_MODULES = [
   { marker: "effect", filter: /node_modules[\\/]effect[\\/]dist[\\/].*\.js$/ },
   { marker: "@oclif/core", filter: /node_modules[\\/]@oclif[\\/].*\.js$/ },
-  { marker: "@lando/sdk", filter: /[\\/]sdk[\\/]src[\\/].*\.ts$/ },
+  { marker: "@lando/sdk", filter: /[\\/]sdk[\\/]src[\\/](?!yaml[\\/]).*\.ts$/ },
   {
     marker: "renderers",
     filter: /[\\/](?:plugins[\\/]renderer-lando|node_modules[\\/]@lando[\\/]renderer-lando)[\\/].*\.ts$/,

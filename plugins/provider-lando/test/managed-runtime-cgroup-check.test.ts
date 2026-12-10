@@ -35,7 +35,7 @@ const host = (input: HostInput): DelegatedScopeHost => {
   };
   return {
     uid: () => 1000,
-    isExecutable: (path) => ["/usr/bin/systemd-run", "/usr/bin/env"].includes(path),
+    isExecutable: (path) => ["/usr/bin/systemd-run", "/bin/sh"].includes(path),
     exists: (path) => path in files,
     readText: (path) => files[path],
     ownerUid: (path) => (path.startsWith(`/sys/fs/cgroup${userService}`) ? 1000 : 0),

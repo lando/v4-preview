@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { acquireColdConfig } from "@lando/paths";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import {
@@ -9,6 +10,7 @@ import {
   pluginLink,
   renderPluginLinkResult,
 } from "../../src/cli/commands/plugin-link.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 
 let root: string;
 let userDataRoot: string;
@@ -81,7 +83,20 @@ describe("meta:plugin:link command", () => {
     await mkdir(toolingCacheDir, { recursive: true });
     await writeFile(join(toolingCacheDir, "commands.bin"), "stale tooling cache");
 
-    const result = await runPluginLink({ cwd: pluginRoot, cacheRoot });
+    const invocation = processInvocationContext();
+    const { coldConfig } = acquireColdConfig({
+      env: { ...invocation.env, LANDO_USER_CACHE_ROOT: join(root, "old-cache") },
+    });
+    const result = await Effect.runPromise(
+      pluginLink({ cwd: pluginRoot }).pipe(
+        Effect.provide(fakeConfigService(userDataRoot)),
+        Effect.provideService(CliInvocation, {
+          ...invocation,
+          env: { ...invocation.env, LANDO_USER_CACHE_ROOT: cacheRoot },
+          coldConfig,
+        }),
+      ),
+    );
 
     expect(result).toEqual({
       pluginName: "@acme/lando-plugin-linked",

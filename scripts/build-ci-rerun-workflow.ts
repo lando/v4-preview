@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
+import { FAILURE_REPORT_JOB_ID } from "./_failure-issue-workflow.ts";
 import { renderCiWorkflow } from "./build-ci-workflow.ts";
 
 const ciWorkflow = Schema.Struct({
@@ -55,18 +56,20 @@ jobs:
           GH_TOKEN: \${{ github.token }}
           RUN_ID: \${{ github.event.workflow_run.id }}
           CI_SUMMARY_VALIDATORS: '${JSON.stringify(summaryValidators).replaceAll("'", "''")}'
+          CI_FAILURE_REPORTER: ${FAILURE_REPORT_JOB_ID}
         run: |
           set -euo pipefail
           run="repos/$GH_REPO/actions/runs/$RUN_ID"
           reason=$(gh api --paginate "$run/attempts/1/jobs?per_page=100" |
-            jq -rs --argjson validators "$CI_SUMMARY_VALIDATORS" '
+            jq -rs --argjson validators "$CI_SUMMARY_VALIDATORS" --arg reporter "$CI_FAILURE_REPORTER" '
               def abandoned: .conclusion == "cancelled" and .steps == [];
               def derived:
                 $validators[.name] as $validator
                 | .conclusion == "failure" and $validator != null
                   and ([.steps[] | select(.conclusion != "success" and .conclusion != "skipped")
                         | [.name, .conclusion]] == [[$validator, "failure"]]);
-              [.[] | .jobs[]] as $jobs
+              # The failure reporter only files issues; its result never decides a rerun.
+              [.[] | .jobs[] | select(.name != $reporter)] as $jobs
               | if any($jobs[]; abandoned) | not then "no job was abandoned before its first step"
                 elif any($jobs[]; .conclusion != "success" and .conclusion != "skipped"
                                   and (abandoned or derived | not)) then "another job failed independently"

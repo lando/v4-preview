@@ -61,7 +61,7 @@ export const restartApp = Effect.fn("AppOperation.restart")(
     managed?: StartManagedScope,
   ): Effect.fn.Return<RestartAppResult, RestartAppError, RestartAppServices> {
     if (options.signal?.aborted === true) return yield* Effect.interrupt;
-    const initialTarget = target ?? (yield* resolveDesiredAppTarget);
+    const initialTarget = target ?? (yield* resolveDesiredAppTarget("live"));
     return yield* withAppActivation(
       {
         operation: "restart",

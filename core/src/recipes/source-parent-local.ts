@@ -51,7 +51,9 @@ export const readLocalParent = Effect.fnUntraced(function* (
         source: root,
         message: "Recipe directories must contain one author source; remote trees permit recipe.yml only.",
         issues: [
-          validationIssue([], "recipe.yml and recipe.ts are mutually exclusive; remote TS is forbidden"),
+          ymlExists && tsExists
+            ? validationIssue([], "recipe.yml and recipe.ts are mutually exclusive")
+            : validationIssue(["extends"], "Remote extends hops load YAML only."),
         ],
       }),
     );
@@ -68,7 +70,12 @@ export const readLocalParent = Effect.fnUntraced(function* (
     catch: () => parentNotFound(ref, ctx.chain),
   });
   const parsed = tsExists
-    ? yield* loadRecipeTs({ filePath: path, recipeRoot: root, content })
+    ? yield* loadRecipeTs({
+        filePath: path,
+        recipeRoot: root,
+        content,
+        consent: ctx.recipeTsConsent,
+      })
     : yield* parseRecipeYaml({ source: path, content });
   return {
     source: path,

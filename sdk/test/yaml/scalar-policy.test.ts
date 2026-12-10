@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus } from "@lando/sdk/test";
 import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import { parse } from "yaml";
 
 test("quoteYamlScalar always double-quotes with JSON escapes", () => {
   // Given: strings with quotes, whitespace, backslashes, and a control character.
@@ -25,6 +26,12 @@ test("isYamlPlainSafe rejects the Bun.YAML core danger list", () => {
     "null",
     "Null",
     "NULL",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "y",
+    "n",
     "0",
     "-1",
     "+5",
@@ -33,6 +40,12 @@ test("isYamlPlainSafe rejects the Bun.YAML core danger list", () => {
     "0o17",
     "-0xAF",
     "+0o17",
+    "0b101",
+    "0X1F",
+    "12_000",
+    "2026-09-19",
+    "1:30",
+    "e0",
     "1.0",
     ".5",
     "1e5",
@@ -80,26 +93,16 @@ test("isYamlPlainSafe rejects the Bun.YAML core danger list", () => {
 
 test("isYamlPlainSafe keeps the fixture-critical plain set", () => {
   // Given: fixture spellings within the exact allowlist (which excludes a#b).
-  const values = [
-    "8080:80",
-    ":host",
-    "./x",
-    "/abs",
-    "docker.io/n:1",
-    "yes",
-    "no",
-    "on",
-    "off",
-    "y",
-    "n",
-    "0b101",
-    "12_000",
-    "2026-09-19",
-    "--",
-    "a-b_c.d",
-  ];
+  const values = ["8080:80", ":host", "./x", "/abs", "docker.io/n:1", "--", "a-b_c.d"];
   // When / Then: each spelling stays plain.
   for (const value of values) expect(isYamlPlainSafe(value), value).toBe(true);
+});
+
+test.each([".", "+.", "-.", ".e1", ".e+1"])("preserves %j as a string under YAML 1.1", (value) => {
+  const document = `k: ${yamlScalarText(value)}`;
+  expect(parse(document, { version: "1.1" })).toEqual({ k: value });
+  expect(parse(document)).toEqual({ k: value });
+  expect(Bun.YAML.parse(document)).toEqual({ k: value });
 });
 
 test("yamlScalarText emits plain iff Bun.YAML.parse returns the identical string", () => {
@@ -119,6 +122,6 @@ test("yamlMappingKeyText quotes ambiguous and non-allowlisted keys", () => {
   const quoted = ["true", "Yes", "no", "on", "off", "y", "n", "Null", "8080", "a b", "a:b", "", "<<", "foo:"];
   const plain = ["db", "telemetry.enabled", "x_y/z"];
   // When / Then: keys use their stricter ambiguity policy.
-  for (const key of quoted) expect(yamlMappingKeyText(key)).toBe(JSON.stringify(key));
-  for (const key of plain) expect(yamlMappingKeyText(key)).toBe(key);
+  for (const key of quoted) expect(yamlMappingKeyText(key, "")).toBe(JSON.stringify(key));
+  for (const key of plain) expect(yamlMappingKeyText(key, "")).toBe(key);
 });

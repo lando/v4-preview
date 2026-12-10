@@ -10,6 +10,12 @@ tags: [docs, installer]
 
 Install the Windows binary and run it as `lando` in PowerShell. WSL is optional.
 
+## Choose a shell for the guides
+
+Guide examples use POSIX shell syntax (such as Bash) unless otherwise marked. You can install Lando and run basic setup commands in Windows PowerShell 5.1. For native Windows guide commands that pass quoted values to `lando.exe`, use PowerShell 7.3 or newer with its default argument-passing behavior. Windows PowerShell 5.1 can strip embedded double quotes, and Command Prompt does not interpret single quotes as shell quoting.
+
+PowerShell 7 is not a POSIX shell. For sections that need POSIX syntax or shell tools, use the shell that section requires. If you prefer to work in WSL, follow [Install Lando in WSL](./wsl.mdx) to install the separate Linux binary inside your distro.
+
 ## Run the installer
 
 The PowerShell installer at `https://get.lando.dev/install.ps1` downloads `lando-windows-x64.exe`, verifies its signed checksum, installs it, and offers to run `lando setup`. It needs `cosign` on PATH for signature verification. Download the script and run it:

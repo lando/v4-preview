@@ -27,6 +27,7 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
+    reconcileAppNetworks,
     resume,
     suspend,
     quiesceForFileSync,
@@ -86,6 +87,12 @@ export const withProviderErrorRedaction = (
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),
     apply: (plan, options) => effect(runtime.apply(plan, options)),
     restart: (target) => effect(runtime.restart(target)),
+    ...(reconcileAppNetworks === undefined
+      ? {}
+      : {
+          reconcileAppNetworks: (target, apps, aliases) =>
+            effect(reconcileAppNetworks.call(runtime, target, apps, aliases)),
+        }),
     ...(resume === undefined
       ? {}
       : { resume: (target, identity) => effect(resume.call(runtime, target, identity)) }),
@@ -116,7 +123,7 @@ export const withProviderErrorRedaction = (
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
       options?: { readonly beforeCommit?: Effect.Effect<void, E> },
     ) => effect(runtime.restoreVolume(spec, options)),
-    listVolumes: (filter) => effect(runtime.listVolumes(filter)),
+    listVolumes: (filter, options) => effect(runtime.listVolumes(filter, options)),
     locateVolume: (ref, options) => effect(runtime.locateVolume(ref, options)),
     volumeHolders: (ref, lookup) => effect(runtime.volumeHolders(ref, lookup)),
     ...(adoptDataRoot === undefined

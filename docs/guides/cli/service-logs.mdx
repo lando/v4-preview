@@ -15,6 +15,18 @@ Read a service’s console output and declared log files from your app directory
 lando logs --service appserver
 ```
 
+`-s appserver` and `-sappserver` are short for the same thing. Whatever follows `-s` in the same token is the service name.
+
+To read several services and leave the rest out, repeat the flag. Replace `database` with a second service in your app:
+
+```sh
+lando logs -s appserver -s database
+```
+
+A snapshot prints the services you name in the app's own service order, whichever order you name them in, and reads a service named twice once. A name the app doesn't define fails before Lando reads any logs, and the error lists the services you can pick.
+
+Keep Lando's help and version flags separate: `lando logs -fv` is an unknown flag error, not a request for Lando's version.
+
 That prints a snapshot for the service, reading its native console once and
 merging any followed files. File-source lines carry their source id; unfiltered
 console lines omit it. A catalog alias does not add another copy of console
@@ -65,6 +77,26 @@ lando logs --service appserver --tail 50
 lando logs --service appserver --since 15m
 ```
 
+`--timestamps`, or `-t`, shows when each line was written:
+
+```sh
+lando logs --service appserver --timestamps
+```
+
+Each line then reads `<service> <stream>: <timestamp> <line>`. The timestamp is UTC with milliseconds, such as `2026-05-15T09:30:00.123Z`, a form `--since` accepts. Console lines show the time the container runtime recorded. A line from a declared file source shows one only when the source sets `timestamps: true` and the line starts with a timestamp. Any other line prints as it does without the flag. When Lando masks a secret that spans several lines, the masked line keeps the first line's timestamp.
+
+`--timestamps` works with `--follow`. It changes text output only: `--format=json` and `--format=yaml` already report each collected line's timestamp, and stay the same with or without the flag.
+
+## Keep more console output
+
+`lando logs` reads the console output the container engine stored for the service. By default, newly created service containers keep about 30 MB of it each. Once the limit is reached, earlier lines are discarded. `--tail` and `--since` can only return output the engine still retains.
+
+Containers created before the default was introduced keep their old logging settings. Run `lando rebuild` from your app directory to recreate the services with the new default. This replaces the containers and their stored console history. For global services, use `lando global:rebuild`.
+
+The limit covers stdout and stderr only. Lando does not limit a log file the service writes inside its container, including one you declare under `logs:`. Scratch apps and Lando's global services get the same limit.
+
+To keep more or less, set `logging:` on the service. See [Change how much console output a service keeps](../config/compose-service-block.mdx#change-how-much-console-output-a-service-keeps).
+
 ## Select a PHP console alias
 
 For a stock PHP service with Lando-generated startup, select `access` or `error`:
@@ -112,7 +144,7 @@ it does not substitute their console output.
 
 Without `--follow`, a file source emits a bounded snapshot and reaches EOF. Followers survive common log rotation (rename+create and copytruncate) and keep per-source order. Interrupting `lando logs` releases every follower. Lines are redacted once before they reach the CLI.
 
-Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
+Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below, an indented YAML block scalar (`private_key: |`), or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote or the end of the indented block. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
 
 For scripts, `lando logs --format=json` emits a buffered frame stream. Its
 terminal `result` frame carries the app name at `envelope.result.app` and the
@@ -123,7 +155,7 @@ result contains `app` but omits `lines` rather than returning an empty array.
 
 ## Read scratch and global logs
 
-Scratch and global apps take the same filters. Read the global app with `lando global:logs`, using `-s` to pick one service. Add `-f`, `--tail`, or `--since` exactly as for an app:
+Scratch and global apps take the same filters. Read the global app with `lando global:logs`, using `-s` once for each service you want. Add `-f`, `-t`, `--tail`, or `--since` exactly as for an app:
 
 ```sh
 lando global:logs -s traefik --tail 50
@@ -154,9 +186,9 @@ app stdout [build]: Using image docker.io/library/alpine:3.20@sha256:c64c687cbea
 app stdout [build:app:app:authored-app:1]: app build step ok
 ```
 
-The label after the service name says which step printed the line. `[build]` is the service's image build, and `[build:<step id>]` is a `build.app` step. `--service` limits the output to one service. `--tail` keeps the last lines of each build step's output, not one total.
+The label after the service name says which step printed the line. `[build]` is the service's image build, and `[build:<step id>]` is a `build.app` step. `--service` limits the output to the services you name. `--tail` keeps the last lines of each build step's output, not one total.
 
-`--build` prints what was saved and exits, so it can't be combined with `--follow`, `--since`, or `--source`. Lando rejects those combinations as a usage error with exit code `2`. An app with no saved build output prints one line that says so and exits `0`. Nothing needs repair: Lando saves output whenever a build step runs. Saved output belongs to the project folder, so a build from another folder with the same app name never shows up here. `lando destroy` removes an app's saved build output.
+`--build` prints what was saved and exits, so it can't be combined with `--follow`, `--since`, or `--source`. Saved build output has no timestamps, so `--timestamps` can't be combined with it either. Lando rejects those combinations as a usage error with exit code `2`. An app with no saved build output prints one line that says so and exits `0`. Nothing needs repair: Lando saves output whenever a build step runs. Saved output belongs to the project folder, so a build from another folder with the same app name never shows up here. `lando destroy` removes an app's saved build output.
 
 With `--format=json`, each line's `source` is `build` or `build:<step id>`. To read a failed build with this command, see [Recover from a failed build step](../services/php-build-failures.mdx#read-the-full-build-output).
 
@@ -195,6 +227,14 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"logs\":\\s*\\[\\{[^}]*\"path\":\\s*\"/tmp/app.log\"[^}]*\"id\":\\s*\"applog\"[^}]*\"timestamps\":\\s*true" } }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="An attached short value reaches service selection, not unknown-flag validation">
+      <Step name="attached-short-service">
+        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "service web is not in the app plan" } }} />
+      </Step>
+      <Step name="reject-bundled-version">
+        <Verify command="lando logs -fv --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCliFlagError\"[\\s\\S]*\"flag\":\"-v\"" } }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="start-failure-tail" layer="e2e" tags={["@smoke"]} timeout={180000} render={false} reason="Check that an exited service's error line survives the later lines in its start-failure tail">
@@ -208,10 +248,49 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     </Step>
   </Scenario>
 
+  <Scenario id="select-services" render={false} reason="Repeated --service reads exactly the named services, and --timestamps leaves JSON output alone">
+    <Step name="read-two-of-three">
+      <UseFixture name="select-services" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando logs -s appserver --service database --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\"[\\s\\S]*\"service\":\\s*\"database\"" } }} />
+      <Verify command="lando logs -s appserver --service database --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"cache\"" } } }} />
+      <Verify command="lando logs -sdatabase -s database -t --format=json" expect={{ stdout: { regex: "\"lines\":\\s*\\[\\s*\\{[^\\]]*\"service\":\\s*\"database\"[^\\]]*\\]" } }} />
+      <Verify command="lando logs -sdatabase -s database -t --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"(appserver|cache)\"" } } }} />
+    </Step>
+    <Step name="reject-unknown-among-several">
+      <Verify command="lando logs -s appserver -s nope --format=json" expectExit={1} expect={{ stdout: { regex: "service nope is not in the app plan \\(available: appserver, cache, database\\)" } }} />
+    </Step>
+    <Step name="reject-build-with-timestamps">
+      <Verify command="lando logs --build --timestamps --format=json" expectExit={2} expect={{ stdout: { regex: "--build cannot be combined with --timestamps" } }} />
+    </Step>
+    <Step name="cleanup-select-services">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="timestamped-services" layer="e2e" tags={["@smoke"]} timeout={180000} render={false} reason="A real runtime's lines show their timestamps, for the named services only">
+    <Step name="read-named-services">
+      <UseFixture name="select-services" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando logs -s appserver -s database" expect={{ stdout: { regex: "appserver stdout: appserver listening[\\s\\S]*database stdout: database accepting connections" } }} />
+      <Verify command="lando logs -s appserver -s database" expect={{ stdout: { not: { regex: "cache" } } }} />
+    </Step>
+    <Step name="read-stamped-lines">
+      <Verify command="lando logs --service appserver --timestamps" expect={{ stdout: { regex: "appserver stdout: \\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z appserver listening" } }} />
+      <Verify command="lando logs --service appserver --timestamps" expect={{ stdout: { not: { regex: "database|cache" } } }} />
+    </Step>
+    <Step name="cleanup-timestamped-services">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="documented-flags" tags={["scenario", "read-only"]} render={false} reason="Verify the documented logs flags without a running container">
     <Step name="check-flags">
       <Run command="lando logs --help" />
       <Verify command="lando logs --help" expect={{ stdout: { regex: "--service" } }} />
+      <Verify command="lando logs --help" expect={{ stdout: { regex: "--timestamps, -t" } }} />
       <Verify command="lando logs --help" expect={{ stdout: { regex: "--source" } }} />
       <Verify command="lando logs --help" expect={{ stdout: { regex: "--build" } }} />
       <Verify command="lando logs --help" expect={{ stdout: { regex: "aliases on the same pipe share" } }} />

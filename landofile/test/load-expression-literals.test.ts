@@ -58,6 +58,27 @@ test("preserves a plain text file-helper result at a string site", async () => {
   expect(loaded.document.services?.[ServiceName.make("web")]?.environment?.FOO).toBe("{{ app.name }}");
 });
 
+test("renders whole numeric expressions in environment list entries as decimal text", async () => {
+  const file = join(root, ".lando.yml");
+  await writeFile(
+    file,
+    [
+      "name: numeric",
+      "services:",
+      "  web:",
+      "    environment:",
+      '      - "RATIO={{ 0.0000001 }}"',
+      '      - "BIG={{ 1000000000000000000000 }}"',
+      "",
+    ].join("\n"),
+  );
+  const loaded = await Effect.runPromise(loadLandofileFile(file));
+  expect(loaded.document.services?.[ServiceName.make("web")]?.environment).toEqual({
+    RATIO: "0.0000001",
+    BIG: "1000000000000000000000",
+  });
+});
+
 test.each(["{{ app.name }}", "{{ env.QA_UNSET }}"])(
   "preserves opaque security ImportRef contents %s and reference metadata",
   async (content) => {

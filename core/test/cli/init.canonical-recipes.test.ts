@@ -115,7 +115,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["drush", "composer", "phpcs", "phpcbf", "phpstan"],
+    expectedTooling: ["drush", "dr", "composer", "phpcs", "phpcbf", "phpstan"],
   },
   {
     recipe: "drupal-cms",
@@ -124,7 +124,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["drush", "composer", "phpcs", "phpcbf", "phpstan", "drupal-cms-install"],
+    expectedTooling: ["drush", "dr", "composer", "phpcs", "phpcbf", "phpstan", "drupal-cms-install"],
   },
   {
     recipe: "drupal-contrib",
@@ -134,7 +134,25 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "database", type: "mariadb:11.4" },
       { name: "chrome", type: "compose" },
     ],
-    expectedTooling: ["drush", "composer", "drupal-contrib-sync", "phpunit", "phpcs", "phpcbf", "phpstan"],
+    expectedTooling: [
+      "drush",
+      "dr",
+      "composer",
+      "drupal-contrib-sync",
+      "phpunit",
+      "phpcs",
+      "phpcbf",
+      "phpstan",
+    ],
+  },
+  {
+    recipe: "wordpress-plugin",
+    answers: { name: "wordpress-plugin-app", php: "8.3", database: "mariadb:11.4", slug: "example" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["wp", "composer", "wordpress-plugin-sync", "phpunit"],
   },
   {
     recipe: "node-api",
@@ -153,6 +171,15 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "database", type: "mariadb:11.4" },
     ],
     expectedTooling: ["bee", "composer", "create-project", "php"],
+  },
+  {
+    recipe: "craft",
+    answers: { name: "craft-app", php: "8.3", database: "mariadb:11.4" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["craft", "craft-install", "composer", "create-project", "php"],
   },
   {
     recipe: "joomla",
@@ -276,6 +303,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "drupal",
       "drupal-cms",
       "drupal-contrib",
+      "wordpress-plugin",
       "fastapi",
       "rails",
       "jekyll",
@@ -285,6 +313,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "node-ts",
       "toolbox",
       "backdrop",
+      "craft",
       "joomla",
       "mean",
     ];
@@ -314,7 +343,6 @@ describe("lando init — canonical common-stack recipes", () => {
           recipe: canonical.recipe,
           nonInteractive: true,
           answers: canonical.answers,
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName).toBe(canonical.answers.name as string);
         expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
@@ -348,7 +376,7 @@ describe("lando init — canonical common-stack recipes", () => {
           const expectedToolingIds = [...canonical.expectedTooling].sort();
           expect(actualToolingIds).toEqual(expectedToolingIds);
           if (["drupal", "drupal-cms", "drupal-contrib"].includes(canonical.recipe)) {
-            for (const tool of ["drush", "phpcs", "phpcbf", "phpstan"]) {
+            for (const tool of ["drush", "dr", "phpcs", "phpcbf", "phpstan"]) {
               expect(tooling[tool]).toMatchObject({
                 service: "appserver",
                 cmd: [":drupal-local", tool],
@@ -373,7 +401,6 @@ describe("lando init — transaction and user-owned scaffolds", () => {
         yes: true,
         answers: { name: "marker-app" },
         userDataRoot: join(dir, "lando-data"),
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const landofile = await Bun.file(join(result.directory, ".lando.yml")).text();

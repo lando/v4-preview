@@ -2,6 +2,7 @@ import type { observeTlsPeer } from "@lando/http-client/tls-peer";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { PortNumber, PublicationObservation, ServiceName, StartedService } from "@lando/sdk/schema";
 import type {
+  AppNetworkReconcile,
   CertificateAuthorityShape,
   EventService,
   GlobalAppService,
@@ -19,6 +20,7 @@ import type {
   ForwardProbeRole,
   SchemeProbe,
 } from "./port-acquisition.ts";
+import type { ProcWalk } from "./proc-walk.ts";
 import type { HostPathAccess } from "./socket-proxy-ownership.ts";
 import type { SocketProxyServiceType } from "./socket-proxy-units.ts";
 
@@ -45,6 +47,9 @@ export interface ProxyGlobalApp {
   readonly observePublishPorts?: Context.Service.Shape<typeof GlobalAppService>["observePublishPorts"];
   readonly ensureProviderReady?: Effect.Effect<void, unknown>;
   readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, unknown>;
+  readonly reconcileAppNetworks?: (
+    service: ServiceName,
+  ) => Effect.Effect<AppNetworkReconcile | undefined, unknown>;
   readonly occupiedPublishPorts?: (
     ports: ReadonlyArray<PortNumber>,
   ) => Effect.Effect<ReadonlyArray<PortNumber>, unknown>;
@@ -125,6 +130,8 @@ export interface TraefikProxyDependencies {
   readonly router?: TraefikRouterLists;
   readonly routerPin?: TraefikRouterPin;
   readonly probeBind?: (host: string, port: number) => Effect.Effect<BindOutcome>;
+  /** Reads `/proc` to name the holder of an occupied preferred port. */
+  readonly procWalk?: ProcWalk;
   readonly probeTcpOpen?: (host: string, port: number) => Effect.Effect<boolean>;
   readonly probeForward?: (
     host: string,

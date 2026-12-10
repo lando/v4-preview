@@ -247,10 +247,17 @@ suite("compiled CLI managed MCP command completion", () => {
           messages: client.messages,
           stderr,
         });
-        // Then: the process releases the read without needing another container log line.
+        // Then: the process releases the read without needing another container log line. EOF
+        // stops the follower with its normal result; cancellation and SIGTERM abandon it silently.
         expect(exitCode).toBe(stop === "SIGTERM" ? 143 : 0);
         expect(stderr).toBe("");
-        expect(client.messages.filter((message) => message.id === requestId)).toEqual([]);
+        const replies = client.messages.filter((message) => message.id === requestId);
+        if (stop === "eof") {
+          expect(replies).toHaveLength(1);
+          const result = decodeTool(replies[0]).result;
+          expect(result.isError).toBe(false);
+          expect(result.structuredContent).toMatchObject({ ok: true, command: "app:logs" });
+        } else expect(replies).toEqual([]);
       } finally {
         await client.dispose();
       }

@@ -9,6 +9,7 @@ import {
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import delta from "./fixtures/x-extension-container-user.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   FIXTURE_PATH,
   loadNormalizedArtifact,
@@ -23,12 +24,14 @@ import { evolveHistoricalContainerUser } from "./x-extension-container-user-proo
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
+import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
 import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
@@ -36,7 +39,9 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 import { evolveHistoricalProbePort, evolveHistoricalServicePort } from "./x-extension-port-proof.ts";
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { evolveSchemaParity } from "./x-extension-schema-parity-proof.ts";
 import { evolveHistoricalServiceCreds } from "./x-extension-service-creds-proof.ts";
@@ -52,6 +57,7 @@ import {
 } from "./x-extension-tooling-shorthand-proof.ts";
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 
 const landofileWithUser = (user: JsonValue) => ({
   properties: {
@@ -217,18 +223,29 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(
-            evolveSchemaParity(
-              evolveHistoricalExtraArgs(
-                evolveHistoricalRouteText(
-                  evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalBuildSteps(
+    evolveHistoricalWhenStopped(
+      evolveHistoricalIni(
+        evolveHistoricalEnvironmentName(
+          evolveHistoricalScheduleOverlap(
+            evolveHistoricalPrimary(
+              evolveHistoricalMountCreateHostPath(
+                evolveHistoricalPackageCache(
+                  evolveHistoricalDotenv(
+                    evolveHistoricalRouteMembers(
+                      evolveSchemaParity(
+                        evolveHistoricalExtraArgs(
+                          evolveHistoricalRouteText(
+                            evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                          ),
+                        ),
+                        "bare",
+                      ),
+                      "bare",
+                    ),
+                  ),
                 ),
               ),
-              "bare",
             ),
           ),
         ),
@@ -236,7 +253,7 @@ test.each([
     ),
   );
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
-  expect(jsonEquals(expected, current)).toBe(true);
+  assertProofEquals(expected, current);
   const properties = current.properties;
   if (!isJsonObject(properties)) throw new TypeError("Missing properties");
   const services = properties.services;

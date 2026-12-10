@@ -102,10 +102,10 @@ describe("authoring expression slots", () => {
     });
   });
 
-  test.each(["path=${1:-/}; echo ${path}", "${@}", "${value%/*}"])(
-    "preserves shell-only text %s",
+  test.each(["path=${1:-/}; echo ${path}", "${@}", "${value%/*}", "${FOO:=x}"])(
+    "classifies shell text the loader cannot parse, %s, as invalid",
     (source) => {
-      expect(authoring.isPlainAuthoringString(source)).toBe(true);
+      expect(authoring.classifyAuthoringSource(source)).toBe("invalid");
     },
   );
 

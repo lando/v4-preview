@@ -18,6 +18,7 @@ const repoRoot = resolve(import.meta.dir, "../../../..");
 /** Rules that are narrow by design and deliberately excluded from the shared source-root tiers. */
 const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
   ["env-helper", ["plugins/service-lando/src/services"]],
+  ["cli-spawn-env", ["*/test", "plugins/*/test", "core/src/testing", "scripts"]],
 ]);
 
 const OWNER_EXCLUDING_RULES: ReadonlyMap<string, string> = new Map([

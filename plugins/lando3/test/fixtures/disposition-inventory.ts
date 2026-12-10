@@ -91,7 +91,6 @@ export const referenceVariants = [
   "cli:lando info --filter",
   "cli:lando info -s",
   "cli:lando rebuild -s",
-  "cli:lando logs -t",
   "cli:lando version --all",
   "cli:lando version --component",
   "cli:lando list",
@@ -529,7 +528,11 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       disposition: "target",
       owner: "build-hooks",
       golden: [
-        diagnostic(service(`type: node:22, ${key}: [echo ok]`), "rewritten", ["services", "s", "build"]),
+        diagnostic(
+          service(`type: node:22, ${key}: [echo ok]`),
+          key.startsWith("build") ? "needs-review" : "rewritten",
+          ["services", "s", "build"],
+        ),
       ],
     }),
   ),

@@ -70,7 +70,9 @@ test("coerces numeric and boolean load-time results to dotenv text", async () =>
     services: {
       web: {
         type: "php:8.3",
-        dotenv: { values: { PORT: "{{ recipe.port }}", DEBUG: "{{ recipe.debug }}" } },
+        dotenv: {
+          values: { PORT: "{{ recipe.port }}", DEBUG: "{{ recipe.debug }}", RATIO: "{{ recipe.ratio }}" },
+        },
       },
     },
   });
@@ -79,13 +81,13 @@ test("coerces numeric and boolean load-time results to dotenv text", async () =>
   const consumed = consumeSites({
     document: compiled.success.value,
     pendingSites: compiled.success.pendingSites,
-    context: { recipe: { port: 8080, debug: true } },
+    context: { recipe: { port: 8080, debug: true, ratio: 1e-7 } },
     scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
   });
   if (Result.isFailure(consumed)) throw consumed.failure;
   // Then the schema's scalar stringification is applied, not the value refused.
   expect(consumed.success.document).toMatchObject({
-    services: { web: { dotenv: { values: { PORT: "8080", DEBUG: "true" } } } },
+    services: { web: { dotenv: { values: { PORT: "8080", DEBUG: "true", RATIO: "0.0000001" } } } },
   });
   expect(consumed.success.pendingSites).toEqual([]);
 });

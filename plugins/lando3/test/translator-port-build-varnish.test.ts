@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { lowerBuildHooks } from "../src/build-hooks.ts";
 import { ClaimCursor } from "../src/claims.ts";
 import { lowerComposeFields } from "../src/compose-fields.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
@@ -68,18 +67,6 @@ test.each([
   expect(cursor.residuals(result.diagnostics)).toEqual([]);
 });
 
-test("blocks image builds with app hooks when the target cannot represent both families", () => {
-  // Given
-  const service = { api: 4, image: { imagefile: "FROM alpine:3.21" }, build: { app: "echo ready" } };
-  // When
-  const result = lowerBuildHooks(service, ctx, {});
-  // Then
-  expect(result.blocked).toBe(true);
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "unsupported", keyPath: [...ctx.keyPath, "build"] }),
-  );
-});
-
 test("materializes the implicit Varnish backend when none is authored", () => {
   // Given
   const service = { type: "varnish:6" };
@@ -113,7 +100,7 @@ test.each([
   expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
 });
 
-test("omits an unrepresentable service with one unsupported build diagnostic when imagefile and app hooks coexist", async () => {
+test("keeps an API-4 imagefile build and its app hook in one build block", async () => {
   // Given
   const translator = makeTestTranslator();
   const input = documentSet([
@@ -125,9 +112,13 @@ test("omits an unrepresentable service with one unsupported build diagnostic whe
   // When
   const result = await Effect.runPromise(translator.translate(input));
   // Then
-  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web");
-  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([
-    expect.objectContaining({ keyPath: [...ctx.keyPath, "build"] }),
-  ]);
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.web.build", {
+    context: ".",
+    dockerfile_inline: "FROM alpine:3.21",
+    app: [{ run: "echo ready" }],
+  });
+  Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   expect(result.diagnostics.filter(({ message }) => message.startsWith("Unclaimed"))).toEqual([]);
 });

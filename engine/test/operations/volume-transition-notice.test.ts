@@ -48,21 +48,26 @@ test.each([
   expect(appliedReads).toBe(0);
 });
 
+const localCaTrust = {
+  id: "lando.security:local-ca-trust",
+  phase: "app",
+  command: ["sh", "-c", "trust"],
+  advisory: { code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED", message: "m", remediation: "r" },
+};
+
 test.each([
-  ["app", false],
-  ["build", true],
-] as const)("a removed shadow keeps the warning with a %s-phase step", async (phase, advisesReinstall) => {
+  ["an app-phase step", [{ id: "install", phase: "app", command: { command: ["install"] } }], false],
+  ["a build-phase step", [{ id: "install", phase: "build", command: { command: ["install"] } }], true],
+  // The local CA install reinstalls nothing the volume held.
+  ["only an advisory app step", [localCaTrust], true],
+] as const)("a removed shadow keeps the warning with %s", async (_label, buildSteps, advisesReinstall) => {
   const desired = {
     ...plan,
     services: {
       [web.name]: {
         ...web,
         mounts: [appMount],
-        extensions: {
-          [SERVICE_FEATURES_EXTENSION_KEY]: {
-            buildSteps: [{ id: "install", phase, command: { command: ["install"] } }],
-          },
-        },
+        extensions: { [SERVICE_FEATURES_EXTENSION_KEY]: { buildSteps } },
       },
     },
   };
@@ -159,6 +164,8 @@ for (const path of paths) {
       'storage: [{ store: "lando-test-web-home-node-old", target: "/home/node" }]',
     );
     expect(warnings[0]?.remediation).toContain("services.web");
+    expect(warnings[0]?.body).toContain("lando storage:list");
+    expect(warnings[0]?.body).toContain("lando storage:prune");
     if (home.state === "persisted") {
       expect(warnings[0]?.body).toContain(home.store);
       expect(warnings[0]?.body).toContain(home.target);
@@ -218,7 +225,7 @@ test("home type changes omit the reattachment declaration", async () => {
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.body).toContain(previousHome.store);
   expect(warnings[0]?.body).toContain(previousHome.target);
-  expect(warnings[0]?.body).not.toContain("storage:");
+  expect(warnings[0]?.body).not.toContain("storage: [");
 });
 
 test.each(["start", "rebuild", "restart"] as const)(

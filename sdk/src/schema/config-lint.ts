@@ -30,10 +30,8 @@ export const ConfigLintViolation = Schema.Struct({
   message: Schema.String,
   /** Likely fix, such as the closest allowed key or a Compose disposition. */
   suggestion: Schema.optionalKey(Schema.String),
-  /** 1-based source line for diagnostics that can be located. */
-  line: Schema.optionalKey(Schema.Number),
-  /** 1-based source column for diagnostics that can be located. */
-  column: Schema.optionalKey(Schema.Number),
+  line: ValidationIssue.fields.line,
+  column: ValidationIssue.fields.column,
   duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
     description: "Both keys' positions when a YAML mapping repeats a key.",
   }),
@@ -44,6 +42,9 @@ export const ConfigLintViolation = Schema.Struct({
   ),
   source: ValidationIssue.fields.source,
   related: ValidationIssue.fields.related,
+}).annotate({
+  description:
+    "One structured Landofile lint finding. Includes the diagnostic rule, severity, affected configuration path, message and optional source location or suggestion.",
 });
 export type ConfigLintViolation = typeof ConfigLintViolation.Type;
 
@@ -87,6 +88,9 @@ export const ConfigLintResult = Schema.Struct({
   skipped: Schema.optionalKey(
     Schema.Array(ConfigLintSkipEntry).check(Schema.isMaxLength(CONFIG_LINT_UNAVAILABLE_SKIP_LIMIT + 1)),
   ).annotate({ description: "Bounded coverage omissions, separate from findings and validity." }),
+}).annotate({
+  description:
+    "Result of linting an application Landofile. Reports validity, ordered violations and any checks that could not be completed separately from the findings.",
 });
 export type ConfigLintResult = typeof ConfigLintResult.Type;
 export type ConfigLintSkip = NonNullable<ConfigLintResult["skipped"]>[number];

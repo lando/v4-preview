@@ -71,7 +71,6 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       metadata: args.metadata,
       ...(args.appName === undefined ? {} : { appName: args.appName }),
       ...(args.dataName === undefined ? {} : { dataName: args.dataName }),
-      ...(args.provider === undefined ? {} : { provider: args.provider }),
       ...(args.host === undefined ? {} : { host: args.host }),
       ...(args.projectFiles === undefined ? {} : { projectFiles: args.projectFiles }),
     }),

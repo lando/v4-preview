@@ -41,6 +41,15 @@ export const ValidationIssueSource = Schema.Union([
     path: ValidationIssuePath,
   }),
   Schema.Struct({
+    layer: Schema.Literal("recipe"),
+    recipe: Schema.String.annotate({ description: "Id of the recipe whose source declares the value." }),
+    file: Schema.optionalKey(Schema.String).annotate({
+      description:
+        "Absolute path of the recipe.yml or recipe.ts Lando read the declaration from; absent for a bundled recipe.",
+    }),
+    path: ValidationIssuePath.annotate({ description: "Location within that recipe's own source." }),
+  }),
+  Schema.Struct({
     layer: Schema.Literal("env"),
     variable: Schema.String,
     path: ValidationIssuePath,
@@ -69,6 +78,12 @@ export const ValidationIssue = Schema.Struct({
   }),
   source: Schema.optionalKey(ValidationIssueSource).annotate({
     description: "Physical source of the effective value, when known.",
+  }),
+  line: Schema.optionalKey(Schema.Number).annotate({
+    description: "One-based line of the issue in its authored source, when known.",
+  }),
+  column: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+    description: "One-based column of the issue in its authored source, when known.",
   }),
   related: Schema.optionalKey(
     Schema.Array(

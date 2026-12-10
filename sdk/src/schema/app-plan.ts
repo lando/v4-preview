@@ -5,10 +5,12 @@ import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
 import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
+import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
 import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
+import { isWildcardHostname } from "./hostname.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSource } from "./log-source.ts";
 import { DataStorePlan, MountPlan } from "./mounts.ts";
@@ -108,6 +110,10 @@ const ServicePlanFields = {
     description:
       "Native container init for direct-child signal forwarding and orphan reaping; absence retains provider defaults.",
   }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Lando's holding process runs in place of the service's entrypoint and command for this activation; set only by activation, never by a Landofile.",
+  }),
   environment: Environment,
   user: Schema.optionalKey(Schema.String),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
@@ -195,7 +201,10 @@ export const ServicePlan = Schema.Union([
     connection: Schema.optionalKey(Schema.Never),
     nonSqlCreds: Schema.optionalKey(Schema.Never),
   }),
-]);
+]).annotate({
+  description:
+    "Resolved description of one service in an application plan. Includes its selected type, artifact, mounts, listeners, dependencies and configuration; it does not report whether the service is running.",
+});
 export type ServicePlan = typeof ServicePlan.Type;
 
 /**
@@ -423,6 +432,25 @@ export const landoServiceNetworkAttachments = (
 };
 
 /**
+ * DNS aliases the router carries on every app's private bridge so Lando
+ * containers reach it by public names: the exact hostname of every planned
+ * route of the given plans, lower-cased and deduplicated in plan and route
+ * order. A wildcard route names no single host and contributes nothing.
+ */
+export const landoRouterNetworkAliases = (
+  plans: ReadonlyArray<Pick<AppPlan, "routes">>,
+): ReadonlyArray<string> =>
+  Array.from(
+    new Set(
+      plans.flatMap((plan) =>
+        plan.routes.flatMap((route) =>
+          isWildcardHostname(route.hostname) ? [] : [route.hostname.toLowerCase()],
+        ),
+      ),
+    ),
+  );
+
+/**
  * One file-sync session entry on an `AppPlan`.
  *
  * Emitted by `AppPlanner` when the selected provider declares
@@ -568,6 +596,9 @@ export const AppPlan = Schema.Struct({
       globalServices: Schema.Array(Schema.String),
     }),
   ).annotate({ description: "Global services that must be running before application start." }),
+}).annotate({
+  description:
+    "Provider-neutral plan for an application after its Landofile and service contributions have been resolved. Contains service plans, routes, data stores, networking and file-sync intent; it describes desired configuration rather than observed runtime state.",
 });
 export type AppPlan = typeof AppPlan.Type;
 
@@ -584,8 +615,25 @@ export const AppliedAppPlan = Schema.Struct({
 });
 export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: never };
 
+/**
+ * Plugins and features add service environment after authored validation, so the executable plan
+ * repeats the name rule. Historical applied plans keep the broader `Environment` and stay readable.
+ */
+const executableServices = appliedPlanFields.services.check(
+  Schema.makeFilter(
+    (services) =>
+      Object.entries(services).flatMap(([name, service]) =>
+        Object.keys(service.environment)
+          .filter((key) => !isAssignableEnvironmentName(key))
+          .map((key) => ({ path: [name, "environment", key], issue: EQUALS_IN_ENVIRONMENT_NAME.message })),
+      ),
+    { "lando/issue-reason": EQUALS_IN_ENVIRONMENT_NAME.reason },
+  ),
+);
+
 export const CurrentExecutableAppPlan = Schema.Struct({
   ...appliedPlanFields,
+  services: executableServices,
   events: eventPlanField,
   valueModel: Schema.Literal(1).annotate({
     description: "Required current descriptor model marker; never defaulted during decoding.",

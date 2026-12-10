@@ -1,4 +1,5 @@
-import { resolveLandoRoots } from "@lando/paths";
+import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
+import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
 import { type FailureRole, ValidationIssue } from "@lando/sdk/schema";
@@ -12,6 +13,7 @@ export { renderJsonBugReport, renderPlainBugReport } from "./bug-report-render";
 export type RendererMode = "lando" | "plain" | "json" | "verbose";
 
 export interface BugReportContext {
+  readonly coldConfig?: ColdConfigSnapshot | undefined;
   readonly commandId: string;
   readonly appId?: string;
   readonly providerId?: string;
@@ -80,7 +82,23 @@ export const buildBugReport = (input: {
     current = cause.cause;
   }
   const ctx = input.context;
-  const cacheDir = ctx.cacheRoot ?? resolveLandoRoots({ env: input.sourceEnv ?? process.env }).userCacheRoot;
+  let cacheDir = ctx.cacheRoot;
+  if (cacheDir === undefined) {
+    try {
+      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+        "userCacheRoot",
+      ]).userCacheRoot;
+    } catch (error) {
+      if (
+        !(
+          error instanceof InvalidConfigFile ||
+          error instanceof InvalidConfigRoot ||
+          error instanceof RejectedEnvRoot
+        )
+      )
+        throw error;
+    }
+  }
   const diagnostics = [error, ...causes];
   const app = error.app;
   const appId =
@@ -98,14 +116,17 @@ export const buildBugReport = (input: {
   const causeFields = causes
     .toReversed()
     .reduce<ReadonlyArray<readonly [string, string]>>(
-      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause)),
+      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString)),
       [],
     );
   const deepest = causes.at(-1);
   const extra = mergeExtraFields(
-    [...(deepest === undefined ? [] : [["cause", deepest._tag] as const]), ...causeFields],
-    diagnosticFields(error),
-  ).map(([key, value]) => [key, redactor.redactString(value)] as const);
+    [
+      ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
+      ...causeFields,
+    ],
+    diagnosticFields(error, redactor.redactString),
+  );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
   const text: Record<"message" | "remediation", string[]> = { message: [], remediation: [] };
@@ -130,8 +151,9 @@ export const buildBugReport = (input: {
     remediation: redactor.redactString(text.remediation.join(" ")),
     appId: appId === undefined ? undefined : redactor.redactString(appId),
     providerId: providerId === undefined ? undefined : redactor.redactString(providerId),
-    logsDir: redactor.redactString(`${cacheDir.replace(/\/+$/u, "")}/logs`),
-    cacheDir: redactor.redactString(cacheDir),
+    logsDir:
+      cacheDir === undefined ? "Unavailable" : redactor.redactString(`${cacheDir.replace(/\/+$/u, "")}/logs`),
+    cacheDir: cacheDir === undefined ? "Unavailable" : redactor.redactString(cacheDir),
     ...(issues.length === 0
       ? {}
       : { issues: Schema.decodeUnknownSync(Schema.Array(ValidationIssue))(redactor.redactValue(issues)) }),

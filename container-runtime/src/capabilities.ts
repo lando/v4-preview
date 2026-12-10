@@ -167,6 +167,7 @@ export interface ProviderCapabilityConstants {
   readonly composePreservedPaths?: ProviderCapabilitiesShape["composePreservedPaths"];
   readonly composeServiceFields?: ProviderCapabilitiesShape["composeServiceFields"];
   readonly authoredNetworks?: ProviderCapabilitiesShape["authoredNetworks"];
+  readonly appNetworkAttach?: ProviderCapabilitiesShape["appNetworkAttach"];
   readonly providerExtensions: ProviderCapabilitiesShape["providerExtensions"];
   readonly hostProxy?: ProviderCapabilitiesShape["hostProxy"];
   readonly agentSocket?: AgentSocketProviderCapabilities;
@@ -183,12 +184,14 @@ export const buildProviderCapabilities = (
     multiServiceApply: true,
     serviceExec: true,
     serviceInit: true,
+    parkedServices: true,
     serviceLogs: true,
     serviceLogSources: true,
     serviceHealth: constants.serviceHealth,
     hostReachability: "emulated",
     sharedCrossAppNetwork: true,
     ...(constants.authoredNetworks === undefined ? {} : { authoredNetworks: constants.authoredNetworks }),
+    ...(constants.appNetworkAttach === undefined ? {} : { appNetworkAttach: constants.appNetworkAttach }),
     persistentStorage: true,
     bindMounts: constants.bindMounts,
     bindMountPerformance: constants.bindMountPerformance,

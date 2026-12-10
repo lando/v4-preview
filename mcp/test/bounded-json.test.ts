@@ -8,6 +8,27 @@ import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Option, Schema } from "effect";
 
 describe("bounded MCP JSON", () => {
+  test("masks inline mount content exactly as value redaction does", async () => {
+    // Given
+    const redactor = createRedactor("secrets", { values: [] });
+    const value = {
+      mounts: [
+        {
+          type: "inline",
+          target: "/etc/php.ini",
+          content: "memory_limit = 1G\n",
+          mode: 0o444,
+          readOnly: true,
+        },
+      ],
+    };
+    // When
+    const projected = await Effect.runPromise(redactBoundedJsonValue(value, redactor, "inline payload"));
+    // Then
+    expect(JSON.stringify(projected)).not.toContain("memory_limit");
+    expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
+  });
+
   test("matches native JSON string semantics for astral and surrogate strings", async () => {
     // Given
     const value = {

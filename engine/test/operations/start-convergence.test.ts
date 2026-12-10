@@ -121,6 +121,7 @@ test("a whole-app start removes a removed service's owned container and drops it
   const seen: Array<ApplyOptions | undefined> = [];
   const harness = makeHarness({
     plannedApp: desired,
+    resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(withAdminer)),
     providerOverrides: containers.providerOverrides,
     onApply: (appliedPlan, options) => {
       seen.push(options);
@@ -143,13 +144,59 @@ test("a whole-app start removes a removed service's owned container and drops it
   const notices = byTag(harness.events, "message.info");
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
   expect(notices[0]?.body).not.toContain("lando destroy --volumes");
   // The full desired plan replaces the applied record instead of carrying the removed service.
   expect(seen[0]?.complete).toBe(true);
   expect(seen[0]?.recordedPlan).toBeUndefined();
   expect(Object.keys(record.read()?.services ?? {})).toEqual([String(web.name)]);
   expect(record.read()?.stores).toEqual([]);
+});
+
+test("removing a service keeps its shared data store in use without suggesting prune", async () => {
+  const shared = { ...web, mounts: adminer.mounts };
+  const applied: AppPlan = {
+    ...withAdminer,
+    services: {
+      [web.name]: shared,
+      [adminer.name]: {
+        ...adminer,
+        mounts: [
+          ...adminer.mounts,
+          { type: "volume", store: "global-data", target: PortablePath.make("/global"), readOnly: false },
+          { type: "volume", store: "shared-cache", target: PortablePath.make("/cache"), readOnly: false },
+        ],
+      },
+    },
+    stores: [
+      ...withAdminer.stores,
+      { name: "global-data", kind: "data", scope: "global" },
+      { name: "shared-cache", kind: "cache", scope: "global" },
+      { name: "unmounted-data", kind: "data", scope: "app" },
+    ],
+  };
+  const remaining = { ...desired, services: { [web.name]: shared }, stores: withAdminer.stores };
+  const containers = runningContainer();
+  const harness = makeHarness({
+    plannedApp: remaining,
+    resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(applied)),
+    providerOverrides: containers.providerOverrides,
+  });
+
+  const result = await Effect.runPromise(
+    startApp({}, { ...target, plan: remaining }).pipe(Effect.provide(harness.layer)),
+  );
+
+  expect(result.servicesRemoved).toEqual([String(adminer.name)]);
+  const notices = removalNotices(harness);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("in use");
+  expect(notices[0]?.body).toContain("global-data");
+  expect(notices[0]?.body).not.toContain("shared-cache");
+  expect(notices[0]?.body).not.toContain("unmounted-data");
+  expect(notices[0]?.body).not.toContain("lando storage:prune");
 });
 
 test("upgrade removes an unlabeled service dropped from the recorded plan's successor", async () => {
@@ -394,7 +441,7 @@ test("whole-app rebuild replaces the record through the complete start apply", a
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) => {
@@ -414,7 +461,8 @@ test("whole-app rebuild replaces the record through the complete start apply", a
   const notices = removalNotices(harness);
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
   expect(seen.at(-1)?.complete).toBe(true);
   expect(Object.keys(record.read()?.services ?? {})).toEqual([String(web.name)]);
 });
@@ -430,7 +478,7 @@ test("a whole-app restart removes, reports, and announces a service the Landofil
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) =>
@@ -447,7 +495,8 @@ test("a whole-app restart removes, reports, and announces a service the Landofil
   const notices = removalNotices(harness);
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
 });
 
 test("a selected restart omits servicesRemoved and publishes no removal notice", async () => {

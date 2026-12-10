@@ -69,10 +69,16 @@ expression belongs there:
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
-`proxy`, `services`) fail there with `Planner scopes require a string site.`
-because they only ever fill text. Helpers with a known return type must
-match the site, so `name: "{{ number(env.PORT) }}"` fails too. Unknown keys
-and reserved map keys fail the same as before.
+`proxy`, `services`) fail there because they only ever fill text:
+`packageCache: "{{ app.name }}"` reports `Plan-time scope "app" can only
+fill text fields.` Helpers with a known return type must match the site, so
+`name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a
+number, which this field does not accept.` At any field the expression has
+to parse and name helpers and scopes Lando has: `{{ lowr(env.NAME) }}`
+reports `Expression calls unknown helper "lowr".`, and a shell form the
+loader can't read, like `${HOME:=/root}`, reports `Unsupported shell
+parameter operator ":=".` A field that accepts several types reports each
+of these once. Unknown keys and reserved map keys fail the same as before.
 
 A success `value` is the authored shape: a plain field comes back as the
 literal, and an expression field comes back as a parsed
@@ -88,7 +94,8 @@ and accepts typed expressions inside build blocks. See the
 [authored and resolved examples](./json-schema-artifacts.mdx). At a typed field it accepts the
 literal or one whole `{{ ... }}`, with `{{-` / `-}}` trim markers allowed
 inside the braces. Surrounding text is not whole. JSON Schema can't parse the
-expression, so that document doesn't check scopes or helper types. A valid
+expression, so that document doesn't check scopes, helpers, or shell forms
+like `${HOME:=/root}`. A valid
 body that contains a quoted `}}` or adjacent object-closing braces, for
 example `{{ length({a:{b:1}}) }}`, is accepted by the loader and by
 `LandofileStandardSchema`, but the editor pattern can't match it.
@@ -149,7 +156,17 @@ const planner = yield* Effect.promise(async () =>
   }),
 );
 const plannerIssue = ("issues" in planner && planner.issues ? planner.issues : [])[0];
-expect(plannerIssue?.message).toMatch(/Planner scopes require a string site/);`}
+expect(plannerIssue?.message).toBe('Plan-time scope "app" can only fill text fields.');
+const typed = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ number(env.STANDARD_DEMO_PORT) }}",
+    services: { web: { type: "node:22", environment: { LIST: '{{ split(env.STANDARD_DEMO_LIST, ",") }}' } } },
+  }),
+);
+expect(("issues" in typed && typed.issues ? typed.issues : []).map((issue) => issue.message)).toEqual([
+  "The expression returns a number, which this field does not accept.",
+  "The expression returns an array, which this field does not accept.",
+]);`}
         displayCode={`import { LandofileStandardSchema } from "@lando/sdk/schema/standard";
 
 const valid = await LandofileStandardSchema["~standard"].validate({
@@ -174,8 +191,27 @@ const planner = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
   services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
 });
-// planner.issues[0].message: "boolean authoring site: Planner scopes require a string site."`}
+// planner.issues[0].message: 'Plan-time scope "app" can only fill text fields.'`}
       />
     </Step>
+    <Hidden reason="Unknown helpers and unreadable shell forms fail once at any field">
+      <Step name="reject-unknown-helper-and-shell-form">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const result = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ lowr(env.STANDARD_DEMO_NAME) }}",
+    services: { web: { type: "node:22", environment: { HOME_DIR: "$" + "{HOME:=/root}" } } },
+  }),
+);
+expect(("issues" in result && result.issues ? result.issues : []).map((issue) => issue.message)).toEqual([
+  'Expression calls unknown helper "lowr".',
+  'Unsupported shell parameter operator ":=".',
+]);`}
+        />
+      </Step>
+    </Hidden>
   </Scenario>
 </Guide>

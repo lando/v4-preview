@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
+import { loadLandofileFile } from "../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 let root = "";
@@ -178,6 +179,14 @@ test.each(["healthcheck", "readiness"] as const)("refuses mixed %s timing from o
       }),
     ),
   );
+  const failure = await Effect.runPromise(Effect.flip(loadLandofileFile(join(root, ".lando.yml"))));
+  expect(failure).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [
+      expect.objectContaining({ path: ["services", "web", role, "interval"], line: 6, column: 7 }),
+      expect.objectContaining({ path: ["services", "web", role, "timeout"], line: 7, column: 7 }),
+    ],
+  });
 });
 
 for (const upper of [

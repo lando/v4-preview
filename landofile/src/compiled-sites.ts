@@ -6,7 +6,7 @@ import {
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeMembers,
 } from "@lando/sdk/expressions";
-import { type ValueOrigins, isPlainRecord } from "@lando/sdk/landofile";
+import { type ValueOrigins, eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
 import {
   isServiceDotenvValuePath,
   isServiceEnvironmentValuePath,
@@ -20,11 +20,11 @@ import {
   type ValidationIssueSource,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
+import { numberText } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import { type InvocationProgram, evaluateInvocationSite, siteExpression } from "./invocation-sites.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
 import { ROUTE_URL_SITE_REMEDIATION } from "./route-url-expression.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 import { readsServiceUrl } from "./service-url-reads.ts";
 
 export * from "./invocation-sites.ts";
@@ -113,7 +113,9 @@ export const instantiateInvocation = (input: {
           (site.path[0] === "cmds" && typeof site.path[1] === "number" && site.path[2] === "env");
         const normalized =
           environment && (typeof result === "number" || typeof result === "boolean")
-            ? String(result)
+            ? typeof result === "number"
+              ? numberText(result)
+              : String(result)
             : result;
         value = replaceSiteValue(value, site.path, normalized);
       }
@@ -234,7 +236,11 @@ export const consumeSites = (input: {
     const dotenvValue = isServiceDotenvValuePath(site.path);
     const renderNumber =
       (input.renderText || dotenvValue) && typeof value === "number" && Number.isFinite(value);
-    const rendered = renderNumber || (dotenvValue && typeof value === "boolean") ? String(value) : value;
+    const rendered = renderNumber
+      ? numberText(value)
+      : dotenvValue && typeof value === "boolean"
+        ? String(value)
+        : value;
     // A dotenv value is written into a project file, so a deferred binding or any
     // non-scalar result is refused here instead of surfacing as a decode failure later.
     if (dotenvValue && typeof rendered !== "string") {

@@ -11,14 +11,22 @@ import {
   type ProviderCapabilities,
   ProviderId,
 } from "@lando/core/schema";
-import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
+import {
+  AppPlanner,
+  ConfigService,
+  LandofileService,
+  PluginRegistry,
+  RuntimeProviderRegistry,
+} from "@lando/core/services";
 import { readFreshAppCommandCacheForCwd } from "@lando/engine/cache/command-index-writer";
 import { appCommandCachePath, appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
+import { commandWarningFromEvent } from "@lando/engine/services/command-warnings";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
+import { GlobalConfig, type LandofileShape } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { DateTime, Effect, Layer, Schema } from "effect";
 import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 
 const providerId = ProviderId.make("lando");
@@ -67,13 +75,18 @@ const withRefreshFixture = async <T>(
     readonly refresh: Effect.Effect<AppCacheRefreshResult, unknown>;
   }) => Promise<T>,
   scripts: ReadonlyArray<string> = [],
+  options: {
+    readonly tooling?: NonNullable<LandofileShape["tooling"]>;
+    /** Global `commandAliases`, under which the app's policy layers. */
+    readonly global?: GlobalConfig["commandAliases"];
+  } = {},
 ): Promise<T> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-aliases-")));
   const cacheRoot = join(root, "cache");
   const landofile = {
     name: "alias-refresh",
     services: {},
-    tooling: { hello: { cmds: ["echo hi"] } },
+    tooling: options.tooling ?? { hello: { cmds: ["echo hi"] } },
     commandAliases,
   } satisfies LandofileShape;
   const plan: AppPlan = attachEffectiveTooling(
@@ -96,7 +109,20 @@ const withRefreshFixture = async <T>(
     },
     landofile.tooling,
   );
+  const globalConfig = Effect.succeed(
+    Schema.decodeUnknownSync(GlobalConfig)(
+      options.global === undefined ? {} : { commandAliases: options.global },
+    ),
+  );
   const layer = Layer.mergeAll(
+    Layer.succeed(
+      ConfigService,
+      ConfigService.of({
+        load: globalConfig,
+        get: <K extends keyof GlobalConfig>(key: K) =>
+          Effect.map(globalConfig, (config): GlobalConfig[K] => config[key]),
+      }),
+    ),
     Layer.succeed(
       LandofileService,
       LandofileService.of({ discover: Effect.succeed(literalLandofile(landofile, root)) }),
@@ -114,6 +140,7 @@ const withRefreshFixture = async <T>(
             contributes: { commands: [{ id: "db:seed", summary: "Seed database." }] },
           },
         ]),
+        declaredProviderCapabilities: () => capabilities,
         load: () => Effect.die("plugin load must not run"),
         loadServiceType: () => Effect.die("service type load must not run"),
         loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -124,7 +151,6 @@ const withRefreshFixture = async <T>(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.die("provider must not be selected"),
       }),
     ),
@@ -138,7 +164,9 @@ const withRefreshFixture = async <T>(
       await mkdir(join(path, ".."), { recursive: true });
       await writeFile(path, "# ---\n# desc: Script task\n# ---\necho script\n");
     }
-    const refresh = refreshAppCache({ cwd: root, cacheRoot }).pipe(Effect.provide(layer));
+    const refresh = refreshAppCache({ capabilities: "declared-first", cwd: root, cacheRoot }).pipe(
+      Effect.provide(layer),
+    );
     return await run({
       cachePath: appCommandCachePath(cacheRoot, landofile.name, root),
       toolingCachePath: appToolingCompilationCachePath(cacheRoot, root),
@@ -192,7 +220,8 @@ test.each([
 );
 
 // A reserved scratch name breaks only its own script: invocation refuses it, siblings keep working.
-test.each([{}, { enabled: false }, { disabled: ["run"] }, { custom: { run: "app:run" } }])(
+// No alias policy may name a reserved name (planning rejects one), so only `enabled` can vary here.
+test.each([{}, { enabled: false }])(
   "reserved scratch-name scripts index beside their siblings under alias policy %j",
   async (policy) => {
     // Given
@@ -235,7 +264,8 @@ test("the built-in keeps a reserved name a script also claims", async () => {
   );
 });
 
-test.each([{ enabled: false }, { disabled: ["info"] }, { custom: { info: "app:hello" } }])(
+// No policy may name `info`, a fixed alias (planning rejects one), so only `enabled` can vary here.
+test.each([{}, { enabled: false }])(
   "canonical script collisions still fail under alias policy %j",
   async (policy) => {
     // Given
@@ -265,7 +295,8 @@ test("valid nested scripts and Landofile precedence survive refresh", async () =
       const result = await Effect.runPromise(refresh);
       const cache = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: root, cacheRoot }));
       const route = await Effect.runPromise(resolveToolingRoute("app:db:seed", { cwd: root, cacheRoot }));
-      const bare = await Effect.runPromise(resolveToolingRoute("db:seed", { cwd: root, cacheRoot }));
+      // A nested script claims no top-level name (bare db:seed is the bundled SQL plugin's id).
+      const bare = await Effect.runPromise(resolveToolingRoute("env:init", { cwd: root, cacheRoot }));
       // Then
       expect(result.commandsCompiled).toBe(4);
       expect(cache?.entries.map(({ id }) => id)).toEqual([
@@ -342,3 +373,63 @@ test("app cache refresh accepts built-in and compiled tooling alias targets", as
 });
 
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
+
+/** The tasks refresh warns about as shadowed, as the warning events it publishes report them. */
+const shadowWarnings = async (
+  tooling: NonNullable<LandofileShape["tooling"]>,
+  global: GlobalConfig["commandAliases"],
+) =>
+  withRefreshFixture(
+    {},
+    async ({ refresh }) => {
+      const shadows: Array<{ readonly task: string | undefined; readonly reason: string | undefined }> = [];
+      await Effect.runPromise(
+        refresh.pipe(
+          Effect.provide(LandoEventService.layer),
+          Effect.provideService(LandoEventService.EventPublicationObserver, (event) =>
+            Effect.sync(() => {
+              const warning = commandWarningFromEvent(event);
+              if (warning?.code === "LANDO_TOOLING_SHADOWED")
+                shadows.push({ task: warning.context?.task, reason: warning.context?.reason });
+            }),
+          ),
+        ),
+      );
+      return shadows;
+    },
+    [],
+    { tooling, global },
+  );
+
+interface ShadowRow {
+  readonly label: string;
+  readonly global: GlobalConfig["commandAliases"];
+  readonly expected: Array<{ readonly task: string | undefined; readonly reason: string | undefined }>;
+}
+
+const shadowRows: ShadowRow[] = [
+  { label: "no global policy", global: undefined, expected: [{ task: "version", reason: "built-in-alias" }] },
+  { label: "a global disabled entry", global: { disabled: ["version"] }, expected: [] },
+  { label: "global aliases switched off", global: { enabled: false }, expected: [] },
+];
+
+test.each(shadowRows)(
+  "refresh warns about the task a built-in alias takes under $label",
+  async ({ global, expected }) => {
+    // Given a task named version, which the built-in alias takes unless a policy frees the name
+    // When
+    const warnings = await shadowWarnings({ version: { cmds: ["echo task"] } }, global);
+    // Then
+    expect(warnings).toEqual(expected);
+  },
+);
+
+test("refresh warns about a task whose bare name a global custom binding takes", async () => {
+  // When
+  const warnings = await shadowWarnings(
+    { hello: { cmds: ["echo hi"] } },
+    { custom: { hello: "meta:version" } },
+  );
+  // Then
+  expect(warnings).toEqual([{ task: "hello", reason: "custom-alias" }]);
+});

@@ -8,7 +8,6 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { loadLandofileFile } from "@lando/engine/services/landofile-live";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { AppPlanner } from "@lando/engine/services/planner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import {
@@ -29,6 +28,7 @@ import {
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Stream } from "effect";
 import { assertServiceContainerRunning } from "./compose-fixture-container-state.ts";
 
@@ -217,10 +217,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
     );
     const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
     plan = await Effect.runPromise(
-      AppPlanner.pipe(
-        Effect.flatMap((planner) => planner.plan(landofile, capabilities)),
-        Effect.provide(plannerLayer),
-      ),
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
 
     for (const service of Object.values(plan.services)) {
@@ -395,8 +392,7 @@ const rejectFixtureBeforeProviderCall = async (fixture: RejectedFixtureCase): Pr
     };
 
     const exit = await Effect.runPromiseExit(
-      AppPlanner.pipe(
-        Effect.flatMap((planner) => planner.plan(landofile, providerLandoCapabilitiesForPlatform("linux"))),
+      planWithCapabilities(landofile, providerLandoCapabilitiesForPlatform("linux")).pipe(
         Effect.flatMap((plan) => bringUp(plan, { api: guardedApi })),
         Effect.provide(plannerLayer),
       ),

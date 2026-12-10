@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mergeGlobalConfigSources, readGlobalConfigSources } from "@lando/paths/config-sources";
-import { envOverlay } from "@lando/paths/overlay";
-import type { LogLevel } from "@lando/sdk/schema";
+import { type ColdConfigSnapshot, type ConfigRequest, acquireColdConfig } from "@lando/paths";
+import { configRecord } from "@lando/paths/config-sources";
+import type { ColorMode, LogLevel } from "@lando/sdk/schema";
 
 import type { BootstrapLevel } from "./bootstrap.ts";
+import { runtimeConfigInputs } from "./config-inputs.ts";
 import type { LandoRuntimeOptions, LibraryRendererMode } from "./runtime-options.ts";
 
 export type CliTelemetrySource = "flag" | "env" | "config" | "default";
@@ -16,9 +17,15 @@ export interface CliTelemetryState {
 interface CliOutputSelections {
   logLevel: LogLevel;
   rendererMode: LibraryRendererMode;
+  /** Unset until the CLI resolves its selections; the IO's own mode applies until then. */
+  colorMode: ColorMode | undefined;
 }
 
-const defaults: Readonly<CliOutputSelections> = { logLevel: "none", rendererMode: "lando" };
+const defaults: Readonly<CliOutputSelections> = {
+  logLevel: "none",
+  rendererMode: "lando",
+  colorMode: undefined,
+};
 const baseline = { ...defaults };
 const outputSelections = new AsyncLocalStorage<CliOutputSelections>();
 const currentOutputSelections = () => outputSelections.getStore() ?? baseline;
@@ -33,6 +40,11 @@ export const setActiveLogLevel = (level: LogLevel): void => {
 export const activeRendererMode = (): LibraryRendererMode => currentOutputSelections().rendererMode;
 export const setActiveRendererMode = (mode: LibraryRendererMode): void => {
   currentOutputSelections().rendererMode = mode;
+};
+
+export const activeColorMode = (): ColorMode | undefined => currentOutputSelections().colorMode;
+export const setActiveColorMode = (mode: ColorMode): void => {
+  currentOutputSelections().colorMode = mode;
 };
 
 const DEFAULT_LOWER_TIER_NOTIFY_COMMANDS = new Set(["meta:update"]);
@@ -74,78 +86,78 @@ export const effectiveBootstrapForCommand = (
     : declared;
 };
 
-const configuredNotifyCommands = (
-  env: Readonly<Record<string, string | undefined>>,
-): ReadonlyArray<string> => {
-  const config = mergeGlobalConfigSources(
-    readGlobalConfigSources({ env, sources: { user: true, env: true } }),
-  ).tree;
-  const notify = config.notify;
-  if (typeof notify !== "object" || notify === null || Array.isArray(notify)) return [];
-  if (("enabled" in notify && notify.enabled === false) || !("commands" in notify)) return [];
-  if (!Array.isArray(notify.commands)) return [];
-  return notify.commands.filter((entry): entry is string => typeof entry === "string");
+const configuredNotifyCommands = ({
+  setting,
+}: ReturnType<typeof acquireColdConfig>): ReadonlyArray<string> | undefined => {
+  const enabled = setting(["notify", "enabled"]);
+  const commands = setting(["notify", "commands"]);
+  const notify = setting(["notify"]);
+  if (notify._tag === "known" && !configRecord(notify.value)) return undefined;
+  if (enabled._tag !== "absent" && !(enabled._tag === "known" && typeof enabled.value === "boolean"))
+    return undefined;
+  if (commands._tag === "absent") return [];
+  if (
+    commands._tag !== "known" ||
+    !Array.isArray(commands.value) ||
+    !commands.value.every((entry) => typeof entry === "string")
+  )
+    return undefined;
+  return enabled._tag === "known" && enabled.value === false ? [] : commands.value;
 };
 
 export const resolveEffectiveCliBootstrap = (
   commandId: string,
   declared: BootstrapLevel,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  snapshot?: ColdConfigSnapshot,
 ): BootstrapLevel => {
   try {
-    return effectiveBootstrapForCommand(commandId, declared, configuredNotifyCommands(env));
+    const commands = configuredNotifyCommands(acquireColdConfig({ env, coldConfig: snapshot }));
+    // meta:update normally promotes for its default notification, but not when
+    // the notification policy cannot be read: keep the declared repair path.
+    return commands === undefined ? declared : effectiveBootstrapForCommand(commandId, declared, commands);
   } catch {
-    return DEFAULT_LOWER_TIER_NOTIFY_COMMANDS.has(commandId) ? "commands" : declared;
+    return declared;
   }
 };
 
-const telemetryEnabledFromEnvOverlay = (
-  env: Readonly<Record<string, string | undefined>>,
-): boolean | undefined => {
-  const telemetry = envOverlay(env).telemetry;
-  if (typeof telemetry !== "object" || telemetry === null || Array.isArray(telemetry)) return undefined;
-  const enabled = (telemetry as { readonly enabled?: unknown }).enabled;
-  return typeof enabled === "boolean" ? enabled : undefined;
-};
+const telemetryFromSources = (flagEnabled: boolean | undefined, inputs: ConfigRequest): CliTelemetryState => {
+  if (flagEnabled !== undefined) return { enabled: flagEnabled, source: "flag" };
 
-const telemetryEnabledFromConfigFile = (
-  env: Readonly<Record<string, string | undefined>>,
-): boolean | undefined => {
-  const config = mergeGlobalConfigSources(
-    readGlobalConfigSources({ env, sources: { user: true, env: true } }).filter(
-      (layer) => layer.layer !== "env",
-    ),
-  ).tree;
-  const telemetry = config.telemetry;
-  if (typeof telemetry !== "object" || telemetry === null || Array.isArray(telemetry)) return undefined;
-  const enabled = (telemetry as { readonly enabled?: unknown }).enabled;
-  return typeof enabled === "boolean" ? enabled : undefined;
+  try {
+    const { setting } = acquireColdConfig(inputs);
+    const enabled = setting(["telemetry", "enabled"]);
+    switch (enabled._tag) {
+      case "known":
+        return { enabled: enabled.value === true, source: enabled.layer.layer === "env" ? "env" : "config" };
+      case "ambiguous":
+        return { enabled: false, source: "env" };
+      case "unreadable":
+        return { enabled: false, source: "config" };
+      case "absent": {
+        const telemetry = setting(["telemetry"]);
+        if (telemetry._tag === "known" && !configRecord(telemetry.value))
+          return { enabled: false, source: telemetry.layer.layer === "env" ? "env" : "config" };
+        return { enabled: true, source: "default" };
+      }
+    }
+  } catch {
+    return { enabled: false, source: "config" };
+  }
 };
 
 export const resolveCliTelemetryState = (
   flagEnabled?: boolean,
   env: Readonly<Record<string, string | undefined>> = process.env,
-): CliTelemetryState => {
-  if (flagEnabled !== undefined) return { enabled: flagEnabled, source: "flag" };
-
-  const envEnabled = telemetryEnabledFromEnvOverlay(env);
-  if (envEnabled !== undefined) return { enabled: envEnabled, source: "env" };
-
-  try {
-    const configEnabled = telemetryEnabledFromConfigFile(env);
-    if (configEnabled !== undefined) return { enabled: configEnabled, source: "config" };
-  } catch {
-    return { enabled: true, source: "default" };
-  }
-
-  return { enabled: true, source: "default" };
-};
+  coldConfig?: ColdConfigSnapshot,
+): CliTelemetryState => telemetryFromSources(flagEnabled, { env, coldConfig });
 
 export const resolveCliTelemetryEnabled = (): boolean => resolveCliTelemetryState().enabled;
 
 export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
   options: LandoRuntimeOptions & { readonly bootstrap: TBootstrap },
   env: Readonly<Record<string, string | undefined>> = process.env,
+  snapshot?: ColdConfigSnapshot,
 ): LandoRuntimeOptions & {
   readonly bootstrap: TBootstrap;
   readonly interaction: NonNullable<LandoRuntimeOptions["interaction"]>;
@@ -156,7 +168,7 @@ export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
   telemetry:
     options.bootstrap === "none"
       ? (options.telemetry ?? false)
-      : resolveCliTelemetryState(options.telemetry, env).enabled,
+      : telemetryFromSources(options.telemetry, runtimeConfigInputs(options, env, snapshot)).enabled,
   logLevel: options.logLevel ?? activeLogLevel(),
   renderer: options.renderer ?? activeRendererMode(),
 });

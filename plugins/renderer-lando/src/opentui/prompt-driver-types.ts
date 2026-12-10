@@ -54,6 +54,7 @@ export interface RenderableLike extends EventEmitterLike {
   content?: string | { readonly chunks?: ReadonlyArray<unknown> };
   width?: number | string;
   height?: number | string;
+  gap?: number | `${number}%` | null | undefined;
   flexDirection?: string | null | undefined;
   visible?: boolean;
 }

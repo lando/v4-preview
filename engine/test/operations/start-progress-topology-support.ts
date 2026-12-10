@@ -419,7 +419,6 @@ export const makeHarness = (
       }),
     ...(options.resourceOwnership === undefined ? {} : { resourceOwnership: options.resourceOwnership }),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(capabilities),
     select: selectProvider,
     resolveAppliedPlan: (
       root: AbsolutePath,
@@ -460,7 +459,7 @@ export const makeHarness = (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, _capabilities, options) =>
+        plan: (landofile, options) =>
           Effect.succeed(
             landofile.document.name === "global"
               ? globalAdmission.globalPlan

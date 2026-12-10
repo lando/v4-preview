@@ -15,7 +15,7 @@ cd drupal-cms-demo
 lando start
 ```
 
-Init writes `.lando.yml` and `.lando/php/drupal-cms.ini` in `drupal-cms-demo/`. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
+Init creates `drupal-cms-demo/` and writes only `.lando.yml` there. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
 When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -27,7 +27,7 @@ The first `lando start` downloads Drupal CMS 2, project-local Drush, and the PHP
 lando drupal-cms-install
 ```
 
-`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. The generated PHP ini sets a 512M memory limit for Drush and web requests.
+`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Drush and web requests a 512M memory limit, enough for the install. Don't install with `lando dr install`: Drupal core's installer always uses SQLite and ignores the recipe database.
 
 To scaffold and install in `docroot/` instead of `web/`, pass `--answer=webroot=docroot` to `lando init`. For a new scaffold, use one directory name, not a nested path.
 
@@ -60,9 +60,9 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, `.lando/php/drupal-cms.ini` at 512M, Git installed at build for the pinned SVG Image source |
+| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, Git installed at build for the pinned SVG Image source |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando drush`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
+| Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` when you want those instead.
 
@@ -97,7 +97,7 @@ lando drush updatedb -y
 lando drush config:export -y
 ```
 
-`user:login` prints a one-time login link for the admin account. `lando drush` builds links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` under `services.appserver.environment` and run `lando start`, or pass Drush `--uri` on one command.
+`user:login` prints a one-time login link for the admin account. By default, links use the current app URL, including a nondefault proxy port. See [Run Drupal core's dr CLI](./drupal-workflow.mdx#run-drupal-cores-dr-cli) and [Set a Drush URI](./drupal-stack-overrides.mdx#set-a-drush-uri-for-an-existing-layout) to use a different URL.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 
@@ -110,6 +110,28 @@ Drush gets `status --format=json` and prints its own JSON. Lando's flags go befo
 ## Lint PHP
 
 The first start installs Drupal Coder and PHPStan with its Drupal extension and writes `phpcs.xml.dist` and `phpstan.neon.dist` to the app root, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. They check your code under `web/modules`, `web/themes`, and `web/profiles` and skip Drupal CMS's `contrib` directories. The tasks, config files, and defaults are the same as on the Drupal recipe; see [Lint PHP on the Drupal recipe](./drupal-workflow.mdx#lint-php).
+
+## Run Drupal cron on a schedule
+
+Add `--answer=cron=true` when initializing a new Drupal CMS app:
+
+```sh
+lando init --recipe drupal-cms --name=drupal-cms-demo --yes --answer=cron=true
+```
+
+The recipe adds this job to `appserver` in `.lando.yml`:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: drupal-cron
+        every: "@hourly"
+        run: "cd /app && exec vendor/bin/drush cron"
+        user: www-data
+```
+
+Scheduled cron is off by default. The recipe sets `DRUSH_OPTIONS_URI` to the published site URL so Drush generates the correct absolute URLs. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval, so page requests normally don't trigger another run. After installation, `lando schedule:run drupal-cron` runs the job once as the site's PHP user. See [Run scheduled jobs](../services/schedule.mdx).
 
 ## Import, export, and snapshot the database
 
@@ -134,18 +156,29 @@ lando db:restore before-update --yes
 
 ## Change PHP settings
 
-Edit `.lando/php/drupal-cms.ini`. It's mounted read-only into `appserver`, so a restart picks it up without a rebuild:
+The recipe adds no PHP settings of its own. `appserver` starts from [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit and uploads of up to 100 MB. To change a value, set it under `ini:` on `appserver`:
 
-```ini
-memory_limit = 1G
-upload_max_filesize = 64M
-post_max_size = 64M
+```sh
+lando app:config:set services.appserver.ini.memory_limit 1G
 ```
+
+That adds this to `.lando.yml`, beside the rest of the `appserver` block the recipe wrote:
+
+```yaml
+services:
+  appserver:
+    ini:
+      memory_limit: 1G
+```
+
+A restart applies it without a rebuild:
 
 ```sh
 lando restart
 lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'
 ```
+
+That prints `1G`. [Change PHP settings](../services/php-settings.mdx) covers every other directive, and [Change upload size limits](../services/php-upload-limits.mdx) covers the upload settings.
 
 ## Debug with Xdebug
 
@@ -209,12 +242,12 @@ lando exec appserver -- php -v
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"drupal\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcs\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drupal-cms-install\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify file="{{appName}}/.lando/php/drupal-cms.ini" expect={{ regex: "memory_limit\\s*=\\s*512M" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -277,12 +310,12 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Drupal CMS recipe](/recipes/drupal-cms/)
+- [Drupal CMS recipe](../../../recipes/drupal-cms/README.mdx)
 - [Change a Drupal stack after init](./drupal-stack-overrides.mdx)
 - [Import and export app databases](../tooling/db-import-export.mdx)
 - [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
 - [Add Mailpit](../services/mailpit.mdx)
 - [Compile PHP theme assets with Node](../services/node-theme-assets.mdx)
-- [Mount a custom php.ini](../services/php-customization.mdx)
+- [Change PHP settings](../services/php-settings.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

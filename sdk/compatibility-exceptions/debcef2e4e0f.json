@@ -1,0 +1,163 @@
+{
+  "justification": "Validation issues may now report an authored column. Existing issues without it remain valid, and no union arm or discriminator changes. Config lint already emitted one-based columns; its shared output field now specifies a positive integer rather than any number.",
+  "changes": [
+    {
+      "fingerprint": "sha256:00c3433f03f2921b81deee5ade3fc3a7baa64169ca148f7cdb822e356e88d96b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7609c5e2425aa0473f15aaafd4bafe833370f8ad9711da2d18ef942f526fc9b6",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:78b31095b9c7f4cdd175e85f78a641754f57c28f9b172a857b11c8b8dca3d31f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:8e868c52d87f201e0db45796fcfd45aa76eb008d6fe98044b4aae12e574ef1f4",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:91422b8e6667516d0561dc5b9c425db5530aea53a8378851f00c5e1e571f7a7e",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:af78c67ff370339fb1d9821b8b1e2c3d8b7847c2adcfb23c882edf05ba0a9eb7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c541bab859b621154de8adef8817e3b6935eb968f36b8f65a2ef02163bc26e4c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:db188c8f922f7b5ea1a4b80a168220c0ec9a9955271ca7b534ed5ace72e352bc",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:destroy",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:LandofileEventsOutcome",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.landofileEvents.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:ec6415122d1166d8b396523c1064381dc968fba86b1fa0a3778bfe32b1061dce",
+      "changeKind": "type-changed",
+      "locations": [
+        {
+          "surface": "command:app:config:lint",
+          "path": "$.violations.items.column"
+        },
+        {
+          "surface": "schema:ConfigLintResult",
+          "path": "$.violations.items.column"
+        },
+        {
+          "surface": "schema:ConfigLintViolation",
+          "path": "$.column"
+        }
+      ]
+    }
+  ]
+}

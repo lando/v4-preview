@@ -7,6 +7,7 @@ import { defineConfig } from "astro/config";
 import AutoImport from "astro-auto-import";
 import { guideComponentVocabulary } from "./src/components/vocabulary.ts";
 import { writeLlmsFiles } from "./src/lib/llms.ts";
+import { DOCS_BASE, DOCS_SITE } from "./src/lib/repository.ts";
 import { createSourceLinkInventory, publishSchemaAssets } from "./src/lib/source-links.ts";
 import { remarkDropLeadingHeading } from "./src/plugins/remark-drop-leading-heading.ts";
 import { remarkGuideContext } from "./src/plugins/remark-guide-context.ts";
@@ -16,12 +17,16 @@ import { sidebar } from "./src/sidebar.ts";
 
 const REFERENCE_MDX_PATTERN = /\/docs\/reference\/.*\.mdx$/;
 
-const base = "/v4-preview/";
+const base = DOCS_BASE;
 let site;
-const links = await createSourceLinkInventory(fileURLToPath(new URL("../", import.meta.url)), base);
+const links = await createSourceLinkInventory(
+  fileURLToPath(new URL("../", import.meta.url)),
+  base,
+  DOCS_SITE,
+);
 
 export default defineConfig({
-  site: "https://lando.github.io",
+  site: DOCS_SITE,
   base,
   markdown: {
     processor: unified({

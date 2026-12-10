@@ -161,7 +161,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
       yield* publishCommandWarnings([
         {
           code: "LANDO_DATA_VOLUME_NOT_CARRIED",
-          message: `${message}\nLando leaves ${old.store} untouched.${compatibility === undefined ? "" : ` ${compatibility}`}`,
+          message: `${message}\nLando leaves ${old.store} untouched. If your Landofile no longer declares it, lando storage:list shows it and lando storage:prune deletes it once nothing mounts it.${compatibility === undefined ? "" : ` ${compatibility}`}`,
           ...(remediation === undefined ? {} : { remediation }),
           context: { service: String(service.name), target: old.target, store: old.store },
         },
@@ -184,7 +184,10 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
           (below(mount.target, newAppMount.target) && below(old.target, mount.target)),
       );
       if (shadowed || !claimNotice(old.target)) continue;
-      const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some((step) => step.phase === "app");
+      // An advisory step (the local CA install) reinstalls nothing the old volume held.
+      const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some(
+        (step) => step.phase === "app" && step.advisory === undefined,
+      );
       yield* publishCommandWarnings([
         {
           code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",

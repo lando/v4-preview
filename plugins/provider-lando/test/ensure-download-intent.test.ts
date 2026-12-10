@@ -9,6 +9,7 @@ import { TestClock } from "effect/testing";
 import nftVersions from "../nft-versions.json";
 import { ensureRuntime } from "../src/ensure-runtime.ts";
 import { makePluginArtifactDownload } from "../src/plugin-runtime.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 test.each([
   ["start", false, 1],
@@ -18,6 +19,7 @@ test.each([
   async (_command, enabled, attempts) => {
     const root = await mkdtemp(join(tmpdir(), "lando-ensure-intent-"));
     try {
+      await installLinuxRuntimeFixture(join(root, "bin"));
       await Effect.runPromise(
         Effect.gen(function* () {
           const td = yield* makeTestDownloader();

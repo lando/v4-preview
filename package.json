@@ -20,6 +20,7 @@
       "http-client",
       "managed-file",
       "source-acquisition",
+      "scaffold",
       "data-mover",
       "telemetry",
       "renderer",
@@ -29,15 +30,15 @@
       "plugins/*"
     ],
     "catalog": {
-      "effect": "4.1.7"
+      "effect": "4.2.1"
     }
   },
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@typescript/typescript6": "^6.0.2",
     "mdast-util-to-markdown": "^2.2.3",
@@ -55,7 +56,9 @@
     "test:unit:update-timings": "bun run scripts/update-test-timings.ts",
     "test:changed": "bun test --changed",
     "bench:tooling-hot-path": "bun run scripts/bench-tooling-hot-path.ts",
+    "bench:command-alias-routing": "bun run scripts/bench-command-alias-routing.ts",
     "bench:landofile-load": "bun run scripts/bench-landofile-load.ts",
+    "bench:paired": "bun run scripts/bench-paired.ts",
     "bench:redaction": "bun run scripts/bench-redaction.ts",
     "bench:opentui-startup": "bun run scripts/bench-opentui-startup.ts",
     "typecheck": "tsc -b",
@@ -66,6 +69,7 @@
     "prune": "bun prune",
     "format": "biome format --write .",
     "fix": "biome check --write .",
+    "fix:compat-exceptions": "bun run scripts/check-schema-compatibility.ts --write",
     "clean": "bun run --filter='*' clean && rm -rf dist .tsbuildinfo",
     "codegen": "bun run scripts/codegen.ts",
     "codegen:check": "bun run codegen && bun run check:codegen-drift",

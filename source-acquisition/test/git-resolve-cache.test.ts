@@ -116,7 +116,7 @@ describe("acquireGit resolve cache fast path", () => {
     );
   });
 
-  test("resolve fetch-failed falls through to fetch so stale fallback still owns the path", async () => {
+  test("transient resolve failure falls through to fetch so stale fallback still owns the path", async () => {
     const git = makeResolvingFakeGit();
     git.setRef("main", FULL_SHA, { version: "warm" });
     git.setResolve("main", FULL_SHA);
@@ -130,12 +130,14 @@ describe("acquireGit resolve cache fast path", () => {
           message: "ls-remote failed",
           source: "https://example.test/stale.git",
           kind: "fetch-failed",
+          transient: true,
           remediation: "Retry when the remote is reachable.",
         });
         git.nextFetchError = new SourceAcquisitionError({
           message: "network down",
           source: "https://example.test/stale.git",
           kind: "fetch-failed",
+          transient: true,
           remediation: "Retry when the remote is reachable.",
         });
         const stale: string[] = [];
@@ -158,6 +160,7 @@ describe("acquireGit resolve cache fast path", () => {
       message: "ls-remote unavailable",
       source: "https://example.test/r.git",
       kind: "fetch-failed",
+      transient: true,
       remediation: "Retry the fetch.",
     });
     await withTestSources({ git: git.transport }, ({ session }) =>

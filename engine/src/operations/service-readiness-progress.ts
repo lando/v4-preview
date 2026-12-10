@@ -10,6 +10,7 @@ import {
   startChildTaskId,
 } from "@lando/sdk/task-progress";
 import { Cause, Clock, Effect, Exit, Option, Semaphore } from "effect";
+import { type ServiceAddressObservation, serviceStateSummary } from "./connection-collector.ts";
 import { startReadinessTreeId } from "./start-progress.ts";
 
 export const makeReadinessProgress = Effect.fnUntraced(function* (
@@ -26,6 +27,7 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
   let opened = false;
   let hasRestarting = false;
   let hasUnhealthy = false;
+  let hasParked = false;
   let openedAt = 0;
   const readinessChild = (name: string) => ({
     id: startChildTaskId(parentId, name),
@@ -54,17 +56,19 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
       ),
     ),
   );
-  const complete = (row: { readonly name: string; readonly state: string }) =>
+  const complete = (row: ServiceAddressObservation) =>
     mutex.withPermits(1)(
       Effect.gen(function* () {
         hasRestarting ||= row.state === "restarting";
         hasUnhealthy ||= row.state === "unhealthy";
+        // Parking is intended, so it is a caution in the summary, never a warning outcome.
+        hasParked ||= row.runtime?.parked === true;
         waiting.delete(row.name);
         if (!opened || !visible.has(row.name)) return;
         succeeded.add(row.name);
         yield* publishTaskComplete(events, {
           taskId: startChildTaskId(parentId, row.name),
-          summary: `${row.name} (${row.state})`,
+          summary: serviceStateSummary(row),
           ...(row.state === "restarting" || row.state === "unhealthy" ? { outcome: "warn" as const } : {}),
         });
       }),
@@ -77,6 +81,7 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
         const cautions = [
           ...(hasRestarting ? ["supervised services restarting"] : []),
           ...(hasUnhealthy ? ["credentials unavailable"] : []),
+          ...(hasParked ? ["parked services"] : []),
         ];
         let summary =
           cautions.length > 0 ? `${plan.name} checked; ${cautions.join("; ")}` : `${plan.name} ready`;

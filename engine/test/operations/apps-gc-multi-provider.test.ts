@@ -120,7 +120,6 @@ const fixture = (docker: "mixed" | "unavailable") => {
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([dockerId, podmanId]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
     select: (target) => {
       const id = target === undefined || typeof target === "string" ? target : target.provider;
       const provider = providers.get(ProviderId.make(String(id ?? dockerId)));

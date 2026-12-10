@@ -8,7 +8,7 @@ import { prepareServiceCertificates } from "@lando/engine/lifecycle/service-cert
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { AbsolutePath, LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, ProcessRunner } from "@lando/sdk/services";
-import { TEST_CERTIFICATES, TestRuntimeProvider } from "@lando/sdk/test";
+import { TEST_CERTIFICATES, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer, Schema, Stream } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
@@ -108,10 +108,10 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
           const authority = yield* Context.get(context, CertificateAuthorityResolver).resolve;
           yield* authority.setup({ force: false });
           const issuedBySetup = issuances.length;
-          const plan = yield* Context.get(context, AppPlanner).plan(
+          const plan = yield* planWithCapabilities(
             literalLandofile(landofile, appRoot),
             TestRuntimeProvider.capabilities,
-          );
+          ).pipe(Effect.provideService(AppPlanner, Context.get(context, AppPlanner)));
           const issuedWhilePlanning = issuances.length - issuedBySetup;
           const { plan: prepared } = yield* prepareServiceCertificates(plan).pipe(Effect.provide(context));
           return { authorityId: authority.id, plan, prepared, issuedWhilePlanning };

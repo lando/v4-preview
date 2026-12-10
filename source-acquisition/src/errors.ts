@@ -15,6 +15,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     source: Schema.String,
     kind: Schema.Literals([
       "invalid-locator",
+      "missing-executable",
       "not-found",
       "version-not-found",
       "auth",
@@ -29,27 +30,106 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     remediation: Remediation,
     expected: Schema.optionalKey(Schema.String),
     actual: Schema.optionalKey(Schema.String),
+    transient: Schema.optionalKey(Schema.Literal(true)),
     phase: Schema.optionalKey(Schema.Literals(["metadata", "download"])),
   },
 ) {}
 
-export const displaySource = (source: string): string =>
-  source.replace(/(?:[a-z][a-z\d+.-]*:\/\/)[^\s<>"']+/giu, (raw) => {
-    try {
-      const url = new URL(raw);
-      url.username = "";
-      url.password = "";
-      url.search = "";
-      url.hash = "";
-      return url.toString();
-    } catch (cause) {
-      if (!(cause instanceof TypeError)) throw cause;
-      return raw.replace(/\/\/[^/]*@/u, "//").replace(/[?#].*$/u, "");
+const URL_SPAN = /[a-z][a-z\d+.-]*:\/\/[^\s]+/giu;
+
+const CLOSING_WRAPPER: Readonly<Record<string, string>> = {
+  "'": "'",
+  '"': '"',
+  "<": ">",
+  "(": ")",
+  "[": "]",
+};
+
+const stripUrlCredentials = (raw: string): string => {
+  const schemeEnd = raw.indexOf("://") + 3;
+  try {
+    const url = new URL(raw);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    const formatted = url.toString();
+    // Avoid synthesizing a trailing `/` on origin-only URLs (`http://host:8080`).
+    const queryOrHash = raw.search(/[?#]/u);
+    const beforeQuery = queryOrHash >= 0 ? raw.slice(schemeEnd, queryOrHash) : raw.slice(schemeEnd);
+    return !beforeQuery.includes("/") && formatted.endsWith("/") ? formatted.slice(0, -1) : formatted;
+  } catch (cause) {
+    if (!(cause instanceof TypeError)) throw cause;
+    let authorityEnd = raw.length;
+    for (let index = schemeEnd; index < raw.length; index += 1) {
+      const code = raw.charCodeAt(index);
+      if (code === 47 || code === 63 || code === 35) {
+        authorityEnd = index;
+        break;
+      }
     }
+    const lastAt = raw.lastIndexOf("@", authorityEnd - 1);
+    const withoutUserinfo = lastAt >= schemeEnd ? `${raw.slice(0, schemeEnd)}${raw.slice(lastAt + 1)}` : raw;
+    return withoutUserinfo.replace(/[?#].*$/u, "");
+  }
+};
+
+const TRAILING_SENTENCE_PUNCTUATION = /[,.:;)\]}]/u;
+
+const countChar = (text: string, end: number, char: string): number => {
+  let count = 0;
+  for (let index = 0; index < end; index += 1) {
+    if (text[index] === char) count += 1;
+  }
+  return count;
+};
+
+const isUnwrappedTrailingPunctuation = (candidate: string, trimEnd: number): boolean => {
+  const char = candidate[trimEnd - 1];
+  if (char === undefined || !TRAILING_SENTENCE_PUNCTUATION.test(char)) return false;
+  if (char === "]") return countChar(candidate, trimEnd, "]") > countChar(candidate, trimEnd, "[");
+  if (char === ")") return countChar(candidate, trimEnd, ")") > countChar(candidate, trimEnd, "(");
+  return true;
+};
+
+export const displaySource = (source: string): string =>
+  source.replace(URL_SPAN, (raw, offset: number, full: string) => {
+    const opener = offset > 0 ? full[offset - 1] : undefined;
+    const closer = opener === undefined ? undefined : CLOSING_WRAPPER[opener];
+    let candidate = raw;
+    let suffix = "";
+    if (closer !== undefined) {
+      let trimEnd = candidate.length;
+      while (
+        trimEnd > 0 &&
+        TRAILING_SENTENCE_PUNCTUATION.test(candidate[trimEnd - 1] ?? "") &&
+        candidate[trimEnd - 1] !== closer
+      ) {
+        trimEnd -= 1;
+      }
+      if (trimEnd > 0 && candidate[trimEnd - 1] === closer) {
+        const splitAt = trimEnd - 1;
+        suffix = candidate.slice(splitAt);
+        candidate = candidate.slice(0, splitAt);
+      }
+    } else {
+      let trimEnd = candidate.length;
+      while (trimEnd > 0 && isUnwrappedTrailingPunctuation(candidate, trimEnd)) {
+        trimEnd -= 1;
+      }
+      if (trimEnd < candidate.length) {
+        suffix = candidate.slice(trimEnd);
+        candidate = candidate.slice(0, trimEnd);
+      }
+    }
+    return `${stripUrlCredentials(candidate)}${suffix}`;
   });
 
 const GIT_AUTH_SIGNATURE =
   /Authentication failed|could not read (?:Username|Password)|Permission denied \(publickey|terminal prompts disabled|HTTP Basic: Access denied|returned error: (?:401|403)\b/iu;
+// Network conditions a later attempt can outlive; anything else from host Git is not retried.
+const GIT_TRANSIENT_SIGNATURE =
+  /Connection timed out|Operation timed out|Connection refused|Network is unreachable|No route to host|Connection reset by peer|Temporary failure in name resolution|Could not resolve host/iu;
 
 const causeKind = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null && "kind" in cause && typeof cause.kind === "string"
@@ -69,6 +149,7 @@ export const acquisitionError = (
       remediation: displaySource(cause.remediation),
       ...(cause.expected === undefined ? {} : { expected: displaySource(cause.expected) }),
       ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
+      ...(cause.transient === undefined ? {} : { transient: cause.transient }),
       ...(cause.phase === undefined ? {} : { phase: cause.phase }),
     });
   const message =
@@ -92,17 +173,16 @@ export const acquisitionError = (
   else if (transportKind === "download-failed" || transportKind === "registry-failed") {
     mappedKind = "fetch-failed";
     phase = transportKind === "download-failed" ? "download" : "metadata";
-  } else if (
-    kind === "fetch-failed" &&
-    GIT_AUTH_SIGNATURE.test(message.replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"']+/giu, ""))
-  )
+  } else if (kind === "fetch-failed" && GIT_AUTH_SIGNATURE.test(message.replace(URL_SPAN, "")))
     mappedKind = "auth";
+  const transient = mappedKind === "fetch-failed" && GIT_TRANSIENT_SIGNATURE.test(message);
 
   return new SourceAcquisitionError({
     kind: mappedKind,
     source: displaySource(source),
     message: strippedMessage,
     remediation: displaySource(remediation),
+    ...(transient ? { transient: true } : {}),
     ...(phase === undefined ? {} : { phase }),
   });
 };

@@ -4,9 +4,6 @@
  * Simple single-level maps with scalar entries get a concrete block
  * rewrite. Nested braces/brackets, quoted separators, or
  * otherwise unparseable forms keep a generic block-mapping suggestion.
- *
- * Pure and Effect-free so cold-path recipe parsing can reuse it without the
- * Landofile parser graph.
  */
 
 import { yamlMappingKeyText } from "../yaml/scalar.ts";
@@ -68,7 +65,7 @@ export const flowMappingRemediation = (
   const parentKey = options.parentKey;
   let indent = "";
   if (parentKey !== undefined) {
-    const keyText = yamlMappingKeyText(parentKey);
+    const keyText = yamlMappingKeyText(parentKey, "");
     if (/^[A-Za-z0-9_-]+$/.test(parentKey) && keyText !== parentKey) return GENERIC_FLOW_MAPPING_REMEDIATION;
     lines.push(`${keyText}:`);
     indent = "  ";

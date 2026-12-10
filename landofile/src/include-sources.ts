@@ -1,4 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
+import type { LandofileIncludeError } from "@lando/sdk/errors";
 import type { StateStoreShape } from "@lando/sdk/services";
 import { type SourceAcquisitionError, type SourceSession, makeSourceStore } from "@lando/source-acquisition";
 import { Effect, type Scope } from "effect";
@@ -8,22 +9,38 @@ import { includeError } from "./include-guard.ts";
 import type { IncludeResolutionSession } from "./include-session.ts";
 import type { LandofileRuntimePorts } from "./ports.ts";
 
+const includeKind = (kind: SourceAcquisitionError["kind"]): LandofileIncludeError["kind"] => {
+  switch (kind) {
+    case "offline-miss":
+    case "not-found":
+    case "version-not-found":
+    case "invalid-locator":
+      return "source-unresolved";
+    case "auth":
+    case "missing-executable":
+      return kind;
+    case "fetch-failed":
+    case "integrity-mismatch":
+    case "integrity-missing":
+    case "checksum-mismatch":
+    case "extract-failed":
+    case "cache":
+      return "fetch-failed";
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+};
+
 /** Map private store failures to stable include error tags. */
-export const mapSourceAcquisitionError = (error: SourceAcquisitionError) => {
-  const kind =
-    error.kind === "offline-miss" ||
-    error.kind === "not-found" ||
-    error.kind === "version-not-found" ||
-    error.kind === "invalid-locator"
-      ? ("source-unresolved" as const)
-      : ("fetch-failed" as const);
-  return includeError({
+export const mapSourceAcquisitionError = (error: SourceAcquisitionError) =>
+  includeError({
     message: error.message,
     source: error.source,
-    kind,
+    kind: includeKind(error.kind),
     remediation: error.remediation,
   });
-};
 
 export const runSource = <A>(
   effect: Effect.Effect<A, SourceAcquisitionError>,
@@ -41,6 +58,9 @@ export const requiredSourceSession = async (
   }
   return ctx.sourceSession;
 };
+
+export const requiredSourceCache = (ctx: ResolveContext, signal: AbortSignal) =>
+  ctx.readOnlyCache === undefined ? requiredSourceSession(ctx, signal) : runSource(ctx.readOnlyCache, signal);
 
 /** Reuse one lease across layers; the caller's scope keeps it alive through lock publication. */
 export const withIncludeSourceSession = Effect.fn("Landofile.withSourceSession")(function* <A, E>(

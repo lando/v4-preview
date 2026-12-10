@@ -18,27 +18,6 @@ describe("@lando/sdk package exports", () => {
       value: { name: "demo" },
     });
   });
-  test("yaml entry point exports the shared scalar policy and document emitter", async () => {
-    // Given / When: a consumer imports the public YAML entry point.
-    const yaml = await import("@lando/sdk/yaml");
-    // Then: the shared lexer remains available alongside the emitter.
-    expect(Object.keys(yaml).sort()).toEqual([
-      "YamlEmitError",
-      "YamlScalarSyntaxError",
-      "decimalNumberText",
-      "decodeYamlDoubleQuoted",
-      "decodeYamlQuotedScalar",
-      "decodeYamlSingleQuoted",
-      "emitYamlDocument",
-      "isYamlPlainSafe",
-      "plainYamlScalarProblem",
-      "quoteYamlScalar",
-      "resolveYamlPlainScalar",
-      "stripYamlLineComment",
-      "yamlMappingKeyText",
-      "yamlScalarText",
-    ]);
-  });
   test("landofile entry point exports translation validation", async () => {
     const landofile = await import("@lando/sdk/landofile");
     expect(landofile.validateConfigTranslateResult).toBeDefined();
@@ -196,13 +175,11 @@ describe("@lando/sdk package exports", () => {
     expect(schema.EmbeddingPluginPolicy).toBeDefined();
     expect(schema.RecipeRegistryResolution).toBeDefined();
     expect(schema.RecipeRegistryResponse).toBeDefined();
-    expect(schema.RecipeChoicesFrom).toBeDefined();
     expect(schema.PromptType).toBeDefined();
     expect(schema.PromptSpec).toBeDefined();
     expect(schema.PromptChoice).toBeDefined();
     expect(schema.PromptValidate).toBeDefined();
     expect(schema.PromptAnswer).toBeDefined();
-    expect(schema.ChoicesFrom).toBeDefined();
     expect(schema.InteractionServiceContribution).toBeDefined();
     expect(schema.CommandResultFormat).toBeDefined();
     expect(schema.CommandWarning).toBeDefined();
@@ -443,14 +420,11 @@ describe("@lando/sdk package exports", () => {
     expect(errors.ScratchAppNotFoundError).toBeDefined();
     expect(errors.ScratchAppIdInvalidError).toBeDefined();
     expect(errors.RecipeSourceError).toBeDefined();
-    expect(errors.RecipeChoicesError).toBeDefined();
+    expect(errors.RecipeTrustRequiredError).toBeDefined();
     expect(errors.InteractionRequiredError).toBeDefined();
     expect(errors.PromptValidationError).toBeDefined();
     expect(errors.InteractionCancelledError).toBeDefined();
-    expect(errors.ChoicesUnavailableError).toBeDefined();
     expect(errors.InteractionUnavailableError).toBeDefined();
-    expect(errors.RecipeRunNotAllowedError).toBeDefined();
-    expect(errors.RecipeFetchNotAllowedError).toBeDefined();
     expect(errors.SecretNotFoundError).toBeDefined();
     expect(errors.ConfigTranslateError).toBeDefined();
     expect(errors.ConfigTranslatorConflictError).toBeDefined();
@@ -771,7 +745,6 @@ describe("@lando/sdk package exports", () => {
     expect(recipes.selectMigrationPath).toBeDefined();
     expect(recipes.validateOptionValues).toBeDefined();
     expect(recipes.validateRecipeSecretPrompts).toBeDefined();
-    expect(recipes.secretSinkFailure).toBeDefined();
     expect(recipes.SNAPSHOT_HELPER_ALLOWLIST).toBeDefined();
   });
 

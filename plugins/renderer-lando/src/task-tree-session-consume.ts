@@ -40,8 +40,9 @@ export const commitOpenSession = Effect.fnUntraced(function* <E>(
     yield* substrate.transcriptTail.close;
     substrate.viewModel.collapse();
   }
-  substrate.closeSession();
-  substrate.controller.setFooter([]);
+  // A session with nothing left to show erases its title; otherwise its last frame is released.
+  if (substrate.closeSession().length === 0) substrate.controller.clearFooter();
+  else substrate.controller.setFooter([]);
   return markSessionCommitted(session);
 });
 
@@ -76,7 +77,7 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
   session: TaskTreeSession,
   active: SessionSubstrate | undefined,
   acquire: Effect.Effect<SessionSubstrate | undefined>,
-  line: (event: LandoEvent) => void,
+  line: (event: LandoEvent) => Effect.Effect<void>,
   recordFailure: (cause: unknown) => E,
 ): Effect.fn.Return<{ readonly session: TaskTreeSession }> {
   const boundary = applyLifecycleBoundary(session, event);
@@ -89,7 +90,9 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
     case "commit":
       return { session: yield* commitOpenSession(boundary.session, active, recordFailure) };
     case "clear":
-      if (active !== undefined) active.controller.setFooter([]);
+      // A provisional title is not a completed task tree: erase it rather than
+      // releasing the inline rows into scrollback.
+      if (active !== undefined) active.controller.clearFooter();
       return { session: boundary.session };
     case "ignore":
       return { session: boundary.session };
@@ -100,12 +103,12 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
     return { session: yield* consumeActive(event, session, active) };
   }
   if (event._tag !== "task.tree.start") {
-    line(event);
+    yield* line(event);
     return { session };
   }
   const substrate = yield* acquire;
   if (substrate === undefined) {
-    line(event);
+    yield* line(event);
     return { session };
   }
   return { session: yield* consumeActive(event, session, substrate) };

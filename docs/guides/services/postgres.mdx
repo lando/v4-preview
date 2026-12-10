@@ -59,6 +59,21 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="dot-database-connection-parameters" render={false} reason="A database named . or .. is reported as exact parameters, never as a URL that names another database (#3069)">
+    <Step name="scaffold">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.creds.database .." />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"port\":\\s*5432,\\s*\"state\":\\s*\"[a-z]+\",\\s*\"database\":\\s*\"\\.\\.\",\\s*\"user\":\\s*\"lando\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "postgresql://" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:
@@ -83,6 +98,8 @@ services:
 ```
 
 `web` gets the real password, and it follows an authored `creds:` block. Don't hardcode it. `{{ services.db.port }}` is `5432` here and follows `port:` when you set one. `url.encodeComponent()` percent-encodes the password for the URL, which matters once you author one with `@` or `/` in it. `lando info` prints this published default, so you can copy it from there. An authored password that is not a published default stays `[redacted]`. A password authored as a `${secret:...}` reference travels through this URL as a reference and resolves when `web` is created. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+
+A database named `.` or `..` can't go in a URL. URL parsers drop those names from the path, so the URL above would connect to the default database instead. For such a database, `lando info` reports no URL: each connection lists its host, port, `database`, and `user` separately. Pass them to your client as separate settings, such as libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER`.
 
 ## Open the client
 
@@ -193,17 +210,48 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, and 18:
+Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, 18, and 19:
 
-```yaml
+```yaml fixture="postgres-19/.lando.yml"
+name: postgres-19
 services:
   db:
-    type: postgres:18
+    type: postgres:19
 ```
 
-Any other version fails when Lando plans the app, before anything starts. Every major, 18 included, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
+Any other version fails when Lando plans the app, before anything starts. Every major, including 18 and 19, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
 
 For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx).
+
+  <Scenario id="postgres-19" render={false} reason="Catalog postgres:19 resolves to the postgres:19 artifact">
+    <Step name="scaffold">
+      <UseFixture name="postgres-19" />
+    </Step>
+    <Step name="plan">
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"service":\\s*"db"[^}]*"ref":\\s*"postgres:19"' } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="postgres-19-e2e" layer="e2e" timeout={600000} render={false} reason="Catalog postgres:19 boots on the Lando postgresql-data volume and keeps rows across rebuild">
+    <Step name="start">
+      <UseFixture name="postgres-19" />
+      <Run command="lando start" />
+      <Verify command="lando psql -tA -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b19[.]" } }} />
+      <Verify command="lando psql -tA -c 'SHOW data_directory;'" expect={{ stdout: { regex: "/var/lib/postgresql/data" } }} />
+    </Step>
+    <Step name="persist-across-rebuild">
+      <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('kept on 19');"`} />
+      <Run command="lando rebuild -y" />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "kept on 19" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ## Change versions
 

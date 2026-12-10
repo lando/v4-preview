@@ -78,8 +78,9 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
 
   describe("labels", () => {
     test("map form canonicalizes", () => {
-      expect(decodeService({ labels: { "com.example.tier": "web" } }).labels).toEqual({
+      expect(decodeService({ labels: { "com.example.tier": "web", ratio: 1e-7 } }).labels).toEqual({
         "com.example.tier": "web",
+        ratio: "0.0000001",
       });
     });
 
@@ -261,7 +262,7 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
   });
 
   describe("ServiceConfigInput public schema", () => {
-    test("build schema publishes only the accepted exclusive families", () => {
+    test("build schema publishes the context shorthand and one object with both key families", () => {
       const schema = getJsonSchema("ServiceConfigInput");
       const definitions = isRecord(schema) && isRecord(schema.$defs) ? schema.$defs : {};
       const serviceConfigInput = definitions.ServiceConfigInput;
@@ -287,11 +288,10 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
         )
         .sort((left, right) => left.join(",").localeCompare(right.join(",")));
 
-      expect(branches).toHaveLength(3);
+      expect(branches).toHaveLength(2);
       expect(objectBranches.every((branch) => branch.additionalProperties === false)).toBe(true);
       expect(propertySets).toEqual([
-        ["app", "artifact"],
-        ["args", "context", "dockerfile", "dockerfile_inline", "target"],
+        ["app", "args", "artifact", "context", "dockerfile", "dockerfile_inline", "target"],
       ]);
       expect(JSON.stringify(build)).not.toContain("no_cache");
       expect(JSON.stringify(build)).not.toContain('"^x-"');

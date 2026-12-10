@@ -48,7 +48,10 @@ Rules:
 
 - Never introduce a color outside this table.
 - Never communicate state by color alone. Glyph or compact word first.
-- A non-empty host `NO_COLOR` (including `0`) or `TERM=dumb` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under the opt-out, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- Every invocation resolves one color mode, `auto`, `always`, or `never`: the first of `--color`, `LANDO_COLOR`, and global `color:` that is present decides, and `auto` or no setting defers to the host conventions. There, a non-empty `NO_COLOR` (including `0`) or `TERM=dumb` gives `never`; otherwise `FORCE_COLOR`, or its older alias `CLICOLOR_FORCE`, set to any non-empty value other than `0` or `false` gives `always`; anything else gives `auto`.
+- `never` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under `never`, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- `always` styles a non-TTY stream: chromatic SGR, boxed information, warning, and lock-wait notices on stderr, decorated result summaries on stdout, and dimmed failure details, laid out at `COLUMNS` when it is a positive integer and at 80 columns otherwise. Narration stays one line per event. `always` never enables a live region, raw-mode input, prompts, OSC 99 notifications, OSC 8 hyperlinks, or QR codes.
+- The CLI resolves the mode once as `RendererNarrationIO.colorMode`, and `streamStyle(isTTY, mode)` from `@lando/sdk/renderer` derives `styled` (TTY or `always`) and `color` (`styled` and not `never`) per stream. Renderer code never reads the environment.
 - Title text is bold default, not pink. Footer copy is dim default, not pink.
 - Pink is rail chrome, the active moving spinner glyph, and the opt-in brand icon. It is not a status
   color and must not paint labels, static `·`, wrap continuations, durations,
@@ -106,6 +109,28 @@ keep their original bytes.
 
 ## 5. Components
 
+### Described choice preview
+
+The preview pane remains next to the list on wide terminals, below it when stacked,
+and hidden when there is no room. Long plain-text descriptions use Page Up and
+Page Down to move one visible page at a time. The muted `PgUp/Dn 1-2/6` hint
+reports the visible line range only when a description overflows. Keep the
+highlighted choice and its original answer index unchanged; changing choices
+resets the page, and resizing rewraps and clamps the current page.
+For the fit check, budget eight list rows, or the choice count for shorter lists,
+with a two-row minimum.
+
+Single-select lists share filtering whether or not choices have descriptions.
+One compact status row says `Type to filter` before input and labels the query
+and match count during filtering. Empty results say `No matches`; Enter waits
+for a match. Escape clears an active query, then cancels when the query is empty.
+Backspace removes one grapheme. Filtering preserves original answer indices;
+clearing the query restores the last unfiltered highlight. Resize keeps the
+current highlight and preview page. The status row fits within the existing
+chrome budget so it does not displace the minimum list or preview.
+When validation leaves too few rows, remove the panel's blank gaps before
+reducing the space for choices. Count wrapped validation lines at the current width.
+
 ### Task tree
 
 - **Structure**: title, zero or more body rows, footer.
@@ -125,14 +150,28 @@ keep their original bytes.
   - mixed: `╰─ {succeeded} ok · {failed} failed{duration}`
 - **Expanded**: `╭─ {task.label}`, one glyph row, `╰─ tail`.
 - **Accessibility**: glyph plus word; 40-col wrap; no color-only state.
+- A live region clears its paint timers on disposal. Background paints never hold the CLI open.
 - **Motion**: braille spinner on the focused running row only. No decorative motion.
-- **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known; opening a session does not paint an empty tree.
+- **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known. Start, restart, and rebuild may show the command title alone before their first tree. The tree replaces that title in place. If no tree starts, the title is erased on completion, failure, or renderer shutdown, not left as scrollback. Prompt-first and nested commands do not open a provisional title.
+
+### Quiet trees
+
+A tree is quiet when it succeeds in under one second, no step wrote output, warned, or failed, and no notice was written while it was open. One second is where the duration grammar switches from milliseconds to seconds. `task-tree-quiet.ts` owns the rule, and two kinds of quiet tree are not narrated:
+
+- **Cache hit**: every step that settled reported `cached` or `skipped`.
+- **Global upkeep**: the tree opened between `pre-global-start` with `triggeredBy: "ensure-running"` and the next `post-global-start`, while Lando made sure the global services another command needs were running.
+
+A quiet tree that was open around that upkeep, the `Global services` phase of a start, keeps its completion line and nothing else in line mode, provided none of its own steps reported a result. Its rows stay in the terminal frame. Any other tree renders in full, and so does a tree of these kinds that is not quiet. A failed tree ends the upkeep, because a failed ensure publishes no `post-global-start`.
+
+- **Terminal frame**: rows show while their tree runs. A cache-hit or upkeep tree that settles quiet leaves the frame, unless the reader expanded one of its tasks. With no rows left, a running command shows its title alone, and a finished one erases the frame without leaving scrollback.
+- **Line mode**: a tree's lines are held until it settles or stops being quiet. They are written, oldest tree first, when a step writes output, warns, fails, or finishes work that was not cached, when any other line or payload is written, when the tree has been open for one second, or when the command ends with the tree still open. The output is the line stream in event order without the trees that were left out. A terminal whose live region cannot start narrates lines by the same rule.
+- **Events**: every renderer receives the same events. plain, JSON, and verbose narrate all of them.
 
 ### Information and warning messages
 
 - **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
 - **Layout**: each marker occupies one cell. Emoji presentation of `ℹ` and `⚠` can overlap the following space in Windows terminal fonts, so TTY messages use text `i` and the task warning marker `!`.
-- **Modes**: plain and non-TTY messages retain the shared undecorated formatter.
+- **Modes**: plain messages retain the shared undecorated formatter. So do non-TTY messages, unless the host forces color.
 
 ### Tooling live status
 
@@ -145,7 +184,12 @@ keep their original bytes.
 ### Machine modes
 
 plain, JSON, verbose, non-TTY, and CI stay undecorated. They do not use this
-rail, these glyphs, or these colors.
+rail, these glyphs, or these colors. A host color force is the exception: the
+`lando` renderer then styles non-TTY notices and result summaries, and `verbose`
+publishes the `color` capability. plain and JSON stay uncolored either way.
+
+Non-TTY `lando` narration leaves out [quiet trees](#quiet-trees). plain, JSON,
+and verbose print every event.
 
 Every renderer message, live tree, prompt, alternate-screen tail, and OSC 99
 notification uses stderr. stdout carries only command results and payloads.

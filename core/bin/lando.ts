@@ -12,9 +12,15 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
-import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
-import { AmbiguousConfigFile } from "@lando/paths/config-sources";
+import {
+  type ColdConfigSnapshot,
+  type PathInputs,
+  acquireColdConfig,
+  resolveLandoRoots,
+  updateHandoffDir,
+} from "@lando/paths";
 
+import { isHelpColorMode } from "../src/cli/help-style";
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
 import { installProcessLifecycle } from "../src/cli/process-lifecycle";
 import { runWithProcessSignalReraise } from "../src/cli/process-signals";
@@ -22,6 +28,7 @@ import { cliUserArgv } from "../src/cli/user-argv";
 import { derivedCodegenMessage, isModuleResolveError, missingDerivedCodegen } from "./derived-codegen.ts";
 import { preservedSymlinksMessage } from "./preserve-symlinks.ts";
 import { sudoInvocationMessage, systemSudoInvocationHost } from "./sudo-invocation.ts";
+import { isRootRefusal, sudoGuardRoots } from "./sudo-roots.ts";
 
 ensureHostProxyNoProxy("127.0.0.1");
 ensureHostProxyNoProxy("localhost");
@@ -30,7 +37,10 @@ const argv = cliUserArgv(Bun.argv);
 const hasDiagnosticOverride = (tokens: ReadonlyArray<string>, env: NodeJS.ProcessEnv): boolean => {
   if (hasDiagnosticFlag(tokens)) return true;
   const level = env.LANDO_LOG_LEVEL;
-  return level !== undefined && level !== "" && level !== "none";
+  if (level !== undefined && level !== "" && level !== "none") return true;
+  // An unsupported LANDO_COLOR must fail through the dispatcher's selection error.
+  const color = env.LANDO_COLOR;
+  return color !== undefined && color !== "" && !isHelpColorMode(color);
 };
 
 const writeLine = async (destination: "stdout" | "stderr", text: string): Promise<void> => {
@@ -39,12 +49,12 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
 };
 const isCompiledEntry = Bun.isStandaloneExecutable;
 
-const deferredReceiptRoots = () => {
+const deferredReceiptRoots = (inputs: PathInputs) => {
   try {
-    const roots = resolveLandoRoots({}, ["userDataRoot"]);
+    const roots = resolveLandoRoots(inputs, ["userDataRoot"]);
     return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
   } catch (error) {
-    if (error instanceof AmbiguousConfigFile) return undefined; // Leave receipts alone until config is repaired.
+    if (isRootRefusal(error)) return undefined; // Leave receipts alone until config is repaired.
     throw error;
   }
 };
@@ -66,11 +76,11 @@ const main = async (): Promise<void> => {
     });
     return;
   }
+  let captured: ColdConfigSnapshot | undefined;
+  const capturedEnv = { ...process.env };
+  const config = () => (captured ??= acquireColdConfig({ env: capturedEnv }).coldConfig);
   const sudoInvocation = sudoInvocationMessage(
-    systemSudoInvocationHost(() => {
-      const roots = resolveLandoRoots();
-      return [roots.userDataRoot, roots.userConfRoot, roots.userCacheRoot];
-    }),
+    systemSudoInvocationHost(() => sudoGuardRoots(capturedEnv, config())),
   );
   if (sudoInvocation !== undefined) {
     await writeLine("stderr", sudoInvocation);
@@ -95,25 +105,49 @@ const main = async (): Promise<void> => {
     return;
   }
   await runWithProcessSignalReraise(async (state) => {
-    const receiptRoots = deferredReceiptRoots();
+    const coldConfig = config();
+    const inputs = { env: capturedEnv, coldConfig };
+    const receiptRoots = deferredReceiptRoots(inputs);
     if (receiptRoots !== undefined) {
       const { surfaceDeferredUpdateReceipts } = await import("../src/cli/update-receipts.ts");
-      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots)) return;
+      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots, inputs)) return;
     }
     // Freeze host entry once: cold diagnostic gate, discovery, and runCli share this snapshot.
     // Full CliInvocation (IO) is assembled only on the dispatcher path so cold paths stay Effect-free.
     const capturedCwd = process.cwd();
-    const capturedEnv: Readonly<Record<string, string | undefined>> = { ...process.env };
     // Only single-token forms can be remapped by commandAliases; multi-token
     // registered paths such as `recipes list` stay on the cold path in-app.
     const appSensitiveAlias =
       argv.length === 1 &&
       (["version", "shellenv", "recipes"].includes(argv[0] ?? "") ||
         landoControlRole(argv[0] ?? "") === "help");
-    const discovery = { cwd: capturedCwd, resolver: makeAppDiscoveryResolver() };
-    const hasAppContext = async (): Promise<boolean> =>
-      (await discovery.resolver.resolve(discovery.cwd)).kind === "found";
+    const discovery = {
+      cwd: capturedCwd,
+      resolver: makeAppDiscoveryResolver(undefined, undefined, inputs),
+    };
+    const hasAppContext = async (): Promise<boolean> => {
+      try {
+        return (await discovery.resolver.resolve(discovery.cwd)).kind === "found";
+      } catch (error) {
+        if (isRootRefusal(error)) return argv[0] !== "version" && landoControlRole(argv[0] ?? "") !== "help";
+        throw error;
+      }
+    };
     const appAliasContext = appSensitiveAlias && (await hasAppContext());
+    // Outside an app the global alias policy still decides these tokens. Dispatch reuses this one
+    // read; canonical ids and control flags never consult it.
+    const configGlobals =
+      appSensitiveAlias && !appAliasContext
+        ? await (await import("../src/cli/config-cli-globals")).readConfigCliGlobals(capturedEnv, coldConfig)
+        : undefined;
+    const globalAliases = configGlobals?.commandAliases;
+    const aliasRunsBuiltIn = async (alias: string, commandId: string): Promise<boolean> => {
+      if (appAliasContext || argv[0] !== alias) return false;
+      if (globalAliases === undefined) return true;
+      const { builtInCommandNamespace } = await import("../src/cli/built-in-command-facts");
+      const owner = builtInCommandNamespace(globalAliases).lookup(alias);
+      return owner.kind === "command" && owner.owner.id === commandId;
+    };
     const coldPathAllowed = !hasDiagnosticOverride(argv, capturedEnv);
 
     // Every text form of the version command prints the bare embedded version.
@@ -121,7 +155,7 @@ const main = async (): Promise<void> => {
       argv.length === 1 &&
       (landoControlRole(argv[0] ?? "") === "version" ||
         argv[0] === "meta:version" ||
-        (argv[0] === "version" && !appAliasContext));
+        (await aliasRunsBuiltIn("version", "meta:version")));
 
     if (coldPathAllowed && versionRequest) {
       const { CORE_VERSION } = await import("@lando/engine/version");
@@ -132,11 +166,22 @@ const main = async (): Promise<void> => {
     if (
       coldPathAllowed &&
       argv.length === 1 &&
-      (argv[0] === "meta:shellenv" || (argv[0] === "shellenv" && !appAliasContext))
+      (argv[0] === "meta:shellenv" || (await aliasRunsBuiltIn("shellenv", "meta:shellenv")))
     ) {
       const { defaultShellenvShell, renderShellenv } = await import("../src/cli/commands/shellenv");
-      await writeLine("stdout", renderShellenv(defaultShellenvShell()));
-      return;
+      try {
+        await writeLine(
+          "stdout",
+          renderShellenv(
+            defaultShellenvShell(process.platform, capturedEnv),
+            resolveLandoRoots(inputs, ["userDataRoot"]).userDataRoot,
+          ),
+        );
+        return;
+      } catch (error) {
+        if (!isRootRefusal(error)) throw error;
+        // Dispatch failures through the command's tagged error channel.
+      }
     }
 
     if (
@@ -146,14 +191,26 @@ const main = async (): Promise<void> => {
       !appAliasContext
     ) {
       const { renderColdRootHelp } = await import("../src/cli/cold-path-output");
-      await writeLine("stdout", renderColdRootHelp());
+      const { helpColorMode, shouldStyleHelp } = await import("../src/cli/help-style");
+      const style = shouldStyleHelp({
+        isTTY: process.stdout.isTTY === true,
+        colorMode: helpColorMode(capturedEnv, configGlobals?.color),
+        rendererMode: undefined,
+      });
+      await writeLine(
+        "stdout",
+        renderColdRootHelp(undefined, {
+          style,
+          ...(globalAliases === undefined ? {} : { aliasPolicy: globalAliases }),
+        }),
+      );
       return;
     }
 
     if (
       coldPathAllowed &&
       ((argv.length === 1 &&
-        (argv[0] === "meta:recipes:list" || (argv[0] === "recipes" && !appAliasContext))) ||
+        (argv[0] === "meta:recipes:list" || (await aliasRunsBuiltIn("recipes", "meta:recipes:list")))) ||
         (argv.length === 2 && argv[0] === "recipes" && argv[1] === "list") ||
         (argv.length === 3 && argv[0] === "meta" && argv[1] === "recipes" && argv[2] === "list"))
     ) {
@@ -170,7 +227,15 @@ const main = async (): Promise<void> => {
       const { processInvocationContext } = await import("../src/runtime/invocation-context");
       if (state.received() !== undefined) return;
       const context = { ...processInvocationContext(), cwd: capturedCwd, env: capturedEnv };
-      await runCli({ argv, rootUrl: import.meta.url, discovery, signal: state.signal, context });
+      await runCli({
+        argv,
+        rootUrl: import.meta.url,
+        discovery,
+        signal: state.signal,
+        context,
+        entryConfig: coldConfig,
+        ...(configGlobals === undefined ? {} : { configGlobals }),
+      });
     } finally {
       clearInterval(keepAlive);
     }

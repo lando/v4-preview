@@ -20,12 +20,13 @@
  *    bodies still mask. Registered values win in the value layer below.
  *
  *    The secret classes recognize `name=value` (spaced or not), an unquoted key
- *    with a colon and a quoted value anywhere in a line, a quoted-key member in
- *    JSON/Python/escaped-JSON spelling, and a block-mapping key at line start
- *    (whose bare value is the rest of the line). A quoted value may span
- *    newlines; an escaped opener closes at the next quote. `redactString` treats
- *    its input as complete text and masks an unterminated quoted value to the
- *    end, while `redactPrefix` leaves it as written for a stream holder.
+ *    followed by a colon, at least one space or tab, and a quoted value anywhere
+ *    in a line, a quoted-key member in JSON/Python/escaped-JSON spelling, and a
+ *    block-mapping key at line start (whose bare value is the rest of the line).
+ *    A quoted value may span newlines; an escaped opener closes at the next quote.
+ *    `redactString` treats its input as complete text and masks an
+ *    unterminated quoted value to the end, while `redactPrefix` leaves it as
+ *    written for a stream holder.
  *
  * Three profiles are published:
  *
@@ -46,6 +47,7 @@
 
 import { retainWithinBytes } from "./bounded-redaction.ts";
 import { redactedInspection } from "./inspection.ts";
+import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { REDACTED, createSecretRedactor } from "./redactor.ts";
 import { SECRET_FIELD_PATTERN, isSecretFieldName } from "./secret-names.ts";
 import { redactSecrets, redactSecretsBounded } from "./secret-scanner.ts";
@@ -85,9 +87,10 @@ export interface Redactor {
   readonly redactString: (text: string) => string;
   /**
    * The same layers without closing an unterminated construct, for a caller
-   * holding a stream until its closer arrives.
+   * holding a stream until its closer arrives. The optional merge observer
+   * tracks numeric line positions through the secrets profile.
    */
-  readonly redactPrefix: (text: string) => string;
+  readonly redactPrefix: (text: string, onLineMerge?: LineMergeObserver) => string;
   readonly redactStringBounded?: (text: string, maxBytes: number) => string | undefined;
   /**
    * Redact an arbitrary value, preserving array/object/`Error` shape, masking
@@ -166,14 +169,16 @@ export const PATTERN_CLASSES: Readonly<Record<string, PatternClass>> = Object.fr
 const MAX_CONVERGENCE_PASSES = 8;
 
 const convergeLayers =
-  (redact: (text: string) => string) =>
-  (text: string): string => {
-    let output = redact(text);
+  (redact: Redactor["redactPrefix"]) =>
+  (text: string, onLineMerge?: LineMergeObserver): string => {
+    let output = redact(text, onLineMerge);
     for (let pass = 1; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
-      const next = redact(output);
+      const next = redact(output, onLineMerge);
       if (next === output) return output;
       output = next;
     }
+    if (onLineMerge !== undefined)
+      observeLineMerge(output, { start: 0, end: output.length, replacement: REDACTED }, onLineMerge);
     return REDACTED;
   };
 
@@ -218,9 +223,12 @@ export const createRedactor = (
     }
   };
 
-  const converge = valueLayer.crossesSentinel ? convergeLayers : (redact: (text: string) => string) => redact;
-  const redactPrefix = converge((text) => normalize(redactSecrets(valueLayer.redact(text), false)));
-  const redactString = converge((text) => normalize(redactSecrets(valueLayer.redact(text), true)));
+  const converge = valueLayer.crossesSentinel ? convergeLayers : (redact: Redactor["redactPrefix"]) => redact;
+  const redactPrefix = converge((text, onLineMerge) =>
+    normalize(redactSecrets(valueLayer.redact(text, onLineMerge), false, onLineMerge)),
+  );
+  const redactComplete = converge((text) => normalize(redactSecrets(valueLayer.redact(text), true)));
+  const redactString = (text: string): string => redactComplete(text);
 
   const boundedValueLayer = valueLayer.redactBounded;
   const boundedOnce =

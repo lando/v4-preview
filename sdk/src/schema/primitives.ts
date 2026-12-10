@@ -1,15 +1,24 @@
 import { Schema } from "effect";
 
-export const AppId = Schema.String.pipe(Schema.brand("AppId"));
+export const AppId = Schema.String.pipe(Schema.brand("AppId")).annotate({
+  description: "Branded application identifier used to refer to an application in plans and state records.",
+});
 export type AppId = typeof AppId.Type;
 
-export const ServiceName = Schema.String.pipe(Schema.brand("ServiceName"));
+export const ServiceName = Schema.String.pipe(Schema.brand("ServiceName")).annotate({
+  description: "Branded service name used as a key in application configuration and plans.",
+});
 export type ServiceName = typeof ServiceName.Type;
 
-export const ProviderId = Schema.String.pipe(Schema.brand("ProviderId"));
+export const ProviderId = Schema.String.pipe(Schema.brand("ProviderId")).annotate({
+  description:
+    "Branded identifier of a registered runtime provider, used to select or refer to that provider in configuration and plans.",
+});
 export type ProviderId = typeof ProviderId.Type;
 
-export const PluginName = Schema.String.pipe(Schema.brand("PluginName"));
+export const PluginName = Schema.String.pipe(Schema.brand("PluginName")).annotate({
+  description: "Plugin manifest name used as the registry identity, distinct from the plugin version.",
+});
 export type PluginName = typeof PluginName.Type;
 
 export const AbsolutePath = Schema.String.pipe(Schema.brand("AbsolutePath"));
@@ -123,7 +132,10 @@ export const AbsoluteContainerPath = Schema.String.annotate({
 );
 export type AbsoluteContainerPath = typeof AbsoluteContainerPath.Type;
 
-export const HostPlatform = Schema.Literals(["darwin", "linux", "win32", "wsl"]);
+export const HostPlatform = Schema.Literals(["darwin", "linux", "win32", "wsl"]).annotate({
+  description:
+    "Host operating environment reported as macOS, Linux, Windows, or Windows Subsystem for Linux.",
+});
 export type HostPlatform = typeof HostPlatform.Type;
 
 export const HostPlatformFamily = Schema.Literals(["darwin", "linux", "win32"]);
@@ -139,7 +151,9 @@ const HOST_PLATFORM_FAMILY = {
 export const hostPlatformFamily = (platform: HostPlatform): HostPlatformFamily =>
   HOST_PLATFORM_FAMILY[platform];
 
-export const HostArchitecture = Schema.Literals(["x64", "arm64"]);
+export const HostArchitecture = Schema.Literals(["x64", "arm64"]).annotate({
+  description: "Host CPU architecture, x64 or arm64.",
+});
 export type HostArchitecture = typeof HostArchitecture.Type;
 
 export const BootstrapLevel = Schema.Literals([
@@ -177,6 +191,9 @@ export const PlanMetadata = Schema.Struct({
   source: Schema.String,
   /** Lando runtime/format major version this plan was rendered for. */
   runtime: Schema.Literal(4),
+}).annotate({
+  description:
+    "Traceability information attached to a plan: when it was resolved, its source coordinate and the Lando runtime format version.",
 });
 export type PlanMetadata = typeof PlanMetadata.Type;
 

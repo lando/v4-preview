@@ -1,5 +1,5 @@
 import { mapDefectCause, mapStreamFailures, withDeadline } from "@lando/sdk/command-result";
-import { classifyDatabaseClientResult } from "@lando/sdk/database-creds";
+import { classifyDatabaseClientResult, databaseServerStarting } from "@lando/sdk/database-creds";
 import type { SqlCredentialApplyError, SqlCredentialMember } from "@lando/sdk/errors";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
@@ -7,7 +7,7 @@ import type { AdapterContext, ClientRequest, ClientResult, CredentialStep } from
 
 const maxOutputBytes = 64 * 1024;
 const transientClientDiagnostic =
-  /connection refused|connection timed out|connection reset by peer|(?:login|connection|server selection|query|socket) timeout expired|database system is starting up|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERROR 200[23]\b|TCP Provider: Error code 0x274D\b/iu;
+  /connection refused|connection timed out|connection reset by peer|(?:login|connection|server selection|query|socket) timeout expired|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERROR 200[23]\b|TCP Provider: Error code 0x274D\b/iu;
 
 export const classifyAdminFailure = (
   context: AdapterContext,
@@ -109,6 +109,8 @@ export const credentialClient = (options: {
       );
     stderr += err.decode();
     const state = classifyDatabaseClientResult(family, { exitCode, stderr });
+    if (state === "unverified" && databaseServerStarting(family, { exitCode, stderr }))
+      return yield* failure("The database server is still starting up or recovering.", exitCode, "transient");
     if (state === "unverified" && transientClientDiagnostic.test(stderr)) {
       return yield* failure(
         "The database client could not reach the server or timed out.",

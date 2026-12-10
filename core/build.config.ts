@@ -3,7 +3,7 @@
  *
  * Read by:
  *   - `scripts/build-bundled-plugins.ts` (regenerates `src/plugins/generated/*`)
- *   - `scripts/build-bundled-recipes.ts` (regenerates `src/recipes/bundled.ts`)
+ *   - `scripts/build-bundled-recipes.ts` (regenerates the two tables in `scaffold/src/generated/`)
  *   - `scripts/build-bundled-plugin-templates.ts`
  *   - `scripts/codegen.ts` (the orchestrator)
  *   - `scripts/release.ts` (the release pipeline)
@@ -121,6 +121,7 @@ export const buildConfig: BuildConfig = {
     },
     { name: "@lando/sql", path: "plugins/sql" },
     { name: "@lando/schedule", path: "plugins/schedule" },
+    { name: "@lando/github-actions", path: "plugins/github-actions" },
     { name: "@lando/lando4", path: "plugins/lando4" },
     {
       name: "@lando/lando3",
@@ -142,6 +143,7 @@ export const buildConfig: BuildConfig = {
     { id: "symfony" },
     { id: "lamp" },
     { id: "backdrop" },
+    { id: "craft" },
     { id: "joomla" },
     { id: "lemp" },
     { id: "node-api" },
@@ -153,6 +155,7 @@ export const buildConfig: BuildConfig = {
     { id: "drupal" },
     { id: "drupal-cms" },
     { id: "drupal-contrib" },
+    { id: "wordpress-plugin" },
     { id: "fastapi" },
     { id: "rails" },
     { id: "jekyll" },

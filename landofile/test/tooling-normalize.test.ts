@@ -61,6 +61,7 @@ describe("normalizeToolingTask", () => {
         user: "task-user",
         dir: "/task",
         env: { KEEP: "yes", CHANGE: "task" },
+        whenStopped: "start",
       },
       {
         cmd: "b",
@@ -68,6 +69,7 @@ describe("normalizeToolingTask", () => {
         user: "task-user",
         dir: "/step",
         env: { KEEP: "yes", CHANGE: "step" },
+        whenStopped: "start",
       },
       {
         cmd: "c",
@@ -75,8 +77,25 @@ describe("normalizeToolingTask", () => {
         user: "step-user",
         dir: "/task",
         env: { KEEP: "yes", CHANGE: "task" },
+        whenStopped: "start",
       },
     ]);
+  });
+
+  test("resolves whenStopped from the step, then the task, then start", () => {
+    // Given
+    const parkedTask: ToolingTaskShape = {
+      service: "web",
+      whenStopped: "park",
+      cmds: ["install", { cmd: "serve", whenStopped: "start" }],
+    };
+    const plainTask: ToolingTaskShape = { service: "web", cmds: ["a", { cmd: "b", whenStopped: "park" }] };
+    // When
+    const parked = Result.getOrThrow(normalizeToolingTask("run", parkedTask));
+    const plain = Result.getOrThrow(normalizeToolingTask("run", plainTask));
+    // Then
+    expect(parked.steps.map((step) => step.whenStopped)).toEqual(["park", "start"]);
+    expect(plain.steps.map((step) => step.whenStopped)).toEqual(["start", "park"]);
   });
 
   test("preserves argv boundaries for array cmd", () => {
@@ -85,7 +104,9 @@ describe("normalizeToolingTask", () => {
     // When
     const result = Result.getOrThrow(normalizeToolingTask("run", task));
     // Then
-    expect(result.steps).toEqual([{ cmd: "echo two words", argv: ["echo", "two words"], env: {} }]);
+    expect(result.steps).toEqual([
+      { cmd: "echo two words", argv: ["echo", "two words"], env: {}, whenStopped: "start" },
+    ]);
   });
 
   test.each([

@@ -13,6 +13,7 @@ import { type JsonSchema, isJsonObject, jsonEquals } from "../../../scripts/sche
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import sensitivityDelta from "./fixtures/x-extension-tooling-sensitivity.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   CLOSED_EXTENSION_JUSTIFICATION,
   CONFIG_COMMANDS,
@@ -35,6 +36,7 @@ import { evolveHistoricalContainerUser } from "./x-extension-container-user-proo
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
@@ -43,6 +45,7 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
+import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
 import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
@@ -54,7 +57,9 @@ import {
 } from "./x-extension-port-proof.ts";
 import { evolveHistoricalPrimary, landofilePrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { schemaDigest } from "./x-extension-schema-parity-edit.ts";
 import { evolveSchemaParity, parityContext } from "./x-extension-schema-parity-proof.ts";
@@ -71,6 +76,7 @@ import {
 } from "./x-extension-tooling-shorthand-proof.ts";
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 
 const captured = parseCapturedExtension(await Bun.file(FIXTURE_PATH).json());
 const capturedLandofile = withIntentionalChangesSinceCapture(captured.landofile);
@@ -143,11 +149,21 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+  evolveHistoricalBuildSteps(
+    evolveHistoricalWhenStopped(
+      evolveHistoricalIni(
+        evolveHistoricalEnvironmentName(
+          evolveHistoricalScheduleOverlap(
+            evolveHistoricalPrimary(
+              evolveHistoricalMountCreateHostPath(
+                evolveHistoricalPackageCache(
+                  evolveHistoricalDotenv(
+                    evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     ),
@@ -181,9 +197,9 @@ describe("closed x-* extension artifact repair", () => {
         "evolved declaration properties",
       );
       expect(sensitive).toEqual({ type: "boolean", enum: [true] });
-      expect(jsonEquals({ ...evolved, properties }, before)).toBe(true);
+      assertProofEquals({ ...evolved, properties }, before);
       expect(JSON.stringify(before)).toBe(serialized);
-      expect(jsonEquals(evolveHistoricalToolingSensitivity(before, "authoring"), before)).toBe(true);
+      assertProofEquals(evolveHistoricalToolingSensitivity(before, "authoring"), before);
       for (const altered of [
         { ...before, minProperties: 1 },
         { ...before, required: ["description"] },
@@ -192,7 +208,7 @@ describe("closed x-* extension artifact repair", () => {
         { ...before, properties: { ...properties, sensitive: { type: "boolean" } } },
       ]) {
         const input = normalizeJsonSchema(altered);
-        expect(jsonEquals(evolveHistoricalToolingSensitivity(input, "bare"), input)).toBe(true);
+        assertProofEquals(evolveHistoricalToolingSensitivity(input, "bare"), input);
         expect(jsonEquals(evolved, input)).toBe(false);
       }
       for (const sensitive of [{ type: "boolean" }, { type: "boolean", enum: [false] }, { not: {} }]) {
@@ -232,14 +248,14 @@ describe("closed x-* extension artifact repair", () => {
     for (const surface of surfaces) {
       const current = configOutputLandofile(await loadNormalizedArtifact(surface));
       // Then the whole subtree matches, including the nested service map.
-      expect(jsonEquals(repaired, current)).toBe(true);
+      assertProofEquals(repaired, current);
     }
     const shapeServices = schemaAt(await loadNormalizedArtifact("schema:LandofileShape"), "$.services");
     const expectedServices = schemaAt(repaired, "$.services");
-    expect(jsonEquals(expectedServices, shapeServices)).toBe(true);
+    assertProofEquals(expectedServices, shapeServices);
     for (const stage of ["LoadScopedLandofile", "IdentityScopedLandofile", "ServiceScopedLandofile"]) {
       const services = schemaAt(await loadNormalizedArtifact(`schema:${stage}`), "$.document.services");
-      expect(jsonEquals(expectedServices, services)).toBe(true);
+      assertProofEquals(expectedServices, services);
     }
   });
 
@@ -250,7 +266,7 @@ describe("closed x-* extension artifact repair", () => {
     );
     for (const schemaId of NETWORK_SERVICE_CONFIGS) {
       const current = schemaAt(await loadNormalizedArtifact(`schema:${schemaId}`), "$.networks");
-      expect(jsonEquals(repaired, current)).toBe(true);
+      assertProofEquals(repaired, current);
     }
   });
 
@@ -403,19 +419,17 @@ describe("closed x-* extension artifact repair", () => {
       requireObject(schemaAt(graph, "$.services.additionalProperties").properties, "service properties");
     expect(service(evolved).port).toEqual(CURRENT_SERVICE_PORT);
     expect(service(evolved).healthcheck).toEqual(service(repaired).healthcheck);
-    expect(jsonEquals({ ...service(evolved), port: null }, { ...service(repaired), port: null })).toBe(true);
-    expect(
-      jsonEquals(
-        { ...evolved, properties: { ...requireObject(evolved.properties, "p"), services: null } },
-        { ...repaired, properties: { ...requireObject(repaired.properties, "p"), services: null } },
-      ),
-    ).toBe(true);
+    assertProofEquals({ ...service(evolved), port: null }, { ...service(repaired), port: null });
+    assertProofEquals(
+      { ...evolved, properties: { ...requireObject(evolved.properties, "p"), services: null } },
+      { ...repaired, properties: { ...requireObject(repaired.properties, "p"), services: null } },
+    );
   });
 
   test("fails when an unrelated field in the repaired subtree changes", async () => {
     const repaired = expectedLandofile();
     const current = configOutputLandofile(await loadNormalizedArtifact("command:app:config"));
-    expect(jsonEquals(repaired, current)).toBe(true);
+    assertProofEquals(repaired, current);
     const properties = requireObject(current.properties, "properties");
     const mutated: JsonSchema = { ...current, properties: { ...properties, name: { type: "number" } } };
     expect(jsonEquals(repaired, mutated)).toBe(false);
@@ -460,7 +474,7 @@ describe("closed x-* extension artifact repair", () => {
           },
         },
       };
-      expect(jsonEquals(expected, current)).toBe(true);
+      assertProofEquals(expected, current);
       expect(jsonEquals(expected, mutated)).toBe(false);
     },
   );

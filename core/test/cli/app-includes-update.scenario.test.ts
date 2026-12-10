@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { IncludeUpdateReport } from "@lando/core/cli/operations";
 
 import { AppIncludesUpdateResultSchema, renderIncludesUpdateResult } from "@lando/core/cli/operations";
@@ -11,25 +11,15 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import { appIncludesUpdateSpec } from "../../src/cli/command-specs/app/includes/update.ts";
 import { appIncludesUpdate } from "../../src/cli/commands/app-includes-update.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
-import { invocationParityError } from "../../src/cli/compiled-invocation-parity.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 test("includes update accepts multiple sources with a trailing check flag", () => {
   const argv = ["a", "b", "--check"];
-  expect(invocationParityError(appIncludesUpdateSpec.id, argv)).toBeUndefined();
   const input = compiledCommandInputFromArgv(appIncludesUpdateSpec.id, argv);
   expect(input.args.source).toEqual(["a", "b"]);
   expect(input.flags.check).toBe(true);
 });
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
   const envelope = JSON.parse(stdout) as { readonly ok?: boolean; readonly result?: unknown };
@@ -46,20 +36,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 test("app:includes:update consumes its structured declared source argument", async () => {
   await withTempCwd(async (dir) => {

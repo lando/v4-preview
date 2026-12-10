@@ -147,11 +147,11 @@ const field = (value: unknown, key: string): unknown =>
 const hostConfig = (request: EngineHttpRequest | undefined): unknown => field(request?.body, "HostConfig");
 
 const BASELINE_CREATE_BODY_JSON =
-  '{"name":"lando-compose-knob-bringup--web","Image":"nginx:1.27-alpine","Hostname":"lando-compose-knob-bringup--web","Env":["APP_ENV=test"],"ExposedPorts":{"8080/tcp":{}},"Labels":{"dev.lando.app":"compose-knob-bringup","dev.lando.app-root":"/tmp/lando-compose-knob-bringup","dev.lando.service":"web","dev.lando.create-config":"v3:757a3980dbf3238decc59e55a30c10294773d4e432d40a99d2c1334235c6f65a"},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]},"Binds":["/tmp/lando-compose-knob-bind:/workspace"],"Mounts":[{"Type":"bind","Source":"/tmp/lando-compose-knob-config","Target":"/etc/config","ReadOnly":true,"BindOptions":{"CreateMountpoint":false}}]},"NetworkingConfig":{"EndpointsConfig":{"compose-knob-network":{"Aliases":["web","web.compose-knob-bringup.internal"]}}}}';
+  '{"name":"lando-compose-knob-bringup--web","Image":"nginx:1.27-alpine","Hostname":"lando-compose-knob-bringup--web","Env":["APP_ENV=test"],"ExposedPorts":{"8080/tcp":{}},"Labels":{"dev.lando.app":"compose-knob-bringup","dev.lando.app-root":"/tmp/lando-compose-knob-bringup","dev.lando.service":"web","dev.lando.create-config":"v3:757a3980dbf3238decc59e55a30c10294773d4e432d40a99d2c1334235c6f65a"},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]},"Binds":["/tmp/lando-compose-knob-bind:/workspace"],"Mounts":[{"Type":"bind","Source":"/tmp/lando-compose-knob-config","Target":"/etc/config","ReadOnly":true,"BindOptions":{"CreateMountpoint":false}}],"LogConfig":{"Type":"k8s-file","Config":{"max-size":"30m"}}},"NetworkingConfig":{"EndpointsConfig":{"compose-knob-network":{"Aliases":["web","web.compose-knob-bringup.internal"]}}}}';
 
 describe("Podman Compose knob bring-up realization", () => {
   test.each(["/workspace:v1", "/workspace", "/etc/config"])(
-    "rejects tmpfs colliding with a planned bind at %s before create",
+    "rejects tmpfs colliding with a planned bind at %s before any engine request",
     async (path) => {
       const fake = makeFakeApi();
       const plan = planWithCompose();
@@ -177,9 +177,9 @@ describe("Podman Compose knob bring-up realization", () => {
         ? exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error)
         : [];
       expect(failures).toContainEqual(
-        expect.objectContaining({ _tag: "ServiceStartError", operation: "bringUp.create", service: "web" }),
+        expect.objectContaining({ _tag: "ProviderConfigError", operation: "mounts.preflight" }),
       );
-      expect(findCreateRequest(fake.calls)).toBeUndefined();
+      expect(fake.calls).toEqual([]);
     },
   );
 

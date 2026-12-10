@@ -71,6 +71,8 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
+import type { ProviderServiceCreateConfig } from "../schema/service-create-config.ts";
+import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
   BringDownOptions,
@@ -109,6 +111,12 @@ export type ProviderError =
   | VolumeOperationError
   | ServiceCopyError
   | ArtifactTransferError;
+
+/** A provider and the capabilities that provider reported or declared. */
+export interface ProviderPlacement {
+  readonly provider: ProviderId;
+  readonly capabilities: ProviderCapabilities;
+}
 
 export type ProviderSelectionError =
   | NoProviderInstalledError
@@ -149,6 +157,22 @@ export interface ArtifactBuildContextTree {
   readonly digest: string;
 }
 
+/** Verified bytes at host path `source`, copied to image file `path` by a `file` acquisition. */
+export interface ArtifactBuildContextFile {
+  readonly contextName: string;
+  readonly path: string;
+  readonly source: string;
+  readonly sha256: string;
+}
+
+/**
+ * One service's image build. The engine reuses a built image for every service, in any app, whose
+ * image inputs match `buildKey`, so the image MUST depend only on those inputs: the base reference and
+ * resolved digest or the build context, spec, args, and target; the service's ordered `build`-phase
+ * steps with their users, acquisitions, and CA files; and the final `user`. The service's environment,
+ * command, entrypoint, working directory, and mounts apply when the container is created and MUST NOT
+ * reach image construction, although `plan` carries them.
+ */
 export interface ArtifactBuildRequest {
   readonly app: AppId;
   readonly service: ServiceName;
@@ -162,6 +186,7 @@ export interface ArtifactBuildRequest {
   /** Engine-chosen labels the provider sets on every image the build produces. */
   readonly labels: Readonly<Record<string, string>>;
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
+  readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
   /**
    * Receives the build's output text in arrival order: unredacted and not aligned to lines. The provider
    * awaits each call before reading further, delivers every call before `buildArtifact` returns, and
@@ -195,7 +220,11 @@ export interface ApplyOptions {
   readonly complete?: boolean;
   readonly reconcile: boolean;
   readonly recordedPlan?: AppPlan;
-  /** Full dependency graph for completion-intent classification during partial apply; not recorded state. */
+  /**
+   * Full dependency graph for a partial apply; not recorded state. It classifies completion intent
+   * and supplies the services outside the apply whose `service_healthy` or `service_started` gate a
+   * starting consumer observes without starting, stopping, or recreating them.
+   */
   readonly completionPlan?: AppPlan;
   readonly signal?: AbortSignal;
   readonly executeReadinessAttempt?: (
@@ -238,6 +267,12 @@ export interface ServiceSelector {
   readonly app: AppId;
   readonly service: ServiceName;
   readonly plan?: AppPlan;
+}
+
+/** What one app-network reconcile could not do; an empty list means every app network converged. */
+export interface AppNetworkReconcile {
+  /** App networks left as they were because the engine refused a step, with its redacted reason. */
+  readonly failed: ReadonlyArray<{ readonly network: string; readonly reason: string }>;
 }
 
 export interface ServiceExitResult {
@@ -372,6 +407,8 @@ export interface ServiceRuntimeFields {
   readonly publications: PublicationObservation;
   /** Mount table from the same container inspection, absent when unsupported. */
   readonly mounts?: MountObservation;
+  /** Stop signal and grace period from the same container inspection, absent when unreported. */
+  readonly stop?: ServiceStopObservation;
   readonly lastStartedAt?: Date;
 }
 
@@ -471,15 +508,16 @@ export class RuntimeProviderRegistry extends Context.Service<
   RuntimeProviderRegistry,
   {
     readonly list: Effect.Effect<ReadonlyArray<ProviderId>, ProviderUnavailableError>;
-    readonly capabilities: Effect.Effect<ProviderCapabilities, ProviderSelectionError>;
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,
-     * or contacts a runtime. With `providerId`, only that provider's applied state is read.
+     * or contacts a runtime. With `providerId`, only that provider's applied state is read. With `appId`,
+     * only that app's plans are returned and providers read only that app's records; pass it only when
+     * no other app can be realized at `root`.
      */
     readonly appliedPlansFor: (
       root: AbsolutePath,
-      options?: { readonly providerId?: ProviderId; readonly observe?: true },
+      options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
     ) => Effect.Effect<
       ReadonlyArray<AppPlan>,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError
@@ -652,7 +690,27 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * Describe, without values, the container create request `apply` would send for one service of
+     * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
+     * secret resolution, or writes. Absent means the provider cannot describe its requests.
+     */
+    readonly describeCreateConfig?: (plan: AppPlan, service: ServicePlan) => ProviderServiceCreateConfig;
     readonly restart: (target: ServiceSelector) => Effect.Effect<void, ProviderError>;
+    /**
+     * Make the selected service's container a member of exactly the private networks of `apps`, each
+     * with exactly `aliases`, from one inspect of its container: join where missing, then reconnect
+     * an attachment whose aliases differ with a plain connect, so no address is persisted, then leave
+     * every other Lando app network it is on. Each network is handled on its own: a refused step is
+     * reported in the result and the rest still converge. Never recreates a container, never creates
+     * a network, and never touches a network the service's own plan attaches it to. A missing
+     * container or app network is skipped. Present only with `capabilities.appNetworkAttach`.
+     */
+    readonly reconcileAppNetworks?: (
+      target: ServiceSelector,
+      apps: ReadonlyArray<AppPlan>,
+      aliases: ReadonlyArray<string>,
+    ) => Effect.Effect<AppNetworkReconcile, ProviderError>;
     readonly resume?: (
       target: ServiceSelector,
       identity: ServiceRuntimeIdentity,
@@ -752,7 +810,11 @@ export class RuntimeProvider extends Context.Service<
     readonly importVolume: <E, R>(
       spec: VolumeArchiveImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
-    readonly listVolumes: (filter: VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
+    /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
+    readonly listVolumes: (
+      filter: VolumeFilter,
+      options?: { readonly requireComplete?: true },
+    ) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
     /** Metadata-only lookup never runs a witness. Omitted presence means the engine could not establish it. */
     readonly locateVolume: (
       ref: VolumeRef,

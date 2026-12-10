@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   ComposeKeyRejectedError,
@@ -8,8 +9,9 @@ import {
 import type { EventService } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { buildBugReport, renderJsonBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
+import { preCommandOutputMode } from "../../src/cli/failure-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { preCommandOutputMode, renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
+import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { makeRecordingHarness } from "./pre-command-failure-fixture.ts";
 
 class PreCommandLayerError extends Schema.TaggedError<PreCommandLayerError>()("PreCommandLayerError", {
@@ -87,6 +89,41 @@ describe("pre-command failure surface", () => {
         env: {},
       }),
     ).toEqual({ rendererMode: "json", resultFormat: "json" });
+  });
+
+  test.each([
+    { argv: ["--format=json", "--format=text", "-j"], env: {}, resultFormat: "text", rendererMode: "plain" },
+    {
+      argv: ["--format=yaml", "--format=invalid", "--renderer=json"],
+      env: {},
+      resultFormat: "yaml",
+      rendererMode: "json",
+    },
+    {
+      argv: ["--renderer=json", "--renderer=plain"],
+      env: { LANDO_RENDERER: "json" },
+      resultFormat: "text",
+      rendererMode: "plain",
+    },
+    {
+      argv: ["--renderer=plain", "--renderer=invalid"],
+      env: { LANDO_RENDERER: "json" },
+      resultFormat: "text",
+      rendererMode: "plain",
+    },
+    {
+      argv: ["--format=invalid", "--renderer=invalid"],
+      env: {},
+      configRenderer: "json",
+      resultFormat: "json",
+      rendererMode: "json",
+    },
+    { argv: ["--json=", "--jq="], env: {}, resultFormat: "text", rendererMode: "plain" },
+  ] as const)("uses valid output selections for a failure: $argv", (input) => {
+    expect(preCommandOutputMode(input)).toEqual({
+      resultFormat: input.resultFormat,
+      rendererMode: input.rendererMode,
+    });
   });
 
   test("pre-parse validation emits a machine envelope without lifecycle events", async () => {
@@ -240,23 +277,28 @@ describe("pre-command failure surface", () => {
     expect(io.stderr()).not.toContain("argv-secret-value");
   });
 
-  test("lando TTY diagnostics dim secondary bug-report lines after redaction", async () => {
-    const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });
-    await renderPreCommandFailure({
-      commandId: "app:start",
-      error: new Error("boom"),
-      rendererMode: "lando",
-      resultFormat: "text",
-      io,
-      setExitCode: () => undefined,
-    });
-    const dim = `${String.fromCharCode(27)}[2m`;
-    const dimReset = `${String.fromCharCode(27)}[22m`;
-    const text = io.stderr();
-    expect(text.startsWith("boom\n")).toBe(true);
-    expect(text).toContain(`${dim}code: LandoInternalError${dimReset}`);
-    expect(text).not.toContain(`${dim}boom`);
-  });
+  test.each([{ isTTY: true }, { isTTY: false, colorMode: "always" as const }])(
+    "dims secondary diagnostic lines on %j",
+    async (facts) => {
+      const io = createBufferedRendererIO({ ...facts, terminalColumns: 80 });
+      await withCliOutputSelections(() =>
+        renderPreCommandFailure({
+          commandId: "app:start",
+          error: new Error("boom"),
+          rendererMode: "lando",
+          resultFormat: "text",
+          io,
+          setExitCode: () => undefined,
+        }),
+      );
+      const dim = `${String.fromCharCode(27)}[2m`;
+      const dimReset = `${String.fromCharCode(27)}[22m`;
+      const text = io.stderr();
+      expect(text.startsWith("boom\n")).toBe(true);
+      expect(text).toContain(`${dim}code: LandoInternalError${dimReset}`);
+      expect(text).not.toContain(`${dim}boom`);
+    },
+  );
 
   test("plain TTY diagnostics stay CSI-free", async () => {
     const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });

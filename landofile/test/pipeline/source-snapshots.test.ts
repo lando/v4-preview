@@ -29,10 +29,11 @@ test("prepares the retained authored snapshot without rereading the changed sour
         form: "yaml",
         layer: "canonical",
         content,
-        digest: sha256Hex(content),
+        digest: acquired.digest,
         document: acquired.value,
       },
     ]);
+    expect(acquired.digest).toBe<string>(sha256Hex(content));
     expect(acquired.value).toMatchObject({ services: { web: { working_dir: "/original" } } });
   } finally {
     await rm(root, { recursive: true, force: true });

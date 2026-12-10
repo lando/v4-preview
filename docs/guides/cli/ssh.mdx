@@ -16,7 +16,7 @@ lando ssh
 
 Lando starts `bash -l` if bash is on the container's `PATH`; otherwise, it starts `sh -l`. It runs the shell through `app:exec` and allocates a TTY when your stdin is a terminal.
 
-Commands you type in that shell run inside the service, not on your host.
+Commands you type in that shell run inside the service, not on your host. To get a shell in a service whose own command won't let it start, run `lando start -s <service> --park` first; see [Park a service](../services/park-a-service.mdx).
 
 ## Keep the service `PATH`
 
@@ -62,7 +62,7 @@ lando ssh -- ls -la
 lando ssh --service db -- sh -c 'echo $HOSTNAME'
 ```
 
-Lando reads its own flags (`--service`, `--user`, `--no-history`) before the command. Everything after `--` goes to the command unchanged. Without `--`, the command starts at the first word that is not one of those flags, and every token from there on is the command's, including flags such as `--help` and `--format`: `lando ssh ls --help` shows `ls` help, while `lando ssh --help` shows Lando's. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs, so the Lando 3 spelling `lando ssh -c "echo hi"` tells you to put the command after `--` instead.
+Lando reads its own flags (`--service`, `--user`, `--no-history`) before the command. Lando consumes `--` only before the command starts, so `lando ssh ls -- -la` passes `ls -- -la` and lists a file named `-la` instead of setting listing options. `lando ssh ls --help` shows `ls` help, while `lando ssh --help` shows Lando's. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs, so the Lando 3 spelling `lando ssh -c "echo hi"` tells you to put the command after `--` instead.
 
 To leave shell and common client history off disk for one session, pass `--no-history`. See [Keep shell and client history across rebuilds](../tooling/lando-shell.mdx#keep-shell-and-client-history-across-rebuilds).
 
@@ -100,6 +100,20 @@ If your service mounts its own `/etc/ssh/ssh_known_hosts` or an ancestor directo
 - [Everyday commands](./everyday-commands.mdx)
 
 <Guide>
+  <Scenario id="ssh-command-separator" render={false} reason="Check that SSH passes the inner command's flags and separator unchanged">
+    <Step name="start">
+      <UseFixture name="login-path" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="keep-command-separator">
+      <Verify command="lando ssh ls -- -la" expect={{ stdout: "ls -- -la\n", stderr: "" }} />
+      <Verify command="lando ssh ls -h -- -dir" expect={{ stdout: "ls -h -- -dir\n", stderr: "" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
   <Scenario id="ssh-shell-help" render={false} reason="Shell access requires a running service; help can verify the documented shell selection flags without a provider.">
     <Step name="check-shell-flags">
       <Run command="lando ssh --help" />

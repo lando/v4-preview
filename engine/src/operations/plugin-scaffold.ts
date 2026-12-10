@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
+import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
 import { Schema } from "effect";
 import effectPackage from "effect/package.json";
 
@@ -53,7 +54,7 @@ export interface PluginScaffoldInput {
 const contributionForTemplate = (
   template: PluginNewTemplateId,
   cspace: string,
-): Record<string, unknown> | undefined => {
+): Readonly<Record<string, readonly string[]>> | undefined => {
   const id = `${cspace}-example`;
   switch (template) {
     case "service-type":
@@ -120,10 +121,10 @@ const renderPackageJson = (input: PluginScaffoldInput): string => {
 const renderPluginYaml = (input: PluginScaffoldInput): string => {
   const contributes = contributionForTemplate(input.template, input.cspace);
   const lines = [
-    `name: ${JSON.stringify(input.name)}`,
+    `name: ${quoteYamlScalar(input.name)}`,
     "version: 0.0.0",
     "api: 4",
-    `description: ${JSON.stringify(input.description)}`,
+    `description: ${quoteYamlScalar(input.description)}`,
     "entry: ./src/index.ts",
     "requires:",
     '  "@lando/core": ^4.0.0',
@@ -131,8 +132,8 @@ const renderPluginYaml = (input: PluginScaffoldInput): string => {
   if (contributes !== undefined) {
     lines.push("contributes:");
     for (const [key, values] of Object.entries(contributes)) {
-      lines.push(`  ${key}:`);
-      for (const value of values as ReadonlyArray<string>) lines.push(`    - ${value}`);
+      lines.push(`  ${yamlMappingKeyText(key, "  ")}:`);
+      for (const value of values) lines.push(`    - ${yamlScalarText(value)}`);
     }
   }
   return `${lines.join("\n")}\n`;

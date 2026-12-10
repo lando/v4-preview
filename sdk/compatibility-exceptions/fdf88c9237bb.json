@@ -1,0 +1,201 @@
+{
+  "justification": "services.<name>.build widens: one build object may now carry Compose image-build keys (context, dockerfile, dockerfile_inline, args, target) together with the Lando build-script keys (artifact, app), so a Dockerfile-built service can also declare build.artifact and build.app steps. Inputs accept a strict superset of what they accepted before; every previously valid build object decodes and encodes unchanged. Outputs that echo the decoded Landofile (ServiceConfig, CompiledLandofile, app:config and global config command results, translator fragments) can now contain artifact or app beside context, which consumers already handle as independent optional keys. The checker reports anyOf and patternProperties as unknown because the build union went from three branches (string, script object, Compose object) to two (string, combined object).",
+  "changes": [
+    {
+      "fingerprint": "sha256:247394e2590d6d2338f804273055aa7f2f0bfaab244c3fd803141cdac2e196ce",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:356566814bd27603c9c878b8a7506f1273b1de5385a95842677daa0ae1749af5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:4550b2b9ac08cfbd831426de40195bd54942ca0776591402e784c65f61015873",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:4e37c1678c7c370b36d2d86cd46d83c6e5552ca4e687fbff967b2815e9759a2c",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:4e4e3823879f3a022740beedc6dce1e342589c5257dee0edefb23bb8373f8b0b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:6b301af157b80d0fa95118b1cc4b3a1d6b7cca56250d14d8d446fa1a4e38b394",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:MinIOServiceConfig",
+          "path": "$.build.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.build.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.build.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:703764acf9cd428b4173f8ac483411f3e0bc1b612e9477334877c7161aab98b3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:80e578c84b0d647c7c77f95fb092a3d14735e200535a6f8577fd8148734bf03a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:8c9c11e6703ac1612cfbbd3c6e0c523a17fa596ce8a8b5d43c82f8fe014393b4",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c914d629dcde8d522d29765ca47f08187b562dfed309bd4f1b092aecf3b5926a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:cd06076301c061dab404974f6f4fbdca0af1611ad0c8e6256d04f67580a947e6",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e7871d41f74898a1636245a86216f5e81db8202062bb1d3890f19d1ab6147b20",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

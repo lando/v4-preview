@@ -70,7 +70,7 @@ describe("service type resolve input", () => {
     // Then
     expect(captured).toHaveLength(1);
     expect(captured[0]?.host?.arch).toBe(process.arch);
-    expect(captured[0]?.capabilities).toBe(capabilities);
+    expect(captured[0]?.placement?.capabilities).toBe(capabilities);
   });
 });
 

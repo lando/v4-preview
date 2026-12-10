@@ -89,7 +89,6 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
   );
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("lando")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   return Layer.mergeAll(
@@ -234,7 +233,6 @@ describe("meta:setup task tree progress", () => {
       );
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const layer = Layer.mergeAll(

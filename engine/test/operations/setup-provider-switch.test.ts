@@ -129,7 +129,6 @@ const withSwitch = async (
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: (target) => Effect.succeed(globalApplied && target === root ? [global] : []),
           appliedStateInventory: (id) =>
             Effect.map(provider.appliedPlans, (plans) => ({

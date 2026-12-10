@@ -8,6 +8,7 @@ import corePackage from "../../package.json";
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const coreRoot = resolve(import.meta.dirname, "../..");
 const pathsRoot = resolve(repoRoot, "paths");
+const sdkRoot = resolve(repoRoot, "sdk");
 
 interface RunResult {
   readonly exitCode: number;
@@ -140,6 +141,13 @@ describe("@lando/core/paths package export", () => {
         tempDir,
         extractPaths: ["package/package.json", "package/src"],
       });
+      // The config reader's only runtime SDK import is the dependency-free YAML namespace.
+      const packedSdk = await packWorkspacePackage({
+        label: "sdk",
+        sourceRoot: sdkRoot,
+        tempDir,
+        extractPaths: ["package/package.json", "package/src/yaml"],
+      });
 
       await expectArchiveContains(packedCore.archivePath, tempDir, [
         "package/package.json",
@@ -161,6 +169,7 @@ describe("@lando/core/paths package export", () => {
       // realpath, which escapes the consumer's node_modules tree.
       await rename(join(packedCore.extractDir, "package"), join(scopedDir, "core"));
       await rename(join(packedPaths.extractDir, "package"), join(scopedDir, "paths"));
+      await rename(join(packedSdk.extractDir, "package"), join(scopedDir, "sdk"));
 
       const probe = [
         "const mod = await import('@lando/core/paths');",

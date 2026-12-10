@@ -3,13 +3,8 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginManifest, PluginName } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  PluginRegistry,
-  type ServiceFeatureDefinition,
-  type ServiceType,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceFeatureDefinition, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Cache from "../../src/cache/service.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -87,8 +82,7 @@ test.each([
       const run = () =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const planner = yield* AppPlanner;
-            return yield* planner.plan(
+            return yield* planWithCapabilities(
               yield* compileTestLandofile(document, root),
               TestRuntimeProvider.capabilities,
             );

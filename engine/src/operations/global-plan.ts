@@ -126,7 +126,10 @@ export const loadGlobalPlan = Effect.fnUntraced(function* (
     paths.root,
     withGlobalPrimaryExclusions(
       loaded.resolution,
-      planner.plan(landofile, provider.capabilities, { kind: "global" }),
+      planner.plan(landofile, {
+        kind: "global",
+        capabilities: { placed: { provider: providerId, capabilities: provider.capabilities } },
+      }),
     ),
   );
 

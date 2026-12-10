@@ -26,6 +26,17 @@ export const hasC0OrDel = (value: string): boolean => {
   return false;
 };
 
+/**
+ * Show terminal controls in untrusted text as `\uXXXX` so a value cannot move the cursor,
+ * recolor, or hide output. Tabs and line breaks stay: layout splits lines on `\n` and `\r`.
+ */
+export const escapeTerminalControls = (text: string): string =>
+  text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: match terminal controls intentionally.
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu,
+    (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 const isSafeHref = (href: string): boolean =>
   href.length > 0 &&
   (href.startsWith("https://") || href.startsWith("http://") || href.startsWith("file://")) &&

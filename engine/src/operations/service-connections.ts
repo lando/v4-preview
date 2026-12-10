@@ -165,6 +165,7 @@ export const activeHostHttpAddresses = (service: ServiceAddresses): readonly Hos
       connection.scope !== "host" ||
       connection.binding !== "assigned" ||
       connection.state !== "active" ||
+      connection.url === undefined ||
       (connection.protocol !== "http" && connection.protocol !== "https")
     )
       return [];

@@ -17,6 +17,7 @@ import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./l
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { routerBindWarnings } from "./lint-router.ts";
+import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
 
 export { unavailableEntrySkips } from "./lint-skips.ts";
@@ -27,7 +28,7 @@ import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
-import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
+import type { GitFileState, LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import { inspectLandofileRootLayers } from "./root-compile.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
@@ -250,6 +251,18 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       else if (!reportedRejection) violations.push(loadFailureViolation(error, { file, scope, documents }));
     }
   }
+  // Each file is read as authored, so a load failure elsewhere does not hide its literals.
+  const literalFiles = secretLiteralFiles(
+    assembled?.provenance.documents ?? documents,
+    assembled?.value ?? composed,
+    recordedFailures.length === 0 && blockedLoad === undefined,
+  );
+  const gitFileStates = inputs?.ports.gitFileStates;
+  const gitStates =
+    literalFiles.length === 0 || gitFileStates === undefined
+      ? new Map<string, GitFileState>()
+      : yield* gitFileStates(dirname(file), [...new Set(literalFiles.map(({ source }) => source.file))]);
+  violations.push(...secretLiteralWarnings(literalFiles, gitStates, dirname(file)));
   violations.push(
     ...deferredRefusals.map(({ error, source }) =>
       attributeLintIssue(

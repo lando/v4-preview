@@ -248,6 +248,182 @@ describe("Windows installer ownership", () => {
     expect(await readdir(join(fixture.env.LANDO_USER_DATA_ROOT, "install"))).toEqual(["record.json"]);
   });
 
+  /** Installs once, then gives the record `shellProfiles` the way `lando setup` rewrites it. */
+  const installWithRecordedProfiles = async (shellProfiles: unknown) => {
+    const fixture = await ownershipFixture();
+    expect((await runInstaller(fixture.env)).exitCode).toBe(0);
+    const installed = JSON.parse(await readFile(fixture.recordPath, "utf8"));
+    await writeFile(
+      fixture.recordPath,
+      `${JSON.stringify({ ...installed, data: { ...installed.data, shellProfiles } }, null, 2)}\n`,
+    );
+    return fixture;
+  };
+
+  for (const shellProfiles of [
+    [{ path: String.raw`C:\Users\me\Documents\PowerShell\profile.ps1`, blockSha256: "a".repeat(64) }],
+    [
+      { path: "/home/me/.zshrc", blockSha256: "a".repeat(64) },
+      { path: 'C:\\Users\\me "q"\n\u00e9.ps1', blockSha256: "0123456789abcdef".repeat(4) },
+    ],
+  ]) {
+    powershellTest(`a reinstall keeps ${shellProfiles.length} recorded shell profile(s)`, async () => {
+      const fixture = await installWithRecordedProfiles(shellProfiles);
+
+      expect((await runInstaller(fixture.env)).exitCode).toBe(0);
+
+      const { decodeInstallRecord } = await import("@lando/engine/install/record");
+      const { Effect } = await import("effect");
+      const record = await Effect.runPromise(
+        decodeInstallRecord(await readFile(fixture.recordPath, "utf8"), fixture.recordPath),
+      );
+      expect(record.data.shellProfiles).toEqual(shellProfiles);
+    });
+  }
+
+  for (const [name, shellProfiles] of [
+    ["an entry with another key", [{ path: "/p", blockSha256: "a".repeat(64), extra: 1 }]],
+    ["an entry with an uppercase digest", [{ path: "/p", blockSha256: "A".repeat(64) }]],
+    ["an entry whose path is not a string", [{ path: 1, blockSha256: "a".repeat(64) }]],
+    ["a list that is a string", "/p"],
+  ] as const) {
+    powershellTest(`a reinstall starts the profile list empty when the record has ${name}`, async () => {
+      const fixture = await installWithRecordedProfiles(
+        Array.isArray(shellProfiles)
+          ? [{ path: "/home/me/.zshrc", blockSha256: "a".repeat(64) }, ...shellProfiles]
+          : shellProfiles,
+      );
+
+      expect((await runInstaller(fixture.env)).exitCode).toBe(0);
+
+      expect(JSON.parse(await readFile(fixture.recordPath, "utf8")).data.shellProfiles).toEqual([]);
+    });
+  }
+
+  powershellTest("a reinstall keeps a lone recorded profile object as a one-entry list", async () => {
+    const profile = {
+      path: String.raw`C:\Users\me\Documents\PowerShell\profile.ps1`,
+      blockSha256: "b".repeat(64),
+    };
+    const fixture = await installWithRecordedProfiles(profile);
+
+    expect((await runInstaller(fixture.env)).exitCode).toBe(0);
+
+    expect(JSON.parse(await readFile(fixture.recordPath, "utf8")).data.shellProfiles).toEqual([profile]);
+  });
+
+  /** Runs one of the installer's own functions on PowerShell arguments and returns its output. */
+  const callInstallerFunction = async (name: string, call: string): Promise<string> => {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:LANDO_INSTALLER, [ref]$null, [ref]$null)",
+      `$fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq '${name}' }, $true)`,
+      ". ([scriptblock]::Create($fn.Extent.Text))",
+      call,
+    ].join("\n");
+    const proc = Bun.spawn(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script], {
+      env: { ...hostEnvWithoutLandoRoots(), LANDO_INSTALLER: installerPath },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    return stdout.trim();
+  };
+
+  /** The installer's `ConvertTo-RecordedShellProfiles` on a PowerShell value, as JSON. */
+  const recordedShellProfiles = async (value: string): Promise<unknown> =>
+    JSON.parse(
+      await callInstallerFunction(
+        "ConvertTo-RecordedShellProfiles",
+        `$result = ConvertTo-RecordedShellProfiles (${value})\nConvertTo-Json -InputObject @($result) -Depth 4 -Compress`,
+      ),
+    );
+
+  const digest = "c".repeat(64);
+  for (const [name, value, expected] of [
+    [
+      "keeps the lone object Windows PowerShell 5.1 unwraps a one-entry list into",
+      `[pscustomobject]@{ path = 'C:\\Users\\me\\profile.ps1'; blockSha256 = '${digest}' }`,
+      [{ path: String.raw`C:\Users\me\profile.ps1`, blockSha256: digest }],
+    ],
+    [
+      "rejects a lone object with an uppercase digest",
+      `[pscustomobject]@{ path = '/p'; blockSha256 = '${digest.toUpperCase()}' }`,
+      [],
+    ],
+    [
+      "rejects a lone object with another key",
+      `[pscustomobject]@{ path = '/p'; blockSha256 = '${digest}'; extra = 1 }`,
+      [],
+    ],
+    [
+      "rejects a lone object whose path is not a string",
+      `[pscustomobject]@{ path = 1; blockSha256 = '${digest}' }`,
+      [],
+    ],
+    ["starts empty for no list", "$null", []],
+    ["starts empty for a string", "'/p'", []],
+  ] as const) {
+    powershellTest(`the recorded profile list ${name}`, async () => {
+      expect(await recordedShellProfiles(value)).toEqual(expected);
+    });
+  }
+
+  const first = {
+    path: String.raw`C:\Users\me\Documents\PowerShell\profile.ps1`,
+    blockSha256: "d".repeat(64),
+  };
+  const second = { path: '/home/me/.config/fish/config "q".fish', blockSha256: "e".repeat(64) };
+  const psProfile = (kind: "@" | "[ordered]@" | "[pscustomobject]@", { path, blockSha256 }: typeof first) =>
+    `${kind}{ path = '${path.replaceAll("'", "''")}'; blockSha256 = '${blockSha256}' }`;
+  const kinds = [
+    ["hashtable", "@"],
+    ["ordered dictionary", "[ordered]@"],
+    ["PSCustomObject", "[pscustomobject]@"],
+  ] as const;
+  const recordCases: ReadonlyArray<readonly [string, string, ReadonlyArray<typeof first>]> = [
+    ["no profiles", "@()", []],
+    ["no list", "$null", []],
+    ...kinds.flatMap(
+      ([kind, literal]): ReadonlyArray<readonly [string, string, ReadonlyArray<typeof first>]> => [
+        [`a lone ${kind}`, psProfile(literal, first), [first]],
+        [`one ${kind} in a list`, `@(${psProfile(literal, first)})`, [first]],
+        [
+          `two of ${kind} in a list`,
+          `@(${psProfile(literal, first)}, ${psProfile(literal, second)})`,
+          [first, second],
+        ],
+      ],
+    ),
+  ];
+  for (const [name, value, expected] of recordCases) {
+    powershellTest(`the record the installer writes lists ${name} as a JSON array`, async () => {
+      const text = await callInstallerFunction(
+        "ConvertTo-InstallRecordJson",
+        `ConvertTo-InstallRecordJson -Path 'C:\\lando\\lando.exe' -Sha256 '${"f".repeat(64)}' -Size 3 -Channel 'stable' -Platform 'windows-x64' -ShellProfiles (${value})`,
+      );
+
+      // The text itself, not only a parse of it: the list is an array however many entries it has.
+      expect(text).toContain(`"shellProfiles":[`);
+      const { decodeInstallRecord } = await import("@lando/engine/install/record");
+      const { Effect } = await import("effect");
+      const record = await Effect.runPromise(decodeInstallRecord(text, "record.json"));
+      expect(record.data.shellProfiles).toEqual(expected);
+      expect(record.data.executable).toEqual({
+        path: String.raw`C:\lando\lando.exe`,
+        sha256: "f".repeat(64),
+        size: 3,
+        channel: "stable",
+        platform: "windows-x64",
+      });
+    });
+  }
+
   for (const kind of ["file", "symlink"] as const) {
     powershellTest(`preserves legacy lando.exe and bare lando when seeded as ${kind}`, async () => {
       // Given hostile legacy executables, including a reparse target.

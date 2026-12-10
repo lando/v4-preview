@@ -8,10 +8,11 @@ import type { BuildAppOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.ts";
+import { runAdvisoryAppSteps } from "./build-app-advisory.ts";
 import { type AppBuildGateResult, runAppBuildGate } from "./build-app-gates.ts";
 import { buildAppGraph } from "./build-app-graph.ts";
 import { isScratchPlan } from "./build-app-kind.ts";
-import { appStepLabel, appSteps } from "./build-app-plan.ts";
+import { advisoryAppSteps, appStepLabel, appSteps } from "./build-app-plan.ts";
 import { makeAppBuildSettlement } from "./build-app-settlement.ts";
 import { makeAppStepExecution } from "./build-app-step-execution.ts";
 import type { AppBuildInput } from "./build-app-step-runner.ts";
@@ -27,13 +28,49 @@ const planError = (input: AppBuildInput, edges: ReadonlyArray<string>) =>
     remediation: "Remove the cyclic app build-step dependencies and retry.",
   });
 
+const abortable = <A, E, R>(effect: Effect.Effect<A, E, R>, signal: AbortSignal | undefined) =>
+  signal === undefined
+    ? effect
+    : Effect.raceFirst(
+        effect,
+        Effect.callback<never>((resume) => {
+          if (signal.aborted) {
+            resume(Effect.interrupt);
+            return;
+          }
+          const abort = () => resume(Effect.interrupt);
+          signal.addEventListener("abort", abort, { once: true });
+          return Effect.sync(() => signal.removeEventListener("abort", abort));
+        }),
+      );
+
 export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* (
   input: AppBuildInput,
   options: BuildAppOptions = {},
 ) {
   yield* validateHealthcheckExecution(input.plan, input.hostProbeRunners ?? {});
   const steps = appSteps(input.plan);
-  if (steps.length === 0) return;
+  const advisory = yield* abortable(
+    runAdvisoryAppSteps(input, advisoryAppSteps(input.plan), options.force ?? false),
+    options.signal,
+  );
+  // Only a phase that succeeded and dispatched work can leave an unreferenced transcript behind;
+  // a failed, interrupted, or fully reused phase keeps every transcript, as does an advisory step
+  // whose unrecorded result a warning points at.
+  const sweepTranscripts = advisory.unrecorded
+    ? Effect.void
+    : sweepAppBuildTranscripts({
+        providerId: input.provider.id,
+        userDataRoot: input.paths.roots.userDataRoot,
+        owner: BuildOwner.fromPlan(input.plan),
+        phase: "app",
+        stateStore: input.stateStore,
+        redact: (text) => input.redaction.redactor.redactString(text),
+      });
+  if (steps.length === 0) {
+    if (advisory.dispatched) yield* sweepTranscripts;
+    return;
+  }
   const graphPlan = buildAppGraph(input.plan, steps);
   if (graphPlan._tag === "Cycle") return yield* planError(input, graphPlan.edges);
   const settlement = makeAppBuildSettlement(input, steps);
@@ -117,38 +154,10 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
       });
     }
   });
-  const interruptOnAbort =
-    options.signal === undefined
-      ? execution
-      : Effect.raceFirst(
-          execution,
-          Effect.callback<void>((resume) => {
-            const signal = options.signal;
-            if (signal === undefined) return;
-            if (signal.aborted) {
-              resume(Effect.interrupt);
-              return;
-            }
-            const abort = () => resume(Effect.interrupt);
-            signal.addEventListener("abort", abort, { once: true });
-            return Effect.sync(() => signal.removeEventListener("abort", abort));
-          }),
-        );
   yield* settlement.startTree.pipe(
     Effect.uninterruptible,
-    Effect.andThen(interruptOnAbort),
+    Effect.andThen(abortable(execution, options.signal)),
     Effect.onExit(settlement.finalize),
   );
-  // Only a phase that succeeded and dispatched work can leave an unreferenced transcript behind;
-  // a failed, interrupted, or fully reused phase keeps every transcript.
-  if (settlement.dispatched()) {
-    yield* sweepAppBuildTranscripts({
-      providerId: input.provider.id,
-      userDataRoot: input.paths.roots.userDataRoot,
-      owner: BuildOwner.fromPlan(input.plan),
-      phase: "app",
-      stateStore: input.stateStore,
-      redact: (text) => input.redaction.redactor.redactString(text),
-    });
-  }
+  if (advisory.dispatched || settlement.dispatched()) yield* sweepTranscripts;
 });

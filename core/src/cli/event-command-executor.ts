@@ -1,5 +1,3 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { type ShellRedactionCarrier, withShellRedactionTokens } from "@lando/engine/services/shell-runner";
@@ -14,7 +12,7 @@ import {
   failureOutcomeFromCause,
 } from "@lando/sdk/command-result";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { InteractionService, Renderer, StreamFrameSink } from "@lando/sdk/services";
+import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Context, Effect, Layer, Option } from "effect";
 import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -23,10 +21,9 @@ import { type BuiltInCommandEntry, embeddingExemptErrorForCommand } from "./buil
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-lifecycle";
 import { notImplementedErrorForSpec } from "./deferred-commands";
 import { validateEventCommandInput } from "./event-command-input";
+import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
 import { withRedactedRenderer } from "./redacted-renderer";
-import { DEFAULT_RENDERER_MODE, isRendererMode } from "./renderer-selection";
-import { ResultTerminal } from "./result-terminal";
 
 const silentRenderer = Renderer.of({
   id: "silent",
@@ -193,27 +190,13 @@ export const makeEventCommandExecutor = (
           const exitCode = completed.exitCode;
           const value = completed.value;
           if (resolved.silent !== true) {
-            const resultTokens = target.spec.redactionTokens?.(value) ?? [];
-            const outputRenderer = yield* Renderer;
-            if (target.kind === "built-in" && target.spec.render !== undefined) {
-              const rendered = target.spec.render(value, input, {
-                mode: isRendererMode(outputRenderer.id) ? outputRenderer.id : DEFAULT_RENDERER_MODE,
-                format: "text",
-                ...(yield* ResultTerminal),
-                proxyDefaultDomain: yield* resolveProxyDefaultDomain,
-              });
-              if (rendered !== undefined && rendered.length > 0) {
-                yield* withRedactedRenderer(
-                  Effect.flatMap(Renderer, (current) => current.output.stdout(`${rendered}\n`)),
-                  { redactionTokens: [...redactionTokens, ...resultTokens] },
-                );
-              }
-            } else if (target.kind === "plugin" && target.spec.render !== undefined) {
-              yield* withRedactedRenderer(
-                target.spec.render({ input, result: value, stdout: "", stderr: "", exitCode }),
-                { redactionTokens: [...redactionTokens, ...resultTokens] },
-              );
-            }
+            yield* presentEventCommandResult({
+              target,
+              input,
+              value,
+              exitCode,
+              redactionTokens: [...redactionTokens, ...(target.spec.redactionTokens?.(value) ?? [])],
+            });
           }
           return {
             exitCode,

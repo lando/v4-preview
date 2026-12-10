@@ -13,7 +13,7 @@ const ctx: ServiceLoweringContext = {
 };
 
 describe("lowerBuildHooks", () => {
-  it("orders root before user and internal before authored phases when all hooks exist", () => {
+  it("sends every hook to project-mounted app steps, build hooks before run hooks, root before user and internal before authored", () => {
     // Given
     const service = {
       build: ["user build 1", "user build 2"],
@@ -29,7 +29,7 @@ describe("lowerBuildHooks", () => {
     const result = lowerBuildHooks(service, ctx, { meUser: "www-data" });
     // Then
     expect(result.patch.build).toEqual({
-      artifact: [
+      app: [
         { run: "internal root build 1", user: "root" },
         { run: "internal root build 2", user: "root" },
         { run: "root build 1", user: "root" },
@@ -38,8 +38,6 @@ describe("lowerBuildHooks", () => {
         { run: "internal build 2", user: "www-data" },
         { run: "user build 1", user: "www-data" },
         { run: "user build 2", user: "www-data" },
-      ],
-      app: [
         { run: "internal root run 1", user: "root" },
         { run: "internal root run 2", user: "root" },
         { run: "root run 1", user: "root" },
@@ -48,6 +46,22 @@ describe("lowerBuildHooks", () => {
         { run: "internal run 2", user: "www-data" },
         { run: "user run 1", user: "www-data" },
         { run: "user run 2", user: "www-data" },
+      ],
+    });
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "build"] }),
+    ]);
+    expect(result.blocked).toBeUndefined();
+  });
+
+  it("marks run-only hooks rewritten, because Lando 3 also ran them after start", () => {
+    // Given / When
+    const result = lowerBuildHooks({ run_as_root: "root run", run: "run" }, ctx, { meUser: "www-data" });
+    // Then
+    expect(result.patch.build).toEqual({
+      app: [
+        { run: "root run", user: "root" },
+        { run: "run", user: "www-data" },
       ],
     });
     expect(result.diagnostics).toEqual([
@@ -64,8 +78,12 @@ describe("lowerBuildHooks", () => {
       const result = lowerBuildHooks(service, ctx, options);
       // Then
       expect(result.patch.build).toStrictEqual({
-        artifact: [{ run: "root build", user: "root" }, { run: "build" }],
-        app: [{ run: "root run", user: "root" }, { run: "run" }],
+        app: [
+          { run: "root build", user: "root" },
+          { run: "build" },
+          { run: "root run", user: "root" },
+          { run: "run" },
+        ],
       });
     },
   );
@@ -76,7 +94,7 @@ describe("lowerBuildHooks", () => {
     // When
     const result = lowerBuildHooks({ build_internal: [], build: [command] }, ctx, {});
     // Then
-    expect(result.patch.build).toEqual({ artifact: [{ run: command }] });
+    expect(result.patch.build).toEqual({ app: [{ run: command }] });
   });
 
   it.each(["!load", "!import"])("blocks a tagged entry at its exact index when the tag is %s", (tag) => {
@@ -145,24 +163,11 @@ describe("lowerBuildHooks", () => {
     ]);
   });
 
-  it.each([{ build: ["install"] }, { build: { app: "configure" } }])(
-    "blocks mixed build families when Compose intent is present: %j",
-    (service) => {
-      // Given / When
-      const result = lowerBuildHooks(service, ctx, { hasComposeBuild: true });
-      // Then
-      expect(result.blocked).toBe(true);
-      expect(result.diagnostics.filter((diagnostic) => diagnostic.kind === "unsupported")).toEqual([
-        expect.objectContaining({ keyPath: [...ctx.keyPath, "build"] }),
-      ]);
-    },
-  );
-
   it.each([{}, { build_internal: [] }, { build: { image: [], app: [] } }])(
     "returns emptyPatch when no hooks produce steps: %j",
     (service) => {
       // Given / When
-      const result = lowerBuildHooks(service, ctx, { hasComposeBuild: true });
+      const result = lowerBuildHooks(service, ctx, {});
       // Then
       expect(result).toBe(emptyPatch);
       expect(result.patch).not.toHaveProperty("build");

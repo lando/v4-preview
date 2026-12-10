@@ -1,32 +1,17 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type {
-  AppPlan,
-  AppliedAppPlan,
-  InternalEndpoint,
-  PublishedEndpoint,
-  ServicePlan,
-} from "@lando/sdk/schema";
-import { serviceProcessLowering } from "./command-supervision.ts";
-import { containerMountIntent } from "./container-mounts.ts";
-import { serviceContainerName } from "./container-name.ts";
-import { ContainerPlanError } from "./container-plan-error.ts";
-import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "./create-fingerprint.ts";
-import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
-import { dataRootLabels } from "./data-root-labels.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "./environment-values.ts";
 import {
-  APP_LABEL,
-  APP_ROOT_LABEL,
-  SERVICE_LABEL,
-  containerIntegrationLabels,
-  scratchLabelsForPlan,
-} from "./labels.ts";
-
-import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
-import { serviceProjectUserMapping } from "./project-user-realization.ts";
+  type AppPlan,
+  type AppliedAppPlan,
+  type PublishedEndpoint,
+  canonicalBindAddress,
+} from "@lando/sdk/schema";
+import { ContainerPlanError } from "./container-plan-error.ts";
+import { normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
+import { containerPortBindings } from "./service-create-request.ts";
 
 export { bindMountStrings, mountSuffix } from "./container-mounts.ts";
 export { serviceContainerName } from "./container-name.ts";
+export { commonContainerLabels, containerHostConfigFragment } from "./service-create-request.ts";
 export { ContainerPlanError, normalizeCommand, normalizeEntrypoint };
 
 export interface MergeAppliedPlanOptions {
@@ -128,73 +113,13 @@ export const mergeAppliedPlan = (
   return merged;
 };
 
-export const envArrayFromRecord = (environment: Readonly<Record<string, string>>): ReadonlyArray<string> =>
-  Object.entries(environment).map(([key, value]) => `${key}=${value}`);
-
-export const serviceEnv = (service: ServicePlan): ReadonlyArray<string> =>
-  envArrayFromRecord(literalServiceEnvironment(service));
-
-export const commonContainerLabels = (
-  plan: AppPlan,
-  service: ServicePlan,
-  extra: Readonly<Record<string, string>> = {},
-): Record<string, string> => {
-  const compose = service.extensions.compose;
-  const labels =
-    typeof compose === "object" && compose !== null && !Array.isArray(compose) && "labels" in compose
-      ? compose.labels
-      : undefined;
-  const userLabels =
-    typeof labels === "object" && labels !== null && !Array.isArray(labels)
-      ? Object.fromEntries(
-          Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-        )
-      : {};
-  const baseLabels = containerIntegrationLabels(
-    service.environment,
-    {
-      ...userLabels,
-      [APP_LABEL]: plan.id,
-      [APP_ROOT_LABEL]: plan.root,
-      [SERVICE_LABEL]: service.name,
-      ...scratchLabelsForPlan(plan),
-      ...extra,
-      ...dataRootLabels(plan.identity?.dataRoot),
-    },
-    service.extensions,
-  );
-  return { ...baseLabels, [CREATE_CONFIG_LABEL]: createConfigFingerprint(plan, service, baseLabels) };
-};
-
-export interface ContainerHostConfigOptions {
-  /** Local endpoint copy for the create body. Does not rewrite desired state. */
-  readonly endpoints?: ReadonlyArray<InternalEndpoint | PublishedEndpoint>;
-}
-
-export const containerPortBindings = (
-  endpoints: ReadonlyArray<PublishedEndpoint>,
-): Record<string, ReadonlyArray<Record<string, string>>> => {
-  const grouped = new Map<string, Array<Record<string, string>>>();
-  for (const endpoint of physicalPublications(endpoints)) {
-    const key = `${endpoint.port}/${endpoint.transport}`;
-    const binding = {
-      HostIp: endpoint.bindAddress,
-      HostPort: endpoint.hostPort === undefined ? "" : String(endpoint.hostPort),
-    };
-    const existing = grouped.get(key);
-    if (existing === undefined) grouped.set(key, [binding]);
-    else existing.push(binding);
-  }
-  return Object.fromEntries(grouped);
-};
-
 export const fingerprintPortBindings = (
   bindings: Record<string, ReadonlyArray<Readonly<Record<string, string>>>>,
 ): string => {
   const parts: string[] = [];
   for (const [key, list] of Object.entries(bindings)) {
     for (const item of list) {
-      parts.push(`${key}@${item.HostIp ?? ""}:${item.HostPort ?? ""}`);
+      parts.push(`${key}@${canonicalBindAddress(item.HostIp ?? "")}:${item.HostPort ?? ""}`);
     }
   }
   return [...new Set(parts)].sort().join("|");
@@ -222,107 +147,4 @@ export const fingerprintInspectPublishPorts = (inspect: unknown): string => {
     });
   }
   return fingerprintPortBindings(normalized);
-};
-
-export const containerExposedPorts = (
-  endpoints: ReadonlyArray<PublishedEndpoint | InternalEndpoint>,
-): Record<string, Record<string, never>> => {
-  return Object.fromEntries(physicalListenerPorts(endpoints).map((key) => [key, {}]));
-};
-
-export const containerHostConfigFragment = (
-  plan: AppPlan,
-  service: ServicePlan,
-  options: ContainerHostConfigOptions = {},
-): Record<string, unknown> => {
-  const portBindings = containerPortBindings(
-    (options.endpoints ?? service.endpoints).flatMap((endpoint) =>
-      endpoint.kind === "published" ? [endpoint] : [],
-    ),
-  );
-  const { binds, mounts, tmpfs } = containerMountIntent(plan, service);
-  const extraHosts = service.hostAliases.map(({ hostname, ip }) => `${hostname}:${ip}`);
-  return {
-    ...(Object.keys(portBindings).length > 0 ? { PortBindings: portBindings } : {}),
-    ...(service.init === undefined ? {} : { Init: service.init }),
-    ...(binds.length > 0 ? { Binds: binds } : {}),
-    ...(mounts.length > 0 ? { Mounts: mounts } : {}),
-    ...(Object.keys(tmpfs).length > 0 ? { Tmpfs: tmpfs } : {}),
-    ...(extraHosts.length === 0 ? {} : { ExtraHosts: extraHosts }),
-    ...(service.projectUser === undefined || serviceProjectUserMapping(service) === "image-renumber"
-      ? {}
-      : {
-          UsernsMode: `keep-id:uid=${service.projectUser.uid},gid=${service.projectUser.gid}`,
-        }),
-  };
-};
-
-/**
- * The create identity an image-renumber plan names directly. A catalog plan
- * keeps its image account name, so it returns undefined and the caller reads
- * the image's configured user; a numeric custom image runs as the host ids
- * that replaced its configured numeric user.
- */
-export const projectUserNumericCreateUser = (service: ServicePlan): string | undefined => {
-  const projectUser = service.projectUser;
-  return projectUser !== undefined &&
-    serviceProjectUserMapping(service) === "image-renumber" &&
-    /^[0-9]+$/u.test(projectUser.name)
-    ? `${projectUser.uid}:${projectUser.gid}`
-    : undefined;
-};
-
-export interface ContainerCreateBodyOptions {
-  readonly name?: string;
-  readonly labels?: Readonly<Record<string, string>>;
-  readonly hostConfig?: Record<string, unknown>;
-  readonly networkingConfig?: Record<string, unknown>;
-  readonly onMissingArtifact?: (artifact: ServicePlan["artifact"]) => never;
-  readonly environment?: Readonly<Record<string, string>>;
-  /**
-   * Identity the container is created as. A project-user create always names
-   * one explicitly: without it a keep-id container runs as the mapped id
-   * instead of the image's own user.
-   */
-  readonly createUser?: string;
-  /**
-   * The final image's own ENTRYPOINT, read at create only when a supervised
-   * service wraps it. Absent and null both mean the image has none.
-   */
-  readonly imageEntrypoint?: ReadonlyArray<string> | null;
-}
-
-const missingArtifact = (artifact: ServicePlan["artifact"]): never => {
-  throw new ContainerPlanError("Container create requires a pre-built artifact reference.", { artifact });
-};
-
-export const containerCreateBodyFragment = (
-  plan: AppPlan,
-  service: ServicePlan,
-  options: ContainerCreateBodyOptions = {},
-): Record<string, unknown> => {
-  requireCurrentCreationPlan(plan);
-  const artifact = service.artifact;
-  if (artifact?.kind !== "ref") {
-    return (options.onMissingArtifact ?? missingArtifact)(artifact);
-  }
-  const healthcheck = containerHealthcheck(service.healthcheck, plan, service);
-  const exposedPorts = containerExposedPorts(service.endpoints);
-  const process = serviceProcessLowering(service, options.imageEntrypoint);
-
-  return {
-    ...(options.name === undefined ? {} : { name: options.name }),
-    Image: artifact.ref,
-    Hostname: serviceContainerName(plan, service.name),
-    Env: envArrayFromRecord(options.environment ?? literalServiceEnvironment(service)),
-    Cmd: process.cmd,
-    Entrypoint: process.entrypoint,
-    WorkingDir: service.workingDirectory,
-    ...((options.createUser ?? service.user) ? { User: options.createUser ?? service.user } : {}),
-    ...(healthcheck === undefined ? {} : { Healthcheck: healthcheck }),
-    ...(Object.keys(exposedPorts).length > 0 ? { ExposedPorts: exposedPorts } : {}),
-    Labels: options.labels ?? commonContainerLabels(plan, service),
-    HostConfig: options.hostConfig ?? containerHostConfigFragment(plan, service),
-    ...(options.networkingConfig === undefined ? {} : { NetworkingConfig: options.networkingConfig }),
-  };
 };

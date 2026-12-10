@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { RecipeManifestValidationError, causeMessage } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { RecipeDeclarationOrigin } from "./manifest/origins";
 import { recipePathEscapes } from "./source-support";
@@ -9,6 +9,7 @@ import { recipePathEscapes } from "./source-support";
 export const resolveRecipeDeclarationPath = (
   origin: Extract<RecipeDeclarationOrigin, { readonly kind: "directory" }>,
   path: string,
+  authoredPath: ValidationIssuePath,
 ) =>
   Effect.tryPromise({
     try: async () => {
@@ -30,7 +31,10 @@ export const resolveRecipeDeclarationPath = (
         source: origin.root,
         message: `Invalid recipe declaration ${path}: ${causeMessage(cause)}`,
         issues: [
-          validationIssue([], "Keep assets and scripts inside their declaring recipe and acquisition roots."),
+          validationIssue(
+            authoredPath,
+            "Keep assets and scripts inside their declaring recipe and acquisition roots.",
+          ),
         ],
       }),
   });

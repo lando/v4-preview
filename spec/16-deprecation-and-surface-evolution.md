@@ -40,7 +40,7 @@ The unreleased `SnapshotAmbiguousError` is removed without an alias or a depreca
 
 The unreleased `UrlScanner.detectCollisions`, `PortCollision`, and `PortCollisionError` are removed without an alias or a deprecation cycle, and `UrlScanner.scan` requires `options.urls`: the scanner probes the URLs it is given (§10.5.3). The removal updates the public-surface fixture.
 
-The unreleased structured diagnostic coordinates replace `RouteInputError.key` with `path` and `otherPath` (§6.6), `DataTreeOwnershipCapabilityError.option` with the array `path` (§6.12), and the string `RecipeSourceCompileError.path` with an array of segments (§8.8). Regenerate schema artifacts; do not add aliases, adapters, or a deprecation cycle. `LandofileWriteValidationError.path` continues to carry the raw selector string (§8.11.1).
+The unreleased structured diagnostic coordinates replace `RouteInputError.key` with `path` and `otherPath` (§6.6), `DataTreeOwnershipCapabilityError.option` with the array `path` (§6.12), and the single `RecipeSourceCompileError.path` with a non-empty `issues` list of `ValidationIssue` values whose paths are authored segment arrays (§8.8). Regenerate schema artifacts; do not add aliases, adapters, or a deprecation cycle. `LandofileWriteValidationError.path` continues to carry the raw selector string (§8.11.1).
 
 Endpoint and route-filter discriminators use `kind` on authored input, plans, and applied state (`EndpointPlan.kind`, `RouteFilter.kind`, `RouteFilterKind`). The unreleased spellings have no live aliases or deprecation cycle. Plugin `declareEndpoints` returns `EndpointDeclaration.Encoded` values; only plugin HTTP(S) objects accept authored `scan` (§6.11.0). The endpoint shorthand alias grammar does not narrow object names (§6.6). Applied-state v7 migrates to the v8 shape on read. See §5.5.2 for current reader versions and later migrations. The executable app-plan and scratch plan caches MUST reject older frames (§12.1).
 
@@ -98,8 +98,8 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Plugin command | Manifest command descriptor `deprecated` | Manifest field |
 | Top-level alias | `LandoCommandSpec.topLevelAlias` or plugin descriptor `topLevelAlias` | Alias-scoped notice |
 | Namespaced alias | `LandoCommandSpec.aliases[]` or plugin descriptor `aliases[]` | Per-alias notice |
-| Command flag | `FlagSpec` | `deprecated` contract field |
-| Command arg | `ArgSpec` | `deprecated` contract field |
+| Command flag | `ExecutableCommandFlagSpec` | `deprecated` contract field |
+| Command arg | `ExecutableCommandArgSpec` | `deprecated` contract field |
 | Tooling task | Tooling schema | Task `deprecated` field |
 | Tooling flag/arg | Tooling schema | Flag/arg `deprecated` field |
 | Recipe | `recipe.yml` | Root `deprecated` field |
@@ -118,7 +118,7 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Route filter | `RouteFilter` registry | `deprecated` contract field |
 | Provider extension | Provider-extension schema | Schema annotation |
 | Plugin manifest field | Plugin manifest schema | Schema annotation |
-| Plugin contribution entry | `provides.<surface>[]` | Manifest `deprecated` field |
+| Plugin contribution entry | `contributes.<surface>[]` | Manifest `deprecated` field |
 | Whole plugin | Plugin manifest root | Manifest `deprecated` field |
 | Public TS export | `package.json#exports` surface | TSDoc `@deprecated` plus `markDeprecated` runtime declaration |
 | Tagged error class | `@lando/sdk` error registry | TSDoc plus class deprecation metadata |

@@ -100,6 +100,7 @@ test.each(["running", "exited"] as const)(
         health: _health,
         healthCheckedAt: _healthCheckedAt,
         exitCode: _exitCode,
+        parked: _parked,
         ...identity
       } = sibling;
       f.runtimes.set("sibling", { ...identity, status });
@@ -262,7 +263,6 @@ const makeFixture = async (directory: string) => {
     appliedPlansFor: () => Effect.succeed(applied === undefined ? [] : [applied]),
     resolveAppliedPlan: () => Effect.succeed(applied),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.sync(() => capabilities),
     select: () => Effect.succeed(provider),
   });
   const state = makeTestStateStore();
@@ -540,6 +540,7 @@ for (const change of [
             health: _health,
             healthCheckedAt: _healthCheckedAt,
             exitCode: _exitCode,
+            parked: _parked,
             status: _status,
             ...fields
           } = runtime;

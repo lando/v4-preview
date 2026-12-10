@@ -1,7 +1,7 @@
 import type { ExecutableCommandFlagSpec, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { argStdioDescription } from "./arg-stdio";
 import type { OclifFlagDefinition } from "./compiled-argv";
-import { UNIVERSAL_FORMAT_FLAG_NAMES } from "./format-flags";
+import { UNIVERSAL_FORMAT_FLAG_NAMES } from "./format-flag-metadata";
 import type { HelpCommandInput } from "./help-command-descriptor";
 import type { AttachedFlagValue, FlagDefinition } from "./spec/metadata";
 

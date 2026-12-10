@@ -14,7 +14,7 @@ import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as ConfigLayer from "../../src/services/config.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
-import { planApp } from "../plan-app.ts";
+import { placedAs, planApp } from "../plan-app.ts";
 
 const missingPlugin = (id: string) =>
   new PluginLoadError({
@@ -62,7 +62,7 @@ describe("event-set global config load failures", () => {
     expect(failure.issues?.[0]?.source).toEqual({ layer: "host", path: ["hostEvents", "pre-start", 0] });
     expect(failure.issues?.[0]?.path).toEqual(["hostEvents", "pre-start", 0]);
     expect(failure.remediation).toContain("host config");
-    expect(failure.message).toContain("hostEvents.pre-start[0]");
+    expect(failure.message).toContain("1 validation issue.");
   });
 });
 
@@ -99,6 +99,7 @@ describe("planning host shell dialect", () => {
             configService: undefined,
             fileSystem: yield* FileSystem,
             pathsService: undefined,
+            placement: placedAs(TestRuntimeProvider.capabilities),
             appRoot: root,
             file: join(root, ".lando.yml"),
           });

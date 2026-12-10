@@ -138,23 +138,30 @@ test("rejects a mistyped default without copying its value into diagnostics", ()
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "option-default", path: ["options", "enabled", "default"] },
+    failure: {
+      reason: "option-default",
+      issues: [
+        {
+          path: ["options", "enabled", "default"],
+          message: "Default does not match the option type and constraints.",
+        },
+      ],
+    },
   });
   expect(JSON.stringify(result)).not.toContain("private-value");
 });
 
-test("excludes secret declarations from persistable options and checks their sink", () => {
+test("excludes secret-store declarations from persistable options", () => {
   // Given
   const authored = {
     ...source,
     options: {
       token: {
         type: { kind: "secret" },
-        disposition: { kind: "init-only", sink: { kind: "stdin" } },
+        disposition: { kind: "secret-store", field: "services.app.token" },
         prompt: {},
       },
     },
-    postInit: [{ type: "command", cmd: "login", stdin: { prompt: "token" } }],
   };
   // When
   const result = compileRecipeSource(authored, context);
@@ -164,14 +171,14 @@ test("excludes secret declarations from persistable options and checks their sin
   expect(result.success.snapshot.optionTypes).toEqual({});
   expect(result.success.snapshot.defaults).toEqual({});
   expect(result.success.prompts).toMatchObject([
-    { name: "token", type: "secret", disposition: { kind: "init-only" } },
+    { name: "token", type: "secret", disposition: { kind: "secret-store" } },
   ]);
 });
 
 test.each([
   { type: { kind: "secret" }, default: "private-value", disposition: { kind: "secret-store", field: "db" } },
   { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } },
-])("rejects secret defaults or unresolved sinks %#", (token) => {
+])("rejects secret defaults and retired init-only dispositions %#", (token) => {
   // Given / When
   const result = compileRecipeSource({ ...source, options: { token } }, context);
   // Then
@@ -218,6 +225,6 @@ test("rejects action sinks bound to undeclared or nonsecret options", () => {
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "secret-invalid", path: ["options", "token"] },
+    failure: { reason: "source-invalid", issues: [{ path: ["postInit"] }] },
   });
 });

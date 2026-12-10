@@ -8,7 +8,8 @@ import { resolveAppliedLogsTarget, validateResolvedAppTarget } from "./applied-s
  * The applied target at this app root. When providers disagree about the root, the app this
  * folder's Landofile names decides.
  */
-export const resolveAppliedTarget = resolveAppliedLogsTarget.pipe(
+const resolveAppliedTargetEvidence = resolveAppliedLogsTarget.pipe(
+  Effect.map((evidence) => ({ ...evidence, landofile: undefined })),
   Effect.catchTag("AppResolveError", (error) => {
     if (error.reason !== "ambiguous") return Effect.fail(error);
     return Effect.gen(function* () {
@@ -25,13 +26,18 @@ export const resolveAppliedTarget = resolveAppliedLogsTarget.pipe(
         },
         "exact",
       );
-      if (plan === undefined) return undefined;
-      return yield* validateResolvedAppTarget({ plan, root: plan.root, app: userAppRef(plan), landofile });
+      const target =
+        plan === undefined
+          ? undefined
+          : yield* validateResolvedAppTarget({ plan, root: plan.root, app: userAppRef(plan), landofile });
+      return { target, root, exact: true, landofile };
     });
   }),
 );
 
-export const resolveInfoTarget = resolveAppliedTarget.pipe(
+export const resolveAppliedTarget = resolveAppliedTargetEvidence.pipe(Effect.map(({ target }) => target));
+
+export const resolveInfoTarget = resolveAppliedTargetEvidence.pipe(
   Effect.catchIf(
     (error) =>
       error instanceof AppliedStateVersionError ||

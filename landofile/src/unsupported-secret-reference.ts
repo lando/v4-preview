@@ -1,8 +1,8 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { SECRET_BINDING_SITES_SUGGESTION } from "@lando/sdk/landofile";
 import type { ExecutionSiteMatch } from "@lando/sdk/landofile/execution-sites";
 import { executionSiteAt, isServiceDotenvValuePath } from "@lando/sdk/landofile/execution-sites";
 import { type LandofileLayer, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
-import { SECRET_BINDING_SITES } from "./secret-reference.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
 
 interface UnsupportedSecretReferenceInput {
@@ -19,8 +19,7 @@ interface UnsupportedSecretReferenceInput {
   readonly defaultServiceType?: string;
 }
 
-const list = (values: readonly string[], type: "conjunction" | "disjunction" = "conjunction") =>
-  new Intl.ListFormat("en", { type }).format(values);
+const list = (values: readonly string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(values);
 const usableName = (candidate: unknown): candidate is string =>
   typeof candidate === "string" &&
   /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate) &&
@@ -52,12 +51,6 @@ const secretVariableNames = (
   return names;
 };
 
-const genericSuggestion = () =>
-  `Use \${secret:...} only in ${list(
-    SECRET_BINDING_SITES.map((site) => site.label.replaceAll("`", "")),
-    "disjunction",
-  )}. Write $\${secret:...} to keep the text literal.`;
-
 export const unsupportedSecretReference = (
   input: UnsupportedSecretReferenceInput,
 ): {
@@ -78,7 +71,7 @@ export const unsupportedSecretReference = (
   const tooling = `tooling.${path[1]}`;
   const event = formatValidationIssuePath(["events", String(path[1]), Number(path[2])]);
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
-  const afterStart = `For runtime use, set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add an events.post-start step with service ${path[1]}, ${bindings("env")} set to the ${referenceLabel}, and ${shell} in its cmd; it runs in the started container.`;
+  const afterStart = `Set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add a step to ${service}.build.app and write ${shell} in it; the step runs in the started container and reads it from the container environment.`;
   const authoredType = valueAtPath(input.document, ["services", String(path[1]), "type"]);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
   const type = typeof candidateType === "string" && !candidateType.includes("{{") ? candidateType : undefined;
@@ -96,7 +89,7 @@ export const unsupportedSecretReference = (
     }
     switch (site) {
       case undefined:
-        return { suggestion: genericSuggestion() };
+        return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
       case "tooling-var":
         return {
           suggestion: `Set ${bindings(`tooling.${String(path[1])}.vars.${String(path[3])}.env`)} to the ${binding} and write ${shell} in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret.`,
@@ -114,7 +107,7 @@ export const unsupportedSecretReference = (
           relative.length === 0 ||
           (relative.length === 1 && (relative[0] === "run" || typeof relative[0] === "number")) ||
           (relative.length === 2 && typeof relative[0] === "number" && relative[1] === "run");
-        if (!command) return { suggestion: genericSuggestion() };
+        if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         if (site === "build-artifact")
           return {
             extra: " Image build steps run before secrets resolve and can be recorded in image history.",
@@ -133,7 +126,7 @@ export const unsupportedSecretReference = (
         const step = site === "tooling-cmds" && relative.length === 2 && relative[1] === "cmd";
         const command =
           site === "tooling-cmd" || (relative.length === 1 && typeof relative[0] === "number") || step;
-        if (!command) return { suggestion: genericSuggestion() };
+        if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         const target = step
           ? formatValidationIssuePath(["tooling", String(path[1]), "cmds", Number(relative[0]), "env"])
           : `${tooling}.env`;
@@ -166,7 +159,7 @@ export const unsupportedSecretReference = (
           (relative.length === 2 &&
             (relative[0] === "command" || relative[0] === "test") &&
             typeof relative[1] === "number");
-        if (!command) return { suggestion: genericSuggestion() };
+        if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         const role = path[2] === "readiness" ? "readiness" : "healthcheck";
         const hostReadiness =
           role === "readiness" &&
@@ -185,9 +178,9 @@ export const unsupportedSecretReference = (
       }
       case "schedule-job": {
         const command = relative.length === 0 || (relative.length === 1 && typeof relative[0] === "number");
-        if (!command) return { suggestion: genericSuggestion() };
+        if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         return {
-          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string run. A list run executes without a shell, so the program must read ${name} from its environment. The job command is written into the scheduler image, so a secret must not be written in it.`,
+          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string run. A list run executes without a shell, so the program must read ${name} from its environment. The job command is recorded in the sidecar's container configuration, so a secret must not be written in it.`,
         };
       }
       case "service-extra-args":

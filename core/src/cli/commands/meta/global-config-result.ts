@@ -1,5 +1,5 @@
 import { ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
-import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
+import { AbsolutePath, ConfigAffectedPaths, LandofileShape } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 export const GlobalAppPathsSchema = Schema.Struct({
@@ -42,12 +42,14 @@ const writeReceipt = { changed: Schema.Boolean, dryRun: Schema.Boolean, filePath
 export const GlobalConfigWriteResultSchema = Schema.Union([
   Schema.Struct({
     subcommand: Schema.Literal("set"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     value: Schema.Unknown,
     ...writeReceipt,
   }),
   Schema.Struct({
     subcommand: Schema.Literal("unset"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     value: Schema.optionalKey(Schema.Never),
     ...writeReceipt,
@@ -57,6 +59,7 @@ export const GlobalConfigWriteResultSchema = Schema.Union([
     key: Schema.optionalKey(Schema.Never),
     value: Schema.optionalKey(Schema.Never),
     valid: Schema.Literal(true),
+    merged: Schema.Boolean,
     ...writeReceipt,
   }),
   Schema.Struct({

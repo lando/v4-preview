@@ -6,7 +6,6 @@ import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -18,6 +17,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import {
+  CommandStop,
   EnvironmentValueResolver,
   EventService,
   type EventServiceShape,
@@ -26,6 +26,7 @@ import {
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ShellRunner,
   StreamFrameSink,
@@ -194,19 +195,24 @@ describe("EventCommandExecutorLayer.layer", () => {
     },
   );
 
-  test("uses the retained result terminal instead of narration capabilities or process stdout", async () => {
+  test.each([
+    { isTTY: true, columns: 37, colorMode: "never" as const },
+    { isTTY: false, columns: 37, colorMode: "always" as const },
+  ])("renders with retained result terminal facts (%j)", async (terminal) => {
     const harness = makeHarness();
     const spec = {
       ...testSpec(() => Effect.succeed("done")),
       render: (
         _value: unknown,
         _input: unknown,
-        ctx?: { readonly isTTY: boolean; readonly columns: number | undefined; readonly noColor: boolean },
-      ) => `${ctx?.isTTY}:${ctx?.columns}:${ctx?.noColor}`,
+        ctx?: {
+          readonly isTTY: boolean;
+          readonly columns: number | undefined;
+          readonly colorMode: string;
+        },
+      ) => `${ctx?.isTTY}:${ctx?.columns}:${ctx?.colorMode}`,
     } satisfies LandoCommandSpec;
-    const context = harness.context.pipe(
-      Context.add(ResultTerminal, { isTTY: true, columns: 37, noColor: true }),
-    );
+    const context = harness.context.pipe(Context.add(ResultTerminal, terminal));
     const executor = makeEventCommandExecutor(context, [entryFor(spec)]);
     await Effect.runPromise(
       executor.run({
@@ -217,7 +223,27 @@ describe("EventCommandExecutorLayer.layer", () => {
         cwd: "/workspace/demo",
       }),
     );
-    expect(harness.presentation).toContain("stdout:true:37:true\n");
+    expect(harness.presentation).toContain(`stdout:${terminal.isTTY}:37:${terminal.colorMode}\n`);
+  });
+
+  test("a nested command inherits the stop its caller's host requested", async () => {
+    // Given a nested command whose only end is a stop request, run by a caller whose host requested one.
+    const harness = makeHarness();
+    const spec = testSpec(() =>
+      CommandStop.pipe(
+        Effect.flatMap((stop) => stop.requested),
+        Effect.as("stopped"),
+      ),
+    );
+    const executor = makeEventCommandExecutor(harness.context, [entryFor(spec)]);
+    // When the event step runs it.
+    const result = await Effect.runPromise(
+      executor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" })
+        .pipe(Effect.provideService(CommandStop, { requested: Effect.void })),
+    );
+    // Then the nested command returns its normal result instead of running forever.
+    expect(result.exitCode).toBe(0);
   });
 
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
@@ -336,6 +362,35 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(harness.presentation).toEqual(["stdout:done:plain\n"]);
     expect(renderedInput).toMatchObject({ flags: { label: "rendered" } });
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+  });
+
+  test("composes a diagnostic report with result tokens and does not rescan it (#3191)", async () => {
+    // Given a report line whose path ends in a secret-named key and whose message holds a result token.
+    const harness = makeHarness();
+    const spec = {
+      ...testSpec(() => Effect.succeed("done")),
+      redactionTokens: () => ["result-secret"],
+      render: () => ({
+        _tag: "DiagnosticReport",
+        compose: (redact) => `  services.web.environment.API_TOKEN: ${redact("Rejected result-secret.")}`,
+      }),
+    } satisfies LandoCommandSpec;
+
+    // When
+    await Effect.runPromise(
+      executorFor(entryFor(spec), harness).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: "/workspace/demo",
+      }),
+    );
+
+    // Then
+    expect(harness.presentation).toEqual([
+      "stdout:  services.web.environment.API_TOKEN: Rejected [redacted].\n",
+    ]);
   });
 
   test("redacts supplied tokens from canonical host shell lifecycle events", async () => {

@@ -114,7 +114,6 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
         ),
       appliedPlansFor: (root) => Effect.sync(() => (applied?.root === root ? [applied] : [])),
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

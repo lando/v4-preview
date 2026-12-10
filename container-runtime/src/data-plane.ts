@@ -5,6 +5,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { requireBorrowableMounts } from "./borrowed-mounts.ts";
 import { boundedDiagnostic, makeCompletionDiagnosticContext } from "./completion-diagnostic.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
+import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
 import {
@@ -39,6 +40,7 @@ import {
   VOLUME_SNAPSHOT_LABEL,
 } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
+import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import { listNativeSnapshots } from "./snapshot-images.ts";
@@ -95,6 +97,7 @@ import {
   ProviderCapabilityError,
   ProviderInternalError,
   ProviderUnavailableError,
+  SERVICE_COPY_CONTAINER_IDENTITY_CHANGED,
   ServiceCopyError,
   VolumeOperationError,
 } from "@lando/sdk/errors";
@@ -115,12 +118,26 @@ import type {
   EphemeralRunSpec,
   ExecChunk,
   ExecResult,
+  ExecTarget,
   ProviderArtifactRef,
   ProviderError,
   RuntimeProviderShape,
   VolumeArchiveImportSpec,
 } from "@lando/sdk/services";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Scope, Stream } from "effect";
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 
 export interface DataPlaneHttpRequest {
   readonly method: "GET" | "POST" | "PUT" | "DELETE";
@@ -144,6 +161,7 @@ export interface DataPlaneApiClient {
 }
 
 export interface ProviderDataPlaneOptions {
+  readonly dialect?: LifecycleDialect;
   readonly providerId: string;
   readonly endpointNamespace?: string;
   /**
@@ -374,6 +392,49 @@ const requireServiceContainerName = (
     : Effect.succeed(name);
 };
 
+const InspectedContainerId = Schema.fromJsonString(Schema.Struct({ Id: Schema.String }));
+
+/**
+ * The container a copy-out reads. Unbound, the service's container by name.
+ * Bound to `expectedContainerId`, that container by id, and only while the
+ * service's name still resolves to it: a removal or replacement fails the copy
+ * instead of reading another container's files.
+ */
+const copySourceContainer = (
+  options: ProviderDataPlaneOptions,
+  target: ExecTarget,
+  containerName: string,
+): Effect.Effect<string, ProviderError> => {
+  const expected = target.expectedContainerId;
+  if (expected === undefined) return Effect.succeed(containerName);
+  const failed = (message: string, details: unknown, cause?: unknown) =>
+    copyError(options, "copyFromService", message, details, cause, target.service);
+  const changed = (details: Readonly<Record<string, unknown>>) =>
+    failed(
+      "Lando didn't copy from the service because its container was removed or replaced after Lando inspected it.",
+      { ...details, reason: SERVICE_COPY_CONTAINER_IDENTITY_CHANGED, expectedContainerId: expected },
+    );
+  const uninspected = (status: number, cause?: unknown) =>
+    failed(
+      "Lando didn't copy from the service because the container engine could not inspect its container.",
+      { status },
+      cause,
+    );
+  return request(options, "copyFromService", {
+    method: "GET",
+    path: `/containers/${encodeURIComponent(containerName)}/json`,
+  }).pipe(
+    Effect.flatMap((response) => {
+      if (response.status === 404) return Effect.fail(changed({ status: response.status }));
+      if (response.status < 200 || response.status >= 300) return Effect.fail(uninspected(response.status));
+      return Schema.decodeUnknownEffect(InspectedContainerId)(response.body).pipe(
+        mapFailures((cause) => uninspected(response.status, cause)),
+      );
+    }),
+    Effect.flatMap(({ Id }) => (Id === expected ? Effect.succeed(Id) : Effect.fail(changed({})))),
+  );
+};
+
 interface EngineVolume {
   readonly Name?: string;
   readonly Driver?: string;
@@ -381,6 +442,22 @@ interface EngineVolume {
   readonly Labels?: Readonly<Record<string, string>>;
   readonly CreatedAt?: string;
 }
+
+const NativeVolumeList = Schema.Array(
+  Schema.Struct({ ...NativeVolumeSchema.fields, CreatedAt: Schema.optionalKey(Schema.Unknown) }),
+);
+const EngineVolumeList = Schema.fromJsonString(
+  Schema.Union([
+    NativeVolumeList,
+    Schema.Struct({
+      Volumes: Schema.NullOr(NativeVolumeList),
+      Warnings: Schema.optionalKey(Schema.Unknown),
+    }),
+  ]),
+);
+/** Docker reports a driver that failed to list its volumes as a warning beside a partial list. */
+const reportsIncompleteVolumeList = (warnings: unknown): boolean =>
+  warnings !== undefined && warnings !== null && !(Array.isArray(warnings) && warnings.length === 0);
 
 const landoVolumeLabels = {
   app: APP_LABEL,
@@ -640,9 +717,17 @@ const ensureStaleHelperSweep = (options: ProviderDataPlaneOptions): Effect.Effec
 
 type WitnessMountSource = NonNullable<EphemeralRunSpec["mountsFrom"]>;
 
+/**
+ * `bounded` applies the dialect's log cap. `engine-default` leaves log storage to the engine,
+ * for a helper whose output is read back from its stored log after exit: a capped log would
+ * hand the caller truncated output.
+ */
+type EphemeralLogStorage = "bounded" | "engine-default";
+
 const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")(function* (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
+  logStorage: EphemeralLogStorage,
   witnessSource?: WitnessMountSource,
 ) {
   const source = spec.mountsFrom;
@@ -689,6 +774,10 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
     })),
   ];
   const attachStdin = spec.stdinStream !== undefined;
+  const logConfig =
+    logStorage === "bounded"
+      ? { LogConfig: (options.dialect ?? libpodLifecycleDialect).defaultLogConfig }
+      : {};
   yield* ensureStaleHelperSweep(options);
   // Stamp the creating process before the POST so cleanup can prove when it exits, and mark
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
@@ -714,6 +803,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
             ...(spec.user === undefined ? {} : { User: spec.user }),
             ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
             HostConfig: {
+              ...logConfig,
               ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
               Binds: binds,
               ...(mounts.length === 0 ? {} : { Mounts: mounts }),
@@ -726,6 +816,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
             User: "0:0",
             Entrypoint: [],
             HostConfig: {
+              ...logConfig,
               VolumesFrom: [`${witnessSource.containerId}:${witnessSource.readOnly ? "ro" : "rw"}`],
               NetworkMode: "none",
               ReadonlyRootfs: true,
@@ -976,7 +1067,7 @@ const runBytes = (
   witnessSource?: WitnessMountSource,
 ) =>
   Effect.acquireUseRelease(
-    createEphemeralContainer(options, spec, witnessSource),
+    createEphemeralContainer(options, spec, "engine-default", witnessSource),
     (name) =>
       Effect.gen(function* () {
         const stdinFiber = yield* Effect.forkScoped(attachEphemeralStdin(options, name, spec));
@@ -1022,7 +1113,7 @@ const runByteStream = (
   return Stream.scoped(
     Stream.fromEffect(
       Effect.acquireRelease(
-        createEphemeralContainer(options, { ...spec, captureStdout: true }),
+        createEphemeralContainer(options, { ...spec, captureStdout: true }, "bounded"),
         (name, exit) =>
           defectCleanup(
             releaseEphemeralContainer({
@@ -1131,12 +1222,16 @@ interface NativeSnapshotCommit {
 
 const snapshotCommitHelper = (options: ProviderDataPlaneOptions, spec: NativeSnapshotCommit) =>
   Effect.acquireUseRelease(
-    createEphemeralContainer(options, {
-      image: dataHelperImage.ref,
-      command: volumeSnapshotCaptureCommand(),
-      mounts: [archiveMount(volumeName(spec.store))],
-      remove: true,
-    }),
+    createEphemeralContainer(
+      options,
+      {
+        image: dataHelperImage.ref,
+        command: volumeSnapshotCaptureCommand(),
+        mounts: [archiveMount(volumeName(spec.store))],
+        remove: true,
+      },
+      "bounded",
+    ),
     (name) =>
       Effect.gen(function* () {
         const start = yield* request(options, "snapshotVolume", {
@@ -1603,6 +1698,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       const read = readVolumeHolders(
         (input) => request(options, "volumeHolders", input),
         volumeName(ref.store),
+        options.providerId,
       ).pipe(
         Effect.flatMap((inventory) =>
           inventory.kind === "complete"
@@ -1926,47 +2022,59 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         ),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
-    listVolumes: ((filter) =>
+    listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
         Effect.tap((response) => ensure2xx(options, "listVolumes", response, filter.store)),
         Effect.flatMap((response) =>
-          response.body.length === 0
-            ? Effect.succeed({ Volumes: [] })
-            : tryParseJson(response.body, (cause) =>
-                volumeError(
-                  options,
-                  "listVolumes",
-                  "Lando couldn't read the container engine's storage volume list.",
-                  undefined,
-                  cause,
-                  filter.store,
-                ),
-              ).pipe(
-                Effect.map(
-                  (value) => value as EngineVolume[] | { readonly Volumes?: ReadonlyArray<EngineVolume> },
-                ),
+          Schema.decodeUnknownEffect(EngineVolumeList)(response.body).pipe(
+            mapFailures((cause) =>
+              volumeError(
+                options,
+                "listVolumes",
+                "Lando couldn't read the container engine's storage volume list.",
+                undefined,
+                cause,
+                filter.store,
               ),
+            ),
+          ),
         ),
         Effect.flatMap((parsed) => {
-          const volumes = Array.isArray(parsed) ? parsed : (parsed.Volumes ?? []);
+          if (
+            callOptions?.requireComplete &&
+            "Volumes" in parsed &&
+            reportsIncompleteVolumeList(parsed.Warnings)
+          )
+            return Effect.fail(
+              volumeError(
+                options,
+                "listVolumes",
+                "The container engine reported an incomplete storage volume list.",
+                { warnings: parsed.Warnings },
+                undefined,
+                filter.store,
+              ),
+            );
+          const volumes = "Volumes" in parsed ? (parsed.Volumes ?? []) : parsed;
           return Effect.forEach(volumes, (volume) => {
+            const { Labels, CreatedAt, ...fields } = volume;
+            const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
             const info =
-              volumeInfoFromEngineVolume(volume, filter) ?? legacyVolumeInfoFromEngineVolume(volume, filter);
-            if (info === undefined || volume.Name === undefined) return Effect.succeed(info);
+              volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
+            if (info === undefined) return Effect.succeed(info);
+            const createdAt =
+              typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
             const exact = filter.app !== undefined && filter.store !== undefined;
             return resolveNativeVolumeIdentity(
               observation,
-              {
-                Name: volume.Name,
-                ...(volume.Driver === undefined ? {} : { Driver: volume.Driver }),
-                ...(volume.Options === undefined ? {} : { Options: volume.Options }),
-                ...(volume.Labels === undefined ? {} : { Labels: volume.Labels }),
-              },
+              volume,
               exact ? { _tag: "named" } : undefined,
             ).pipe(
-              Effect.map((resolution) =>
-                resolution.identity === undefined ? info : { ...info, identity: resolution.identity },
-              ),
+              Effect.map((resolution) => ({
+                ...info,
+                ...(createdAt === undefined ? {} : { createdAt }),
+                ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
+              })),
             );
           }).pipe(
             Effect.map((resolved) =>
@@ -2018,7 +2126,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           Effect.fnUntraced(function* (cause) {
             if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
             const holders =
-              options.api.request === undefined ? [] : yield* listVolumeHolders(options.api.request, volume);
+              options.api.request === undefined
+                ? []
+                : yield* listVolumeHolders(options.api.request, volume, options.providerId);
             const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
               providerId: options.providerId,
               holders,
@@ -2034,7 +2144,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                     const remaining =
                       options.api.request === undefined
                         ? holders
-                        : yield* listVolumeHolders(options.api.request, volume);
+                        : yield* listVolumeHolders(options.api.request, volume, options.providerId);
                     return yield* volumeInUseFailure(retryCause, remaining);
                   });
                 }),
@@ -2135,11 +2245,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     copyFromService: ((target, spec) =>
       Stream.unwrap(
         requireServiceContainerName(options, "copyFromService", target).pipe(
-          Effect.map((containerName) =>
+          Effect.flatMap((containerName) => copySourceContainer(options, target, containerName)),
+          Effect.map((container) =>
             extractFirstTarFile(
               stream(options, "copyFromService", {
                 method: "GET",
-                path: `/containers/${encodeURIComponent(containerName)}/archive?path=${encodeURIComponent(spec.sourcePath)}`,
+                path: `/containers/${encodeURIComponent(container)}/archive?path=${encodeURIComponent(spec.sourcePath)}`,
               }),
               (cause) =>
                 copyError(

@@ -1,5 +1,11 @@
 import { CapabilityError, PublicationUnsupportedError } from "@lando/sdk/errors";
-import type { ProviderCapabilities, ProviderId, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
+import type {
+  MountPlan,
+  ProviderCapabilities,
+  ProviderId,
+  ServicePlan,
+  ServiceProjectUser,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import {
@@ -8,6 +14,33 @@ import {
   serviceArtifactBuildRemediation,
   serviceBindRemediation,
 } from "./compose-capabilities.ts";
+
+/**
+ * The provider capabilities a service's mounts need. Inline files are realized
+ * as read-only binds of private copies, so they need bind mounts too.
+ */
+export const mountResourceIntent = (
+  mounts: ReadonlyArray<MountPlan>,
+): { readonly bindMounts: boolean; readonly persistentStorage: boolean } => {
+  let bindMounts = false;
+  let persistentStorage = false;
+  for (const mount of mounts) {
+    switch (mount.type) {
+      case "bind":
+      case "inline":
+        bindMounts = true;
+        break;
+      case "volume":
+        persistentStorage = true;
+        break;
+      case "tmpfs":
+        break;
+      default:
+        mount satisfies never;
+    }
+  }
+  return { bindMounts, persistentStorage };
+};
 
 export const serviceResourceCapabilityErrors = (
   provider: ProviderId,
@@ -79,6 +112,25 @@ export const assertServiceInitSupported = (
           "native container init",
           "serviceInit",
           `Choose a provider with native service init support or set init: false on service ${service.name}.`,
+        ),
+      );
+};
+
+export const assertParkedServicesSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  services: ReadonlyArray<string>,
+): Effect.Effect<void, CapabilityError> => {
+  const [service] = services;
+  return service === undefined || capabilities.parkedServices === true
+    ? Effect.void
+    : Effect.fail(
+        missingCapability(
+          provider,
+          service,
+          "parked start",
+          "parkedServices",
+          `Start service ${service} without parking it, or choose a provider that supports parked services.`,
         ),
       );
 };

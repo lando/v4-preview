@@ -70,7 +70,6 @@ import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
-import { selectRebuildPlan } from "./service-selection.ts";
 import { convergeRemovedServices } from "./start-convergence.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
@@ -111,13 +110,18 @@ const now = () => DateTime.nowUnsafe();
 export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
   ManagedFileTransactionGuard.pipe(Effect.flatMap((guard) => guard.ensureConsistent(String(target.root))));
 
-/** Verify saved accelerated ownership and clear a prior drain before init hooks can write. */
+/**
+ * Verify saved accelerated ownership and clear a prior drain before init hooks can write. A
+ * selected start passes the plan it will execute.
+ */
 export const preflightStartAppDrain = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   stopPreflight?: StopAppPreflight,
-  services?: readonly ServiceName[],
+  selected?: AppPlan,
 ) {
-  const execution = services === undefined ? target.plan : yield* selectRebuildPlan(target.plan, services);
+  const execution = selected ?? target.plan;
+  const services =
+    selected === undefined ? undefined : Object.values(selected.services).map(({ name }) => name);
   const bundle = yield* fileSyncBundle(execution);
   yield* validateDesiredFileSyncEngine(execution);
   if (bundle.kind === "accelerated") {
@@ -394,6 +398,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
       // Whole-app start names every service, so containers of services the Landofile no
       // longer defines are pruned here, after accelerated-start preparation.
       servicesRemoved = yield* convergeRemovedServices(runtimePlan, provider, {
+        applied: admitted.placement.plan,
         receipts: (
           registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
         ).pipe(Effect.map(adoptionReceiptsFromSummary)),

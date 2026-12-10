@@ -66,7 +66,10 @@ The app is stopped, so `lando pip` starts `web` and the services it depends on, 
 Create `config/celery.py`:
 
 ```python
+import os
 from celery import Celery
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 app = Celery("config")
 app.config_from_object("django.conf:settings", namespace="CELERY")
@@ -93,7 +96,7 @@ Now start the app:
 lando start
 ```
 
-The worker runs `celery -A config worker --loglevel=info`. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service. [Set the stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) if Celery tasks need more time to finish.
+The worker runs `celery -A config worker --loglevel=info`. If your Django project package is not named `config`, update `-A config` in `services.worker.command` to match your package name. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service. [Set the stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) if Celery tasks need more time to finish.
 
 ## Connect Django to Postgres and Redis
 
@@ -174,6 +177,16 @@ lando db:snapshot
 See [Manage a SQLite file database](../tooling/sqlite-database.mdx) for file
 backups and restore behavior.
 
+## Run tests
+
+Run Django's test runner with the `django` tooling task:
+
+```sh
+lando django test
+```
+
+On PostgreSQL, Django creates and destroys `test_<database>` for each run so your development rows stay intact. If you use `pytest-django`, set `DJANGO_SETTINGS_MODULE` in `pytest.ini` or `pyproject.toml`. Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE` in the container environment, so `manage.py`, `pytest.ini`, `pyproject.toml`, and `config/celery.py` choose the settings module. If you add `DJANGO_SETTINGS_MODULE` under `services.web.environment` and it conflicts with `pytest.ini`, `pyproject.toml`, or `manage.py`, `lando app:config:lint` (`service.framework-env`) and `lando start` (`LANDO_FRAMEWORK_ENV_SHADOWED`) warn you.
+
 ## See what the recipe writes
 
 | Piece | What you get |
@@ -184,7 +197,7 @@ backups and restore behavior.
 | `worker` (optional) | `python:3.12`, `framework: django`, `command: celery -A config worker --loglevel=info` and `endpoints: []` (no route) with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
 | Tooling | `lando django` (`python manage.py`) and `lando pip` (`python -m pip`) on `web` |
 
-The Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `environment` on `web` and the optional `worker`. Edit those fields if your project uses a different settings module. Port `8000` is also editable on `web`; keep your server bind in sync.
+Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Django only after you start its server.
 
@@ -198,7 +211,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They re
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DJANGO_SETTINGS_MODULE\":\\s*\"config.settings\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*DJANGO_SETTINGS_MODULE)[\\s\\S]*$" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"python:3\\.12\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"django\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
@@ -227,7 +240,7 @@ const init = yield* context.runCli("lando init . --recipe django --name=django-a
 expect(init.exitCode, init.stdout).toBe(0);
 const file = Bun.file(join(context.testDir, ".lando.yml"));
 const scaffold = yield* Effect.promise(() => file.text());
-const anchor = "      DJANGO_SETTINGS_MODULE: config.settings";
+const anchor = "      REDIS_URL: redis://cache:6379";
 expect(scaffold).toContain(anchor);
 yield* Effect.promise(() => Bun.write(file, scaffold.replace(anchor, "      DJANGO_ALLOWED_HOSTS: \"{{ service.hostname }}\"\n" + anchor)));
 const lint = yield* context.runCli("lando app:config:lint --format=json");
@@ -248,7 +261,7 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "python-env[\\s\\S]*python-env" } }} />
     </Step>
   </Scenario>
-  <Scenario id="shared-python-environment" layer="e2e" render={false} reason="Prove a package installed only on web is importable on both services after rebuild">
+  <Scenario id="shared-python-environment" layer="e2e" timeout={600000} render={false} reason="Prove a package installed only on web is importable on both services after rebuild">
     <Step name="install-on-web">
       <UseFixture name="celery-project" />
       <Run command="lando init . --recipe django --name=django-shared-env --answer=celery=true --answer=database=sqlite --yes" />
@@ -275,6 +288,56 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+  <Scenario id="settings-module-isolation" layer="e2e" timeout={600000} render={false} reason="Regression for #3208: non-config Django projects, PostgreSQL test database isolation, and pytest-django pytest.ini work without DJANGO_SETTINGS_MODULE shadowing">
+    <Step name="verify-non-config-postgres-and-pytest">
+      <Run command="lando init --recipe django --name=django-settings-iso --yes" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec web -- printenv DJANGO_SETTINGS_MODULE" expectExit={1} />
+      <Run command="lando exec web -- uv pip install 'Django>=5,<6' 'psycopg[binary]>=3' 'dj-database-url>=2,<3' 'pytest-django>=4,<5'" />
+      <Run command="lando exec web -- django-admin startproject mysite ." />
+      <Run command={`lando exec web -- python -c 'from pathlib import Path; p = Path("/app/mysite/settings.py"); p.write_text(p.read_text() + "\\nimport dj_database_url\\nDATABASES = {\\"default\\": dj_database_url.config()}\\n")'`} />
+      <Verify command="lando exec web -- python manage.py check" expect={{ stdout: { regex: "System check identified no issues" } }} />
+      <Run command="lando django migrate" />
+      <Run command={`lando django shell -c 'from django.contrib.auth.models import User; User.objects.create_user("dev_user", "dev@example.com", "pass")'`} />
+      <Run command="lando django test" />
+      <Verify command={`lando django shell -c 'from django.contrib.auth.models import User; print("DEV_USER_COUNT=" + str(User.objects.filter(username="dev_user").count()))'`} expect={{ stdout: { regex: "DEV_USER_COUNT=1" } }} />
+      <Run command={`lando exec web -- sh -c 'printf "from .settings import *\\nLANDO_TEST_MARKER = \\"from-test-settings\\"\\n" > /app/mysite/test_settings.py && printf "[pytest]\\nDJANGO_SETTINGS_MODULE = mysite.test_settings\\n" > /app/pytest.ini && printf "from django.conf import settings\\n\\ndef test_uses_test_settings():\\n    assert getattr(settings, \\"LANDO_TEST_MARKER\\", None) == \\"from-test-settings\\"\\n" > /app/test_settings_check.py'`} />
+      <Verify command="lando exec web -- pytest -q" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-warning" render={false} reason="Exporting DJANGO_SETTINGS_MODULE alongside pytest.ini triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const init = yield* context.runCli("lando init . --recipe django --name=django-env-shadow --yes");
+expect(init.exitCode, init.stdout).toBe(0);
+const setEnv = yield* context.runCli("lando app:config:set services.web.environment.DJANGO_SETTINGS_MODULE config.settings");
+expect(setEnv.exitCode, setEnv.stdout).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, "pytest.ini"), "[pytest]\nDJANGO_SETTINGS_MODULE = mysite.test_settings\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const lintBody = JSON.parse(lint.stdout).result;
+expect(lintBody.valid).toBe(true);
+expect(lintBody.violations).toContainEqual(expect.objectContaining({
+  rule: "service.framework-env",
+  reason: "django-settings-module",
+  severity: "warning",
+  path: ["services", "web", "environment", "DJANGO_SETTINGS_MODULE"],
+}));
+const start = yield* context.runCli("lando start --format=json");
+expect(start.exitCode, start.stderr).toBe(0);
+const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;
+expect(startEnvelope.warnings).toContainEqual(expect.objectContaining({
+  code: "LANDO_FRAMEWORK_ENV_SHADOWED",
+  context: expect.objectContaining({ service: "web", issue: "django-settings-module", name: "DJANGO_SETTINGS_MODULE" }),
+}));
+yield* context.runCli("lando destroy -y");
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Destroy the app
@@ -287,7 +350,7 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Django recipe](/recipes/django/)
+- [Django recipe](../../../recipes/django/README.mdx)
 - [Add Python](../services/python.mdx)
 - [Add Postgres](../services/postgres.mdx)
 - [Add Redis](../services/redis.mdx)

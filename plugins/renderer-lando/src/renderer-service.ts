@@ -5,29 +5,10 @@ import type { RendererCapabilities, RendererIO, RendererNarrationIO } from "@lan
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
+import { startLineNarration } from "./line-narrator.ts";
+import { decorated } from "./renderer-capabilities.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
-
-const layerEventConsumer = (handle: (event: LandoEvent) => void): Layer.Layer<never, never, EventService> =>
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const events = yield* EventService;
-      const queue = yield* events.subscribeQueue;
-      const fiber = yield* Effect.forkScoped(
-        Effect.gen(function* () {
-          while (true) handle(yield* Queue.take(queue));
-        }),
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          const remaining = yield* Queue.clear(queue).pipe(Effect.option);
-          if (Option.isSome(remaining)) {
-            for (const event of remaining.value) handle(event);
-          }
-          yield* Fiber.interrupt(fiber);
-        }),
-      );
-    }),
-  );
+import { QuietTreeLedger } from "./task-tree-quiet.ts";
 
 const nowTimestamp = (): DateTime.Utc => DateTime.nowUnsafe();
 
@@ -35,7 +16,7 @@ const makeMessageContract = (io: RendererNarrationIO, color: boolean) => {
   const output = outputJournalFor(io);
   const emit = (event: LandoEvent): Effect.Effect<void> =>
     Effect.sync(() => {
-      const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
+      const line = renderLandoLine(event, decorated(io), io.terminalColumns, color);
       if (line !== null) output.writeStderr(`${line}\n`);
     });
   return {
@@ -89,11 +70,42 @@ export const makeLandoService = (
     })(),
   );
 
+/**
+ * Narrates events one line each. Shutdown stops and joins the consumer before it drains the
+ * events still queued, so an event the consumer already took is narrated first and is never
+ * dropped or overtaken.
+ */
 export const makeLineModeConsumer = (
   io: RendererNarrationIO,
   color: boolean,
 ): Layer.Layer<never, never, EventService> =>
-  layerEventConsumer((event) => {
-    const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
-    if (line !== null) io.writeStderr(`${line}\n`);
-  });
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      const queue = yield* events.subscribeQueue;
+      const narrate = yield* startLineNarration(io, {
+        color,
+        ledger: new QuietTreeLedger(),
+        write: (line) => io.writeStderr(line),
+      });
+      const consumer = yield* Effect.forkScoped(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            while (true) {
+              const event = yield* restore(Queue.take(queue));
+              yield* narrate(event);
+            }
+          }),
+        ),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          yield* Fiber.interrupt(consumer);
+          const remaining = yield* Queue.clear(queue).pipe(Effect.option);
+          if (Option.isSome(remaining)) {
+            for (const event of remaining.value) yield* narrate(event);
+          }
+        }),
+      );
+    }),
+  );

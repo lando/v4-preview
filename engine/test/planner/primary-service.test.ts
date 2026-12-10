@@ -52,6 +52,7 @@ test("does not guess a default launcher target when the authored primary is unav
         configService: undefined,
         fileSystem: undefined,
         pathsService: undefined,
+        placement: () => Effect.succeed(undefined),
         unavailableSites: [
           {
             path,

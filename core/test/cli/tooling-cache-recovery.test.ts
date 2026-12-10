@@ -7,13 +7,16 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { LandofileLoadError, LandofileValidationError } from "@lando/sdk/errors";
 import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
-import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/compiled-help.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { commandView } from "../../src/cli/command-catalog.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
+import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/help-catalog.ts";
+import { redactHelpText } from "../../src/cli/help-redaction.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";
 import { readCliAppCommandCache } from "../../src/cli/tooling-command-cache.ts";
@@ -192,6 +195,8 @@ test.each([
         _tag: "tooling",
         commandId: "app:empty",
         name: "empty",
+        names: { primary: "empty", extras: ["app:empty"] },
+        resolution: { typed: "empty", kind: "name", fixed: false },
         summary: "",
         hidden: false,
         availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true as const } : {}) },
@@ -274,7 +279,6 @@ test.each(["missing", "stale", "invalid"] as const)(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: blocked("provider"),
-              capabilities: blocked("provider"),
               appliedPlansFor: () => blocked("provider"),
               select: () => blocked("provider"),
               resolveAppliedPlan: () => blocked("provider"),
@@ -319,9 +323,9 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const metadata = toolingMetadataStatus(receipt);
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
-    const catalog = buildHelpCatalog(cache, metadata);
-    const root = renderColdRootHelp(undefined, { style: false, toolingMetadata: metadata });
-    const all = renderColdAllHelp({ style: false, toolingMetadata: metadata });
+    const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
+    const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+    const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
     // Then
     expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
     expect(catalog.all.some((row) => row.canonicalId === "app:start")).toBe(true);
@@ -377,4 +381,44 @@ test.each(states)("direct help adapter reports the %s lookup failure", async (st
     },
     true,
   );
+});
+
+test("root help lists the issues of every failure in an aggregate Landofile load error", async () => {
+  // Given a rebuild that failed with two independent Landofile problems
+  const failure = (path: string, message: string) =>
+    new LandofileValidationError({
+      message: "Landofile has invalid values (1 issue).",
+      file: "/app/.lando.yml",
+      issues: [{ path: path.split("."), message }],
+      remediation: "Fix each listed value.",
+    });
+  const metadata = toolingMetadataStatus({
+    status: "rebuild-failed",
+    sourcePath: "/app/.lando.yml",
+    error: new LandofileLoadError({
+      message: "Landofile loading failed with 2 problems.",
+      file: "/app/.lando.yml",
+      remediation: "Fix each listed problem.",
+      failures: [
+        failure("services.web.init", "Expected true or false."),
+        failure("tooling.run.service", "Unknown service db."),
+      ],
+    }),
+  });
+  // When
+  const catalog = buildHelpCatalog(null, metadata);
+  const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+  // Then both nested issues reach the text notice and the machine catalog
+  expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
+  expect(catalog.toolingMetadata).toMatchObject({
+    error: {
+      _tag: "LandofileLoadError",
+      failures: [
+        { issues: [{ path: ["services", "web", "init"] }] },
+        { issues: [{ path: ["tooling", "run", "service"] }] },
+      ],
+    },
+  });
+  expect(root).toContain("services.web.init: Expected true or false.");
+  expect(root).toContain("tooling.run.service: Unknown service db.");
 });
