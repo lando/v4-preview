@@ -123,11 +123,6 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
   },
   {
-    id: "exec-umask",
-    paths: ["container-runtime/test/exec-umask.test.ts"],
-    jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
-  },
-  {
     id: "loopback-forwarder-darwin",
     paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
     unit: "exclude",

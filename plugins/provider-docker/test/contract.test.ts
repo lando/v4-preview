@@ -360,13 +360,6 @@ const makeFakeApi = () => {
           }
           return { status: 200, body: JSON.stringify({ ExitCode: execs.get(execId) }) };
         }
-        if (
-          request.path.startsWith("/exec/") &&
-          request.path.includes("/resize?") &&
-          request.method === "POST"
-        ) {
-          return { status: 200, body: "" };
-        }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
           if (name !== null && name.length > 0) {
@@ -1393,8 +1386,15 @@ describe("provider-docker RuntimeProvider contract", () => {
     ]);
   });
 
-  test("passes TTY and inherited stdin settings into exec create/start", async () => {
+  test("sends a terminal command as one piped exec with its initial size in the supervisor argv", async () => {
     const fake = makeFakeApi();
+    const creates: DockerHttpRequest[] = [];
+    const baseRequest = fake.api.request;
+    if (baseRequest === undefined) throw new TypeError("fixture requires a request transport");
+    (fake.api as { request: NonNullable<DockerApiClient["request"]> }).request = (request) => {
+      if (request.method === "POST" && request.path.endsWith("/exec")) creates.push(request);
+      return baseRequest(request);
+    };
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", dockerApi: fake.api }))),
     );
@@ -1405,35 +1405,49 @@ describe("provider-docker RuntimeProvider contract", () => {
       provider
         .execStream(
           { app: appId, service: serviceName },
-          { command: ["sh", "-l"], stdin: "inherit", tty: true },
+          {
+            command: ["sh", "-l"],
+            stdin: "inherit",
+            tty: true,
+            terminalSize: { columns: 132, rows: 43 },
+          },
         )
         .pipe(Stream.runCollect, Effect.scoped),
     );
 
-    const create = fake.calls.find((call) => call.path === "/containers/lando-myapp--web/exec");
+    const body = creates[0]?.body as { Cmd: ReadonlyArray<string>; Tty: boolean; AttachStdin: boolean };
+    expect(body.Tty).toBe(false);
+    expect(body.AttachStdin).toBe(true);
+    expect(body.Cmd.slice(0, 2)).toEqual(["/run/lando/helper/lando-container-helper", "exec-run"]);
+    expect(body.Cmd.slice(4, 6)).toEqual(["--tty", "132x43"]);
     const start = fake.calls.find((call) => call.path === "/exec/lando-myapp--web-exec/start");
-    expect(create?.body).toMatchObject({ AttachStdin: true, Tty: true });
-    expect(start?.body).toMatchObject({ Tty: true });
+    expect(start?.body).toEqual({ Detach: false, Tty: false });
   });
 
-  test("emits raw stdout chunks for TTY exec streams and forwards stdin and terminal resize events", async () => {
+  test("streams a terminal payload's output and carries resizes as frames, never as engine requests", async () => {
     const fake = makeFakeApi();
+    const frames: Uint8Array[] = [];
     const baseStream = fake.api.stream;
-    const stdinStream = (async function* () {
-      yield textEncoder.encode("typed\n");
-    })();
     (fake.api as { stream: NonNullable<DockerApiClient["stream"]> }).stream = (
       request: DockerHttpRequest,
     ) => {
-      if (request.path.startsWith("/exec/") && request.path.endsWith("/start")) {
-        return Stream.suspend(() => {
-          fake.calls.push(request);
-          request.onResponseHead?.();
-          return Stream.fromIterable([textEncoder.encode("raw-tty\n")]);
-        });
+      if (request.path.endsWith("/start") && request.stdin !== undefined) {
+        const stdin = request.stdin;
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            // The helper owns the framed channel; this test's drainer is the only reader.
+            yield* Effect.promise(async () => {
+              for await (const chunk of stdin) frames.push(chunk);
+            }).pipe(Effect.forkScoped);
+            return Stream.fromIterable([attachFrame(1, "raw-tty\n")]);
+          }),
+        );
       }
       return baseStream?.(request) ?? Stream.empty;
     };
+    const stdinStream = (async function* () {
+      yield textEncoder.encode("typed\n");
+    })();
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", dockerApi: fake.api }))),
     );
@@ -1461,15 +1475,16 @@ describe("provider-docker RuntimeProvider contract", () => {
       .map((chunk) => ("chunk" in chunk ? textDecoder.decode(chunk.chunk) : ""))
       .join("");
     expect(stdout).toBe("raw-tty\n");
-    expect(fake.calls.find((call) => call.path === "/exec/lando-myapp--web-exec/start")?.stdin).toBe(
-      stdinStream,
-    );
-    expect(fake.calls.some((call) => call.path === "/exec/lando-myapp--web-exec/resize?h=43&w=132")).toBe(
-      true,
-    );
-    expect(fake.calls.some((call) => call.path === "/exec/lando-myapp--web-exec/resize?h=20&w=100")).toBe(
-      true,
-    );
+    expect(fake.calls.some((call) => call.path.includes("/resize?"))).toBe(false);
+    const resizes = frames
+      .filter((frame) => frame[0] === 3)
+      .map((frame) => {
+        const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        return [view.getUint16(5), view.getUint16(7)];
+      });
+    expect(resizes).toEqual([[100, 20]]);
+    expect(frames.map((frame) => frame[0])).toContain(0);
+    expect(frames.map((frame) => frame[0])).toContain(1);
   });
 
   test("interrupts provider exec streams when the abort signal fires", async () => {
@@ -1496,7 +1511,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     const plan = makePlan(makeService());
 
     await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
-    const chunks = await Effect.runPromise(
+    const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const fiber = yield* provider
@@ -1507,12 +1522,12 @@ describe("provider-docker RuntimeProvider contract", () => {
             .pipe(Stream.runCollect, Effect.forkChild);
           yield* Effect.promise(() => started).pipe(Effect.timeout("2 seconds"));
           controller.abort();
-          return yield* Fiber.join(fiber);
+          return yield* Fiber.await(fiber);
         }),
       ),
     );
 
-    expect(Array.from(chunks)).toEqual([]);
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     expect(
       fake.calls.find((call) => call.path === "/exec/lando-myapp--web-exec/start")?.signal?.aborted,
     ).toBe(true);

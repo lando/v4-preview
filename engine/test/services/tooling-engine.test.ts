@@ -747,9 +747,10 @@ describe("ProviderExecToolingEngine.layer", () => {
     // Then
     expect(provider.calls[0]?.command).toMatchObject({
       tty: true,
-      stdin: "inherit",
       env: { TERM: "dumb", COLORTERM: "truecolor", COLUMNS: "132", LINES: "43" },
     });
+    // Supervised execs attach their framed stdin; a keyboard-less PTY sends EOF, not an idle stream.
+    expect(provider.calls[0]?.command.stdinStream).toBeUndefined();
     expect(provider.calls[0]?.command.env?.CI).toBeUndefined();
   });
 
@@ -834,11 +835,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
     // Then
     expect(provider.calls[0]?.command.env?.PAGER).toBe("cat");
-    const iterator = provider.calls[0]?.command.stdinStream?.[Symbol.asyncIterator]();
-    expect(iterator).toBeDefined();
-    const pending = iterator?.next();
-    await iterator?.return?.();
-    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(provider.calls[0]?.command.stdinStream).toBeUndefined();
   });
 
   test.each([true, false, undefined])(

@@ -65,7 +65,7 @@ Ordinary CLI commands discover current app configuration. An embedded App handle
 
 ## Drive an interactive service shell
 
-While a service shell is interactive: stdin is attached, stdout and stderr stream back, terminal resize (`SIGWINCH`) updates the running shell, and Ctrl-C reaches the shell through its terminal. Without a terminal, `SIGINT` or `SIGTERM` stops the command inside the container and everything it started before Lando exits `130` or `143`; see [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
+While a service shell is interactive: stdin is attached, stdout and stderr stream back, resizing your terminal window resizes the running shell, and Ctrl+C goes to the shell. When `lando shell` itself is stopped by `SIGINT`, `SIGTERM`, or a closed terminal window, Lando stops the shell inside the container and everything it started, then exits `130`, `143`, or `129`. [Interrupt a command](../cli/exec.mdx#interrupt-a-command) covers what Lando prints in each case.
 
 If the service shell's stream ends without an exit status, Lando [reports a failure rather than a successful exit](../cli/exec.mdx#exit-codes).
 

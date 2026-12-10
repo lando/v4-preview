@@ -66,7 +66,7 @@ Command supervision closes that gap for the author's own command without rewriti
 
 A supervised service uses the authored `stop_signal` or SIGTERM and the authored `stop_grace_period` or ten seconds. It does not inherit the image's stop signal. Planning fails with a located `LandofileValidationError` at `services.<name>.stop_signal` for a value that is not a signal from 1 to 64 or is one the helper reserves (17, 23, 32, and 33; §5.3), and at `services.<name>.stop_grace_period` for a period above 9,223,372,036 whole seconds, the largest the helper's deadline can represent. The helper uses the full grace period; §5.3 defines signal delivery, the late pass over descendants, and the exit status the helper returns. An `init: false` service owns PID 1 and handles signals itself, even when it uses `:node-install-run`.
 
-Exec supervision (§5.3) is independent of native init: `init: false` or absence does not disable the helper mount or supervised non-TTY commands. The exec helper does not replace the service's entrypoint or become its PID 1.
+Exec supervision (§5.3) is independent of native init: `init: false` or absence does not disable the helper mount or supervised commands. The exec helper does not replace the service's entrypoint or become its PID 1.
 
 #### 6.2.2 Scheduled jobs (`schedule`)
 

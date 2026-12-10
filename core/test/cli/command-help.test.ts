@@ -116,15 +116,17 @@ describe("renderCommandHelp", () => {
     expect(commandStructureExample("app:stop")).toBe("lando stop [--service SERVICE]");
   });
 
-  test("exec attaches stdin only through an explicit interactive flag", () => {
+  test("exec declares an explicit keyboard attach and its opt-out", () => {
     // Given
     const entry = requireBuiltIn("app:exec");
 
     // When
     const interactive = entry.spec.flags?.interactive;
+    const noInteractive = entry.spec.flags?.["no-interactive"];
 
-    // Then
-    expect(interactive).toMatchObject({ type: "boolean", char: "i", default: false });
+    // Then `-i` stays an explicit attach, and the terminal default has its own opt-out.
+    expect(interactive).toMatchObject({ type: "boolean", char: "i" });
+    expect(noInteractive).toMatchObject({ type: "boolean" });
   });
 
   test("uses the typeable name in USAGE instead of the canonical id", () => {

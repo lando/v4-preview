@@ -39,6 +39,8 @@ export const SCRATCH_ID_LABEL = "dev.lando.scratch-id" as const;
 export const AGENT_SESSION_LABEL = "dev.lando.agent-session" as const;
 /** Present, as `true`, only on a container created to run Lando's holder instead of the service's process. */
 export const PARKED_LABEL = "dev.lando.parked" as const;
+/** The host directory Lando asked the engine to bind at the container-helper target when it created the container. */
+export const HELPER_SOURCE_LABEL = "dev.lando.helper-source" as const;
 /** Digest of the container-facing host-proxy contract a container was created with. */
 export const HOST_PROXY_CONTRACT_LABEL = "dev.lando.host-proxy-contract" as const;
 export const HOST_PROXY_TRANSPORT_EXTENSION_KEY = "@lando/core/host-proxy-transport";

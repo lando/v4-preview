@@ -6,7 +6,6 @@ import { DateTime, Effect, Schema, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { exec, execStream } from "../src/podman/exec.ts";
-import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
 import { ContainerTransportError } from "../src/transport.ts";
 
 const ctx = { providerId: "podman", remediation: "Run `lando doctor`.", env: {} } as const;
@@ -122,8 +121,6 @@ const execApi = (input: {
         );
       }),
   };
-  rememberExecUmask(api, "container", { status: "ok", umask: "0022" });
-  rememberContainerHasShell(api, "container", true);
   return { api, requests };
 };
 
@@ -182,12 +179,6 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
 
     expectCrunDenial(error);
     expect(stderr).toEqual([CRUN_DENIAL]);
-  });
-
-  test("recognizes the denial on a TTY exec", async () => {
-    const { api } = execApi({ output: [new TextEncoder().encode(CRUN_DENIAL)], exitCode: 126 });
-
-    expectCrunDenial(await runFailure(api, { command: ["sh"], tty: true }));
   });
 
   test("recognizes the denial when the attach socket resets under stdin", async () => {

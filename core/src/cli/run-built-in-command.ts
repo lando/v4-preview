@@ -18,6 +18,7 @@ export const compiledCommandOptionsFromSpec = (spec: LandoCommandSpec, input: un
   return {
     ...(streamingMode === undefined ? {} : { streamingMode }),
     suppressDeprecationDiagnostics: spec.suppressDeprecationDiagnostics?.(input) === true,
+    quietInterruption: spec.quietInterruption === true || spec.quietInterruption?.(input) === true,
     ...(completion === undefined ? {} : { completion: (result: unknown) => completion(result, input) }),
   };
 };
