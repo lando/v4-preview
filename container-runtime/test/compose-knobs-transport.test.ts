@@ -4,16 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { bringUp } from "./support/service-creation.ts";
@@ -31,42 +24,23 @@ interface IpcFixture {
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "container-runtime/compose-knobs-transport.test.ts",
-  runtime: 4 as const,
-};
-
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("compose-knob-transport"),
   name: "Compose Knob Transport",
   slug: "compose-knob-transport",
   root: AbsolutePath.make("/tmp/lando-compose-knob-transport"),
   provider: providerId,
   services: {
-    [serviceName]: {
+    [serviceName]: makeServicePlanFixture({
       name: serviceName,
       type: "web",
       provider: providerId,
       artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: { compose: { privileged: true } },
-    } satisfies ServicePlan,
+    }),
   },
-  routes: [],
   networking: { perAppBridge: { name: "compose-knob-transport-network", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const readBody = async (request: IncomingMessage): Promise<unknown> => {
   const chunks: Uint8Array[] = [];

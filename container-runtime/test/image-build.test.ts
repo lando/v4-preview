@@ -18,45 +18,29 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "container-runtime/image-build.test.ts",
-  runtime: 4 as const,
-};
+const service = (input: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    ...input,
+  });
 
-const service = (input: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {}): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...input,
-});
-
-const plan = (servicePlan: ServicePlan): AppPlan => ({
-  id: appId,
-  name: "Build App",
-  slug: "build-app",
-  root: AbsolutePath.make("/tmp/build-app"),
-  provider: providerId,
-  services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (servicePlan: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "Build App",
+    slug: "build-app",
+    root: AbsolutePath.make("/tmp/build-app"),
+    provider: providerId,
+    services: { [serviceName]: servicePlan },
+  });
 
 type TarEntry = {
   readonly name: string;

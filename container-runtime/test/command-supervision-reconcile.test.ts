@@ -80,9 +80,7 @@ test("a forced-pull recovery reads the image it will create from again", async (
 test("host-port recovery after a forced pull creates from the pulled image", async () => {
   const service = servicePlan({
     command: "node server.mjs",
-    endpoints: [
-      { kind: "published", protocol: "tcp", port: 3000, primary: true, publication: { hostIp: "127.0.0.1" } },
-    ],
+    endpoints: [{ kind: "published", protocol: "tcp", port: 3000, primary: true, publication: {} }],
   });
   const plan = planFor(service);
   let entrypoint = "first-entrypoint.sh";

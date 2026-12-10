@@ -13,6 +13,7 @@ import {
   type VolumeCreationFact,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
@@ -565,7 +566,7 @@ describe("assembleContainerRuntimeProvider", () => {
     const base = makePlan("one-off", "web");
     const web = base.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("fixture service missing");
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...web,
       command: ["nginx", "-g", "daemon off;"],
       environment: { FROM_SERVICE: "yes" },
@@ -587,7 +588,7 @@ describe("assembleContainerRuntimeProvider", () => {
         timeoutSeconds: 2,
         retries: 3,
       },
-    };
+    });
     const plan: AppliedAppPlan = {
       ...base,
       valueModel: 1,

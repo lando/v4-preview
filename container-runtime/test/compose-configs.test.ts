@@ -9,10 +9,10 @@ import {
   type BindMountPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
@@ -35,39 +35,21 @@ const fixture = async () => {
     origin: "authored",
     relativeTo: "app",
   };
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-10-26T00:00:00Z"),
-    source: "file-mode-test",
-    runtime: 4 as const,
-  };
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "web",
     provider: ProviderId.make("podman"),
     artifact: { kind: "ref", ref: "alpine:3.21" },
-    environment: {},
     mounts: [mount],
-    endpoints: [],
-    hostAliases: [],
-    routes: [],
-    dependsOn: [],
-    extensions: {},
-    metadata,
-  };
-  const plan: AppPlan = {
-    valueModel: 1,
+  });
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("file-mode"),
     name: "file-mode",
     slug: "file-mode",
     root: AbsolutePath.make(root),
     provider: service.provider,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
-  };
+    primaryService: undefined,
+  });
   const prepare = (mode = 0o440) =>
     preparePrivateFileMounts(
       {

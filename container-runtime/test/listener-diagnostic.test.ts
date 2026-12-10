@@ -6,23 +6,16 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { listenerAuthorityAction, listenerDiagnostic } from "../src/listener-diagnostic.ts";
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("app"),
   type: "node",
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", protocol: "http", port: 3000, primary: true }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 const authorities: ReadonlyArray<{ readonly authority: ListenerAuthority; readonly sentence: string }> = [
   {
     authority: { owner: "application", daemon: "node", port: 3000, variables: ["PORT", "NODE_PORT"] },
@@ -112,7 +105,7 @@ test.each([
   { type: "solr", address: "127.0.0.1", port: 7983, authority: true, secondary: false },
   { type: "mailpit", address: "0.0.0.0", port: 8025, authority: true, secondary: true },
 ])("does not suggest an unrelated secondary for $type", (item) => {
-  const planned: ServicePlan = {
+  const planned: ServicePlan = makeServicePlanFixture({
     ...service,
     type: item.type,
     ...(item.authority
@@ -129,7 +122,7 @@ test.each([
       ...service.endpoints,
       ...(item.secondary ? [{ kind: "internal" as const, protocol: "http" as const, port: item.port }] : []),
     ],
-  };
+  });
   const diagnostic = listenerDiagnostic(
     { ...observation("not-listening"), listening: [{ address: item.address, port: item.port }] },
     planned,
