@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,39 @@ import (
 	"testing"
 	"time"
 )
+
+// execTTYPipes is a terminal-mode exec-run the test drives frame by frame: the
+// framed control channel on stdin and the terminal's output on stdout.
+type execTTYPipes struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	stderr *execTestBuffer
+}
+
+func execTestTTYPipes(t *testing.T, argv ...string) *execTTYPipes {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--tty", "80x24", "--"}, argv...)
+	cmd := exec.Command(binary, args...)
+	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
+	pipes := &execTTYPipes{cmd: cmd, stderr: new(execTestBuffer)}
+	cmd.Stderr = pipes.stderr
+	if pipes.stdin, err = cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if pipes.stdout, err = cmd.StdoutPipe(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pipes.stdin.Close()
+		_ = pipes.cmd.Process.Kill()
+	})
+	return pipes
+}
 
 func TestExecRunTTYNaturalExitDeliversLargeOutput(t *testing.T) {
 	payload := bytes.Repeat([]byte{'x'}, 2<<20)
@@ -22,6 +56,96 @@ func TestExecRunTTYNaturalExitDeliversLargeOutput(t *testing.T) {
 	}
 	if got := f.stdout.Bytes(); !bytes.Equal(got, payload) {
 		t.Fatalf("delivered %d bytes, want %d", len(got), len(payload))
+	}
+}
+
+// TestExecRunTTYSlowHostReceivesTheWholeTail proves the payload's own output is
+// delivered even when the host reads slower than the helper buffers: up to
+// execOutputMax of it is still queued when the payload exits, and the drain
+// must not abandon that tail on a deadline.
+func TestExecRunTTYSlowHostReceivesTheWholeTail(t *testing.T) {
+	payload := bytes.Repeat([]byte{'x'}, 4<<20)
+	path := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pipes := execTestTTYPipes(t, "/bin/cat", path)
+	if err := pipes.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	buf := make([]byte, 16*1024)
+	for {
+		n, err := pipes.stdout.Read(buf)
+		got = append(got, buf[:n]...)
+		if err != nil {
+			break
+		}
+		// The slow consumer keeps the output queue under backpressure, so the
+		// tail is still queued when the payload exits.
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := pipes.cmd.Wait(); err != nil {
+		t.Fatalf("wait: %v stderr=%q", err, pipes.stderr.String())
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("delivered %d bytes, want %d", len(got), len(payload))
+	}
+}
+
+// TestExecRunTTYHostDisconnectDuringTailFlush proves the full tail flush is
+// still abandoned at once when the host disappears: a slow reader that still
+// owes the helper a tail must not hold the helper in the drain.
+func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
+	root := t.TempDir()
+	payloadPath, finished := filepath.Join(root, "payload"), filepath.Join(root, "finished")
+	if err := os.WriteFile(payloadPath, bytes.Repeat([]byte{'x'}, 2<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pipes := execTestTTYPipes(t, "/bin/sh", "-c", "cat "+payloadPath+"; echo done > "+finished)
+	if err := pipes.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Read slowly while the payload runs, then far slower: a flush that ignored
+	// the hangup would need seconds to deliver the tail it still owes.
+	slow := make(chan struct{})
+	readDone := make(chan int, 1)
+	go func() {
+		buf := make([]byte, 8*1024)
+		total := 0
+		for {
+			n, err := pipes.stdout.Read(buf)
+			total += n
+			if err != nil {
+				readDone <- total
+				return
+			}
+			pace := 2 * time.Millisecond
+			select {
+			case <-slow:
+				pace = 20 * time.Millisecond
+			default:
+			}
+			time.Sleep(pace)
+		}
+	}()
+	execTestWaitFile(t, finished)
+	closed := time.Now()
+	if err := pipes.stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(slow)
+	select {
+	case <-readDone:
+	case <-time.After(3 * time.Second):
+		_ = pipes.cmd.Process.Kill()
+		t.Fatalf("helper kept flushing %v after the host disconnected", time.Since(closed))
+	}
+	if err := pipes.cmd.Wait(); err == nil || pipes.cmd.ProcessState.ExitCode() != 129 {
+		t.Fatalf("exit=%v stderr=%q, want a terminal hangup", pipes.cmd.ProcessState, pipes.stderr.String())
+	}
+	if elapsed := time.Since(closed); elapsed > 2*time.Second {
+		t.Fatalf("helper took %v to abandon the flush", elapsed)
 	}
 }
 
@@ -53,47 +177,30 @@ func TestExecRunTTYStdoutBackpressureDoesNotBlockCancellation(t *testing.T) {
 	if err := os.WriteFile(payloadPath, bytes.Repeat([]byte{'x'}, 200_000), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	binary, err := os.Executable()
-	if err != nil {
+	pipes := execTestTTYPipes(t, "/bin/sh", "-c", "cat "+payloadPath+"; echo ready > "+ready+"; while :; do sleep 1; done")
+	if err := pipes.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(binary, "-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--tty", "80x24", "--",
-		"/bin/sh", "-c", "cat "+payloadPath+"; echo ready > "+ready+"; while :; do sleep 1; done")
-	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The returned reader is deliberately never read: the host is stalled.
-	if _, err = cmd.StdoutPipe(); err != nil {
-		t.Fatal(err)
-	}
-	stderr := new(bytes.Buffer)
-	cmd.Stderr = stderr
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	// The reader is deliberately never read: the host is stalled.
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- pipes.cmd.Wait() }()
 	t.Cleanup(func() {
-		_ = stdin.Close()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
+			_ = pipes.cmd.Process.Kill()
 			<-done
 		}
 	})
 	execTestWaitFile(t, ready)
-	if _, err = stdin.Write(execEncodeFrame(execFrameSignal, []byte{execSignalTerminate})); err != nil {
+	if _, err := pipes.stdin.Write(execEncodeFrame(execFrameSignal, []byte{execSignalTerminate})); err != nil {
 		t.Fatalf("signal write: %v", err)
 	}
 	select {
 	case err := <-done:
 		done <- err
-		code := cmd.ProcessState.ExitCode()
-		if code != 143 {
-			t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+		if code := pipes.cmd.ProcessState.ExitCode(); code != 143 {
+			t.Fatalf("exit=%d stderr=%q", code, pipes.stderr.String())
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("a stalled host stream blocked cancellation")

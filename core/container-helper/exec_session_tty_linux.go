@@ -1,24 +1,27 @@
 package main
 
 import (
+	"os"
 	"syscall"
 	"time"
 )
 
 const (
 	execOutputMax = 1024 * 1024
-	// The tail drain reads what the terminal already buffered when the payload
-	// was joined. A background process may keep the slave open and keep writing,
-	// so the drain is bounded by both a window and a byte count instead of
-	// waiting for the master's end of file.
+	// Output a background process produces after the payload's own output has
+	// been consumed is bounded: it may hold the slave open forever, so the
+	// drain continues only while that output keeps arriving, up to this window
+	// and byte count, and then the caller closes the master (a hangup for the
+	// holder). The payload's own output is not bounded: it is delivered in
+	// full, however slowly the host reads it.
 	execTailDrainWindow = 100 * time.Millisecond
 	execTailDrainMax    = 1024 * 1024
 )
 
-// readMaster moves terminal output into the bounded output queue. It stops
-// reading while the host is not accepting output, which is what backpressures
-// the payload.
-func (s *execSession) readMaster() (int, bool) {
+// readMaster moves terminal output into the bounded output queue and reports
+// how much it took. It stops reading while the host is not accepting output,
+// which is what backpressures the payload.
+func (s *execSession) readMaster() int {
 	total := 0
 	for s.master != nil && !s.masterDone && s.outputRoom() {
 		n, err := syscall.Read(s.masterFD, s.readBuf)
@@ -35,7 +38,7 @@ func (s *execSession) readMaster() (int, bool) {
 		s.masterDone = true
 		break
 	}
-	return total, total > 0
+	return total
 }
 
 // flushOutput writes queued terminal output to the helper's stdout.
@@ -64,35 +67,64 @@ func (s *execSession) flushOutput() bool {
 	return moved
 }
 
-// drainTail delivers the terminal output buffered when the payload was joined.
-// The payload's own output is already in the pty buffer, so everything already
-// read is flushed first, then the master is read until it is empty. A
-// background process may hold the slave open, so the drain never waits for end
-// of file: it continues only while output keeps arriving within one poll tick,
-// and stops at execTailDrainWindow or execTailDrainMax, after which the caller
-// closes the master (a hangup for whatever still holds the slave).
-func (s *execSession) drainTail() {
+// drainTail delivers the terminal output the payload produced before it was
+// joined. Everything already queued and everything readable up to the first
+// EAGAIN/EIO is delivered in full, waiting for a slow host without a deadline:
+// those bytes are the command's own output, and abandoning them would lose it
+// while the command still reports success. Only output that arrives afterwards
+// can come from a background process that still holds the slave open, so that
+// part is bounded by execTailDrainWindow and execTailDrainMax. Either phase
+// stops at once when the host is gone (control hangup or raw EOF), when
+// cancellation arrives, or when the helper's own stdout fails.
+func (s *execSession) drainTail(cancelSignals <-chan os.Signal) {
+	// The payload is gone: keystrokes cannot reach it any more, and only a
+	// hangup or a cancellation still matters on the control channel.
+	s.input = s.input[:0]
+	s.keyboard = false
+
 	deadline := time.Now().Add(execTailDrainWindow)
+	// A run that was already cancelled is tearing down, so its remaining
+	// output is bounded from the start instead of waiting on a host that
+	// stopped reading.
+	startedCancelling := s.supervisor.cancelling
+	holder := startedCancelling
 	read := 0
 	for {
+		select {
+		case sig := <-cancelSignals:
+			s.supervisor.beginCancel(execSignalValue(sig))
+		default:
+		}
+		if s.controlOpen {
+			s.readControl()
+		}
+		if !startedCancelling && (s.supervisor.cancelling || !s.controlOpen) {
+			return
+		}
 		if len(s.output) > 0 {
 			s.flushOutput()
 			if len(s.output) > 0 {
-				// The host is not accepting output; deliver nothing more.
-				if !s.waitStdout(time.Until(deadline)) {
+				if holder && time.Now().After(deadline) {
 					return
 				}
-				continue
+				// The loop re-checks the control channel after every tick.
+				s.waitStdout(execPollInterval)
 			}
-		}
-		if s.masterDone || read >= execTailDrainMax {
-			return
-		}
-		if n, _ := s.readMaster(); n > 0 {
-			read += n
 			continue
 		}
-		if time.Now().After(deadline) || !s.waitMaster(execPollInterval) {
+		if s.masterDone || (holder && (read >= execTailDrainMax || time.Now().After(deadline))) {
+			return
+		}
+		if n := s.readMaster(); n > 0 {
+			if holder {
+				read += n
+			}
+			continue
+		}
+		// The payload's own output is consumed; anything more can only come
+		// from a process that still holds the slave.
+		holder = true
+		if !s.waitMaster(execPollInterval) {
 			return
 		}
 	}

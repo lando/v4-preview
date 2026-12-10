@@ -86,7 +86,7 @@ func (s *execSession) run(cancelSignals <-chan os.Signal) int {
 		progressed := s.pump()
 		if s.supervisor.settle() {
 			if s.tty {
-				s.drainTail()
+				s.drainTail(cancelSignals)
 			}
 			return s.supervisor.exitCode()
 		}
@@ -104,7 +104,7 @@ func (s *execSession) pump() bool {
 		progressed = true
 	}
 	if s.tty {
-		if _, moved := s.readMaster(); moved {
+		if s.readMaster() > 0 {
 			progressed = true
 		}
 		if s.flushOutput() {
