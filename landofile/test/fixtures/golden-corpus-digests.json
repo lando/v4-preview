@@ -1738,6 +1738,10 @@
       "digest": "de88a1e8aca8ba165c38ea35a4670ff2b6eb0c970ef7d190a23e7aab49c5bb32"
     },
     {
+      "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
+      "digest": "b3e280514a7f900adcfa23a9ee9c61a7eb3cee95fa0dc5179dc7a72dd8ec86ce"
+    },
+    {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
       "digest": "506e862e71cd6ed1b8783359fd127f2c177ba099951d66ba2a01ac1744b731ab"
     },

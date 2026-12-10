@@ -1,0 +1,7 @@
+class HeartbeatJob < ApplicationJob
+  queue_as :default
+
+  def perform
+    Rails.logger.info("heartbeat job ran")
+  end
+end
