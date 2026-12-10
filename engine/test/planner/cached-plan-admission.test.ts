@@ -468,6 +468,7 @@ const admissionOnlyFacts = [
   ["artifactBuild", { artifactBuild: !TestRuntimeProvider.capabilities.artifactBuild }],
   ["artifactPull", { artifactPull: !TestRuntimeProvider.capabilities.artifactPull }],
   ["hostPortPublish", { hostPortPublish: "none" }],
+  ["ephemeralServiceRun", { ephemeralServiceRun: true }],
   ["serviceInit", { serviceInit: false }],
   ["parkedServices", { parkedServices: false }],
   ["providerExtensions", { providerExtensions: ["example"] }],
