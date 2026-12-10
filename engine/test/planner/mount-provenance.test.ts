@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import { PortablePath, ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
 import { servicePlanFromDraft } from "../../src/planner/extensions.ts";
 import { worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
@@ -12,10 +12,7 @@ import { makeDraft } from "../../src/services/draft.ts";
 import { finalizeDraft } from "../../src/services/finalize-service.ts";
 
 const context = { appRoot: "/canonical/app", appSlug: "app", serviceName: "web" };
-const base = makeServicePlanFixture({
-  type: "node",
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-});
+const base = makeServicePlanFixture({ type: "node" });
 
 test.each(["feature", "app-feature"] as const)(
   "%s finalization stamps every service-intent class",

@@ -832,18 +832,23 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
   const applyContributes = (run: ReturnType<typeof makeRecordingAppFeatureContext>): boolean =>
     run.selectedNames.some((name) => run.records.get(name)?.mutated === true) || run.clones.length > 0;
 
-  if (outcome === "active-no-op") {
-    yield* requireAppFeature(
-      !declaresEndpoint && !applyContributes(first) && !applyContributes(replay),
-      "active no-op feature makes no contributions",
-      { selectedNames, declarations, clones, replayClones: replay.clones },
-    );
-  } else {
-    yield* requireAppFeature(
-      declaresEndpoint || applyContributes(first),
-      "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
-      { selectedNames, clones },
-    );
+  switch (outcome) {
+    case "contributes":
+      yield* requireAppFeature(
+        declaresEndpoint || applyContributes(first),
+        "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
+        { selectedNames, clones },
+      );
+      break;
+    case "active-no-op":
+      yield* requireAppFeature(
+        !declaresEndpoint && !applyContributes(first) && !applyContributes(replay),
+        "active no-op feature makes no contributions",
+        { selectedNames, declarations, clones, replayClones: replay.clones },
+      );
+      break;
+    default:
+      outcome satisfies never;
   }
 
   input.onRecordedClones?.(clones);
