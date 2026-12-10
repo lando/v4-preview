@@ -1,4 +1,4 @@
-import { makeAppFeatureMutationLedger } from "../app-features/index.ts";
+import { appFeatureServiceView, makeAppFeatureMutationLedger } from "../app-features/index.ts";
 import type { AppFeatureMutationConflictError } from "../errors/index.ts";
 import type { DatabaseConnection, ServiceConfig } from "../schema/index.ts";
 import type {
@@ -54,17 +54,19 @@ export interface AppFeatureContractHarness {
 export const appFeatureServiceViews = (
   services: ReadonlyArray<AppFeatureContractService>,
 ): ReadonlyArray<AppFeatureServiceView> =>
-  services.map((service) => ({
-    serviceName: service.serviceName,
-    serviceType: service.serviceType,
-    base: service.base ?? "lando",
-    framework: service.framework,
-    primary: service.primary ?? false,
-    featureIds: service.featureIds ?? [],
-    normalizedConfig: { type: service.serviceType, ...service.normalizedConfig },
-    ...(service.resolutionMetadata === undefined ? {} : { resolutionMetadata: service.resolutionMetadata }),
-    ...(service.connection === undefined ? {} : { connection: service.connection }),
-  }));
+  services.map((service) =>
+    appFeatureServiceView({
+      serviceName: service.serviceName,
+      serviceType: service.serviceType,
+      base: service.base ?? "lando",
+      framework: service.framework,
+      primary: service.primary ?? false,
+      featureIds: service.featureIds ?? [],
+      normalizedConfig: { type: service.serviceType, ...service.normalizedConfig },
+      resolutionMetadata: service.resolutionMetadata,
+      connection: service.connection,
+    }),
+  );
 
 type AppFeatureMutatorName = Exclude<keyof AppFeatureServiceMutators, "service">;
 
