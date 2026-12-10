@@ -20,18 +20,19 @@ export interface BuildHookOptions {
 
 type HookStep = { readonly run: string; readonly user?: string };
 
-// Lando 3 ran every build hook before the service started and every run hook
-// after it, each project-mounted; the order is root before user, internal
-// before authored.
+// Lando 3 ran build hooks before the service started and run hooks after it,
+// each project-mounted; the order is root before user, internal before
+// authored. Root build hooks install into the image, user build hooks run in
+// the prepare job before the service starts, and run hooks run in the service.
 const HOOKS = [
-  ["build_as_root_internal", true],
-  ["build_as_root", true],
-  ["build_internal", false],
-  ["build", false],
-  ["run_as_root_internal", true],
-  ["run_as_root", true],
-  ["run_internal", false],
-  ["run", false],
+  ["build_as_root_internal", "artifact", true],
+  ["build_as_root", "artifact", true],
+  ["build_internal", "prepare", false],
+  ["build", "prepare", false],
+  ["run_as_root_internal", "app", true],
+  ["run_as_root", "app", true],
+  ["run_internal", "app", false],
+  ["run", "app", false],
 ] as const;
 
 export const lowerBuildHooks = (
@@ -41,7 +42,7 @@ export const lowerBuildHooks = (
 ): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const steps: { readonly artifact: HookStep[]; readonly app: HookStep[] } = { artifact: [], app: [] };
+  const steps: Record<"artifact" | "prepare" | "app", HookStep[]> = { artifact: [], prepare: [], app: [] };
   const meUser = options.meUser === "" ? undefined : options.meUser;
   let blocked = false;
 
@@ -69,14 +70,14 @@ export const lowerBuildHooks = (
 
   const build = service.build;
   const api4Build = hasPlainObjectPrototype(build) && !("tag" in build) ? build : undefined;
-  let preStartSteps = false;
-  for (const [hook, root] of HOOKS) {
+  let preStartHooks = false;
+  for (const [hook, phase, root] of HOOKS) {
     if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
       const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
-      preStartSteps ||= hook.startsWith("build") && lowered.length > 0;
-      steps.app.push(...lowered);
+      preStartHooks ||= phase !== "app" && lowered.length > 0;
+      steps[phase].push(...lowered);
     }
   }
   if (api4Build !== undefined) {
@@ -95,16 +96,16 @@ export const lowerBuildHooks = (
     }
   }
 
-  const hasSteps = steps.artifact.length > 0 || steps.app.length > 0;
-  if (preStartSteps) {
+  const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
+  if (preStartHooks) {
     diagnostics.push(
       needsReviewServiceKey({
         ctx,
         relative: ["build"],
         message:
-          "Build and run hooks became ordered build.app steps that run with the project mounted: root before user, internal before authored commands. Lando 3 ran build and build_as_root hooks before the service started; build.app steps run after its command starts.",
+          "Build hooks were split by phase: build_as_root hooks became build.artifact steps, which run in the image build without the project mounted, and build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes. Run hooks became build.app steps.",
         remediation:
-          "Check that the service keeps running without the work of its build hooks, or move that work into its command.",
+          "Move a build_as_root hook that reads the project to build.app, and a build hook whose work must stay outside the project or volumes to build.artifact or build.app.",
       }),
     );
   } else if (hasSteps) {
@@ -124,6 +125,7 @@ export const lowerBuildHooks = (
       ? {
           build: {
             ...(steps.artifact.length > 0 ? { artifact: steps.artifact } : {}),
+            ...(steps.prepare.length > 0 ? { prepare: steps.prepare } : {}),
             ...(steps.app.length > 0 ? { app: steps.app } : {}),
           },
         }

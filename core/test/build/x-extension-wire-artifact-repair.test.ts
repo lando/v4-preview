@@ -10,6 +10,7 @@ import { isJsonObject, jsonEquals } from "../../../scripts/schema-compatibility/
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
 import { evolveHistoricalAuthoringProjection } from "./x-extension-authoring-projection-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
 import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
@@ -159,21 +160,23 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalBuildSteps(
-    evolveHistoricalWhenStopped(
-      evolveHistoricalIni(
-        evolveHistoricalEnvironmentName(
-          evolveHistoricalScheduleOverlap(
-            evolveHistoricalPrimary(
-              evolveHistoricalMountCreateHostPath(
-                evolveHistoricalPackageCache(
-                  evolveHistoricalDotenv(
-                    evolveHistoricalRouteMembers(
-                      evolveSchemaParity(
-                        evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
-                        source,
+  const expected = evolveHistoricalBuildPrepare(
+    evolveHistoricalBuildSteps(
+      evolveHistoricalWhenStopped(
+        evolveHistoricalIni(
+          evolveHistoricalEnvironmentName(
+            evolveHistoricalScheduleOverlap(
+              evolveHistoricalPrimary(
+                evolveHistoricalMountCreateHostPath(
+                  evolveHistoricalPackageCache(
+                    evolveHistoricalDotenv(
+                      evolveHistoricalRouteMembers(
+                        evolveSchemaParity(
+                          evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+                          source,
+                        ),
+                        "authoring",
                       ),
-                      "authoring",
                     ),
                   ),
                 ),
@@ -267,18 +270,20 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalBuildSteps(
-      evolveHistoricalWhenStopped(
-        evolveHistoricalIni(
-          evolveHistoricalEnvironmentName(
-            evolveHistoricalScheduleOverlap(
-              evolveHistoricalPrimary(
-                evolveHistoricalMountCreateHostPath(
-                  evolveHistoricalPackageCache(
-                    evolveHistoricalDotenv(
-                      evolveHistoricalRouteMembers(
-                        evolveSchemaParity(historicalRepair, "services"),
-                        "authoring",
+    const repaired = evolveHistoricalBuildPrepare(
+      evolveHistoricalBuildSteps(
+        evolveHistoricalWhenStopped(
+          evolveHistoricalIni(
+            evolveHistoricalEnvironmentName(
+              evolveHistoricalScheduleOverlap(
+                evolveHistoricalPrimary(
+                  evolveHistoricalMountCreateHostPath(
+                    evolveHistoricalPackageCache(
+                      evolveHistoricalDotenv(
+                        evolveHistoricalRouteMembers(
+                          evolveSchemaParity(historicalRepair, "services"),
+                          "authoring",
+                        ),
                       ),
                     ),
                   ),

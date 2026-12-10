@@ -49,6 +49,12 @@ test.each([
       "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
   },
   {
+    path: ["services", "app", "build", "prepare", 0],
+    extra: "",
+    suggestion:
+      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+  },
+  {
     path: ["tooling", "task"],
     extra: "",
     suggestion:

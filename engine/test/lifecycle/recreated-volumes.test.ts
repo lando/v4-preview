@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   AppId,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   type EngineIdentity,
   PortablePath,
@@ -228,5 +229,50 @@ test("a dependency environment store never claims the user's data, including the
   });
   const baseline = baselineAt({ deps: job, web: consumer }, [{ name: store, scope: "app", kind: "data" }]);
 
+  expect(recreatedVolumeWarnings({ facts: [created(store)], baseline })).toEqual([]);
+});
+
+test("a build.prepare job never claims its service's dependency environment store", () => {
+  // Given an environment job, its consumer, and the consumer's prepare job mounting the same store
+  const store = "dep-store";
+  const mount = volumeMount(store, "/deps");
+  const completed = (name: string) => ({
+    service: ServiceName.make(name),
+    condition: "service_completed_successfully" as const,
+    required: true,
+  });
+  const plan = (
+    name: string,
+    dependsOn: ServicePlan["dependsOn"],
+    extensions: ServicePlan["extensions"],
+  ): ServicePlan =>
+    ServicePlan.make({
+      name: ServiceName.make(name),
+      type: "compose",
+      provider,
+      artifact: { kind: "ref", ref: "python:3.12" },
+      environment: {},
+      mounts: [mount],
+      endpoints: [],
+      routes: [],
+      dependsOn,
+      hostAliases: [],
+      metadata,
+      extensions,
+    });
+  const baseline = baselineAt(
+    {
+      deps: plan("deps", [], {
+        [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers: ["web"] },
+      }),
+      web: plan("web", [completed("deps"), completed("web-prepare")], {}),
+      "web-prepare": plan("web-prepare", [completed("deps")], {
+        [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" },
+      }),
+    },
+    [{ name: store, scope: "app", kind: "data" }],
+  );
+
+  // When / Then
   expect(recreatedVolumeWarnings({ facts: [created(store)], baseline })).toEqual([]);
 });

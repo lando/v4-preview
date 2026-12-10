@@ -102,6 +102,7 @@ export const unsupportedSecretReference = (
           extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
         };
       case "build-artifact":
+      case "build-prepare":
       case "build-app": {
         const command =
           relative.length === 0 ||

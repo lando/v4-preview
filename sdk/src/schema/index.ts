@@ -9,6 +9,7 @@ export * from "./applied-state.ts";
 export * from "./artifact-refresh.ts";
 export * from "./artifacts.ts";
 export * from "./build-plan.ts";
+export * from "./build-prepare.ts";
 export * from "./certificate-authority-contribution.ts";
 export * from "./command-aliases.ts";
 export * from "./command-trace.ts";

@@ -70,6 +70,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_BUILD_PREPARE_NOT_RUN: {
+    summary: "A scratch or global app declares build.prepare steps, but Lando runs them only for user apps.",
+    remediation:
+      "For a global app, move the steps to services.<name>.build.app. For a scratch app, keep them: they run when the user app starts.",
+    context: { service: "Service that declares the build.prepare steps." },
+    owner: "@lando/engine",
+  },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
     summary: "A build step failed and its failure could not be saved to the build-results cache.",
     remediation: "Restore access to the build-results cache before rebuilding.",

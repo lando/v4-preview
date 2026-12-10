@@ -15,6 +15,10 @@ const LandoBuildBlock = Schema.Struct({
     description:
       "Build steps that run after the app mount is available inside the built image; a string or list of shell steps.",
   }),
+  prepare: Schema.optionalKey(BuildScript).annotate({
+    description:
+      "Build steps that run once per build in a one-off job container with the service's image, mounts and environment, before the service starts; a string or list of shell steps.",
+  }),
   context: anti,
   dockerfile: anti,
   dockerfileInline: anti,
@@ -40,6 +44,7 @@ const ComposeBuildBlock = Schema.Struct({
   }),
   artifact: LandoBuildBlock.fields.artifact,
   app: LandoBuildBlock.fields.app,
+  prepare: LandoBuildBlock.fields.prepare,
 });
 
 const BuildBlockCanonical = Schema.Union([LandoBuildBlock, ComposeBuildBlock]);
@@ -52,6 +57,10 @@ const scriptFields = {
   app: executionSiteKey(Schema.optionalKey(BuildScript), "build-app").annotate({
     description:
       "Build steps that run after the app mount is available inside the built image; a string or list of shell steps.",
+  }),
+  prepare: executionSiteKey(Schema.optionalKey(BuildScript), "build-prepare").annotate({
+    description:
+      "Build steps that run once per build in a one-off job container with the service's image, mounts and environment, before the service starts; a string or list of shell steps.",
   }),
 } as const;
 
@@ -121,7 +130,7 @@ const knownKeys = indexedPropertyNameCheck(
 );
 
 const BUILD_BLOCK_DESCRIPTION =
-  'Build configuration combining optional Lando build-script keys (artifact, app) with Compose image-build keys (context, dockerfile, dockerfile_inline, args, target). Compose accepts a bare context string and defaults an omitted object context to "." when an image-build key is present. The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
+  'Build configuration combining optional Lando build-script keys (artifact, prepare, app) with Compose image-build keys (context, dockerfile, dockerfile_inline, args, target). Compose accepts a bare context string and defaults an omitted object context to "." when an image-build key is present. The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
 
 const BuildBlockFrom = Schema.Union([
   Schema.String,
@@ -139,6 +148,7 @@ const decodeBuildBlock = (input: BuildBlockInput): BuildBlockShape => {
   const scripts = {
     ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
     ...(input.app === undefined ? {} : { app: input.app }),
+    ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
   };
   if (!Object.keys(composeFields).some((key) => Object.hasOwn(input, key))) return scripts;
 
@@ -165,6 +175,7 @@ const encodeBuildBlock = (input: BuildBlockShape): BuildBlockInput => {
   return {
     ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
     ...(input.app === undefined ? {} : { app: input.app }),
+    ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
     context: input.context,
     ...(input.dockerfile === undefined ? {} : { dockerfile: input.dockerfile }),
     ...(input.dockerfileInline === undefined ? {} : { dockerfile_inline: input.dockerfileInline }),

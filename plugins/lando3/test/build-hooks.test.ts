@@ -13,7 +13,7 @@ const ctx: ServiceLoweringContext = {
 };
 
 describe("lowerBuildHooks", () => {
-  it("sends every hook to project-mounted app steps, build hooks before run hooks, root before user and internal before authored", () => {
+  it("sends root build hooks to the image, build hooks to the prepare job, and run hooks to the service, root before user and internal before authored", () => {
     // Given
     const service = {
       build: ["user build 1", "user build 2"],
@@ -29,15 +29,19 @@ describe("lowerBuildHooks", () => {
     const result = lowerBuildHooks(service, ctx, { meUser: "www-data" });
     // Then
     expect(result.patch.build).toEqual({
-      app: [
+      artifact: [
         { run: "internal root build 1", user: "root" },
         { run: "internal root build 2", user: "root" },
         { run: "root build 1", user: "root" },
         { run: "root build 2", user: "root" },
+      ],
+      prepare: [
         { run: "internal build 1", user: "www-data" },
         { run: "internal build 2", user: "www-data" },
         { run: "user build 1", user: "www-data" },
         { run: "user build 2", user: "www-data" },
+      ],
+      app: [
         { run: "internal root run 1", user: "root" },
         { run: "internal root run 2", user: "root" },
         { run: "root run 1", user: "root" },
@@ -78,12 +82,9 @@ describe("lowerBuildHooks", () => {
       const result = lowerBuildHooks(service, ctx, options);
       // Then
       expect(result.patch.build).toStrictEqual({
-        app: [
-          { run: "root build", user: "root" },
-          { run: "build" },
-          { run: "root run", user: "root" },
-          { run: "run" },
-        ],
+        artifact: [{ run: "root build", user: "root" }],
+        prepare: [{ run: "build" }],
+        app: [{ run: "root run", user: "root" }, { run: "run" }],
       });
     },
   );
@@ -94,7 +95,7 @@ describe("lowerBuildHooks", () => {
     // When
     const result = lowerBuildHooks({ build_internal: [], build: [command] }, ctx, {});
     // Then
-    expect(result.patch.build).toEqual({ app: [{ run: command }] });
+    expect(result.patch.build).toEqual({ prepare: [{ run: command }] });
   });
 
   it.each(["!load", "!import"])("blocks a tagged entry at its exact index when the tag is %s", (tag) => {

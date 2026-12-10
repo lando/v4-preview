@@ -155,7 +155,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
 | Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
-| `build_as_root` and `build`, including on a service built from a Dockerfile | `build.app` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
+| `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, tooling `level`, `usage`, `examples`, and `interactive` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
@@ -176,11 +176,22 @@ To keep an older MariaDB, such as 10.3, convert with a shipped version and then 
 
 ### Build and run hooks
 
-`build_as_root`, `build`, `run_as_root`, `run`, and their `_internal` forms become one ordered `build.app` list on the service, in Lando 3's order: build hooks before run hooks, root before your user, internal before authored. Each step runs in the service's container with your project mounted, as it did in Lando 3, so a hook such as `composer install` still finds your code. Root hooks get `user: root`; the others run as the service's `meUser` when it has one.
+Each Lando 3 hook becomes a step in the Lando 4 phase closest to when Lando 3 ran it, in Lando 3's order: root before your user, internal before authored. Root hooks get `user: root`; the others run as the service's `meUser` when it has one.
+
+| Lando 3 hook | Lando 4 steps | When they run |
+| --- | --- | --- |
+| `build_as_root`, `build_as_root_internal` | `build.artifact` | While the service's image is built, without your project mounted |
+| `build`, `build_internal` | `build.prepare` | Once per build, with your project mounted, before the service starts |
+| `run_as_root`, `run_as_root_internal`, `run`, `run_internal` | `build.app` | After the service starts, in its container with your project mounted |
 
 A service built from a Dockerfile keeps its hooks too: the Dockerfile settings and the steps land in the same `build:` block. See [Add steps to a Dockerfile build](../services/build-steps.mdx#add-steps-to-a-dockerfile-build).
 
-Lando 3 ran `build` and `build_as_root` before the service started. Lando 4 runs `build.app` steps after the service's command starts, so these hooks get a `needs-review` note. If the service can't keep running without their work, for example a dev server that needs installed dependencies, move that work into the service's command. See [Choose where setup work runs](../services/build-steps.mdx#choose-where-setup-work-runs).
+Two differences from Lando 3 get a `needs-review` note on services with `build` or `build_as_root` hooks:
+
+- A `build_as_root` hook runs in the image build, so it can't read your project. Move one that does, for example a script under `/app`, to `build.app` with `user: root`.
+- A `build` hook runs in a one-off job container, so only what it writes to your project or to the service's volumes stays. `composer install` and `npm ci` write to the project and keep working. Move a hook that installs into the container's own filesystem to `build.artifact`. See [Run steps before the service starts](../services/build-steps.mdx#run-steps-before-the-service-starts).
+
+Where file sync accelerates the service's app mount, Lando refuses `build.prepare` steps, so set `appMount.accelerate: false` on that service or move the steps to `build.app`.
 
 ### Service versions
 
@@ -459,15 +470,15 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
   </Scenario>
 
-  <Scenario id="dockerfile-hooks" render={false} reason="Build hooks beside a Dockerfile build convert to build.app steps in the same build block">
+  <Scenario id="dockerfile-hooks" render={false} reason="Build hooks beside a Dockerfile build convert to artifact, prepare and app steps in the same build block">
     <Step name="preview-dockerfile-hooks">
       <UseFixture name="lando3-dockerfile-hooks" />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*build[.]app steps run after its command starts" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*build hooks became build[.]prepare steps" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"kind\":\\s*\"unsupported\"" } } }} />
     </Step>
     <Step name="write-dockerfile-hooks">
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
-      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "app:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+- run: \"composer install\"\\n\\s+user: www-data\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+context: ./php" }} />
+      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "app:\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+artifact:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+context: ./php\\n\\s+prepare:\\n\\s+- run: \"composer install\"\\n\\s+user: www-data" }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="dockerfile-hooks-cleanup">
