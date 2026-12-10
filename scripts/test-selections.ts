@@ -100,6 +100,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "guide-fixtures",
+    noOrphans: true,
+    paths: [
+      "landofile/test/pipeline/golden-corpus.test.ts",
+      "landofile/test/provenance-invariant.test.ts",
+      "sdk/test/schema/landofile-parity.test.ts",
+      "core/test/guides/fixture-lint-plan-parity.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "guide-scenarios-linux-x64-runner" }],
+  },
+  {
     id: "native-lock",
     paths: [
       "state-store/test/state/native-lock.test.ts",

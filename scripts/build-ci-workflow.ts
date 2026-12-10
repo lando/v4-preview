@@ -855,7 +855,10 @@ ${linuxGuideE2eProviderSetupSteps}
         env:
           LANDO_GUIDE_E2E: "1"
 ${guideScenarioLiveOutputEnv}
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
+          # A pull request checks out its merge commit, whose first parent is the current base branch.
+          CI_BASE_SHA: \${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          CI_HEAD_SHA: \${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
 
       - name: Teardown guide e2e provider
         if: always()
@@ -951,7 +954,14 @@ ${codegenStep}
         run: |
           GUIDE_DRIFT_PR_BODY="$(gh pr view \${{ github.event.pull_request.number }} --json body --jq .body)"
           export GUIDE_DRIFT_PR_BODY
-          bun run check:guide-drift
+          bun run check:guide-drift${
+            isLinuxX64
+              ? `
+
+      - name: Run guide fixture parity tests
+        run: ${testSelectionCommand("guide-fixtures")}`
+              : ""
+          }
 
       - name: Run generated guide scenarios
         env:
@@ -976,6 +986,8 @@ const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
     timeout-minutes: 30
     steps:
       - uses: ${pinnedAction("actions/checkout")}
+        with:
+          fetch-depth: 0
 
 ${isolateLandoRootsStep}
 
