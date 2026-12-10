@@ -225,7 +225,7 @@ describe("local CA uninstall step", () => {
     const snapProfile = join(snapRoot, "s.default");
     await mkdir(snapProfile, { recursive: true });
     await writeFile(join(snapProfile, "cert9.db"), "");
-    await rm(xdgRoot);
+    await rm(xdgRoot, { recursive: true, force: true });
     await linkDir(snapRoot, xdgRoot);
     const snapped = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(snapped.detail?.match(/certutil -D/gu)).toHaveLength(2);
@@ -292,7 +292,7 @@ describe("local CA uninstall step", () => {
     expect(step.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");
     expect(step.detail).not.toContain(`${posix.join(home, ".mozilla", "firefox")}/`);
     expect(step.detail).not.toContain("snap/chromium");
-    expect(step.detail).toContain("Profiles/nested.work");
+    expect(step.detail).toContain(join("Profiles", "nested.work"));
   });
 
   test("linux uninstall keeps sudo when ~/.pki/nssdb symlinks to /etc/pki/nssdb", async () => {

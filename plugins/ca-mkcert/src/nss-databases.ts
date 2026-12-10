@@ -72,7 +72,7 @@ const SANDBOXED_FIREFOX = [
     legacy: [".mozilla", "firefox"],
     xdg: [".config", "mozilla", "firefox"],
     label: "Snap",
-    xdgCollisionLabel: "Snap ~/.config",
+    xdgCollisionLabel: "Snap .config",
   },
   {
     sandbox: [".var", "app", "org.mozilla.firefox"],

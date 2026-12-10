@@ -297,7 +297,7 @@ describe("NSS database discovery", () => {
     ]);
 
     // Reverse: ~/.mozilla/firefox links to ~/.config/mozilla/firefox.
-    await rm(xdgFirefoxDir());
+    await rm(xdgFirefoxDir(), { recursive: true, force: true });
     await rm(firefoxDir(), { recursive: true, force: true });
     await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
     await linkDir(xdgFirefoxDir(), firefoxDir());
@@ -306,7 +306,7 @@ describe("NSS database discovery", () => {
     ]);
 
     // Per-profile symlink across distinct roots.
-    await rm(firefoxDir());
+    await rm(firefoxDir(), { recursive: true, force: true });
     await mkdir(firefoxDir(), { recursive: true });
     await linkDir(join(xdgFirefoxDir(), "xyz.default-release"), join(firefoxDir(), "linked.default"));
     await writeFile(
@@ -385,7 +385,7 @@ describe("NSS database discovery", () => {
     ]);
   });
 
-  test("Firefox reads uncheckpointed WAL Profile Groups with uppercase columns and rejects symlink escapes", async () => {
+  test("Firefox reads uncheckpointed WAL Profile Groups with uppercase columns and rejects directory cert9.db", async () => {
     const outside = await mkdtemp(join(tmpdir(), "lando-nss-escape-"));
     try {
       await writeCert9(outside);
@@ -395,6 +395,22 @@ describe("NSS database discovery", () => {
       await mkdir(groupsDir, { recursive: true });
       const walPath = join(groupsDir, "wal-group.sqlite");
       await writeCert9(join(firefoxDir(), "p1.wal"));
+      const dirCert = join(firefoxDir(), "p4.dircert");
+      await mkdir(join(dirCert, "cert9.db"), { recursive: true });
+      await writeFile(
+        join(firefoxDir(), "profiles.ini"),
+        [
+          "[Profile0]",
+          "Name=main",
+          "IsRelative=1",
+          "Path=p0.main",
+          "StoreID=wal-group",
+          "[Profile1]",
+          "Name=dircert",
+          "IsRelative=1",
+          "Path=p4.dircert",
+        ].join("\n"),
+      );
       const writer = new Database(walPath);
       try {
         writer.run("PRAGMA journal_mode = WAL");
@@ -403,48 +419,6 @@ describe("NSS database discovery", () => {
         );
         writer.run('INSERT INTO "Profiles" (PATH, NAME) VALUES (?1, ?2)', ["p1.wal", "WAL Profile"]);
         writer.run('INSERT INTO "Profiles" (PATH, NAME) VALUES (?1, ?2)', [outside, "Escaped"]);
-
-        // Symlinked .sqlite pointing outside HOME is rejected.
-        const outsideDb = join(outside, "evil.sqlite");
-        const ext = new Database(outsideDb);
-        ext.run('CREATE TABLE "Profiles" (id INTEGER PRIMARY KEY, path TEXT, name TEXT)');
-        ext.run('INSERT INTO "Profiles" (path, name) VALUES (?1, ?2)', ["p2.evil", "Evil"]);
-        ext.close();
-        await writeCert9(join(firefoxDir(), "p2.evil"));
-        await symlink(outsideDb, join(groupsDir, "linked.sqlite"));
-
-        // Profile dir whose cert9.db is a symlink outside HOME or a directory is rejected.
-        const badCertDir = join(firefoxDir(), "p3.symcert");
-        await mkdir(badCertDir, { recursive: true });
-        await symlink(join(outside, "cert9.db"), join(badCertDir, "cert9.db"));
-        const dirCert = join(firefoxDir(), "p4.dircert");
-        await mkdir(join(dirCert, "cert9.db"), { recursive: true });
-
-        await writeFile(
-          join(firefoxDir(), "profiles.ini"),
-          [
-            "[Profile0]",
-            "Name=main",
-            "IsRelative=1",
-            "Path=p0.main",
-            "StoreID=wal-group",
-            "[Profile1]",
-            "Name=symcert",
-            "IsRelative=1",
-            "Path=p3.symcert",
-            "StoreID=linked",
-            "[Profile2]",
-            "Name=dircert",
-            "IsRelative=1",
-            "Path=p4.dircert",
-          ].join("\n"),
-        );
-
-        // Symlinked profiles.ini pointing outside HOME is ignored.
-        await writeFile(join(outside, "profiles.ini"), "[Profile0]\nName=x\nIsRelative=1\nPath=p0.main\n");
-        await mkdir(xdgFirefoxDir(), { recursive: true });
-        await symlink(join(outside, "profiles.ini"), join(xdgFirefoxDir(), "profiles.ini"));
-
         expect(await names({ HOME: home })).toEqual([
           { name: "Firefox (main)", dir: join(firefoxDir(), "p0.main") },
           { name: "Firefox (WAL Profile)", dir: join(firefoxDir(), "p1.wal") },
@@ -456,6 +430,59 @@ describe("NSS database discovery", () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
+
+  test.skipIf(process.platform === "win32")(
+    "Firefox rejects symlinked profiles.ini, Profile Groups SQLite, and cert9.db outside scope",
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "lando-nss-file-escape-"));
+      try {
+        await writeCert9(outside);
+        await writeFirefoxRoot(firefoxDir(), [{ name: "main", path: "p0.main" }]);
+        const groupsDir = join(firefoxDir(), "Profile Groups");
+        await mkdir(groupsDir, { recursive: true });
+
+        // Symlinked .sqlite pointing outside HOME is rejected.
+        const outsideDb = join(outside, "evil.sqlite");
+        const ext = new Database(outsideDb);
+        ext.run('CREATE TABLE "Profiles" (id INTEGER PRIMARY KEY, path TEXT, name TEXT)');
+        ext.run('INSERT INTO "Profiles" (path, name) VALUES (?1, ?2)', ["p2.evil", "Evil"]);
+        ext.close();
+        await writeCert9(join(firefoxDir(), "p2.evil"));
+        await symlink(outsideDb, join(groupsDir, "linked.sqlite"));
+
+        // Profile dir whose cert9.db is a symlink outside HOME is rejected.
+        const badCertDir = join(firefoxDir(), "p3.symcert");
+        await mkdir(badCertDir, { recursive: true });
+        await symlink(join(outside, "cert9.db"), join(badCertDir, "cert9.db"));
+
+        await writeFile(
+          join(firefoxDir(), "profiles.ini"),
+          [
+            "[Profile0]",
+            "Name=main",
+            "IsRelative=1",
+            "Path=p0.main",
+            "[Profile1]",
+            "Name=symcert",
+            "IsRelative=1",
+            "Path=p3.symcert",
+            "StoreID=linked",
+          ].join("\n"),
+        );
+
+        // Symlinked profiles.ini pointing outside HOME is ignored.
+        await writeFile(join(outside, "profiles.ini"), "[Profile0]\nName=x\nIsRelative=1\nPath=p0.main\n");
+        await mkdir(xdgFirefoxDir(), { recursive: true });
+        await symlink(join(outside, "profiles.ini"), join(xdgFirefoxDir(), "profiles.ini"));
+
+        expect(await names({ HOME: home })).toEqual([
+          { name: "Firefox (main)", dir: join(firefoxDir(), "p0.main") },
+        ]);
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("rejects Snap and Flatpak sandbox roots that widen via symlink to HOME or another directory", async () => {
     await writeFirefoxRoot(firefoxDir(), [{ name: "native", path: "n.default" }]);
@@ -519,7 +546,7 @@ describe("NSS database discovery", () => {
         { name: "Google Chrome (Flatpak)", dir: fpChrome },
         { name: "Firefox (default, Snap)", dir: join(snapFfLegacy, "s1.default") },
         { name: "Firefox (Dev, Snap)", dir: join(snapFfLegacy, "s2.dev") },
-        { name: "Firefox (default, Snap ~/.config)", dir: join(snapFfXdg, "s3.default") },
+        { name: "Firefox (default, Snap .config)", dir: join(snapFfXdg, "s3.default") },
         { name: "Firefox (default-release, Flatpak)", dir: join(fpFfLegacy, "f1.default-release") },
         { name: "Firefox (default-release, Flatpak config)", dir: join(fpFfXdg, "f2.default-release") },
       ]);
