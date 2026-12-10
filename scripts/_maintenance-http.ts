@@ -9,6 +9,7 @@ export type RetryFetchOptions = {
   readonly headers?: RequestInit["headers"];
   readonly redirect: "error" | "manual";
   readonly readBody?: "text" | "bytes" | "none";
+  readonly maxBytes?: number;
 };
 
 export type RetryFetchResult =
@@ -17,7 +18,7 @@ export type RetryFetchResult =
       readonly status: number;
       readonly headers: Headers;
       readonly text?: string;
-      readonly bytes?: ArrayBuffer;
+      readonly bytes?: Uint8Array;
     }
   | {
       readonly ok: false;
@@ -28,6 +29,7 @@ export type RetryFetchResult =
     };
 
 const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_RETRY_AFTER_MS = 60_000;
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 
@@ -69,14 +71,54 @@ export const parseJsonSafe = (text: string): unknown => {
   }
 };
 
+const readBoundedBytes = async (
+  response: Response,
+  maxBytes: number,
+): Promise<{ readonly bytes?: Uint8Array; readonly tooLarge?: true }> => {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && /^\d+$/u.test(declared) && Number(declared) > maxBytes) {
+    if (response.body) await response.body.cancel().catch(() => undefined);
+    return { tooLarge: true };
+  }
+  if (response.body === null) {
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    return buffer.byteLength > maxBytes ? { tooLarge: true } : { bytes: buffer };
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes: combined };
+};
+
 /**
  * Fetches an upstream URL with explicit redirect control, shared-deadline timeout
- * budgeting, body cancellation on non-OK responses, and one retry on transport or
- * body-read errors, HTTP 429 (honoring numeric Retry-After), or HTTP 5xx.
+ * budgeting, bounded body buffering, body cancellation on non-OK responses, and one
+ * retry on transport or body-read errors, HTTP 429 (honoring numeric Retry-After), or HTTP 5xx.
  */
 export const fetchWithRetry = async (url: string, options: RetryFetchOptions): Promise<RetryFetchResult> => {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const readBody = options.readBody ?? "text";
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   let lastError = "lookup budget exhausted";
   let lastStatus: number | undefined;
   let lastHeaders: Headers | undefined;
@@ -96,15 +138,28 @@ export const fetchWithRetry = async (url: string, options: RetryFetchOptions): P
         signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
       });
       if (response.ok) {
+        if (readBody === "none") {
+          return { ok: true, status: response.status, headers: response.headers };
+        }
+        const body = await readBoundedBytes(response, maxBytes);
+        if (body.tooLarge || body.bytes === undefined) {
+          return {
+            ok: false,
+            status: response.status,
+            headers: response.headers,
+            error: "response body exceeds size limit",
+            exhausted: false,
+          };
+        }
         if (readBody === "text") {
-          const text = await response.text();
-          return { ok: true, status: response.status, headers: response.headers, text };
+          return {
+            ok: true,
+            status: response.status,
+            headers: response.headers,
+            text: new TextDecoder().decode(body.bytes),
+          };
         }
-        if (readBody === "bytes") {
-          const bytes = await response.arrayBuffer();
-          return { ok: true, status: response.status, headers: response.headers, bytes };
-        }
-        return { ok: true, status: response.status, headers: response.headers };
+        return { ok: true, status: response.status, headers: response.headers, bytes: body.bytes };
       }
       lastStatus = response.status;
       lastHeaders = response.headers;
@@ -134,8 +189,17 @@ export const fetchWithRetry = async (url: string, options: RetryFetchOptions): P
       };
     }
     const budgetLeft = options.deadlineMs - options.now();
-    if (budgetLeft <= 0 || delayMs >= budgetLeft) {
+    if (budgetLeft <= 0) {
       return { ok: false, error: "lookup budget exhausted", exhausted: true };
+    }
+    if (delayMs >= budgetLeft) {
+      return {
+        ok: false,
+        ...(lastStatus === undefined ? {} : { status: lastStatus }),
+        ...(lastHeaders === undefined ? {} : { headers: lastHeaders }),
+        error: lastError,
+        exhausted: false,
+      };
     }
     await options.sleep(Math.max(0, delayMs));
   }

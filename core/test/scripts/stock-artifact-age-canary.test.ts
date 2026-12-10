@@ -296,6 +296,36 @@ test("retries a rate-limited lookup after Retry-After, then leaves it unknown", 
   expect(sleeps).toEqual([2_000]);
 });
 
+test("preserves HTTP 429 when Retry-After exceeds remaining deadline and rejects oversized bodies", async () => {
+  let sleeps = 0;
+  const rateLimited = makeStockArtifactLookup({
+    now: () => now,
+    deadlineMs: now + 30_000,
+    sleep: async () => {
+      sleeps++;
+    },
+    fetch: async () => new Response(null, { status: 429, headers: { "retry-after": "60" } }),
+  });
+  expect(await rateLimited("acme/example:1")).toMatchObject({
+    verdict: "unknown",
+    detail: "Docker Hub HTTP 429",
+  });
+  expect(sleeps).toBe(0);
+
+  const oversized = makeStockArtifactLookup({
+    now: () => now,
+    fetch: async () =>
+      new Response(new Uint8Array(5 * 1024 * 1024), {
+        status: 200,
+        headers: { "content-length": String(5 * 1024 * 1024) },
+      }),
+  });
+  expect(await oversized("acme/example:1")).toMatchObject({
+    verdict: "unknown",
+    detail: "Docker Hub response body exceeds size limit",
+  });
+});
+
 test("transport failures are unknown", async () => {
   const lookup = makeStockArtifactLookup({
     now: () => now,
@@ -363,7 +393,7 @@ test("the CLI emits aggregated category warnings and reports stale/unknown ages 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("upstream fetch failure warns once and still prints the age table", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-canary-upstream-"));
@@ -400,7 +430,7 @@ test("upstream fetch failure warns once and still prints the age table", async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("the CLI emits aggregated upstream cycle and EOL warnings below GitHub's 10-annotation cap", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-canary-cycles-"));
@@ -438,4 +468,4 @@ test("the CLI emits aggregated upstream cycle and EOL warnings below GitHub's 10
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 20_000);

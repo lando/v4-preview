@@ -34,7 +34,7 @@ const defaultGh: GhRunner = async (args, input) => {
     stdin: input === undefined ? "ignore" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 45_000,
+    timeout: 120_000,
   });
   const [output, error, code] = await Promise.all([
     new Response(child.stdout).text(),
@@ -106,24 +106,29 @@ export const canaryActionableFingerprint = (
     .map((row) => row.tag)
     .sort();
   const unknown = lookups
-    .filter((row): row is Extract<TagLookup, { readonly verdict: "unknown" }> => row.verdict === "unknown")
-    .map(({ tag, detail }) => ({ tag, detail }))
-    .sort((a, b) => (a.tag !== b.tag ? (a.tag < b.tag ? -1 : 1) : a.detail < b.detail ? -1 : 1));
+    .filter((row) => row.verdict === "unknown")
+    .map((row) => row.tag)
+    .sort();
   const failedProducts = [...(upstream.failedProducts ?? [])].sort();
+  const hasTopLevelUpstreamError = upstream.fetchError !== undefined && failedProducts.length === 0;
   const payload = {
     eol,
     newer,
     stale,
     unknown,
     failedProducts,
-    fetchError: upstream.fetchError ?? null,
+    hasTopLevelUpstreamError,
   };
   const fingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify(payload), "hex");
   const hasActionableFindings = eol.length > 0 || newer.length > 0 || stale.length > 0;
   const hasUpstreamFailure = upstream.fetchError !== undefined || failedProducts.length > 0;
   const hasIncompleteLookup = hasUpstreamFailure || unknown.length > 0;
+  const checkedProducts = upstream.checkedProducts ?? 0;
+  const upstreamMajorOutage =
+    hasUpstreamFailure &&
+    (checkedProducts === 0 || failedProducts.length === 0 || failedProducts.length * 2 >= checkedProducts);
   const allImagesUnknown = lookups.length > 0 && unknown.length === lookups.length;
-  const hasMajorOutage = hasUpstreamFailure || allImagesUnknown;
+  const hasMajorOutage = upstreamMajorOutage || allImagesUnknown;
   const canClose = !hasActionableFindings && !hasIncompleteLookup;
   return { fingerprint, hasActionableFindings, hasIncompleteLookup, hasMajorOutage, canClose };
 };

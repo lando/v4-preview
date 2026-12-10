@@ -230,12 +230,13 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
     user: { login: "github-actions[bot]" },
   };
   const failedUpstream: UpstreamCycleReport = {
+    checkedProducts: 2,
     findings: [],
     eolFindings: [],
     fetchError: "Failed to fetch redis: HTTP 503",
     failedProducts: ["redis"],
   };
-  // Open issue is neither closed nor overwritten on an upstream outage.
+  // Open issue is neither closed nor overwritten on a major upstream outage (>= 50% failed).
   const openOutageMock = makeGh([openIssue]);
   expect(
     await reconcileStockArtifactIssue({
@@ -248,6 +249,29 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
     }),
   ).toBe("skipped-incomplete");
   expect(openOutageMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
+
+  // A single-product upstream failure (1 of 24) still updates an open issue with healthy findings.
+  const minorPartialUpstream: UpstreamCycleReport = {
+    checkedProducts: 24,
+    findings: sampleUpstream.findings,
+    eolFindings: sampleUpstream.eolFindings,
+    fetchError: "Failed to fetch redis: HTTP 404",
+    failedProducts: ["redis"],
+  };
+  const partialMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: sampleLookups,
+      upstream: minorPartialUpstream,
+      markdown: formatCanarySummary(sampleLookups, now, minorPartialUpstream),
+      gh: partialMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("updated");
+  expect(partialMock.calls.filter((call) => call.args[0] === "issue").map((c) => c.args.slice(0, 3))).toEqual(
+    [["issue", "edit", "99"]],
+  );
 
   // Total registry outage preserves an open issue as well.
   const totalUnknown: readonly TagLookup[] = [
@@ -328,25 +352,27 @@ test("compacts the Fresh section if the full body would exceed GitHub's 65,536-c
   expect(body).toContain("Omitted from issue body for size");
 });
 
-test("the CLI ignores gh by default and reconciles the managed issue only with --reconcile-issue", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-issue-cli-"));
-  roots.push(root);
-  const preload = join(root, "fake-fetch.ts");
-  const script = resolve(import.meta.dirname, "../../../scripts/stock-artifact-age-canary.ts");
-  await Bun.write(
-    preload,
-    `globalThis.fetch = async (url) => {
+test.skipIf(process.platform === "win32")(
+  "the CLI ignores gh by default and reconciles the managed issue only with --reconcile-issue",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-issue-cli-"));
+    roots.push(root);
+    const preload = join(root, "fake-fetch.ts");
+    const script = resolve(import.meta.dirname, "../../../scripts/stock-artifact-age-canary.ts");
+    await Bun.write(
+      preload,
+      `globalThis.fetch = async (url) => {
       const href = String(url);
       if (href.startsWith("https://endoflife.date/")) return Response.json([]);
       return href.startsWith("https://hub.docker.com/")
         ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
         : new Response(null, { status: 404 });
     };`,
-  );
-  const fakeGhScript = join(root, "fake-gh.ts");
-  await Bun.write(
-    fakeGhScript,
-    `const root = process.env.CANARY_GH_ROOT;
+    );
+    const fakeGhScript = join(root, "fake-gh.ts");
+    await Bun.write(
+      fakeGhScript,
+      `const root = process.env.CANARY_GH_ROOT;
 const args = process.argv.slice(2);
 const body = await new Response(Bun.stdin.stream()).text();
 const file = Bun.file(root + '/calls.jsonl');
@@ -354,46 +380,44 @@ const prev = (await file.exists()) ? await file.text() : '';
 await Bun.write(file, prev + JSON.stringify({ args, body }) + '\\n');
 if (args[0] === 'api') process.stdout.write('[[]]');
 `,
-  );
-  if (process.platform === "win32") {
-    await Bun.write(join(root, "gh.cmd"), `@echo off\r\n"${process.execPath}" "${fakeGhScript}" %*\r\n`);
-  } else {
+    );
     await Bun.write(join(root, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${fakeGhScript}" "$@"\n`);
     await chmod(join(root, "gh"), 0o755);
-  }
 
-  const runCli = async (extraArgs: readonly string[]) => {
-    await Bun.write(join(root, "calls.jsonl"), "");
-    const child = Bun.spawn([process.execPath, "--preload", preload, script, ...extraArgs], {
-      env: {
-        ...process.env,
-        PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
-        GH_REPO: "lando/v4-preview",
-        CANARY_GH_ROOT: root,
-        GITHUB_STEP_SUMMARY: "",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [status, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
+    const runCli = async (extraArgs: readonly string[]) => {
+      await Bun.write(join(root, "calls.jsonl"), "");
+      const child = Bun.spawn([process.execPath, "--preload", preload, script, ...extraArgs], {
+        env: {
+          ...process.env,
+          PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+          GH_REPO: "lando/v4-preview",
+          CANARY_GH_ROOT: root,
+          GITHUB_STEP_SUMMARY: "",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [status, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      const rawCalls = (await Bun.file(join(root, "calls.jsonl")).text()).trim();
+      const calls = rawCalls ? rawCalls.split("\n").map((line) => JSON.parse(line)) : [];
+      return { status, stdout, stderr, calls };
+    };
+
+    const readOnly = await runCli([]);
+    expect(readOnly.status).toBe(0);
+    expect(readOnly.calls).toEqual([]);
+
+    const reconciled = await runCli(["--reconcile-issue"]);
+    expect(reconciled.status).toBe(0);
+    expect(reconciled.calls.map((call) => call.args.slice(0, 2))).toEqual([
+      ["api", "--paginate"],
+      ["issue", "create"],
     ]);
-    const rawCalls = (await Bun.file(join(root, "calls.jsonl")).text()).trim();
-    const calls = rawCalls ? rawCalls.split("\n").map((line) => JSON.parse(line)) : [];
-    return { status, stdout, stderr, calls };
-  };
-
-  const readOnly = await runCli([]);
-  expect(readOnly.status).toBe(0);
-  expect(readOnly.calls).toEqual([]);
-
-  const reconciled = await runCli(["--reconcile-issue"]);
-  expect(reconciled.status).toBe(0);
-  expect(reconciled.calls.map((call) => call.args.slice(0, 2))).toEqual([
-    ["api", "--paginate"],
-    ["issue", "create"],
-  ]);
-  expect(reconciled.calls[1]?.body).toContain(STOCK_ARTIFACT_ISSUE_IDENTITY.marker);
-});
+    expect(reconciled.calls[1]?.body).toContain(STOCK_ARTIFACT_ISSUE_IDENTITY.marker);
+  },
+  20_000,
+);

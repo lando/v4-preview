@@ -149,7 +149,11 @@ export const makeStockArtifactLookup = (options: LookupOptions = {}) => {
           return unknown(`Docker Hub redirect rejected (HTTP ${result.status})`);
         }
         return unknown(
-          result.status === undefined ? "Docker Hub lookup failed" : `Docker Hub HTTP ${result.status}`,
+          result.status === undefined
+            ? "Docker Hub lookup failed"
+            : result.status >= 400
+              ? `Docker Hub HTTP ${result.status}`
+              : `Docker Hub ${result.error}`,
         );
       }
       const timestamp = asHubTimestamp(parseJsonSafe(result.text ?? ""));
