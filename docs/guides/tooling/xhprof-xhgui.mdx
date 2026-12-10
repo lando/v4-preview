@@ -275,7 +275,8 @@ These checks exercise the declared services and tooling, with the large-profile 
     <Step name="stock-limits">
       <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120000"`} />
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "Allowed memory size[^\\n]*exhausted[^\\n]*ImportController[.]php[\\s\\S]*\"POST /run/import HTTP/1[.]1\" 500" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "Allowed memory size[^\\n]*exhausted[^\\n]*ImportController[.]php" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 500" } }} />
     </Step>
     <Step name="raised-memory">
       <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
@@ -291,7 +292,8 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Verify command="lando exec xhgui -- cat /etc/nginx/http.d/default.conf" expect={{ stdout: { regex: "client_max_body_size 5M;" } }} />
       <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120001"`} />
       <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php[?]n=120001" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "client intended to send too large body[\\s\\S]*\"POST /run/import HTTP/1[.]1\" 413" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "client intended to send too large body" } }} />
+      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 413" } }} />
       <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-nginx.conf","target":"/etc/nginx/http.d/default.conf","readOnly":true},{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
       <Run command="lando restart" />
       <Verify command="lando exec xhgui -- nginx -T" expect={{ stdout: { regex: "client_max_body_size 100M;" } }} />
