@@ -133,3 +133,55 @@ test("flags host event cmd dialect and ignores container steps", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("warns about container steps in events that run while their service is down", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-event-down-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: events",
+        "primary: web",
+        "services:",
+        "  web:",
+        "    type: nginx",
+        "events:",
+        "  pre-start:",
+        "    - composer install",
+        "    - cmd: echo host",
+        "      service: ':host'",
+        "  post-start: [echo ready]",
+        "  post-stop:",
+        "    - cmd: cleanup",
+        "      service: web",
+        "  post-destroy:",
+        "    - command: info",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    // Then
+    const findings = result.violations.filter(({ rule }) => rule === "landofile.event");
+    expect(findings.map(({ path, severity, reason }) => ({ path, severity, reason }))).toEqual([
+      { path: ["events", "pre-start", 0], severity: "warning", reason: "container-step-unavailable" },
+      { path: ["events", "post-stop", 0], severity: "warning", reason: "container-step-unavailable" },
+    ]);
+    expect(findings[0]?.message).toBe(
+      "events.pre-start[0] runs in service web before Lando starts it, so the service may not be running.",
+    );
+    expect(findings[0]?.suggestion).toContain("services.web.build.app");
+    expect(findings[1]?.suggestion).toBe(
+      'Move the command to pre-stop, or set service: ":host" to run it on the host.',
+    );
+    expect(findings[0]?.source).toMatchObject({
+      file: join(root, ".lando.yml"),
+      path: ["events", "pre-start", 0],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

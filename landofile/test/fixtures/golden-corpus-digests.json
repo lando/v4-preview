@@ -714,12 +714,24 @@
       "digest": "f0049e28195bfe88781ce531c40ed08c23b7e2ff0d623e2120948eb34fea7948"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-destroy-order",
+      "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
+    },
+    {
       "fixture": "docs/guides/events/fixtures/events-failure",
       "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-host-shell",
       "digest": "463575fafc436d835d47cf49ddd68532d0d761598f9df741a61297e839176505"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-pre-start-container",
+      "digest": "d287c66215bd9cd8313e659b3518e22f4746b60a36271d1b71b79a62f0e852f9"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-stopped-service",
+      "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",

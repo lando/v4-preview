@@ -128,6 +128,9 @@ const stepFailure = (
       kind: leaf.kind,
       source: leaf.source,
       ...(leaf.kind === "cmd" && leaf.service !== undefined ? { service: leaf.service } : {}),
+      ...(leaf.kind === "cmd" && options.plan.primaryService !== undefined
+        ? { defaultService: options.plan.primaryService }
+        : {}),
       hostShell: leafTargetsHost(leaf),
     },
     error,

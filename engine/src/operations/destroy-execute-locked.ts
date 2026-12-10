@@ -1,6 +1,6 @@
 import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
-import { PreDestroyEvent } from "@lando/sdk/events";
+import { PostStopEvent, PreDestroyEvent, PreStopEvent } from "@lando/sdk/events";
 import {
   type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
@@ -32,8 +32,18 @@ import {
   destroyRoutesTaskDeclared,
 } from "./destroy-provider.ts";
 import { removeSnapshots } from "./destroy-snapshots.ts";
-import { runAppEvent, runAppInitEvents } from "./events.ts";
-import { confirmDestroyWithoutLandofileEvents } from "./landofile-events.ts";
+import {
+  publishAndRunAppEvent,
+  publishAndRunPostAppEvent,
+  runAppEvent,
+  runAppInitEvents,
+  unavailableTeardownSteps,
+} from "./events.ts";
+import {
+  confirmDestroyWithoutSteps,
+  landofileEventsGap,
+  unavailableTeardownStepsGap,
+} from "./landofile-events.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
@@ -106,25 +116,44 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const applied = evidence === "applied" ? plan.applied : undefined;
   const hooks = plan.authored;
   const authored = hooks?.plan;
+  const teardownEvents =
+    applied !== undefined && authored !== undefined && fileSync?.resumed !== true
+      ? { app: applied.app, plan: authored }
+      : undefined;
   if (
-    hooks?.skipLevel === "warn" &&
+    plan.options.yes !== true &&
     (plan.options.volumes === true ||
       plan.options.purgeCaches === true ||
       plan.options.purgeSnapshots === true)
   ) {
-    yield* confirmDestroyWithoutLandofileEvents(hooks.outcome, plan.options.yes === true);
+    if (hooks?.skipLevel === "warn")
+      yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks.outcome), false);
+    if (teardownEvents !== undefined) {
+      const unavailable = [
+        ...(yield* unavailableTeardownSteps(teardownEvents.plan, "pre-destroy")),
+        ...(yield* unavailableTeardownSteps(teardownEvents.plan, "pre-stop")),
+      ];
+      yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable), false);
+    }
   }
   if (authored !== undefined && fileSync?.resumed !== true) yield* runAppInitEvents(authored);
   for (const app of plan.refs) {
     const pre = PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
     yield* events.publish(pre);
   }
-  if (applied !== undefined && authored !== undefined && fileSync?.resumed !== true)
+  // Destroy brings the app down like stop does, so it runs the stop events inside its own.
+  if (teardownEvents !== undefined) {
     yield* runAppEvent(
-      authored,
+      teardownEvents.plan,
       "pre-destroy",
-      PreDestroyEvent.make({ app: applied.app, evidence, timestamp: DateTime.nowUnsafe() }),
+      PreDestroyEvent.make({ app: teardownEvents.app, evidence, timestamp: DateTime.nowUnsafe() }),
     );
+    yield* publishAndRunAppEvent(
+      teardownEvents.plan,
+      "pre-stop",
+      PreStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
+    );
+  }
   const hasProvider = target !== undefined || plan.groups.length > 0 || plan.inventory.length > 0;
   const result = yield* withDestroyProgress({
     events,
@@ -312,7 +341,29 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       return result;
     }),
   });
+  const failedPostStop =
+    teardownEvents === undefined
+      ? undefined
+      : yield* publishAndRunPostAppEvent(
+          teardownEvents.plan,
+          "post-stop",
+          PostStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
+        );
   const builtImages = yield* removeBuildOutput;
-  const landofileEvents = yield* publishDestroyCompletion({ ...plan, evidence }, result);
+  const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
+  const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>
+    outcome?.status === "failed" ? [outcome] : [],
+  );
+  const landofileEvents =
+    firstFailure === undefined
+      ? completion
+      : {
+          ...firstFailure,
+          ...(laterFailures.length === 0
+            ? {}
+            : {
+                additionalFailures: laterFailures.map(({ event, stepFailure }) => ({ event, stepFailure })),
+              }),
+        };
   return { ...result, builtImages, ...(landofileEvents === undefined ? {} : { landofileEvents }) };
 });

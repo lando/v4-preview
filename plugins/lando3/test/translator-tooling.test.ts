@@ -395,10 +395,42 @@ describe("events", () => {
       "needs-review services.appserver.type",
       "generated tooling.db-import",
       "generated events.pre-start.0",
+      "needs-review events.pre-start.0",
+      "needs-review events.pre-start.1",
       "rewritten events.pre-start.1.node",
+      "needs-review events.pre-start.2",
       "rewritten events.post-db-import",
       "rewritten events.post-restart",
     ]);
+  });
+
+  test("flags container steps in events Lando 4 runs while their service may be down", async () => {
+    // Given / When
+    const result = await translate(
+      [
+        "services:",
+        "  appserver: {type: 'php:8.3'}",
+        "events:",
+        "  pre-stop: [{appserver: backup}]",
+        "  post-stop: [{appserver: cleanup}]",
+        "  pre-destroy: [{appserver: backup}]",
+        "  post-destroy: [{appserver: cleanup}]",
+        "  post-start: [{appserver: warm}]",
+      ].join("\n"),
+    );
+    // Then
+    const notes = result.diagnostics.filter(
+      ({ kind, keyPath }) => kind === "needs-review" && keyPath[0] === "events",
+    );
+    expect(notes.map(({ keyPath }) => keyPath.join("."))).toEqual([
+      "events.pre-stop.0",
+      "events.post-stop.0",
+      "events.pre-destroy.0",
+      "events.post-destroy.0",
+    ]);
+    expect(notes[1]?.remediation).toContain("pre-stop");
+    expect(notes[3]?.remediation).toContain("pre-destroy");
+    expect(notes[0]?.message).toContain("skips the step");
   });
 
   test("keeps nested lando calls as shell steps so no converted event re-enters the runtime", async () => {
