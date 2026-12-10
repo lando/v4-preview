@@ -22,6 +22,8 @@ import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type AppRef,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
   type EndpointPlan,
@@ -201,12 +203,21 @@ export const dependencyGateRemediation = (plan: AppPlan, dependency: string): st
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
   if (Schema.is(DependencyEnvironmentJob)(job) && job.inputs !== undefined)
     return `Run \`lando logs -s ${dependency}\`, fix ${job.inputs}, then run \`lando start\` again.`;
+  const prepare = plan.services[ServiceName.make(dependency)]?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
+  if (Schema.is(BuildPrepareJob)(prepare))
+    return `Run \`lando logs -s ${dependency}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then run \`lando start\` again.`;
   if (plan.id === "global")
     return `Run \`lando global:logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando global:start\`.`;
   if (isScratchPlan(plan))
     return `Run \`lando scratch logs ${plan.id}\` to diagnose dependency ${dependency}, fix it, then retry the scratch command.`;
   return `Run \`lando logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };
+
+/** A container from before data-root labels: `startService` replaces it. */
+const missingDataRootLabel = (plan: AppPlan, inspected: InspectResult): boolean =>
+  inspected.exists &&
+  plan.identity?.dataRoot !== undefined &&
+  inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
 
 interface InspectResult {
   readonly exists: boolean;
@@ -1171,8 +1182,7 @@ const startService = Effect.fnUntraced(function* (
         },
       )
     : undefined;
-  const needsDataRootLabel =
-    plan.identity?.dataRoot !== undefined && inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
+  const needsDataRootLabel = missingDataRootLabel(plan, inspected);
   const published = service.endpoints.flatMap((endpoint) =>
     endpoint.kind === "published" ? [endpoint] : [],
   );
@@ -1769,26 +1779,50 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   const startedIds = new Map<ServiceName, string>();
   const inspectedConsumers = new Map<ServiceName, InspectResult>();
   const idleJobs = new Set<ServiceName>();
+  const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
+    const inspected =
+      inspectedConsumers.get(consumer.name) ?? (yield* inspectContainer(deps, containerName(plan, consumer)));
+    inspectedConsumers.set(consumer.name, inspected);
+    return inspected;
+  });
   for (const service of Object.values(plan.services)) {
-    const job = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
-    if (!Schema.is(DependencyEnvironmentJob)(job)) continue;
+    const environmentJob = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
+    const prepareJob = service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
     let needed = false;
-    for (const name of job.consumers) {
-      const consumer = plan.services[ServiceName.make(name)];
-      if (consumer === undefined) continue;
-      if (options.reconcile === true) {
-        needed = true;
-        break;
+    if (Schema.is(DependencyEnvironmentJob)(environmentJob)) {
+      // An environment job runs whenever a consumer starts.
+      for (const name of environmentJob.consumers) {
+        const consumer = plan.services[ServiceName.make(name)];
+        if (consumer === undefined) continue;
+        if (options.reconcile === true) {
+          needed = true;
+          break;
+        }
+        const inspected = yield* inspectConsumer(consumer);
+        if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
+          needed = true;
+          break;
+        }
       }
-      const inspected =
-        inspectedConsumers.get(consumer.name) ??
-        (yield* inspectContainer(deps, containerName(plan, consumer)));
-      inspectedConsumers.set(consumer.name, inspected);
-      if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
-        needed = true;
-        break;
+    } else if (Schema.is(BuildPrepareJob)(prepareJob)) {
+      // A prepare job runs once per build: when its service gets a new container, or when
+      // its own exited container is not the successful run of the current steps.
+      const consumer = plan.services[ServiceName.make(prepareJob.consumer)];
+      if (consumer !== undefined) {
+        const inspected = yield* inspectConsumer(consumer);
+        const own = yield* inspectContainer(deps, containerName(plan, service));
+        const outcome = startObservation(own.body);
+        needed =
+          options.reconcile === true ||
+          !inspected.exists ||
+          missingDataRootLabel(plan, inspected) ||
+          (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0 ||
+          !own.exists ||
+          (yield* recreateReasonsFor(deps, plan, service, own)).length > 0 ||
+          outcome.status !== "exited" ||
+          outcome.exitCode !== 0;
       }
-    }
+    } else continue;
     if (!needed) idleJobs.add(service.name);
   }
   const scheduledPlan =

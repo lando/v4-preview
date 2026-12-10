@@ -42,6 +42,7 @@ import { endpointValidationError, normalizeEndpointFacts } from "../services/end
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { isAuthoredBuildStep } from "./authored-build-step.ts";
+import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
@@ -574,9 +575,9 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
 
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
-  for (const [name, service] of dependencyServices) {
+  const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
+  for (const [name, service] of [...dependencyServices, ...prepared])
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
-  }
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");
     if (error !== undefined) return yield* error;

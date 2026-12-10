@@ -263,7 +263,7 @@ test("blocks an unknown type when it has no image", async () => {
   ]);
 });
 
-test("orders root hooks before user hooks when both are authored", async () => {
+test("sends root build hooks to the image and user build hooks to the prepare job", async () => {
   // Given / When
   const result = await translate(
     'services: {node: {type: "node:22", build: ["npm install"], build_as_root: ["mkdir /cache"]}}',
@@ -274,7 +274,7 @@ test("orders root hooks before user hooks when both are authored", async () => {
       services: {
         node: {
           type: "node:22",
-          build: { app: [{ run: "mkdir /cache", user: "root" }, { run: "npm install" }] },
+          build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
     },
@@ -293,11 +293,9 @@ test("keeps build and run hooks beside a Lando 3 Dockerfile build", async () => 
   const fragment = result.outputs[0]?.fragment;
   expect(fragment).toHaveProperty("services.appserver.build", {
     context: "./php",
-    app: [
-      { run: "apt-get -y update", user: "root" },
-      { run: "composer install", user: "www-data" },
-      { run: "php artisan migrate", user: "www-data" },
-    ],
+    artifact: [{ run: "apt-get -y update", user: "root" }],
+    prepare: [{ run: "composer install", user: "www-data" }],
+    app: [{ run: "php artisan migrate", user: "www-data" }],
   });
   Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment);
   expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
@@ -515,7 +513,7 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
                 run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
               },
             ],
-            app: [{ run: "echo user" }],
+            prepare: [{ run: "echo user" }],
           },
         },
       },

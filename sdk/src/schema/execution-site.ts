@@ -15,6 +15,7 @@ export const ExecutionSite = Schema.Literals([
   "schedule-job",
   "build-app",
   "build-artifact",
+  "build-prepare",
   "build-arg",
   "build-dockerfile",
   "tooling-task",

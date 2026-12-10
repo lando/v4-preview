@@ -8,6 +8,8 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
   LogSourceId,
@@ -272,7 +274,8 @@ const withUnappliedJobs = Effect.fnUntraced(function* (
   const jobs = unapplied.flatMap((name) => {
     const service = candidate.services[name];
     return service !== undefined &&
-      Schema.is(DependencyEnvironmentJob)(service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY])
+      (Schema.is(DependencyEnvironmentJob)(service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]) ||
+        Schema.is(BuildPrepareJob)(service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY]))
       ? [[name, service] as const]
       : [];
   });

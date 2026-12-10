@@ -9,6 +9,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
 import { captureHostProbeRunners, validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.ts";
 import { runAppBuild } from "./build-app-runner.ts";
 import { buildStepFor } from "./build-artifact-cache.ts";
@@ -16,6 +17,7 @@ import { publishArtifactBuildStepSkip, redactedBuildContext } from "./build-arti
 import { artifactBuildStoreKey } from "./build-artifact-name.ts";
 import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
 import { openArtifactBuildResults } from "./build-artifact-results.ts";
+import { serviceWithArtifact } from "./build-artifact-runner.ts";
 import { buildService } from "./build-artifact-service.ts";
 import { BuildOwner } from "./build-owner.ts";
 import { registerBuildRedaction } from "./build-redaction.ts";
@@ -47,6 +49,27 @@ const buildWaves = (services: ReadonlyArray<ServicePlan>): ReadonlyArray<Readonl
   );
 };
 
+/** A prepare job runs on its service's built image, so it takes that artifact instead of building one. */
+const withPrepareJobArtifacts = (
+  services: Readonly<Record<string, ServicePlan>>,
+): Record<string, ServicePlan> =>
+  Object.fromEntries(
+    Object.entries(services).map(([name, service]) => {
+      const consumer = buildPrepareJobConsumer(service);
+      const artifact = consumer === undefined ? undefined : services[consumer]?.artifact;
+      if (artifact?.kind !== "ref") return [name, service];
+      return [
+        name,
+        serviceWithArtifact(service, {
+          providerId: service.provider,
+          ref: artifact.ref,
+          ...(artifact.digest === undefined ? {} : { digest: artifact.digest }),
+          ...(artifact.origin === undefined ? {} : { origin: artifact.origin }),
+        }),
+      ];
+    }),
+  );
+
 export const layer = Layer.effect(
   BuildOrchestrator,
   Effect.gen(function* () {
@@ -63,7 +86,16 @@ export const layer = Layer.effect(
         const refresh = options?.refresh === true;
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
         const redaction = yield* registerBuildRedaction(plan);
-        const progress = makeBuildTaskProgress(events, plan);
+        // Prepare jobs build nothing of their own; their service's build covers them.
+        const buildable = {
+          ...plan,
+          services: Object.fromEntries(
+            Object.entries(plan.services).filter(
+              ([, service]) => buildPrepareJobConsumer(service) === undefined,
+            ),
+          ),
+        };
+        const progress = makeBuildTaskProgress(events, buildable);
         const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot).pipe(
           mapFailures((cause) => buildResultsError(provider.id, cause)),
         );
@@ -97,11 +129,12 @@ export const layer = Layer.effect(
                 }),
               { concurrency: 2 },
             );
-          const built = yield* Effect.forEach(buildWaves(Object.values(plan.services)), buildBatch, {
+          const built = yield* Effect.forEach(buildWaves(Object.values(buildable.services)), buildBatch, {
             concurrency: 1,
           }).pipe(Effect.map((waves) => waves.flat()));
-          const services = { ...plan.services };
-          for (const { service } of built) services[service.name] = service;
+          const realized: Record<string, ServicePlan> = { ...plan.services };
+          for (const { service } of built) realized[service.name] = service;
+          const services = withPrepareJobArtifacts(realized);
           if (built.some((entry) => entry.dispatched))
             yield* sweepAppBuildTranscripts({
               providerId: provider.id,

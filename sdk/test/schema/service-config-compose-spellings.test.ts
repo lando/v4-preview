@@ -291,7 +291,7 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
       expect(branches).toHaveLength(2);
       expect(objectBranches.every((branch) => branch.additionalProperties === false)).toBe(true);
       expect(propertySets).toEqual([
-        ["app", "args", "artifact", "context", "dockerfile", "dockerfile_inline", "target"],
+        ["app", "args", "artifact", "context", "dockerfile", "dockerfile_inline", "prepare", "target"],
       ]);
       expect(JSON.stringify(build)).not.toContain("no_cache");
       expect(JSON.stringify(build)).not.toContain('"^x-"');

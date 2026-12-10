@@ -1,7 +1,8 @@
 import { ServiceNotFoundError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
 import { Effect, Graph } from "effect";
-import { withDependencyEnvironmentJobs } from "../planner/dependency-environments.ts";
+import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
+import { withGeneratedJobs } from "../planner/dependency-environments.ts";
 import { mountedStoreNames } from "./mounted-stores.ts";
 
 const uniqueRequested = (requested: ReadonlyArray<ServiceName>): ReadonlyArray<ServiceName> => [
@@ -88,7 +89,7 @@ export const selectInfoPlan = (
 export const selectRestartPlan = (plan: AppPlan, requested: ReadonlyArray<ServiceName> | undefined) =>
   validateRequested(plan, requested).pipe(
     Effect.map((names) =>
-      names.length === 0 ? plan : filteredPlan(plan, withDependencyEnvironmentJobs(plan.services, names)),
+      names.length === 0 ? plan : filteredPlan(plan, withGeneratedJobs(plan.services, names)),
     ),
   );
 
@@ -136,6 +137,9 @@ export const rebuildPlanForServices = (
     if (index === undefined || closure.has(index)) continue;
     closure.add(index);
     if (!parked.has(name)) queue.push(...(companions.get(name) ?? []));
+    // A prepare job runs only for its service, so selecting it brings that service.
+    const prepared = buildPrepareJobConsumer(plan.services[name]);
+    if (prepared !== undefined) queue.push(ServiceName.make(prepared));
     const service = plan.services[name];
     if (service !== undefined) queue.push(...service.dependsOn.map((entry) => entry.service));
   }

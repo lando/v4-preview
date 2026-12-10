@@ -3,6 +3,7 @@ import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
 import { selectDotenvWarnings } from "./dotenv-warning.ts";
 import {
   planMayHaveFrameworkEnvShadow,
@@ -23,6 +24,7 @@ export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
+  ...selectBuildPrepareWarnings(plan),
 ];
 
 /**

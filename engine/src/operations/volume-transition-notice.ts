@@ -1,6 +1,10 @@
 import { posix } from "node:path";
 import {
   type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
+  BuildPrepareStamp,
   type DataStorePlan,
   type ServiceHomePlan,
   type ServicePlan,
@@ -8,7 +12,7 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
-import { Context, Effect } from "effect";
+import { Context, Effect, Schema } from "effect";
 import { isDependencyEnvironmentStore } from "../planner/dependency-environments.ts";
 import { serviceFeatureBuildSteps } from "../planner/extensions.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -93,6 +97,8 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
   for (const service of Object.values(desired.services)) {
     const previous = applied.services[service.name];
     if (previous === undefined) continue;
+    // A prepare job mounts what its service mounts; the service's own notice covers both.
+    if (Schema.is(BuildPrepareJob)(service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY])) continue;
     const claimNotice = (target: string): boolean => {
       const key = `${desired.root}\0${service.name}\0${target}`;
       if (notices?.has(key)) return false;
@@ -184,15 +190,17 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
           (below(mount.target, newAppMount.target) && below(old.target, mount.target)),
       );
       if (shadowed || !claimNotice(old.target)) continue;
-      // An advisory step (the local CA install) reinstalls nothing the old volume held.
-      const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some(
-        (step) => step.phase === "app" && step.advisory === undefined,
-      );
+      // App steps and a prepare job both run again on the replacement container; an advisory
+      // step (the local CA install) reinstalls nothing the old volume held.
+      const rerunsSetup =
+        serviceFeatureBuildSteps(service.extensions).some(
+          (step) => step.phase === "app" && step.advisory === undefined,
+        ) || Schema.is(BuildPrepareStamp)(service.extensions[BUILD_PREPARE_EXTENSION_KEY]);
       yield* publishCommandWarnings([
         {
           code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
           message: `Service ${service.name} will see app-mount contents at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to the host.`,
-          ...(hasAppBuild
+          ...(rerunsSetup
             ? {}
             : { remediation: "Rerun the dependency install or other setup the service needs there." }),
           context: { service: String(service.name), target: old.target, store: old.store },

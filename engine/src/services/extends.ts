@@ -96,7 +96,7 @@ const mergeLogSources = (
 
 const replacementBuild = (config: ServiceConfig) => {
   if (config.build === undefined || !("context" in config.build)) return undefined;
-  const { artifact: _artifact, app: _app, ...imageBuild } = config.build;
+  const { artifact: _artifact, app: _app, prepare: _prepare, ...imageBuild } = config.build;
   return imageBuild;
 };
 
@@ -106,7 +106,7 @@ const changed = (next: unknown, previous: unknown): boolean =>
 /**
  * Whether the child replaces the launcher its parent owned: a new image, a
  * replacement Dockerfile build, a command, or an entrypoint. Additive
- * `build.artifact` and `build.app` steps keep the parent's launcher, even
+ * `build.artifact`, `build.prepare` and `build.app` steps keep the parent's launcher, even
  * beside an unchanged Dockerfile build.
  */
 const ownershipChanged = (parent: ServiceConfig, child: ServiceConfig): boolean =>
