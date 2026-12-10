@@ -3,6 +3,7 @@ import {
   type BindMountPlan,
   type ServicePlan,
   duplicateMountTarget,
+  fileSyncOwner,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
@@ -30,7 +31,7 @@ export const acceleratedMountVolume = (
           details: { target: mount.target },
         }),
       )
-    : Result.succeed(fileSyncVolumeName(plan.name, service.name, mount.mountKey));
+    : Result.succeed(fileSyncVolumeName(plan.name, fileSyncOwner(service.name, mount), mount.mountKey));
 
 type ContainerMountObject = {
   readonly Source: string;

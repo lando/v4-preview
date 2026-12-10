@@ -11,6 +11,7 @@ import {
   type ObservedMount,
   type ServiceInfoMount,
   type ServicePlan,
+  fileSyncOwner,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -121,7 +122,11 @@ export const plannedInfoMounts = (
             realized: {
               ...fact,
               type: "volume",
-              source: fileSyncVolumeName(plan.name, String(service.name), mount.mountKey),
+              source: fileSyncVolumeName(
+                plan.name,
+                fileSyncOwner(String(service.name), mount),
+                mount.mountKey,
+              ),
             },
           }
         : mount.type === "bind" && mount.fileMode !== undefined
