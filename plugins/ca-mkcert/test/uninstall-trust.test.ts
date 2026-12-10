@@ -229,6 +229,23 @@ describe("local CA uninstall step", () => {
     expect(snapped.detail).toContain("snap/firefox/common/.mozilla/firefox/s.default");
   });
 
+  test("linux scans XDG Firefox profiles when HOME is a symlink and XDG_CONFIG_HOME uses the real path", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const realHome = join(dir, "var-home");
+    const homeLink = join(dir, "home-link");
+    const xdgProfile = join(realHome, ".config", "mozilla", "firefox", "xyz.default");
+    await mkdir(xdgProfile, { recursive: true });
+    await writeFile(join(xdgProfile, "cert9.db"), "");
+    await symlink(realHome, homeLink);
+    const step = await plan("linux", {
+      env: { CAROOT: caroot, HOME: homeLink, XDG_CONFIG_HOME: join(realHome, ".config"), PATH: "" },
+      ...realHomeAccess(realHome),
+    });
+    expect(step.detail).toContain(
+      `\`certutil -D -d ${quote(`sql:${posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
+    );
+  });
+
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = join(dir, "home");

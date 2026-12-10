@@ -111,12 +111,14 @@ const inScope = (candidate: string, home: string, pathApi: PathApi = path): bool
  */
 export const linuxXdgFirefoxRoot = async (home: string, env: HostEnv): Promise<string | undefined> => {
   const root = posix.join(resolveXdgConfigHome(home, env, posix), "mozilla", "firefox");
-  if (!inScope(root, home, posix)) return undefined;
   const [realHome, realRoot] = await Promise.all([
     realpath(home).catch(() => undefined),
     realpath(root).catch(() => undefined),
   ]);
-  return realHome === undefined || realRoot === undefined || inScope(realRoot, realHome) ? root : undefined;
+  if (realHome !== undefined && realRoot !== undefined) {
+    return inScope(realRoot, realHome) ? root : undefined;
+  }
+  return inScope(root, home, posix) ? root : undefined;
 };
 
 const firefoxDatabasesFromRoot = async (
