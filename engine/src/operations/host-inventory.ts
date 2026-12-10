@@ -242,7 +242,6 @@ export const observeHostInventory = Effect.fnUntraced(function* (
 
   const scope = yield* Effect.result(currentDataRoot);
   const dataRoot = Result.isSuccess(scope) ? scope.success : undefined;
-  const dataRootError = Result.isFailure(scope) ? scope.failure : undefined;
   const ownershipErrors = new Map<ProviderId, unknown>();
 
   const scopedSnapshots =
@@ -291,23 +290,20 @@ export const observeHostInventory = Effect.fnUntraced(function* (
     ...snapshots.flatMap((snapshot) => snapshot.appliedPlans),
   ]);
 
-  const confirmedProviderIds = [...observedProviders].filter((id) => !ownershipErrors.has(id));
-  const idleProviderIds = [...idleProviders].filter(
-    (id) => !observedProviders.has(id) && !ownershipErrors.has(id),
-  );
+  const hasScopedEvidence = (id: ProviderId) => dataRoot !== undefined && !ownershipErrors.has(id);
 
   return {
     dataRoot,
     providerIds,
     snapshots,
     appliedPlans,
-    confirmedProviderIds,
-    idleProviderIds,
+    confirmedProviderIds: [...observedProviders].filter(hasScopedEvidence),
+    idleProviderIds: [...idleProviders].filter((id) => !observedProviders.has(id) && hasScopedEvidence(id)),
     newerVersionIssues,
     appliedStateErrors,
     ownershipErrors,
     unobservedHoldingsFailures,
-    dataRootError,
+    dataRootError: Result.isFailure(scope) ? scope.failure : undefined,
     listError,
   };
 });

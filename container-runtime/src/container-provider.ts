@@ -9,11 +9,14 @@ import type {
   HostPlatform,
   ProviderCapabilities,
   ProviderId,
+  ServicePlan,
 } from "@lando/sdk/schema";
 import type {
+  AppNetworkReconcile,
   ApplyOptions,
   ApplyResult,
   CommandSpec,
+  EphemeralServiceTarget,
   ExecChunk,
   ExecResult,
   ExecTarget,
@@ -26,7 +29,12 @@ import type {
 import { Effect, type Scope, Stream } from "effect";
 import type { AppliedPlanCacheOptions } from "./applied-plan-cache.ts";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
-import type { LifecycleDialect, PullDialect, WaitDialect } from "./dialect.ts";
+import {
+  type LifecycleDialect,
+  type PullDialect,
+  type WaitDialect,
+  libpodLifecycleDialect,
+} from "./dialect.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
 import { buildContainerArtifact } from "./image-build.ts";
@@ -36,7 +44,13 @@ import { pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
-import { type BringUpOptions, bringUp, scratchLabelsForPlan } from "./podman/bring-up.ts";
+import { reconcileAppNetworks } from "./podman/app-network-attachment.ts";
+import {
+  type BringUpOptions,
+  bringUp,
+  prepareEphemeralServiceRun,
+  scratchLabelsForPlan,
+} from "./podman/bring-up.ts";
 import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
 import { exec, execStream } from "./podman/exec.ts";
 import { inspect } from "./podman/inspect.ts";
@@ -50,6 +64,8 @@ import {
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
 import { type ResolvedProviderOpsInput, readAppEnvironment } from "./runtime-provider.ts";
+import { describeServiceCreate } from "./service-create-description.ts";
+import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
 import { waitForExit } from "./wait-for-exit.ts";
 
@@ -188,6 +204,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     capabilities,
     redactor: redactorFor(ctx),
     volumeCreationLabels: dialect.volumeCreationLabels,
+    ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
     ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
     ...(api === undefined
@@ -370,12 +387,41 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
       yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
     }),
+    ...(capabilities.appNetworkAttach !== true || api === undefined
+      ? {}
+      : {
+          reconcileAppNetworks: Effect.fnUntraced(function* (
+            target: ServiceSelector,
+            apps: ReadonlyArray<AppPlan>,
+            aliases: ReadonlyArray<string>,
+          ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
+            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
+            if (plan === undefined)
+              return yield* Effect.fail(appliedState.noPlanError(target.app, "reconcileAppNetworks"));
+            const physicalApps = yield* Effect.forEach(apps, transformPlan);
+            return yield* reconcileAppNetworks(
+              { api, ctx },
+              yield* transformPlan(plan),
+              target.service,
+              physicalApps,
+              aliases,
+            );
+          }),
+        }),
     healthyDependencyContinuation: true as const,
+    describeCreateConfig: (plan: AppPlan, service: ServicePlan) =>
+      describeServiceCreate(
+        plan,
+        service,
+        dialect.lifecycle ?? libpodLifecycleDialect,
+        lifecycle?.transformPlan === undefined ? "plan" : "start",
+      ),
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlan,
       applyOptions: ApplyOptions,
     ): Effect.fn.Return<ApplyResult, ProviderError> {
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
+      yield* validateServiceCreates(plan, dialect.lifecycle ?? libpodLifecycleDialect);
       const preflightPrevious = yield* appliedPlans.resolveMutationPlan(plan.id);
       if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(plan);
       const afterApply = lifecycle?.afterApply;
@@ -391,6 +437,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           const physicalPlan = yield* transformPlan(plan);
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
           const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
+          const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
+          const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
           const result = yield* bringUp(physicalPlan, {
             adoptionReceipts,
             ...(applyOptions.executeReadinessAttempt === undefined
@@ -418,7 +466,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
             continueHealthyDependency: applyOptions.continueHealthyDependency,
-            completionPlan: applyOptions.completionPlan ?? applyOptions.recordedPlan ?? plan,
+            completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
           yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
@@ -427,6 +475,36 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         }),
       );
     }),
+    runEphemeralService: (target: EphemeralServiceTarget, command: CommandSpec) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const dataPlane = planState.dataPlane;
+          if (dataPlane === undefined) return yield* Effect.fail(unavailable("runEphemeralService"));
+          if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(target.plan);
+          const { spec, create } = yield* prepareEphemeralServiceRun(
+            yield* transformPlan(target.plan),
+            { service: target.service, ...(target.user === undefined ? {} : { user: target.user }) },
+            command,
+            {
+              ...apiOptions,
+              ...(ensureImage === undefined ? {} : { ensureImage }),
+              ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+              ...(dialect.startFailureRemediation === undefined
+                ? {}
+                : { startFailureRemediation: dialect.startFailureRemediation }),
+              ctx,
+              ...execHelper,
+              platform,
+              userDataRoot: effectiveUserDataRoot,
+              ...(target.resolveServiceEnvironment === undefined
+                ? {}
+                : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
+              ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
+            },
+          );
+          return dataPlane.runServiceStream(spec, create);
+        }),
+      ),
     cleanupOwnedResources: planState.cleanupOwnedResources,
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
       target: Parameters<RuntimeProviderShape["bringDown"]>[0],
@@ -511,7 +589,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "listArtifacts"
     | "adoptDataRoot"
     | "healthyDependencyContinuation"
+    | "describeCreateConfig"
     | "apply"
+    | "runEphemeralService"
     | "cleanupOwnedResources"
     | "bringDown"
     | "bringDownObserved"
@@ -524,6 +604,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     operations,
   };
 };
+
+/** Planned-service inspects are independent reads; bound how many reach the engine at once. */
+const INVENTORY_INSPECT_CONCURRENCY = 8;
 
 export interface ListAppliedPlanServicesOptions {
   readonly api?: EngineHttpApi;
@@ -541,8 +624,12 @@ export const makeAppliedPlanServiceList = (
     const allPlans = yield* options.loadPlans;
     const inspected = filter.app === undefined ? allPlans : allPlans.filter((plan) => plan.id === filter.app);
     const apiOptions = options.api === undefined ? {} : { api: options.api };
-    const snapshots = (yield* Effect.forEach(inspected, (plan) =>
-      Effect.forEach(Object.values(plan.services), (service) =>
+    const targets = inspected.flatMap((plan) =>
+      Object.values(plan.services).map((service) => ({ plan, service })),
+    );
+    const snapshots = yield* Effect.forEach(
+      targets,
+      ({ plan, service }) =>
         inspect(plan, { app: plan.id, service: service.name }, { ...apiOptions, ctx: options.ctx }).pipe(
           // Inspected labels prove ownership; a row without a container keeps the plan's scratch identity.
           Effect.map((snapshot) => ({
@@ -552,8 +639,8 @@ export const makeAppliedPlanServiceList = (
             labels: snapshot.labels ?? scratchLabelsForPlan(plan),
           })),
         ),
-      ),
-    )).flat();
+      { concurrency: INVENTORY_INSPECT_CONCURRENCY },
+    );
 
     const shouldDiscover =
       filter.includeUnplanned === true || (options.probeWhenEmpty === true && snapshots.length === 0);

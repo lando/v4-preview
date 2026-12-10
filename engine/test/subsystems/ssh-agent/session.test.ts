@@ -79,7 +79,6 @@ const withProvider =
                 : undefined,
             ),
           list: Effect.succeed([ProviderId.make(provider.id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: (target) =>
             Effect.succeed(
               typeof target !== "string" && target?.provider === provider.id ? provider : TestRuntimeProvider,

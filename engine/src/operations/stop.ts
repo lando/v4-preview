@@ -32,6 +32,7 @@ import {
   verifyActiveVolumeCoordination,
   withPlanVolumeCoordination,
 } from "../lifecycle/volume-coordination.ts";
+import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
@@ -44,7 +45,7 @@ import {
   teardownResolutionAtRoot,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { landofilePresentAt } from "./landofile-events.ts";
+import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
@@ -243,20 +244,34 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
         ...stopOptions,
         prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
       })
-    : withPlanVolumeCoordination({
-        plan: validatedTarget.plan,
-        additionalPlans: placement.plan === undefined ? [] : [placement.plan],
-        provider,
-        stateStore,
-        body: Effect.fnUntraced(function* () {
-          yield* verifyActiveVolumeCoordination(provider);
-          const preflight = yield* preflightStopApp(
-            validatedTarget,
-            runtimeState,
-            execution.missingRoot === true,
-          );
-          return yield* stopAppWithPlanUnlocked(validatedTarget, { ...stopOptions, prepared: preflight });
-        }),
+    : Effect.gen(function* () {
+        // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
+        // needs it under these locks, so it is taken here in order with the rest. Its skip notice
+        // waits for the preflight, which must refuse an untrusted stop before anything is published.
+        const events = yield* prepareLandofileEventPlan(validatedTarget);
+        const eventPlan = events.resolved.plan;
+        return yield* withPlanVolumeCoordination({
+          plan: validatedTarget.plan,
+          additionalPlans: [
+            ...(placement.plan === undefined ? [] : [placement.plan]),
+            ...(planUsesEphemeralSteps(eventPlan.events) ? [eventPlan] : []),
+          ],
+          provider,
+          stateStore,
+          body: Effect.fnUntraced(function* () {
+            yield* verifyActiveVolumeCoordination(provider);
+            const preflight = yield* preflightStopApp(
+              validatedTarget,
+              runtimeState,
+              execution.missingRoot === true,
+            );
+            return yield* stopAppWithPlanUnlocked(validatedTarget, {
+              ...stopOptions,
+              prepared: preflight,
+              events,
+            });
+          }),
+        });
       });
   return { ...stopped, result: withSuperseded(stopped.result, superseded) };
 });
@@ -298,7 +313,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   StopAppServices
 > {
   return yield* target === undefined
-    ? resolveDesiredAppTarget.pipe(
+    ? resolveDesiredAppTarget("available").pipe(
         Effect.flatMap((resolved) =>
           haltResolvedRuntime<E>(resolved, {
             revalidate: false,
@@ -482,7 +497,10 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
           rootExists,
           retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
           options,
-          desired: mode === "cwd" ? resolveDesiredAppTarget : resolveDesiredAppTargetAtRoot(root),
+          desired:
+            mode === "cwd"
+              ? resolveDesiredAppTarget("available")
+              : resolveDesiredAppTargetAtRoot(root, "available"),
           loadDesiredOnAbsent: mode === "cwd",
         },
         resolution,

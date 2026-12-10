@@ -59,7 +59,7 @@ export const unsupportedRecipe = (args: {
 }): ConfigTranslateDiagnostic => {
   const messages = {
     hoster: `recipe ${args.legacyId} is a hosting-platform recipe with no Lando 4 counterpart.`,
-    unknown: `recipe ${args.legacyId} is not a bundled Lando 4 recipe.`,
+    unknown: `recipe ${args.legacyId} is not a Lando 3 recipe that Lando 4 can convert.`,
     "non-string": "recipe must be a plain string id.",
     "no-v4-version": `recipe ${args.legacyId} targets a major version Lando 4 does not ship.`,
   } satisfies Record<typeof args.reason, string>;
@@ -85,6 +85,28 @@ export const generatedRecipe = (args: {
   message: `Lando 4 recipe ${args.recipeId} generated this layer from the Lando 3 recipe and config.`,
   remediation: "Review the generated services before starting the app.",
 });
+
+/**
+ * The layer planner writes a task's flags (or args) whole with `!override` when merging the lower
+ * files' order cannot give the order Lando 3 asked in; this says why, on the Lando 3 key.
+ */
+export const toolingOrderOverride = (args: {
+  readonly task: string;
+  readonly inputs: "flags" | "args";
+  readonly sourceId: ConfigTranslateSourceId;
+}): ConfigTranslateDiagnostic => {
+  const [legacyKey, subject] =
+    args.inputs === "flags"
+      ? (["options", "the order Lando 3 asked its questions in"] as const)
+      : (["positionals", "Lando 3's argument order"] as const);
+  return {
+    kind: "generated",
+    sourceId: args.sourceId,
+    keyPath: ["tooling", args.task, legacyKey],
+    message: `The ${args.inputs} are written whole with !override, because the order of the lower files' ${args.inputs} cannot give ${subject}. Later edits to these ${args.inputs} in a lower file no longer reach this task.`,
+    remediation: `Edit this task's ${args.inputs} in this file, or reorder them in the lower file and remove the override.`,
+  };
+};
 
 /**
  * Layer order, then source span, then key path segment by segment. Stable.

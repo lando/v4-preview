@@ -27,6 +27,7 @@ import type {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
+import { withOperationBuilds } from "../services/build-orchestrator.ts";
 import { withAppActivation } from "./app-activation.ts";
 import { haltAndRelaunchApp } from "./app-relaunch.ts";
 import { publishAndRunAppEvent } from "./events.ts";
@@ -61,7 +62,7 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
   target?: ResolvedAppTarget,
   managed?: StartManagedScope,
 ): Effect.fn.Return<RebuildAppResult, RebuildAppError, RebuildAppServices> {
-  const initialTarget = target ?? (yield* resolveDesiredAppTarget);
+  const initialTarget = target ?? (yield* resolveDesiredAppTarget("live"));
   return yield* withAppActivation(
     {
       operation: "rebuild",
@@ -85,25 +86,32 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
       yield* publishStartWarnings(selectedPlan);
       yield* publishAndRunAppEvent(plan, "pre-rebuild", preRebuild);
       yield* publishPlacementVolumeTransitionNotices(placement, selectedPlan);
+      // Ephemeral event steps that build a service early share the rebuild's one refresh.
       const start: StartAppResult =
         admitted.scope === "services"
           ? {
               app: plan.name,
-              ...(yield* relaunchSelectedServices(admitted, {
-                operation: "rebuild",
-                ...(options.signal === undefined ? {} : { signal: options.signal }),
-                ...(managed === undefined ? {} : { managed }),
-              })),
+              ...(yield* withOperationBuilds(
+                relaunchSelectedServices(admitted, {
+                  operation: "rebuild",
+                  ...(options.signal === undefined ? {} : { signal: options.signal }),
+                  ...(managed === undefined ? {} : { managed }),
+                }),
+                { refresh: true },
+              )),
               ...(removedByResume.length === 0 ? {} : { servicesRemoved: removedByResume }),
             }
-          : yield* haltAndRelaunchApp(
-              admitted,
-              {
-                reconcile: true,
-                ...(options.signal === undefined ? {} : { signal: options.signal }),
-              },
-              managed,
-              { buildOptions: { refresh: true }, forceAppBuild: true },
+          : yield* withOperationBuilds(
+              haltAndRelaunchApp(
+                admitted,
+                {
+                  reconcile: true,
+                  ...(options.signal === undefined ? {} : { signal: options.signal }),
+                },
+                managed,
+                { buildOptions: { refresh: true }, forceAppBuild: true },
+              ),
+              { refresh: true },
             );
       const postRebuild = PostRebuildEvent.make({
         _tag: "post-rebuild",

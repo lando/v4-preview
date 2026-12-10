@@ -138,8 +138,7 @@ beforeEach(() => {
   prepareCacheRoots.length = 0;
   const composition = {
     bundledPluginModules: [],
-    builtInCommandIds: [],
-    builtInCommandAliases: [],
+    builtInCommands: { ids: [], aliases: [], topics: [] },
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({

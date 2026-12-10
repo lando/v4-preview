@@ -155,7 +155,7 @@ describe("Docker API client", () => {
     expect(router).toContain('dockerHost.startsWith("npipe:")');
     expect(router).toContain("normalizeNamedPipePath(dockerHost)");
     expect(router).toContain('dockerHost.startsWith("unix://")');
-    expect(router).toContain("dockerHttpBaseUrl(dockerHost)");
+    expect(router).toContain("dockerApiBaseUrl(dockerHost, options?.tls !== undefined)");
     expect(router).toContain("makeHttpDockerApiClient");
     expect(unix).toContain("streamUnixSocketRequest(socketPath, input, used.prefix)");
     expect(unix.slice(unix.indexOf("stream: (input)"), unix.indexOf("request: Effect.fn"))).not.toContain(

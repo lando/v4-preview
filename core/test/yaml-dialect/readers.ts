@@ -1,4 +1,4 @@
-import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
+import { MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { Effect, Result } from "effect";
 import { parseRecipeYaml } from "../../src/recipes/manifest/parser.ts";
@@ -28,16 +28,6 @@ const failure = (
   at: { readonly line?: number | undefined; readonly column?: number | undefined },
 ): Outcome => located(input, at.line ?? 0, at.column);
 
-const configFailure = (input: string, error: MinimalYamlError): Outcome => {
-  if (error instanceof DuplicateYamlKeyError) return failure(input, error.repeated);
-  // config.yml carries its location only in the message, which never repeats the rejected text.
-  const [, line, column] = /at line (\d+), column (\d+)/.exec(error.message) ?? [];
-  return failure(input, {
-    line: Number(line ?? 0),
-    column: column === undefined ? undefined : Number(column),
-  });
-};
-
 export const read: Readonly<Record<Reader, (input: string) => Outcome>> = {
   landofile: (input) => {
     const result = Effect.runSync(
@@ -49,7 +39,7 @@ export const read: Readonly<Record<Reader, (input: string) => Outcome>> = {
     try {
       return { ok: parseMinimalYaml(input) };
     } catch (error) {
-      if (error instanceof MinimalYamlError) return configFailure(input, error);
+      if (error instanceof MinimalYamlError) return failure(input, error);
       throw error;
     }
   },
@@ -96,12 +86,6 @@ export const errAfter =
   (prefix: string): Expected =>
   (input) =>
     locate(input, prefix, true);
-
-/** An error that names its line but no column. */
-export const errLine =
-  (line: number): Expected =>
-  (input) =>
-    located(input, line, undefined);
 
 export const resolveExpected = (expected: Expected, input: string): Outcome =>
   typeof expected === "function" ? expected(input) : expected;

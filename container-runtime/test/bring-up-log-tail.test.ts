@@ -8,6 +8,7 @@ import {
   AppId,
   type AppPlan,
   type ListenerAuthority,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -23,7 +24,6 @@ import { serviceContainerName } from "../src/plan.ts";
 import { StartFailureLogRedactor } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -267,7 +267,6 @@ const makeApi = (options: {
       return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, requests };
 };
@@ -390,6 +389,34 @@ describe("bringUp start-failure log tail", () => {
       expect(query.get("tail")).toBe(tail);
       expect(error.logTail?.lines.includes(refusal)).toBe(since !== null);
       expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+    },
+  );
+
+  test.each([
+    { name: "a service that can be parked", overrides: {}, offered: true },
+    {
+      name: "a database service",
+      overrides: {
+        connection: {
+          family: "postgres" as const,
+          port: PortNumber.make(5432),
+          creds: { user: "lando", database: "app", password: "fixture-password" },
+        },
+      },
+      offered: false,
+    },
+  ])(
+    "a user service whose command exits on start offers parking only for $name",
+    async ({ overrides, offered }) => {
+      // Given
+      const plan = { ...standalonePlan(), services: { [webName]: servicePlan(webName, overrides) } };
+      const { api } = makeApi({ stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 } });
+      // When
+      const error = expectServiceStartError(await flipBringUp(plan, api));
+      // Then
+      expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
+      // Callers that can park it themselves tell this failure apart by its details.
+      expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
     },
   );
 

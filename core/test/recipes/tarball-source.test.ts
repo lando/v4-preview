@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { layer as downloaderLayer } from "@lando/http-client/downloader";
 import { layerWith } from "@lando/http-client/live";
 import { RecipeSourceError } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { Downloader } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
@@ -180,6 +181,36 @@ describe("resolveTarballRecipeSource", () => {
     });
   });
 
+  test("an archive without --checksum reports a coded warning with a display-safe source", async () => {
+    await withTempRoot(async (dir) => {
+      const bytes = await makeTarball({ "recipe.yml": VALID_RECIPE });
+      const warnings: LandoCommandWarning[] = [];
+      await withRecipeSources(
+        {
+          root: join(dir, "sources"),
+          archive: makeArchiveTransportForBytes(bytes),
+        },
+        async ({ session }) => {
+          await resolveTarballRecipeSource({
+            url: "https://user:hunter2@example.test/recipe.tgz?token=abc",
+            sources: session,
+            onWarn: (warning) => {
+              warnings.push(warning);
+            },
+          });
+        },
+      );
+      expect(warnings).toEqual([
+        {
+          code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+          message: `No --checksum supplied for tarball recipe https://example.test/recipe.tgz; downloaded SHA-256 is ${sha256(bytes)}.`,
+          remediation: expect.any(String),
+          context: { source: "https://example.test/recipe.tgz", sha256: sha256(bytes) },
+        },
+      ]);
+    });
+  });
+
   test("unverified decline aborts with checksum-unverified", async () => {
     await withTempRoot(async (dir) => {
       const bytes = await makeTarball({ "recipe.yml": VALID_RECIPE });
@@ -243,6 +274,14 @@ describe("resolveTarballRecipeSource", () => {
           expect(existsSync(join(root, "archive", sha256(bytes)))).toBe(false);
         });
       });
+    });
+
+    test("names the requested file when its download fails", async () => {
+      const archive = await downloaderArchiveTransport(() => new Response("gone", { status: 404 }), []);
+
+      await expect(archive.fetch("https://downloads.example.test/tools/composer.phar")).rejects.toThrow(
+        "Couldn't download composer.phar from https://downloads.example.test",
+      );
     });
 
     test("follows a redirect to another https origin", async () => {

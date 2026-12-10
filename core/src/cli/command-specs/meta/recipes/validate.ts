@@ -1,6 +1,6 @@
 import { NotImplementedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { CliInvocation } from "../../../../runtime/invocation-context";
+import { recipeInspectionFlags, recipeInspectionOptions } from "../../../commands/recipe-ts-authorization";
 import {
   type RecipesValidateResult,
   RecipesValidateResultSchema,
@@ -16,17 +16,18 @@ export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = 
   id: "meta:recipes:validate",
   onlineAcquisition: true,
   mcpAllowed: true,
-  summary: "Validate a recipe.yml against the published schema.",
+  summary: "Validate a recipe against the published schema.",
   namespace: "meta",
   topLevelAlias: "recipes:validate",
   aliases: ["recipes:validate"],
   bootstrap: "minimal",
   args: {
     path: Args.string({
-      description: "Path to a recipe.yml or a recipe directory.",
+      description: "Path to a recipe source or directory.",
       required: true,
     }),
   },
+  flags: recipeInspectionFlags(),
   run: (input) => {
     const path = recipePathFromInput(input);
     if (path === "") {
@@ -38,7 +39,7 @@ export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = 
         }),
       );
     }
-    return Effect.flatMap(CliInvocation, ({ cwd }) => recipesValidate(path, { cwd }));
+    return Effect.flatMap(recipeInspectionOptions(input), (options) => recipesValidate(path, options));
   },
   render: (result) => renderRecipesValidateResult(result),
 };

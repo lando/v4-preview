@@ -36,7 +36,7 @@ lando start
 
 After the app starts, the `warm-cache` task runs inside `web`. In this example it prints `Cache ready`. Replace its `cmd` with the work your app needs.
 
-A plain-string step runs inside a service by default. Before start, that service may not exist yet, so use `service: ":host"` for `pre-start` shell commands. Use `pre-stop` for work that needs a running service, and `service: ":host"` for shell work after stop.
+A plain-string step runs inside the app's primary service, and a `cmd` step runs inside the service it names. Lifecycle event steps never start a service, so a step that runs in a container needs that service running, unless it sets `ephemeral: true` to run in a one-off container instead. See [Steps and stopped services](#steps-and-stopped-services).
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
@@ -80,6 +80,58 @@ recursion checks.
     </Step>
   </Scenario>
 
+  <Scenario id="container-step-before-start" render={false} reason="Lint warns about a container step in pre-start and names the alternatives">
+    <Step name="lint-pre-start-container">
+      <UseFixture name="events-pre-start-container" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.event\"[\\s\\S]*\"reason\":\\s*\"container-step-unavailable\"[\\s\\S]*services\\.web\\.build\\.app" } }} />
+    </Step>
+    <Step name="cleanup-pre-start-container">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ephemeral-container-steps" render={false} reason="Ephemeral pre-start and post-stop steps run without a running service; destroy skips the post-stop one">
+    <Step name="start-and-stop">
+      <UseFixture name="events-ephemeral" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "container-step-unavailable" } } }} />
+      <Run command="lando start" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"landofileEvents\":\\s*\\{\"status\":\"ran\"\\}" } }} />
+    </Step>
+    <Step name="destroy-skips-post-stop">
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "LANDO_EVENT_STEP_SKIPPED[\\s\\S]*events\\.post-stop\\[0\\][\\s\\S]*removed" } }} />
+    </Step>
+    <Step name="cleanup-ephemeral">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stopped-service-teardown-steps" render={false} reason="A teardown step whose service is down is skipped with a warning">
+    <Step name="stop-twice">
+      <UseFixture name="events-stopped-service" />
+      <Run command="lando start" />
+      <Run command="lando stop" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "LANDO_EVENT_STEP_SKIPPED[\\s\\S]*events\\.pre-stop\\[0\\]" } }} />
+    </Step>
+    <Step name="destroy-volumes-yes">
+      <Verify command="lando destroy --volumes -y --format=json" expect={{ stdout: { regex: "LANDO_EVENT_STEP_SKIPPED[\\s\\S]*events\\.pre-destroy\\[0\\]" } }} />
+    </Step>
+    <Step name="cleanup-stopped-service">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-runs-stop-events" render={false} reason="Destroy runs the stop events inside its own, in lifecycle order">
+    <Step name="destroy-in-order">
+      <UseFixture name="events-destroy-order" />
+      <Run command="lando start" />
+      <Run command="lando destroy -y" />
+      <Verify file="events-destroy-order/markers.txt" expect={{ regex: "^pre-destroy\\npre-stop\\npost-stop\\npost-destroy\\n$" }} />
+    </Step>
+    <Step name="cleanup-destroy-order">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="host-step-bun-shell-syntax" render={false} reason="A POSIX-only host lifecycle step fails lint and planning before any step runs">
     <Step name="reject-host-step">
       <UseFixture name="events-host-shell" />
@@ -116,9 +168,62 @@ for (const services of [[web, app], [app, web]]) {
 
 ## Available events
 
-You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre-stop`, `post-stop`, `pre-restart`, `post-restart`, `pre-rebuild`, `post-rebuild`, `pre-destroy`, and `post-destroy`. Steps run in declaration order. `lando restart` fires `pre-restart`, then the stop and start event trees, then `post-restart`.
+You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre-stop`, `post-stop`, `pre-restart`, `post-restart`, `pre-rebuild`, `post-rebuild`, `pre-destroy`, and `post-destroy`. Steps run in declaration order. `lando restart` fires `pre-restart`, then the stop and start event trees, then `post-restart`. `lando destroy` brings the app down like `lando stop`, so it fires `pre-destroy`, then `pre-stop`, removes the app, then fires `post-stop` and `post-destroy`.
 
-Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. See [Run steps before and after a tooling task](../events/task-events.mdx).
+Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop` steps should not run before a destroy, or a step is listed under both `pre-stop` and `pre-destroy` and should run once, keep it in one of them.
+
+Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike lifecycle events, a bare command in a tooling bracket follows the task's resolved container service, including a flag-selected service. Earlier Lando 4 versions used the primary service for those commands. Name the primary service on a step to preserve that behavior. See [Run steps before and after a tooling task](../events/task-events.mdx).
+
+## Steps and stopped services
+
+Three events run while the app's services are not running: `pre-start` runs before Lando starts them, `post-stop` after it stops them, and `post-destroy` after it removes them. A container step there fails whenever its service is not running. `lando app:config:lint` warns about each one as a `landofile.event` finding with reason `container-step-unavailable`, and a step that fails this way names the same alternatives:
+
+- A `pre-start` or `post-stop` command that only needs the service's image, files, and settings can set `ephemeral: true`. See [Run a container command before start or after stop](#run-a-container-command-before-start-or-after-stop).
+- Work that prepares a new container belongs in `services.<name>.build.app`, which runs once in each new container.
+- Work that needs the running service on every start belongs in `post-start`.
+- Work that needs the service before it stops or is removed belongs in `pre-stop` or `pre-destroy`.
+- Work that does not need the container can set `service: ":host"`.
+
+`pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` run while services usually are running, but a service can already be down, for example when you stop an app twice. A `cmd` step whose service is not running is skipped with a warning, coded `LANDO_EVENT_STEP_SKIPPED` in `--format=json`, and the command continues. Run `lando start -s <service>` first when the step must run, such as a backup before `lando destroy --volumes`. Lando does not inspect `task:` and `command:` steps first; their own steps decide where they run. An `ephemeral: true` step is never skipped this way, because it does not need its service running.
+
+### Run a container command before start or after stop
+
+Set `ephemeral: true` on a `cmd` step to run it in a temporary container created from its service, then removed. This app installs its dependencies before every start and clears a cache after every stop, without starting `web` for either:
+
+```yaml fixture="events-ephemeral/.lando.yml"
+name: events-ephemeral
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-start:
+    - cmd: npm ci
+      service: web
+      ephemeral: true
+  post-stop:
+    - cmd: rm -rf .cache/build
+      service: web
+      ephemeral: true
+```
+
+The temporary container uses the service's image, mounts, environment, user, and working directory, and the step's own `user`, `dir`, and `env` apply on top, as they do for any `cmd` step. A step without `service` copies the primary service. Lando does not start the service, its process, or any other service for the step.
+
+What the temporary container sees:
+
+- Your project files from the host. When the service's app mount uses file sync, the step reads and writes the host directory, because the sync volume is still empty before the first start.
+- The service's named volumes. Lando creates a missing one on the first start, as `lando start` would.
+- The service's image. On the first start, or after its build changed, Lando builds that one service's image before the step runs, and the start reuses it. `lando rebuild` refreshes the image once and uses it for both.
+- The forwarded SSH and GPG agents and the `lando` command inside the container, when the service has them, so a `composer install` or `npm ci` that fetches private repositories over SSH works as it would in the started service. When the app is stopped, Lando stops the agent relays again after the step; after a `pre-start` step, the start that follows keeps using them.
+
+What it does not have:
+
+- The service's own process. A command that talks to it, such as a database dump from a stopped `database`, still fails. Put that in `post-start` or `pre-stop`.
+- The other services, the app's network, published ports, and routes.
+- Steps from `services.<name>.build.app`, which run in the service container after it starts.
+- What the service's `build.prepare` steps produce. An ephemeral `pre-start` step runs before the service's `build.prepare` job, so it does not see what the prepare steps produce; use `post-start` for steps that need them.
+
+`ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
 ## Handle a failed step
 
@@ -132,13 +237,13 @@ A failed `post-start`, `post-stop`, or `post-destroy` step produces a warning wi
 
 If that root has no Landofile, Lando prints an info notice and skips the Landofile and host-event steps. If the Landofile cannot load, or describes a different app, app root, or provider, Lando prints a warning, coded `LANDO_EVENTS_SKIPPED` in `--format=json`, and skips those steps. This also applies when you target an app with `--root`. The operation can still stop or destroy the recorded app, subject to the data-removal check below. Ownership checks and recovery of an unfinished start still fail when Lando cannot establish that cleanup is safe.
 
-**Check backup hooks before removing data.** If a Landofile is present but unusable, a `pre-destroy` backup step might not run. With `lando destroy --volumes`, `--purge`, or `--purge-caches`, Lando asks before proceeding without those steps. Fix the Landofile to run them. Pass `--yes` only if you intend to remove data without them. A non-interactive run without `--yes` fails with `LandofileEventsSkippedError` before changing the app. This extra confirmation does not apply when the root has no Landofile.
+**Check backup hooks before removing data.** If a Landofile is present but unusable, or a `pre-destroy` or `pre-stop` step's service is not running, a backup step in those events might not run. With `lando destroy --volumes`, `--purge`, or `--purge-caches`, Lando asks before proceeding without those steps. Fix the Landofile, or start the service, to run them. Pass `--yes` only if you intend to remove data without them. Without a terminal to ask in, `lando destroy` refuses before this check with `CommandConfirmationError` unless you pass `--yes`; a library caller that removes data without `yes` and cannot be asked gets `LandofileEventsSkippedError` before the app changes. This extra confirmation does not apply when the root has no Landofile.
 
 For scripts, inspect the result of `lando stop --format=json` or `lando destroy --format=json`. When the operation tears down an app whose steps could have run, [`landofileEvents`](../../reference/schemas/landofile-events-outcome.mdx) contains:
 
 - `{ status: "ran" }` when Lando used the event plan and no step failed. Individual steps can still be skipped.
 - `{ status: "skipped", reason }` when it could not.
-- `{ status: "failed", event, stepFailure }` when teardown completed but a `post-stop` or `post-destroy` step failed. `stepFailure` carries the error's `_tag`, redacted `message`, and `remediation`.
+- `{ status: "failed", event, stepFailure }` when teardown completed but a `post-stop` or `post-destroy` step failed. `stepFailure` carries the error's `_tag`, redacted `message`, and `remediation`. When `lando destroy` sees both fail, `event` is `post-stop` and `additionalFailures` lists the `post-destroy` failure.
 
 The field can be absent for a no-op or cleanup without an applied app.
 

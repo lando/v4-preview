@@ -3,7 +3,9 @@ import { Schema } from "effect";
 import { LockWaitEvent, type LockWaitHolder } from "../events/lock.ts";
 import type { MessageWarnEvent } from "../events/message.ts";
 import type { LandoEvent as KnownLandoEvent } from "../events/union.ts";
+import { ValidationIssue } from "../schema/validation-issue-schema.ts";
 import type { LandoEvent } from "../services/index.ts";
+import { formatStructuredIssue } from "./validation-issue-text.ts";
 
 const TASK_TREE_TAGS = [
   "task.tree.start",
@@ -100,11 +102,21 @@ export const formatLockWaitNotice = (event: LockWaitEvent): string =>
     ? `Still waiting for ${formatLockWaitPhrase(event)}; giving up in ${formatWaitDuration(event.remainingMs)}.`
     : `Waiting for ${formatLockWaitPhrase(event)}.`;
 
-/** Keep remediation on its own line when the body spans lines. */
-export const formatWarningNotice = (event: Pick<MessageWarnEvent, "body" | "remediation">): string =>
-  event.remediation === undefined
-    ? event.body
-    : `${event.body}${/[\r\n]/u.test(event.body) ? "\n" : " "}${event.remediation}`;
+/** Print each issue separately and keep remediation on its own line after multiline details. */
+export const formatWarningNotice = (
+  event: Pick<MessageWarnEvent, "body" | "remediation" | "issues">,
+): string => {
+  const body = [
+    event.body,
+    ...(event.issues ?? []).flatMap((issue) => {
+      const line = formatStructuredIssue(issue);
+      return line === undefined ? [] : [line];
+    }),
+  ].join("\n");
+  return event.remediation === undefined
+    ? body
+    : `${body}${/[\r\n]/u.test(body) ? "\n" : " "}${event.remediation}`;
+};
 
 /** Formats warnings from the event bus's loose event shape. */
 export const warningNoticeText = (event: LandoEvent): string | undefined => {
@@ -112,6 +124,7 @@ export const warningNoticeText = (event: LandoEvent): string | undefined => {
   return formatWarningNotice({
     body: asString(event.body) ?? "",
     remediation: asString(event.remediation),
+    ...(Array.isArray(event.issues) ? { issues: event.issues.filter(Schema.is(ValidationIssue)) } : {}),
   });
 };
 

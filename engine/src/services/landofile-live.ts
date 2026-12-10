@@ -38,6 +38,7 @@ import { Context, Effect, Layer, Option, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
 import { hostConfigReadPolicy } from "./config.ts";
+import { gitFileStates } from "./git-file-states.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
 
 const ReadOnlyLandofile = Context.Reference<boolean>("@lando/engine/ReadOnlyLandofile", {
@@ -93,6 +94,7 @@ export const scopedLandofileRuntimeInputs: Effect.Effect<LandofileRuntimeInputs>
     ports: {
       ...inputs.ports,
       ...landofileSourcePorts(Option.getOrUndefined(client), Option.getOrUndefined(downloader), runtime),
+      ...(Option.isSome(processRunner) ? { gitFileStates: gitFileStates(processRunner.value) } : {}),
       ...(Option.isNone(paths)
         ? {}
         : {

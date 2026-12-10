@@ -156,7 +156,10 @@ const propertyNameChecks = (check: AST.Check<unknown>): ReadonlyArray<AST.Check<
     case "FilterGroup":
       return check.checks.flatMap(propertyNameChecks);
     case "Filter": {
-      if (check.annotations?.["lando/authoring-key-presence"] === true) {
+      if (
+        check.annotations?.["lando/authoring-key-presence"] === true ||
+        check.annotations?.["lando/authoring-entry-check"] === true
+      ) {
         return [check.annotate({ "~structural": true })];
       }
       const output = check.annotations?.toJsonSchema?.({ type: "object", schemas: [] });
@@ -175,8 +178,11 @@ const propertyNameChecks = (check: AST.Check<unknown>): ReadonlyArray<AST.Check<
 
 export const authoringJsonContainer = (source: AST.AST, runtime: AST.AST): AST.AST | undefined => {
   const checks = (source.checks ?? []).flatMap(propertyNameChecks);
+  // Entry checks judge raw entries, so they run beside the value decode like name checks.
   const isIndexed = (check: AST.Check<unknown>): check is AST.Filter<unknown> =>
-    check._tag === "Filter" && check.annotations?.["lando/indexed-property-names"] === true;
+    check._tag === "Filter" &&
+    (check.annotations?.["lando/indexed-property-names"] === true ||
+      check.annotations?.["lando/authoring-entry-check"] === true);
   const [indexed, ...otherIndexed] = checks.filter(isIndexed);
   if (indexed !== undefined) {
     const schema = Schema.make<Schema.Codec<unknown>>(runtime);

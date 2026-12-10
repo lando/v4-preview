@@ -27,6 +27,10 @@ runtime option > env > config > default
 - A valid global config setting (`telemetry.enabled: false`) disables CLI telemetry when no env
   overlay is present.
 - An explicit runtime telemetry option (`telemetry: false`) wins before env and config resolution.
+- When Lando can't tell whether you opted out, CLI telemetry stays off instead of falling back to the
+  default. For example, when a config file can't be read or parsed, the effective
+  telemetry setting is invalid, or aliases of `telemetry.enabled` or the config root
+  conflict. A higher-priority setting that conclusively sets telemetry still applies.
 
 <Guide>
   <Scenario id="telemetry-config-check" render={false} reason="Defaults and precedence above are covered by the CLI runtime telemetry tests, env-overlay service tests, and makeLandoRuntime tests without needing a provider-backed app. This scenario keeps one real CLI check in the guide harness.">

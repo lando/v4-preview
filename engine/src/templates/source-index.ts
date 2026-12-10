@@ -1,4 +1,4 @@
-import { ValidationIssue, formatValidationIssueLine, validationIssuesFromCause } from "@lando/sdk/schema";
+import { ValidationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { visit } from "jsonc-parser";
 import { parse } from "semver";
@@ -138,7 +138,7 @@ export class SourceIndexDecodeError extends Schema.TaggedError<SourceIndexDecode
 const invalid = (kind: SourceIndexDecodeError["kind"], issue: ValidationIssue) =>
   new SourceIndexDecodeError({
     kind,
-    message: `Invalid reviewed source index. ${formatValidationIssueLine(issue)}`,
+    message: "Invalid reviewed source index (1 issue).",
     issues: [issue],
     remediation: "Correct the reviewed source index and retry.",
   });

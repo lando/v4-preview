@@ -330,3 +330,10 @@ test("rejects objects that only imitate a DateTime", () => {
   );
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpTransportError" } });
 });
+
+test("still rejects a root success value it cannot inspect", () => {
+  for (const value of [() => "result", Symbol("result")]) {
+    const result = Effect.runSync(Effect.result(inspectMcpCommandOutcome({ _tag: "success", value })));
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpTransportError" } });
+  }
+});

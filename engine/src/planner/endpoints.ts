@@ -31,26 +31,23 @@ import {
 } from "@lando/sdk/schema";
 import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Schema } from "effect";
-import {
-  type SelectedFileSyncPolicy,
-  recordFileSyncPolicy,
-  serviceFileSyncPolicy,
-} from "../plugins/file-sync-policy.ts";
+import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
-import { sortRecord } from "../services/draft.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { isAuthoredBuildStep } from "./authored-build-step.ts";
+import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
-import { collectFileSyncEntries } from "./file-sync.ts";
+import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
+import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
 import {
@@ -60,6 +57,7 @@ import {
   resolveProjectUser,
 } from "./project-user.ts";
 import {
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
@@ -110,6 +108,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly ordinaryFileSyncReason: FileSyncPolicyReason;
   readonly selectFileSyncEngine: Effect.Effect<SelectedFileSyncPolicy | undefined, FileSyncSelectionError>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
+  readonly localCaSource?: string | undefined;
 }): Effect.fn.Return<
   FinalizedServices,
   | LandofileValidationError
@@ -419,8 +418,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities.hostReachability,
     );
     const servicePlan = {
-      ...planned,
-      environment: sortRecord(planned.environment),
+      ...withLocalCaTrust(planned, input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
@@ -440,8 +438,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
 
     for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
       name,
-      bindMounts: withArtifact.mounts.some((mount) => mount.type === "bind"),
-      persistentStorage: withArtifact.mounts.some((mount) => mount.type === "volume"),
+      ...mountResourceIntent(withArtifact.mounts),
     }))
       yield* Effect.fail(error);
     const servicePlanWithHome = realizeServiceMounts(
@@ -574,9 +571,9 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
 
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
-  for (const [name, service] of dependencyServices) {
+  const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
+  for (const [name, service] of [...dependencyServices, ...prepared])
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
-  }
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");
     if (error !== undefined) return yield* error;
@@ -589,9 +586,10 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     serviceHostnames,
     stores: stores.values(),
     fileSync,
-    fileSyncPolicy: recordFileSyncPolicy({
+    fileSyncPolicy: plannedFileSyncPolicy({
       selected: selectedEngine,
       services: servicePolicies,
+      jobs: [...dependencyServices.values(), ...prepared.values()],
       ordinaryReason: input.ordinaryFileSyncReason,
     }),
     routes: prioritizeRoutes(routeAccumulator.routes),

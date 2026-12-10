@@ -358,19 +358,23 @@ const main = async (): Promise<void> => {
   const ttyRendererOverhead = await runTtyOverheadBenchmark(options, ttyBaseline);
   const summary = await withEvidence();
   const overheadLine = `median TTY ${formatMs(ttyRendererOverhead.ttyMedianMs)} - piped ${formatMs(ttyRendererOverhead.pipedMedianMs)} = ${formatMs(ttyRendererOverhead.overheadMs)} (budget ${formatMs(ttyRendererOverhead.overheadBudgetMs)})`;
+  const outputLine = `median first output: TTY ${formatMs(ttyRendererOverhead.outputTiming.tty.firstOutputMedianMs)}, piped ${formatMs(ttyRendererOverhead.outputTiming.piped.firstOutputMedianMs)}; last output to exit: TTY ${formatMs(ttyRendererOverhead.outputTiming.tty.lastOutputToExitMedianMs)}, piped ${formatMs(ttyRendererOverhead.outputTiming.piped.lastOutputToExitMedianMs)}`;
   if (!ttyRendererOverhead.ok) {
     if (options.json)
       process.stderr.write(`${JSON.stringify({ ok: false, ...summary, ttyRendererOverhead })}\n`);
     else
       process.stderr.write(
-        `${formatSummary(summary)}\nTTY renderer overhead benchmark failed: ${overheadLine}\n`,
+        `${formatSummary(summary)}\nTTY renderer overhead benchmark failed: ${overheadLine}\n${outputLine}\n`,
       );
     process.exitCode = 1;
     return;
   }
   if (options.json)
     process.stdout.write(`${JSON.stringify({ ok: true, ...summary, ttyRendererOverhead })}\n`);
-  else process.stdout.write(`${formatSummary(summary)}\nTTY renderer overhead passed: ${overheadLine}\n`);
+  else
+    process.stdout.write(
+      `${formatSummary(summary)}\nTTY renderer overhead passed: ${overheadLine}\n${outputLine}\n`,
+    );
 };
 
 if (import.meta.main) {

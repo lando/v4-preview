@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { Schema } from "effect";
+import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
 import { withDefaultKey } from "./default-key.ts";
 import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
@@ -53,6 +54,10 @@ export const BindMountPlan = Schema.Struct({
   mountKey: Schema.optionalKey(Schema.String).annotate({
     description: "File-sync correlation key, present exactly when the mount is accelerated.",
   }),
+  syncOwner: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Service whose file-sync session and volume realize this accelerated bind; absent means this service's own.",
+  }),
   origin: originField,
   relativeTo: Schema.optionalKey(Schema.Literal("app")).annotate({
     description: "app when the source was resolved from the app root, so isolation can rebase or drop it.",
@@ -89,7 +94,45 @@ export const TmpfsMountPlan = Schema.Struct({
 });
 export type TmpfsMountPlan = typeof TmpfsMountPlan.Type;
 
-export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan]);
+/** Largest inline mount content, measured in UTF-8 bytes. */
+const INLINE_MOUNT_MAX_BYTES = 64 * 1024;
+
+/** Permission bits an inline mount may carry: read and execute only, never write. */
+const INLINE_MOUNT_MODE_BITS = 0o555;
+
+const inlineContentBytes = (content: string): number => new TextEncoder().encode(content).length;
+
+/**
+ * A read-only file Lando writes from planned text. Providers bind an immutable,
+ * content-addressed private copy, which may be shared by every app with the
+ * same content and mode, so a writable copy is unrepresentable.
+ */
+export const InlineMountPlan = Schema.Struct({
+  type: Schema.Literal("inline").annotate({ description: "Mount kind." }),
+  target: PortablePath.annotate({ description: "File path inside the container." }),
+  content: Schema.String.pipe(
+    Schema.check(
+      Schema.makeFilter((content) => isWellFormedUtf16(content), {
+        message: "Inline mount content must be well-formed UTF-8 text",
+      }),
+      Schema.makeFilter((content) => inlineContentBytes(content) <= INLINE_MOUNT_MAX_BYTES, {
+        message: "Inline mount content must not exceed 64 KiB of UTF-8 text",
+      }),
+    ),
+  ).annotate({ description: "UTF-8 file content, at most 64 KiB." }),
+  mode: Schema.Int.pipe(
+    Schema.check(
+      Schema.makeFilter((mode) => mode >= 0o400 && (mode & ~INLINE_MOUNT_MODE_BITS) === 0, {
+        message: "Inline mount mode must be owner-readable permission bits with no write bits (0400-0555)",
+      }),
+    ),
+  ).annotate({ description: "File permission bits: owner-readable, never writable." }),
+  readOnly: Schema.Literal(true).annotate({ description: "Inline files are always read-only." }),
+  origin: originField,
+});
+export type InlineMountPlan = typeof InlineMountPlan.Type;
+
+export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan, InlineMountPlan]);
 export type MountPlan = typeof MountPlan.Type;
 
 // ==== Data stores =============================================================
@@ -119,6 +162,9 @@ export const DataStorePlan = Schema.Struct({
   /** Driver (provider-specific; `null` = default). */
   driver: Schema.optionalKey(Schema.String),
   driverOpts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}).annotate({
+  description:
+    "Named persistent storage in an application plan, including its ownership scope and whether it holds application data or a shared dependency cache.",
 });
 export type DataStorePlan = typeof DataStorePlan.Type;
 
@@ -201,6 +247,10 @@ export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): r
 export const fileSyncVolumeName = (appName: string, serviceName: string, mountKey: string): string =>
   `${appName}-${serviceName}-${mountKey}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
 
+/** The service whose file-sync session realizes an accelerated bind: its `syncOwner`, else the mounting service. */
+export const fileSyncOwner = (serviceName: string, bind: Pick<BindMountPlan, "syncOwner">): string =>
+  bind.syncOwner ?? serviceName;
+
 /** One accelerated bind's expected file-sync session, derived from the plan alone. */
 export interface PlannedFileSyncSession {
   readonly service: string;
@@ -214,7 +264,10 @@ export interface PlannedFileSyncSession {
 /**
  * The single derivation of the sessions an app's accelerated binds need. The
  * planner builds `AppPlan.fileSync` from it and verifiers compare against it.
- * A bind marked accelerated without a `mountKey` yields `undefined`.
+ * A bind that names a `syncOwner` shares that service's session and adds none.
+ * A bind marked accelerated without a `mountKey`, or whose owner is missing
+ * from the plan or has no accelerated bind of the same key and source, yields
+ * `undefined`.
  */
 export const plannedFileSyncSessions = (plan: {
   readonly name: string;
@@ -225,6 +278,18 @@ export const plannedFileSyncSessions = (plan: {
     for (const mount of service.mounts) {
       if (mount.type !== "bind" || mount.realization !== "accelerated") continue;
       if (mount.mountKey === undefined) return undefined;
+      if (mount.syncOwner !== undefined) {
+        const owned = plan.services[mount.syncOwner]?.mounts.some(
+          (candidate) =>
+            candidate.type === "bind" &&
+            candidate.realization === "accelerated" &&
+            candidate.syncOwner === undefined &&
+            candidate.mountKey === mount.mountKey &&
+            candidate.source === mount.source,
+        );
+        if (owned !== true) return undefined;
+        continue;
+      }
       sessions.push({
         service: serviceName,
         mountKey: mount.mountKey,

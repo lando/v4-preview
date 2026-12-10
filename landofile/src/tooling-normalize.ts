@@ -3,6 +3,7 @@ import type {
   Environment,
   ToolingInputDeclaration,
   ToolingTaskShape,
+  ToolingWhenStopped,
   ValidationIssue,
   ValidationIssuePath,
 } from "@lando/sdk/schema";
@@ -31,6 +32,8 @@ export interface NormalizedToolingStep {
   readonly dir?: string;
   readonly user?: string;
   readonly env: Environment;
+  /** Resolved step, then task, then `start`. */
+  readonly whenStopped: ToolingWhenStopped;
 }
 
 export interface NormalizedToolingTask {
@@ -102,6 +105,7 @@ export const inspectToolingTask = (
       ...(task.dir === undefined ? {} : { dir: task.dir }),
       ...(task.user === undefined ? {} : { user: task.user }),
       env: { ...env },
+      whenStopped: task.whenStopped ?? "start",
     });
   }
   for (const [index, entry] of (task.cmds ?? []).entries()) {
@@ -124,6 +128,7 @@ export const inspectToolingTask = (
         ...env,
         ...step.env,
       },
+      whenStopped: step.whenStopped ?? task.whenStopped ?? "start",
     });
   }
   const summary = task.description ?? task.summary;

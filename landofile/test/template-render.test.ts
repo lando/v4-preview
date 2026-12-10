@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileParseError } from "@lando/sdk/errors";
-import { valueOriginAt } from "@lando/sdk/landofile";
+import { override, valueOriginAt } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { PluginManifest } from "@lando/sdk/schema";
@@ -149,6 +149,22 @@ test("keeps the rendered literal key as its provenance path", async () => {
     file: "/app/.lando.yml",
     layer: "canonical",
     path,
+  });
+});
+
+test.each([
+  ["KEY{{{{ literal }}", "KEY{{ literal }}"],
+  ["KEY$${LITERAL}", "KEY${LITERAL}"],
+])("keeps the override at the decoded template key %s", async (authored, decoded) => {
+  const prepared = await Effect.runPromise(
+    prepareLandofileContent(
+      "/app/.lando.yml",
+      `template: lando\nname: app\nx-keys:\n  "${authored}": !override\n    replacement: new\n`,
+      { appRoot: "/app", layer: "canonical", policy: DEFAULT_LANDOFILE_LOAD_POLICY },
+    ),
+  );
+  expect(prepared.value.value).toMatchObject({
+    "x-keys": { [decoded]: override({ replacement: "new" }) },
   });
 });
 

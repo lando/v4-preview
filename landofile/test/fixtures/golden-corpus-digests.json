@@ -25,6 +25,22 @@
       "digest": "71432eed01bb2be44868429ead1be7a0e3b99990eb2c2a06c35ceda936360e4b"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-invalid",
+      "digest": "175d97e492e7a54943ac3a016b9fdd6d19bfafc761ff77842dca9a6250508155"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-labels",
+      "digest": "f921921e3d8146521bada87f7b45f24c1619828867514e87a93f786755d176b0"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-secret",
+      "digest": "2dd06c4bf6a2f5f72424adff06c0bf6ab9a308d53e110732426703f29162dd0a"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config",
+      "digest": "7b0e07d1afbb35e209ce4339487707f6b93219abe7c730122f993d3d0f95699e"
+    },
+    {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-demo",
       "digest": "08e9dfe0763459370ecdde3bf606a7f5f935e4801c222658b88b8237ec55100a"
     },
@@ -37,6 +53,10 @@
       "digest": "65528e5ec2aca0481de3c1d31e90d39859eec6a7bc766b35615b81ade783fe8c"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-settings",
+      "digest": "ad739f781388a4ff44597147334d145ffdd688f782a2dae653bb0d5617265f22"
+    },
+    {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/non-kebab-landofile",
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
@@ -45,8 +65,30 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-app-sources",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ComposeKeyRejectedError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-dockerfile",
+      "digest": "c1572f6d4aea916b3ae1b8277a373f7a0ba2bd4db1a2c88d779880a81488ec47"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-git-sources",
+      "digest": "3f0228e70dc16cda2980564a6e3cb110d0624f370904310031f950a6028eaf36"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
@@ -54,6 +96,22 @@
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare-mixed-users",
+      "digest": "c29831bbdf1097bd410bdb6b3be01ee2d7413ba032abf8df72125f44f967d051"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-prepare",
+      "digest": "2bc2b8bc7a402c5a63bdb6a29da5ff7def094203fa470b2807354ac79470683f"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-private-clone",
+      "digest": "24c4a418ffd5caa7be0281bf621fa77b004abc36043e0a730f5f0856a18b6938"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",
+      "digest": "621cbd2dffc27d274fe031378f04d8285856a8d0c8f0285e5de6e2ec34388813"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
@@ -112,6 +170,10 @@
       "digest": "c8908ae8cdde6782efb6da50655cbbbb10edbb29e67128afda04016c9ec09be8"
     },
     {
+      "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-declared-refusal",
+      "digest": "073b1c5769462b04a86069a0f1ad0c5093c82e48715a35fe10e5a1a6a77dda91"
+    },
+    {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-demo",
       "digest": "6341edaf34549d9e054033fdb9b1ffb3d73c36c181268c0807a69a6dba4bf63a"
     },
@@ -132,6 +194,10 @@
       "digest": "eff4ccb649e3da396f2e7983962ccb65927d44cfdb482938bf8a359a5b9c6785"
     },
     {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/local-ca-trust",
+      "digest": "d5d50b83dc5a9b0cc2e232ffe5a811532fe88255dcc98aa01d43554199eb841f"
+    },
+    {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
       "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },
@@ -150,6 +216,10 @@
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-configs-phpini",
       "digest": "31d47121fc6cd3b48dd655d7fb64f7f87228dcf731f426277748e68ab1579589"
+    },
+    {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
+      "digest": "3c7c8bf6c875ca9a3c89a7a26be28b6c03db56adaf98e8db11b73534f6a9646c"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-resource-invalid-cpus",
@@ -210,13 +280,6 @@
       }
     },
     {
-      "fixture": "docs/guides/config-lint/fixtures/build-mixed-families",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileValidationError"
-      }
-    },
-    {
       "fixture": "docs/guides/config-lint/fixtures/build-unsupported-key",
       "invalid": {
         "status": "invalid",
@@ -251,12 +314,20 @@
       "digest": "9af58cc2876625db8d252f8d3e0135ff558c57f81bd7bdc5d8189b911f9e3a14"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-builtins",
+      "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
+      "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
-      "digest": "9247ae93db5aac645c0d61e90eaad56e1cf7f137c6fa451c5d6eb4baf2c3c1c7"
+      "digest": "90e76971d066b72bd6a4e20743a9d8fdeed166cd1f7222c9358d20bd59845177"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
@@ -276,6 +347,10 @@
         "status": "invalid",
         "tag": "LandofileIncludeError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
+      "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unsupported-scopes",
@@ -299,6 +374,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/environment-equals-in-name",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/environment-null-value",
       "invalid": {
         "status": "invalid",
@@ -311,6 +393,10 @@
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/healthcheck-duration-out-of-range",
+      "digest": "8baa8f4b6f9bbb649b9e85957ecc488ef94c44db788466f7e4849128ebe0fd93"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/key-renamed-dockerfile-inline",
@@ -425,6 +511,13 @@
       "digest": "9f55f2c26570df31df819cf50c45f871e3a8ce37ef5742544afdb73458a01621"
     },
     {
+      "fixture": "docs/guides/config-views/fixtures/secret-named-issue",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-views/fixtures/selector-paths",
       "digest": "2a62bd31d6ac56ae2bca8d37062f3cfefa5cc6e3aab985c4053cb49e9de3de78"
     },
@@ -433,6 +526,27 @@
       "invalid": {
         "status": "invalid",
         "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-dockerfile-hooks",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-events",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-global-storage",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
       }
     },
     {
@@ -454,6 +568,20 @@
       }
     },
     {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-questions",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-service-option",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/pantheon-app",
       "invalid": {
         "status": "invalid",
@@ -468,8 +596,16 @@
       }
     },
     {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
+      "digest": "54223ac7c648915dfc833b3bff23ff97763a4c435c76bd7d694fa393b830ed37"
+    },
+    {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
       "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
+    },
+    {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle",
+      "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
@@ -614,12 +750,28 @@
       "digest": "f0049e28195bfe88781ce531c40ed08c23b7e2ff0d623e2120948eb34fea7948"
     },
     {
+      "fixture": "docs/guides/events/fixtures/events-destroy-order",
+      "digest": "a70a40557f51680a1cc19f93800980ff5ee6b003cb5adbc59a21de9220657989"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-ephemeral",
+      "digest": "b75e26b0152682dbbf6e51a3c652bcedffdfa5fc4aa231d71d79a833f270c46d"
+    },
+    {
       "fixture": "docs/guides/events/fixtures/events-failure",
       "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-host-shell",
       "digest": "463575fafc436d835d47cf49ddd68532d0d761598f9df741a61297e839176505"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-pre-start-container",
+      "digest": "d287c66215bd9cd8313e659b3518e22f4746b60a36271d1b71b79a62f0e852f9"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-stopped-service",
+      "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
@@ -826,6 +978,10 @@
       "digest": "38bea87cbb745818b7960bc0079e07d5e38e2e7ef3ed2f4dc0fc4b91bc452ed5"
     },
     {
+      "fixture": "docs/guides/flags-and-args/fixtures/prompt-demo",
+      "digest": "99ba742f16b93249391075408c18bb0ac1338331bbb0c5aaf8c4221fa3499778"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/shared-flag-names",
       "digest": "704c9f0a578b4efe0b4f5b89ea2c456d2b70260ea4b340cb6deb3ea32696fab0"
     },
@@ -933,12 +1089,8 @@
       }
     },
     {
-      "fixture": "docs/guides/jekyll-workflow/fixtures/park-builder",
-      "digest": "e3865d9d94bd35596147c95e1634edc7ff0cc7dd0933c7592df9381e4701a3d6"
-    },
-    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "d3019035a74d2d67e2bd5a41888bfebcb2568f3acbcbf3d827a833001393debc"
+      "digest": "fa948239492e630f53c64aa916a52d77fe93b2cc19e100a45f061bc6c9a5c937"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1241,7 +1393,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "5e42e2ecd4ebefeeb17dc586330347c3983d9b6e14f610448e6b87a253e229b9"
+      "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1344,6 +1496,14 @@
       "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
     },
     {
+      "fixture": "docs/guides/park-a-service/fixtures/park-demo",
+      "digest": "826c5a22da3cecbb2624bb4f8e3dce01e9fe724e29be77326f9e9efc61f120f6"
+    },
+    {
+      "fixture": "docs/guides/park-a-service/fixtures/park-dependent",
+      "digest": "caf99e385dfaaef0f081f610251a78fc4e52f86019dfe8c6f43784e0cc1b0ccb"
+    },
+    {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-app-step",
       "digest": "c54fde380023ae70fe8ecdac2e9bfbcc71cab8bdcbb7fbaa5f0ed6a22328a919"
     },
@@ -1436,6 +1596,21 @@
       "digest": "27fd3145b19886abc463f9f6ab2c842262a0e679bae6f5eefabe703e973a07a8"
     },
     {
+      "fixture": "docs/guides/php-settings/fixtures/nested-ini",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini-build",
+      "digest": "9ba0e617d20f16f5c078c6cb1f5942a46c3fcce1990318dcee16f94b928ba841"
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini",
+      "digest": "a9202755f3e4d2fe8ac8231b0330fed45966c112c7aabcbc1c930a56f39fa16b"
+    },
+    {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-81",
       "digest": "2e4033b02a8ec949b10a90bb8df60decb8c021911d1bf1e5a8fe80ec6a03e9f9"
     },
@@ -1500,6 +1675,10 @@
       "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
     },
     {
+      "fixture": "docs/guides/postgres/fixtures/postgres-19",
+      "digest": "925d46c7b574ea9d3ac0669596775ebb065f5690d92a5a205c00b277c8c44659"
+    },
+    {
       "fixture": "docs/guides/postgres/fixtures/postgres-demo",
       "digest": "a9c5d23d76c646f8f1c68d0663c3b8f9cb9a649b1d40fdbd2349946f0fde9e4c"
     },
@@ -1545,6 +1724,10 @@
     {
       "fixture": "docs/guides/python/fixtures/python-fastapi",
       "digest": "afda3bc4fa8c194a654244dbf4eaafdddf777bcdc4dbe566c0267429de898d8a"
+    },
+    {
+      "fixture": "docs/guides/python/fixtures/python-presets",
+      "digest": "2101fbf19c85986ddb9c168fe8e16dc79a8443900342d7123f7fe16369849535"
     },
     {
       "fixture": "docs/guides/python/fixtures/python-unsupported-webroot",
@@ -1646,11 +1829,56 @@
       "digest": "5d0db7f814bc733ac21ae9408e8582e07a77acc38933a0a80a49e38442e91e98"
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-clear",
+      "digest": "d4d25e128026c4219543385fa921a89ec074c848bea3ad0225e67bd9c375918a"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-duplicate",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-every",
+      "digest": "fe9ec39deefb806d0278babcd86e1cf594cd5f233eadbc9b7a53e4d87187fa5a"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-merge",
+      "digest": "2e8f901439b05c781d2c9a890e725d39ffd6cba01cdab1bd8d406906c372a592"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-override",
+      "digest": "717e99c11eb38fa79b7b3aa920eb568ddc53e3129d7ec623bac66b73b0b1b23b"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-template-name",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ConfigExpressionError"
+      }
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-multiline-every",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/schedule/fixtures/schedule-rejected-every",
       "invalid": {
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-rejected-zone",
+      "digest": "9ca4d99aeedac331d630b042b7283c50f03755fec491609d4e130cfef20c515e"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-status",
+      "digest": "bbebf4ac0bfb2867f3f8933e9341e647f55b5635ce849754a67ef27cb5d6e346"
     },
     {
       "fixture": "docs/guides/scripting-with-json/fixtures/project-script",
@@ -1679,12 +1907,24 @@
       "digest": "fdcbb2c31af9d73c7b9f5a98b5dd8f48de01d0beb5bfe8f20cb3fea0af887657"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env-layers",
+      "digest": "42189d316920457f32b9a5dee50cc7f8e44f400fc8d34f48530c6b5b9d602bd1"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
+      "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
       "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-direct-commands",
       "digest": "4d1e600e52a5916dd4e0c994cc18dc509253639c23f2b5bd3ea4470bd50e3c78"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-git-states",
+      "digest": "9defe54efdcb4dcfb11290c7eff5ebe8905de3cddc6e1ce470ffe07466172ec7"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",
@@ -1704,6 +1944,10 @@
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
+    },
+    {
+      "fixture": "docs/guides/service-logs/fixtures/select-services",
+      "digest": "2ea6efe58716a4c510e10ed0442a75cecab06a87e044ae899663acacc1f0dbef"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
@@ -1804,6 +2048,14 @@
       }
     },
     {
+      "fixture": "docs/guides/storage/fixtures/share-storage-refused",
+      "digest": "9fc05deeacc75428b6a51f6e71fd857e84de0075af35b8dc78eba7c821a47f9d"
+    },
+    {
+      "fixture": "docs/guides/storage/fixtures/share-storage",
+      "digest": "59e909575eec319c410dd96477e08d1981262a9d83bbdf76685a22377b1b1bb9"
+    },
+    {
       "fixture": "docs/guides/storage/fixtures/storage-reset",
       "digest": "74c13ef8258404dd47522f419b2de225c7408c3856e85b6e9cbaae5575f58013"
     },
@@ -1820,12 +2072,20 @@
       "digest": "e9428440bb6271110c980eb54f29938148919d6e1cf0c1922d27a3d54b9b2661"
     },
     {
+      "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
+      "digest": "2195f3709a283099f259f956db44070f4c2003c890e9a9de739b772ca4507510"
+    },
+    {
       "fixture": "docs/guides/task-events/fixtures/bracketed-build",
       "digest": "8e7de357c7c8233f06dcb6729348839a0b812cfc1db1b76c53e70ca0afccd178"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/build-body-fails",
       "digest": "68d0d388aac4224777dcbaa0bb8877537944562b0206e87d03f2499a221569e0"
+    },
+    {
+      "fixture": "docs/guides/task-events/fixtures/flag-selected-brackets",
+      "digest": "84f37d33922e0c38c4b2d6be5b922729f3ec463f914d9c1301c143f2eb8908fa"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/post-build-fails",
@@ -1893,6 +2153,10 @@
     {
       "fixture": "docs/guides/varnish/fixtures/varnish-unknown-backend",
       "digest": "8827f31b0a039e240264992e1edba873a77eee6806d3c8ea86a36d6de45166f7"
+    },
+    {
+      "fixture": "docs/guides/verbosity-and-debug/fixtures/quiet-progress-demo",
+      "digest": "30657fc30138f1baae6ec9c8f13d92267a34ae9417c012563f084ab2a09fefa7"
     },
     {
       "fixture": "docs/guides/vscode/fixtures/vscode-demo",
@@ -1963,6 +2227,10 @@
       "digest": "9e1f925484dd8798926b6344e8f74ebfcfc5bdadc403c6f275253683df351880"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/unselected-dependency",
+      "digest": "ba454823271be37550738786069a856758380b53b0440dd484b475c2d44feb90"
+    },
+    {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
       "digest": "9b28bcec504c195c9e8c25bb79846a817e0c5b8ae5b459fd441bc01976757626"
     },
@@ -2007,6 +2275,10 @@
       "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
+      "digest": "24dc953b459b1ea0138d5340bb91552478ae642f46a25c1195b89f72bf8d765d"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },
@@ -2022,8 +2294,16 @@
       }
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/empty-map-edits",
+      "digest": "c8ae9d0b8e8f41b4201f0e3dff19d18a5f9f321026f820de36320d4f0270aed9"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/empty-routes-overlay",
       "digest": "097f0e2646abd0984cb33c6aa15193c8018ddeb1883184e708d08ba82e85e98b"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/flow-list-edits",
+      "digest": "3727e4cf08c18b13f93fd4d0fbf536544a3cfa4ba6413caf7e676723a4753890"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/flow-mapping-rejected",
@@ -2031,6 +2311,10 @@
         "status": "invalid",
         "tag": "LandofileParseError"
       }
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/list-item-edits",
+      "digest": "499a9ca18b15fa7ea6a77a6d1ee3fad94e1db44805f105da800d920cac1c7f8b"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/merge-directives",
@@ -2199,9 +2483,9 @@
         "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
       },
       "after": {
-        "digest": "fc84b2a5df8fdccecb17abd939dd8351749a90c681b5a2fefc8a68ee470f9f57"
+        "digest": "ebaece9b35d9c102db35dcc86eacfe0b8eb3ed7b8805d07051e7dc1d80e54fc7"
       },
-      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level."
+      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level. The documentation example now uses APP_MODE instead of NODE_ENV (#3230), an authored fixture change."
     },
     "docs/guides/external-access/fixtures/external-access-demo": {
       "before": {
@@ -2244,9 +2528,9 @@
         "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
       },
       "after": {
-        "digest": "f6891378083ccbdc6f5c5ff383bc0d80343ce63a6ab04cb138c2bca1db424a5a"
+        "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
       },
-      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level."
+      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level. The fixture now sets its 2G memory limit with ini: on appserver instead of mounting a php.ini drop-in, so the encoded document drops that one mounts entry and adds ini.memory_limit."
     },
     "docs/guides/migrating-recipes/fixtures/bare-recipe": {
       "before": {
@@ -2406,9 +2690,9 @@
         "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
       },
       "after": {
-        "digest": "e5ad2e4df2be23ef9f03874331161a242e35d61ccc77c949868df0edca04e9e7"
+        "digest": "91ba4d4f236ce979e67ea05bdc8f0fc95e8c303d721436486f7f193eb8a6b3a0"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds read-only nginx and PHP ini mounts for the large-profile troubleshooting configuration. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, replaces the manual xhprof.ini bind mount with Lando's ini: key, and adds a read-only PHP ini mount that raises xhgui's memory limit. The image moves from xhgui/xhgui:0.23 to ghcr.io/perftools/xhgui:0.25, which carries its own upload limits. The composer tooling task sets wrapper: true so CLI flags pass through to Composer. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     }
   }
 }

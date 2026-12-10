@@ -9,6 +9,7 @@ import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-v
 import corePackage from "../../package.json";
 import { compileCliTo } from "../_support/compiled-cli.ts";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
+import { expectCompiledAuthorModulesLoad } from "./fixtures/compiled-author-modules.ts";
 import { stubContainerHelperDir } from "./fixtures/container-helper-stubs.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
@@ -38,7 +39,7 @@ const runCommand = async (cmd: Array<string>, options: RunCommandOptions = {}): 
   const proc = Bun.spawn({
     cmd,
     cwd: options.cwd ?? coreRoot,
-    ...(options.env === undefined ? {} : { env: options.env }),
+    env: options.env ?? { ...process.env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -149,29 +150,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
       });
     }
 
-    const tsAppRoot = resolve(relocatedRoot, "ts-app");
-    await mkdir(tsAppRoot);
-    await Bun.write(
-      resolve(tsAppRoot, ".lando.yml"),
-      "name: compiled-author\nservices:\n  web:\n    type: nginx\n",
-    );
-    await Bun.write(
-      resolve(tsAppRoot, ".lando.local.ts"),
-      `
-      import { defineLandofile } from "@lando/sdk";
-      import { Effect } from "effect";
-      export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: "host-modules" } } } }));
-    `,
-    );
-    const authorConfig = await runCommand([relocatedBinary, "app:config", "--format=json"], {
-      cwd: tsAppRoot,
-      env,
-    });
-    expect(authorConfig.exitCode, authorConfig.stderr + authorConfig.stdout).toBe(0);
-    expect(decodeEnvelope(authorConfig.stdout)).toMatchObject({
-      ok: true,
-      result: { landofile: { services: { web: { environment: { EXTRA: "host-modules" } } } } },
-    });
+    await expectCompiledAuthorModulesLoad(relocatedBinary, relocatedRoot, env);
 
     const jqOk = await runCommand([relocatedBinary, "version", "--jq", ".ok"], {
       cwd: appRoot,

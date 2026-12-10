@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -9,6 +9,7 @@ import { ensureRuntime } from "../src/ensure-runtime.ts";
 import { NFT_WRAPPER_SCRIPT, hasUsableManagedNft, managedNftBinPath } from "../src/nft-provision.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
 import type { ArtifactDownload } from "../src/runtime-bundle.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const pad = (value: string, length: number): string => value.padEnd(length, " ");
 
@@ -86,7 +87,7 @@ describe("ensureRuntime nft helper", () => {
     };
 
     try {
-      await mkdir(runtimeBinDir, { recursive: true });
+      await installLinuxRuntimeFixture(runtimeBinDir);
       await writeFile(pidPath, "4321");
       await writeFile(`${pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: spec.env }));
       await Effect.runPromise(

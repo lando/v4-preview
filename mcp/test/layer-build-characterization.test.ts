@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { TEST_BUILT_IN_COMMANDS } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { Context, Effect, Layer } from "effect";
 import { McpRuntimeConfig, McpService } from "../src/service.ts";
@@ -13,6 +14,7 @@ test("MCP builds once per runtime, reuses it for nested provide, and builds fres
       Layer.mergeAll(
         TestMcpCommandExecutor,
         Layer.succeed(McpRuntimeConfig, {
+          builtInCommands: TEST_BUILT_IN_COMMANDS,
           cwd: process.cwd(),
           env: { ...process.env },
           commandEntries: [],

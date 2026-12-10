@@ -111,8 +111,8 @@ test("merges every problem sharing a script id into one cached diagnostic", asyn
       diagnostic: {
         omittedIssueCount: 0,
         issues: [
-          { reason: "unsupported-key", path: ["engine"] },
-          { reason: "other-scope", path: ["env", "SITE"] },
+          { reason: "unsupported-key", path: ["engine"], line: 2, column: 3 },
+          { reason: "other-scope", path: ["env", "SITE"], line: 4, column: 5 },
         ],
       },
     });

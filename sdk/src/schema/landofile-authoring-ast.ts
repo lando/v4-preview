@@ -171,7 +171,13 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
         if (node.annotations?.["lando/map-input"] !== true) return node;
         const project = node.annotations.toCodecJson;
         const projection: unknown = typeof project === "function" ? project(node.typeParameters) : undefined;
-        return projection instanceof AST.Link ? derive(projection.to, allowExpression) : node;
+        if (!(projection instanceof AST.Link)) return node;
+        const derived = derive(projection.to, allowExpression);
+        // The projection's last check owns its resolved annotations; keep the field's own description.
+        const description = AST.resolveDescription(node);
+        return description === undefined || AST.resolveDescription(derived) !== undefined
+          ? derived
+          : Schema.make<Schema.Codec<unknown>>(derived).annotate({ description }).ast;
       }
       case "Objects": {
         const annotations = authoringAnnotations(node, options.partial);

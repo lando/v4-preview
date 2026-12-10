@@ -4,8 +4,8 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceConfig, ServiceName, effectiveReadiness } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import diagnostics from "../../src/global-services/diagnostics.ts";
 import { buildTraefikServiceConfig } from "../../src/global-services/traefik.ts";
@@ -31,7 +31,7 @@ test("the bundled Traefik plan gates startup on ping with subsecond retries", as
   );
 
   const plan = await Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, TestRuntimeProvider.capabilities)).pipe(
+    planWithCapabilities(compiled, TestRuntimeProvider.capabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),

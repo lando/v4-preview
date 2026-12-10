@@ -241,7 +241,6 @@ const makeLayer = (options: {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(options.provider),
       }),
     ),
@@ -254,7 +253,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
     { argv: ["--service", "database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "psql"], service: "database", command: ["psql"] },
-    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "psql"] },
+    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "--", "psql"] },
     { argv: ["database", "--user", "root", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["web", "--", "-tool"], service: "web", command: ["-tool"] },
     { argv: ["-s", "web", "--", "-tool"], service: "web", command: ["-tool"] },
@@ -295,6 +294,53 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
       expect(calls).toHaveLength(0);
     },
   );
+
+  test.each([
+    // `--no-interactive` before the command is Lando's; after `--` it belongs to the command.
+    { argv: ["--no-interactive", "--", "echo", "hi"], command: ["echo", "hi"] },
+    { argv: ["-s", "web", "--no-interactive", "--", "echo", "hi"], command: ["echo", "hi"] },
+    { argv: ["web", "--", "my-tool", "--no-interactive"], command: ["my-tool", "--no-interactive"] },
+    { argv: ["--", "my-tool", "--no-interactive"], command: ["my-tool", "--no-interactive"] },
+  ])("#2171 hands --no-interactive to Lando or the command by position (%j)", async ({ argv, command }) => {
+    const plan = makePlan([makeService("web")], "web");
+    const { provider, calls } = makeProvider([{ exitCode: 0 }]);
+    const input = compiledCommandInputFromArgv("app:exec", argv);
+
+    await Effect.runPromise(
+      execSpec
+        .run({ ...input, interaction: "non-interactive" })
+        .pipe(Effect.provide(makeLayer({ landofile: { name: "scenario" }, plan, provider }))),
+    );
+
+    expect(calls[0]?.command).toEqual(command);
+  });
+
+  test("refuses -i together with --no-interactive before anything runs", () => {
+    // Given an invocation that both attaches and detaches the keyboard.
+    const input = compiledCommandInputFromArgv("app:exec", ["-i", "--no-interactive", "--", "cat"]);
+
+    // When the dispatch boundary validates it.
+    const error = execSpec.validateInput?.(input);
+
+    // Then it is a usage error naming both spellings.
+    expect(error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      target: "app:exec",
+      field: "interactive",
+      reason: "conflict",
+    });
+    expect(error?.message).toContain("--interactive");
+    expect(error?.message).toContain("--no-interactive");
+  });
+
+  test.each([
+    [["-i", "--", "cat"]],
+    [["--no-interactive", "--", "cat"]],
+    [["--", "cat"]],
+    [["--", "cat", "-i"]],
+  ])("accepts the coherent keyboard invocation %j", (argv) => {
+    expect(execSpec.validateInput?.(compiledCommandInputFromArgv("app:exec", argv))).toBeUndefined();
+  });
 
   test("#2171 preserves dash command argv for library calls without CLI provenance", async () => {
     const plan = makePlan([makeService("web")], "web");
@@ -700,7 +746,6 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () =>
           Effect.fail(
             new ProviderUnavailableError({

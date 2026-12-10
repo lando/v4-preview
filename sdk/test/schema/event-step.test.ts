@@ -9,6 +9,7 @@ const decodeOptions = [undefined, { onExcessProperty: "error" }] as const;
 const acceptedSteps = [
   "echo string",
   { cmd: "echo object", if: "{{ event.ready }}", silent: true },
+  { cmd: "npm ci", service: "web", ephemeral: true },
   { task: "prepare", vars: { MODE: "fast", RETRIES: 2, ENABLED: true }, if: true, silent: false },
   {
     command: "app:info",
@@ -54,6 +55,7 @@ describe("EventStep", () => {
     "dir",
     "env",
     "user",
+    "ephemeral",
     "ignoreError",
     "if",
     "silent",

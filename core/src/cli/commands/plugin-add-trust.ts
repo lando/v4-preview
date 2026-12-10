@@ -1,4 +1,4 @@
-import { InteractionRequiredError, NotImplementedError } from "@lando/sdk/errors";
+import { PluginTrustRequiredError } from "@lando/sdk/errors";
 import type { PluginTrustStore as PersistentPluginTrustStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { makePromiseInteractionPrompter } from "../../interaction/prompter";
@@ -6,6 +6,21 @@ import { makeInteractionService } from "../../interaction/service";
 import type { PluginAddOptions, PluginTrustStore } from "./plugin-add-options";
 
 export const globalTrustStore: PluginTrustStore = new Set<string>();
+
+const trustRequired = (
+  plugin: string,
+  spec: string,
+  reason: PluginTrustRequiredError["reason"],
+): PluginTrustRequiredError =>
+  new PluginTrustRequiredError({
+    plugin,
+    reason,
+    message:
+      reason === "declined"
+        ? `Plugin ${plugin} was not installed because you declined to trust it as host code.`
+        : `Plugin ${plugin} runs as trusted host code, and Lando cannot ask you to trust it without an interactive terminal.`,
+    remediation: `Review ${plugin}, then re-run \`lando plugin:add ${spec} --trust\`, or save trust first with \`lando plugin:trust ${plugin}\`.`,
+  });
 
 export const ensureTrust = async (
   identity: { readonly packageName: string; readonly manifestName: string },
@@ -27,12 +42,7 @@ export const ensureTrust = async (
     if (persistentStore !== undefined) await Effect.runPromise(persistentStore.trustPlugin(trustName));
     return "flag";
   }
-  if (options.nonInteractive === true)
-    throw new InteractionRequiredError({
-      message: "Plugin trust prompt cannot run non-interactively without --trust.",
-      promptName: "trust",
-      remediation: `Re-run \`lando plugin:add ${options.spec} --trust\` to confirm the plugin should run as trusted host code, or persist trust first with \`lando plugin:trust <name>\`.`,
-    });
+  if (options.nonInteractive === true) throw trustRequired(trustName, options.spec, "non-interactive");
   const ok =
     options.prompter === undefined
       ? await (options.interaction ?? makePromiseInteractionPrompter(makeInteractionService())).confirm({
@@ -41,12 +51,7 @@ export const ensureTrust = async (
           default: false,
         })
       : await options.prompter.confirmTrust({ pluginName: identity.manifestName, spec: options.spec });
-  if (!ok)
-    throw new NotImplementedError({
-      message: `User declined to trust plugin ${identity.manifestName}.`,
-      commandId: "meta:plugin:add",
-      remediation: "Re-run with --trust if you intend to trust the plugin as host code.",
-    });
+  if (!ok) throw trustRequired(trustName, options.spec, "declined");
   store.add(trustName);
   return "prompt";
 };

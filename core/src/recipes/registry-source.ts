@@ -8,7 +8,10 @@
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 
 import { RecipeSourceError, causeMessage } from "@lando/sdk/errors";
-import type { RecipeRegistryResponse as RecipeRegistryResponseType } from "@lando/sdk/schema";
+import type {
+  LandoCommandWarning,
+  RecipeRegistryResponse as RecipeRegistryResponseType,
+} from "@lando/sdk/schema";
 import { RecipeRegistryResponse } from "@lando/sdk/schema";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Schema } from "effect";
@@ -30,7 +33,7 @@ export interface ResolveRegistryRecipeSourceOptions {
   readonly signal?: AbortSignal;
   readonly registryClient?: RecipeRegistryClient;
   readonly path?: string;
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
 }
 
 const sourceError = (input: {

@@ -7,6 +7,7 @@ import {
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
 import type { TransactionOptions } from "@lando/managed-file/transaction";
 import {
+  type ConfigError,
   ConfigTranslateError,
   ConfigTranslateNoTranslatorsError,
   type ConfigTranslatorConflictError,
@@ -73,6 +74,7 @@ export interface AppConfigTranslateOptions {
 
 export type AppConfigTranslateError =
   | LandofileNotFoundError
+  | ConfigError
   | LandofileFormConflictError
   | LandofileParseError
   | NotImplementedError

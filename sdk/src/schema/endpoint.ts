@@ -1,5 +1,5 @@
 import { Effect, Schema, SchemaGetter, SchemaIssue } from "effect";
-
+import { BindAddress } from "./bind-address.ts";
 import {
   EndpointNetworkProtocol,
   EndpointShorthand,
@@ -8,33 +8,6 @@ import {
 } from "./endpoint-shorthand.ts";
 import { PortNumber, PortablePath } from "./primitives.ts";
 import { scanFields } from "./scan-fields.ts";
-
-const IPV4_PATTERN = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/u;
-
-const isBindAddress = (value: string): boolean => {
-  if (IPV4_PATTERN.test(value)) {
-    return value.split(".").every((part) => Number(part) <= 255);
-  }
-  if (!value.includes(":")) return false;
-  try {
-    return new URL(`http://[${value}]/`).hostname.length > 2;
-  } catch {
-    return false;
-  }
-};
-
-/** Host IP address used for explicit endpoint publication. */
-export const BindAddress = Schema.String.annotate({
-  description: "IPv4 or IPv6 host address to bind a published port to.",
-}).pipe(
-  Schema.check(
-    Schema.makeFilter(isBindAddress, {
-      message: "Expected an IPv4 or IPv6 bind address.",
-      toJsonSchema: () => ({ format: "ip" }),
-    }),
-  ),
-);
-export type BindAddress = typeof BindAddress.Type;
 
 export const EndpointPublication = Schema.Struct({
   bindAddress: Schema.optionalKey(BindAddress).annotateKey({
@@ -188,7 +161,10 @@ export const PublishedEndpoint = Schema.Struct({
 });
 export type PublishedEndpoint = typeof PublishedEndpoint.Type;
 
-export const EndpointPlan = Schema.Union([InternalEndpoint, PublishedEndpoint]);
+export const EndpointPlan = Schema.Union([InternalEndpoint, PublishedEndpoint]).annotate({
+  description:
+    "Resolved service listener in an application plan, either an internal network listener or Unix socket, or a network listener published to a host port.",
+});
 export type EndpointPlan = typeof EndpointPlan.Type;
 
 export const ObservedPublication = Schema.Struct({

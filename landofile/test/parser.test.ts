@@ -292,6 +292,8 @@ describe("parseLandofile — native YAML references", () => {
       7,
     ],
     ["duplicate anchor", "first: &dup one\nsecond: &dup two", /Duplicate YAML anchor/, 2, 9],
+    ["second anchor", "value: &a &b one", /only one anchor/, 1, 11],
+    ["second anchor on a flow item", "value: [&a &b one]", /only one anchor/, 1, 12],
   ] as const)("rejects a %s with location and remediation", async (_name, content, message, line, column) => {
     const error = await parseFailure(content);
 

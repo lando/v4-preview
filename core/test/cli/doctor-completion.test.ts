@@ -42,7 +42,6 @@ const providerReport = async (state: "running" | "idle" | "failure"): Promise<Do
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([ProviderId.make(provider.id)]),
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),

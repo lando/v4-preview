@@ -1,5 +1,4 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
 import type { ValueWithOrigins } from "@lando/sdk/landofile";
 import { Effect, Predicate } from "effect";
 import { rejectComposeKeys } from "./compose/rejections.ts";
@@ -39,7 +38,11 @@ export const parseFragment = Effect.fnUntraced(function* (
           layer,
           document: parsed,
           content: fragment.content,
-          digest: sha256Hex(fragment.content),
+          digest: fragment.digest,
+          include: {
+            kind: fragment.kind,
+            location: fragment.locked ? "remote" : fragment.userOwned ? "user" : "app",
+          },
         },
       ]
     : [];

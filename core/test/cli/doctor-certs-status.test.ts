@@ -48,7 +48,7 @@ describe("certificate authority doctor status", () => {
     expect(status).toEqual({ _tag: "selected", id: "mkcert", trusted: true, trustStores: [] });
   });
 
-  test("carries the authority's trust stores with redacted location, detail, and remediation", async () => {
+  test("carries the authority's trust stores with redacted name, location, detail, and remediation", async () => {
     // Given
     const authority = {
       ...makeTestCertificateAuthority(),
@@ -56,12 +56,12 @@ describe("certificate authority doctor status", () => {
       trustStores: Effect.succeed([
         { id: "system", name: "System trust store", state: "trusted" as const },
         {
-          id: "homebrew",
-          name: "Homebrew CA bundle",
-          location: "/home/secret/.linuxbrew/etc/ca-certificates/cert.pem",
+          id: "nss",
+          name: "Firefox (default-release, /home/secret/xdg)",
+          location: "/home/secret/xdg/mozilla/firefox/xyz.default-release",
           state: "untrusted" as const,
           reason: "missing",
-          detail: "secret bundle lacks the root.",
+          detail: "secret profile lacks the root.",
           remediation: "Run `lando setup` as secret.",
         },
       ]),
@@ -78,12 +78,12 @@ describe("certificate authority doctor status", () => {
       trustStores: [
         { id: "system", name: "System trust store", state: "trusted" },
         {
-          id: "homebrew",
-          name: "Homebrew CA bundle",
-          location: "/home/[redacted]/.linuxbrew/etc/ca-certificates/cert.pem",
+          id: "nss",
+          name: "Firefox (default-release, /home/[redacted]/xdg)",
+          location: "/home/[redacted]/xdg/mozilla/firefox/xyz.default-release",
           state: "untrusted",
           reason: "missing",
-          detail: "[redacted] bundle lacks the root.",
+          detail: "[redacted] profile lacks the root.",
           remediation: "Run `lando setup` as [redacted].",
         },
       ],

@@ -8,7 +8,7 @@
  * Integrity: missing integrity/shasum fails (store policy).
  */
 import { join } from "node:path";
-import { RecipeSourceError, causeMessage } from "@lando/sdk/errors";
+import { RecipeManifestValidationError, RecipeSourceError, causeMessage } from "@lando/sdk/errors";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 
@@ -107,7 +107,7 @@ export const resolveNpmRecipeSource = async (
       throw sourceError(input);
     },
   }).catch((cause) => {
-    if (cause instanceof RecipeSourceError) throw cause;
+    if (cause instanceof RecipeSourceError || cause instanceof RecipeManifestValidationError) throw cause;
     throw sourceError({
       message: `Could not resolve npm recipe manifest for ${options.package}: ${causeMessage(cause)}`,
       source: options.package,

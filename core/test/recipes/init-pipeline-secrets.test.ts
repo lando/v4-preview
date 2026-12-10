@@ -34,7 +34,6 @@ test.each([
             disposition: { kind: "secret-store", field: cacheField },
           },
         ],
-        postInit: [],
       },
       answers: { php: "8.3", webroot: "web" },
       secretAnswers: {

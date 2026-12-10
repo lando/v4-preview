@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type AppPlan,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   CLONED_SERVICE_PROVENANCE_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   type DataStorePlan,
@@ -144,6 +145,40 @@ describe("selected stores", () => {
     const selectedPlan = Effect.runSync(selectRestartPlan(appPlan, [ServiceName.make("worker")]));
     expect(storeNames(selectedPlan)).toEqual(["pip-cache", "venv-store"]);
   });
+
+  const prepareJob = service("web-prepare", {
+    mounts: [placedAt("web-data", "/var/www")],
+    extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" } },
+  });
+  const preparedWeb = service("web", {
+    dependsOn: [...startedAfter("db"), ...preparedBy("web-prepare")],
+    mounts: [placedAt("web-data", "/var/www")],
+  });
+  const withPrepare = {
+    ...appPlan,
+    services: { ...appPlan.services, [preparedWeb.name]: preparedWeb, [prepareJob.name]: prepareJob },
+  };
+
+  test("selectRestartPlan brings the build.prepare job of a selected service", () => {
+    // When
+    const selectedPlan = Effect.runSync(selectRestartPlan(withPrepare, [ServiceName.make("web")]));
+
+    // Then
+    expect(Object.keys(selectedPlan.services).toSorted()).toEqual(["web", "web-prepare"]);
+  });
+
+  test.each(["restart", "rebuild"] as const)(
+    "a %s of a build.prepare job alone brings the service it prepares",
+    (operation) => {
+      // When
+      const select = operation === "restart" ? selectRestartPlan : selectRebuildPlan;
+      const selectedPlan = Effect.runSync(select(withPrepare, [ServiceName.make("web-prepare")]));
+
+      // Then
+      expect(Object.keys(selectedPlan.services)).toContain("web");
+      expect(Object.keys(selectedPlan.services)).toContain("web-prepare");
+    },
+  );
 
   test("selectInfoPlan keeps only the stores its selected services mount", () => {
     const selectedPlan = Effect.runSync(selectInfoPlan(appPlan, [ServiceName.make("web")]));

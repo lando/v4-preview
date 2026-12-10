@@ -5,6 +5,7 @@ import {
   execAppRedactionTokens,
 } from "@lando/engine/operations/exec";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
+import { CommandInputValidationError } from "@lando/sdk/errors";
 import { ExecAppResult, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
@@ -34,10 +35,42 @@ const execFlags = {
   cwd: Flags.string({ description: "Working directory inside the service." }),
   interactive: Flags.boolean({
     char: "i",
-    description: "Attach your terminal keyboard to the command. Piped stdin is always attached.",
-    default: false,
+    description:
+      "Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached.",
+  }),
+  "no-interactive": Flags.boolean({
+    description: "Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached.",
   }),
 };
+
+/**
+ * An exec call attaches the keyboard when it is a person at a terminal, unless
+ * the caller detached it. A machine format, MCP call, or any other structured
+ * caller never attaches one.
+ */
+const execKeyboardInteractive = (input: {
+  readonly flags: Readonly<Record<string, unknown>>;
+  readonly machine: boolean;
+  readonly stdinIsTTY: boolean;
+  readonly stdoutIsTTY: boolean;
+}): boolean =>
+  !input.machine &&
+  (booleanFlag(input.flags, "interactive") ||
+    (!booleanFlag(input.flags, "no-interactive") && input.stdinIsTTY && input.stdoutIsTTY));
+
+const execInteractiveConflict = (
+  flags: Readonly<Record<string, unknown>>,
+): CommandInputValidationError | undefined =>
+  booleanFlag(flags, "interactive") && booleanFlag(flags, "no-interactive")
+    ? new CommandInputValidationError({
+        message: "lando exec: --interactive cannot be combined with --no-interactive.",
+        target: "app:exec",
+        field: "interactive",
+        kind: "flag",
+        reason: "conflict",
+        remediation: "Keep --interactive to attach your terminal keyboard, or --no-interactive to detach it.",
+      })
+    : undefined;
 
 // Where the user typed `--` among the command words, or -1 without one.
 const cliSeparatorAt = (input: unknown): number =>
@@ -70,6 +103,8 @@ export const execSpec: LandoCommandSpec<ExecAppResult, ExecAppError, ExecAppServ
   },
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
+  validateInput: (input) => execInteractiveConflict(specFlagsOf(input)),
   run: Effect.fn("ExecCommand.run")(function* (input: unknown) {
     const invocation = yield* CliInvocation;
     const flags = specFlagsOf(input);
@@ -101,7 +136,12 @@ export const execSpec: LandoCommandSpec<ExecAppResult, ExecAppError, ExecAppServ
       input.interaction === "non-interactive";
     if (!execInputUsesCliHostIo(input) || nonInteractive)
       return yield* execApp({ ...base, tty: false, interactive: false });
-    const interactive = !machine && booleanFlag(flags, "interactive");
+    const interactive = execKeyboardInteractive({
+      flags,
+      machine,
+      stdinIsTTY: invocation.io.stdinIsTTY === true,
+      stdoutIsTTY: invocation.io.stdoutIsTTY === true,
+    });
     const resolved = resolveCliExecHostIo({
       invocation,
       base,

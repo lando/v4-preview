@@ -262,7 +262,6 @@ export const makeHarness = async (
           ),
         appliedPlansFor: (root) => Effect.sync(() => (recordedPlan?.root === root ? [recordedPlan] : [])),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (plan) =>
           Effect.sync(() => {
             selectedProviders.push(typeof plan === "object" ? String(plan.provider) : (plan ?? "default"));

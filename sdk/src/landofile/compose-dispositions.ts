@@ -255,6 +255,14 @@ const exactRejectedAdvice: ReadonlyArray<readonly [paths: ReadonlyArray<string>,
     },
   ],
   [
+    ["build.ssh"],
+    {
+      rationale: "Lando's image builds cannot reach your SSH agent or keys.",
+      remediation: () =>
+        "Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts.",
+    },
+  ],
+  [
     ["jobs"],
     {
       rationale: "Lando does not run Compose jobs.",

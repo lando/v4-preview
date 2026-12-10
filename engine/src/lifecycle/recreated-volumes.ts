@@ -9,6 +9,8 @@ import type {
   VolumeMountPlan,
 } from "@lando/sdk/schema";
 import {
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
   planAppIdentity,
@@ -40,6 +42,8 @@ const mountingService = (
       // The job's own mount is managed too, not just its consumers' mounts.
       if (Schema.is(DependencyEnvironmentJob)(service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]))
         continue;
+      // A prepare job mounts its service's volumes; the service answers for them.
+      if (Schema.is(BuildPrepareJob)(service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY])) continue;
       if (isDependencyEnvironmentStore(baseline, service, mount)) continue;
       return { service, mount };
     }

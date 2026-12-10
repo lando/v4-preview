@@ -102,8 +102,10 @@ const processShellIO: ShellIO = {
     return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
   },
   onResize: (listener) => {
-    (process as NodeJS.EventEmitter).on("SIGWINCH", listener);
-    return () => (process as NodeJS.EventEmitter).off("SIGWINCH", listener);
+    // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the
+    // new one, as `lando exec` and `lando ssh` already rely on.
+    process.stdout.on("resize", listener);
+    return () => process.stdout.off("resize", listener);
   },
 };
 
@@ -237,12 +239,10 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   }
 
   const landofileService = yield* LandofileService;
-  const planner = yield* AppPlanner;
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities);
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile));
 
   if (options.service !== undefined && options.service.length > 0) {
     const io =

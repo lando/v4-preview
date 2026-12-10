@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 import { routerEnabledFrom } from "../config/router-config.ts";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
@@ -35,8 +36,10 @@ import { servicePullPolicy } from "./pull-policy.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import {
   agentSocketCapabilityErrors,
+  assertEphemeralStepsSupported,
   assertRouteNetworkingSupported,
   assertServiceInitSupported,
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
@@ -83,8 +86,8 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
   resolution: ResolvedLandofile,
   alternatives: ReadonlyArray<ProviderAlternative>,
 ): Effect.fn.Return<readonly CapabilityIssue[]> {
-  const { capabilities, provider, landofile } = resolution;
-  if (capabilities === undefined)
+  const { placement, provider, landofile } = resolution;
+  if (placement === undefined)
     return [
       {
         rule: "landofile.capability",
@@ -95,6 +98,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
           "Install or select a provider with an offline capability declaration, or run lando start to check runtime capabilities.",
       },
     ];
+  const { capabilities } = placement;
   const context = { provider, capabilities, alternatives };
   const issues: CapabilityIssue[] = [];
   const ssh = resolveSshAgentIntent({ landofile, globalConfig: resolution.globalConfig });
@@ -178,13 +182,12 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     }))
       record(error, error.feature === "lando.gpg-agent" ? ["gpgAgent", "forward"] : ["sshAgent"]);
     const pullPolicy = servicePullPolicy(config);
+    const mountIntent = mountResourceIntent(mounts);
     for (const error of serviceResourceCapabilityErrors(provider, capabilities, {
       name,
-      bindMounts:
-        (seed.resolution.base === "lando" && config.appMount !== false) ||
-        mounts.some((mount) => mount.type === "bind"),
+      bindMounts: (seed.resolution.base === "lando" && config.appMount !== false) || mountIntent.bindMounts,
       artifactBuild: config.build !== undefined && isComposeBuild(config.build),
-      persistentStorage: mounts.some((mount) => mount.type === "volume"),
+      persistentStorage: mountIntent.persistentStorage,
       ...(pullPolicy === undefined ? {} : { pullPolicy }),
     }))
       record(error);
@@ -221,6 +224,13 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       capabilities,
       routerEnabledFrom(resolution.globalConfig?.router, landofile.router) &&
         [...resolution.routes.values()].some((routes) => (routes?.length ?? 0) > 0),
+    ),
+  );
+  yield* check(
+    assertEphemeralStepsSupported(
+      provider,
+      capabilities,
+      Object.values(landofile.events ?? {}).some((steps) => (steps ?? []).some(isEphemeralStep)),
     ),
   );
   for (const { feature } of resolution.endpointProjection.preparedApp.activations) {

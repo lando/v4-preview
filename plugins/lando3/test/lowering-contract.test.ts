@@ -17,7 +17,7 @@ import {
   nonPortableServiceKey,
   rejectedComposeKey,
   rewrittenServiceKey,
-  unsafeBuildSource,
+  unsupportedRemoteContext,
   unsupportedServiceKey,
   unsupportedVersion,
 } from "../src/service-diagnostics.ts";
@@ -210,11 +210,7 @@ const factories: ReadonlyArray<
     "unsupported",
     (ctx) => rejectedComposeKey({ ctx, relative: ["overrides", "tty"], key: "tty" }),
   ],
-  [
-    "build",
-    "unsupported",
-    (ctx) => unsafeBuildSource({ ctx, relative: ["build"], detail: "Remote source." }),
-  ],
+  ["build", "unsupported", (ctx) => unsupportedRemoteContext({ ctx, relative: ["build"] })],
 ];
 
 describe("service diagnostics", () => {

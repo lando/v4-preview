@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InvalidConfigFile } from "@lando/paths/config-sources";
+import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { PluginRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 
@@ -131,11 +131,11 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/quoted/data");
   });
 
-  test("a nested userDataRoot block is ignored and falls back to the default", () => {
+  test("a nested userDataRoot block refuses root selection", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot:\n  nested: value\n");
 
-    expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigRoot);
   });
 
   test("config.yml without userDataRoot falls back to the platform default", () => {
@@ -171,16 +171,26 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/explicit");
   });
 
-  test("a YAML null userDataRoot falls back instead of becoming the literal path 'null'", () => {
+  test("a YAML null userDataRoot refuses root selection", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot: null\n");
 
-    expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigRoot);
   });
 
-  test("unsupported flow syntax cannot select a data directory", () => {
+  test("a list userDataRoot cannot select a data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot: [unsupported]\n");
+
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigRoot);
+    expect(() => resolveUserDataRoot()).toThrow(/Expected a non-empty path string/);
+    process.env.LANDO_USER_DATA_ROOT = "/explicit";
+    expect(resolveUserDataRoot()).toBe("/explicit");
+  });
+
+  test("an unterminated flow list cannot select a data directory", () => {
+    setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
+    writeConfig("userDataRoot: [unsupported\n");
 
     expect(() => resolveUserDataRoot()).toThrow(InvalidConfigFile);
     expect(() => resolveUserDataRoot()).toThrow(/line 1, column 15/);
@@ -190,7 +200,7 @@ describe("config.yml userDataRoot layer", () => {
 
   test("standalone plugin discovery rejects an unreadable root through its failure channel", async () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
-    writeConfig("notes: |\n  not a root\n");
+    writeConfig("notes:\n\tinvalid: not a root\n");
 
     const result = await Effect.runPromise(
       Effect.flatMap(PluginRegistry, (registry) => registry.list).pipe(
@@ -219,7 +229,7 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/from/overlay/config");
   });
 
-  test("LANDO_CONFIG__user_conf_root wins over LANDO_USER_CONF_ROOT for the config.yml path", () => {
+  test("conflicting config discovery roots refuse data-root resolution", () => {
     const ignoredRoot = mkdtempSync(join(tmpdir(), "lando-conf-ignored-"));
     writeFileSync(join(ignoredRoot, "config.yml"), "userDataRoot: /from/ignored\n");
     setEnv({
@@ -231,7 +241,7 @@ describe("config.yml userDataRoot layer", () => {
     writeConfig("userDataRoot: /from/overlay\n");
 
     try {
-      expect(resolveUserDataRoot()).toBe("/from/overlay");
+      expect(() => resolveUserDataRoot()).toThrow(RejectedEnvRoot);
     } finally {
       rmSync(ignoredRoot, { recursive: true, force: true });
     }

@@ -14,9 +14,17 @@ export class ConfigKeyNotFoundError extends Schema.TaggedError<ConfigKeyNotFound
   },
 ) {}
 
+// Bun populates Error.line/column from the stack unless explicitly assigned.
+const configErrorCoordinate = Schema.UndefinedOr(Schema.Number).pipe(
+  Schema.withDecodingDefault(Effect.succeed(undefined)),
+  Schema.withConstructorDefault(Effect.succeed(undefined)),
+);
+
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {
   message: Schema.String,
   path: Schema.optional(Schema.String),
+  line: configErrorCoordinate,
+  column: configErrorCoordinate,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   issues: Schema.optional(Schema.Array(ValidationIssue)),
   cause: Schema.optional(Schema.Unknown),

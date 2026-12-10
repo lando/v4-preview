@@ -1,4 +1,5 @@
 import { serialize } from "node:v8";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ToolingInputDeclaration } from "@lando/sdk/schema";
@@ -11,12 +12,18 @@ import {
 export const input = Result.getOrThrowWith(
   normalizeToolingInput("deploy", {
     flags: {
-      environment: { alias: "e", choices: ["dev", "prod"], default: "dev", description: "Environment" },
+      environment: {
+        alias: "e",
+        choices: ["dev", "prod"],
+        default: "dev",
+        description: "Environment",
+        prompt: { message: "Which environment?" },
+      },
       force: { boolean: true, default: false },
       token: { sensitive: true },
     },
     args: {
-      target: { order: 0, required: true, choices: ["web", "worker"] },
+      target: { order: 0, required: true, choices: ["web", "worker"], prompt: { message: "Which target?" } },
       count: { order: 1, default: 2, description: "Count" },
     },
   }),
@@ -42,7 +49,12 @@ export const app = {
   sourceContentHash: sha256Hex("name: codec\n"),
   sourceLocalIncludePaths: ["/app/.lando.local.yml"],
   sourceReferencedFiles: [
-    { absolutePath: "/app/value.txt", size: 5, mtimeMs: 10, sha256: sha256Hex("value") },
+    {
+      absolutePath: "/app/value.txt",
+      size: 5,
+      mtimeMs: 10,
+      sha256: landofileSourceDigest(new TextEncoder().encode("value")),
+    },
   ],
   sourceScripts: [{ relativePath: ".lando/scripts/check.bun.sh", sha256: sha256Hex("metadata") }],
   sourceMtimeMs: 10,

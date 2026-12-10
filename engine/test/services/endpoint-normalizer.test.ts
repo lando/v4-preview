@@ -153,3 +153,43 @@ test.each([
     for (const error of errors) expect(error?.issues?.[0]?.message).toContain("9000/tcp");
   }
 });
+
+test("plans every explicit bind address in its canonical spelling without rewriting declarations", () => {
+  // Given
+  const feature: EndpointPlan = {
+    kind: "published",
+    port: 9000,
+    protocol: "tcp",
+    publication: { bindAddress: "FD00:0:0:0:0:0:0:A", hostPort: 19000 },
+  };
+  const ported = Schema.decodeUnknownSync(ServiceConfig)({
+    ports: [
+      { target: 8080, published: 18080, host_ip: "0:0:0:0:0:0:0:1" },
+      { target: 8080, published: 18080, host_ip: "::1" },
+    ],
+  });
+  const declared = Schema.decodeUnknownSync(ServiceConfig)({
+    endpoints: [
+      { kind: "published", port: 3000, protocol: "tcp", publication: { bindAddress: "FE80:0:0:0:0:0:0:1" } },
+    ],
+  });
+  // When
+  const fromPorts = normalizeEndpoints([feature], ported);
+  const fromEndpoints = normalizeEndpoints([], declared);
+  // Then
+  expect(fromPorts).toEqual([
+    {
+      kind: "published",
+      port: 9000,
+      protocol: "tcp",
+      publication: { bindAddress: "fd00::a", hostPort: 19000 },
+    },
+    { kind: "published", port: 8080, protocol: "tcp", publication: { bindAddress: "::1", hostPort: 18080 } },
+  ]);
+  expect(fromEndpoints).toEqual([
+    { kind: "published", port: 3000, protocol: "tcp", publication: { bindAddress: "fe80::1" } },
+  ]);
+  expect(feature).toMatchObject({ publication: { bindAddress: "FD00:0:0:0:0:0:0:A" } });
+  expect(ported.ports?.[0]?.hostIp).toBe("0:0:0:0:0:0:0:1");
+  expect(declared.endpoints?.[0]).toMatchObject({ publication: { bindAddress: "FE80:0:0:0:0:0:0:1" } });
+});

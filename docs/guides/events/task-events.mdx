@@ -44,6 +44,22 @@ Check that the messages appear in this order: `before build`, `build step one`,
 `build step two`, then `after build`. Lando runs `pre-build`, the task's own steps,
 and `post-build` in that fixed order.
 
+A `cmd` step without a `service:` runs in the task's own service, including
+one picked by a flag on this invocation. If the task has no task-level service
+or runs on `:host`, the step uses the app's primary service instead. To run
+an event step on the host, always set `service: ":host"` on that step.
+
+Earlier Lando 4 versions always used the app's primary service for bare
+bracket commands. To keep that behavior, name your primary service explicitly
+on the event step.
+
+A container step in `pre-<task>` or `post-<task>` starts its service when that
+service is stopped, the same way the task's own steps do: Lando starts that
+service and the services it depends on, then runs the step. Services it starts
+appear in the task result's `started` list, alongside any the task's own steps
+started. Other event steps, such as `pre-start` or `post-stop`, never start a
+service.
+
 Each `events.<name>` step list replaces its inherited list across Landofile layers, just like tooling `cmds`. A step's `service` is an execution target, not a merge identity. Set `[]` to clear inherited steps. See [Override a list in a local layer](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
 
 Only tasks that show up in `lando --help` get brackets. Tasks pulled in with `internal: true` from a tooling include stay callable but do not grow `pre-` or `post-` names.
@@ -169,6 +185,31 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
     </Step>
   </Scenario>
 
+  <Scenario id="flag-selected-brackets" render={false} reason="Bare task brackets follow the caller's selected service instead of the primary service">
+    <Step name="scaffold">
+      <UseFixture name="flag-selected-brackets" />
+    </Step>
+    <Step name="start-only-worker">
+      <Verify command="lando start -s worker --format=json" expect={{ stdout: { regex: "\"servicesStayedDown\":\\s*\\[\\s*\"web\"\\s*\\]" } }} />
+      <Verify command="lando build --target worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*echo before[\\s\\S]*echo body[\\s\\S]*echo after" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bracket-starts-target" render={false} reason="A post-task container step starts its stopped service and reports it as started">
+    <Step name="scaffold">
+      <UseFixture name="bracket-starts-target" />
+    </Step>
+    <Step name="run-build-on-stopped-app">
+      <Verify command="lando build --format=json" expect={{ stdout: { regex: "\"started\":\\s*\\[\\s*\"worker\"\\s*\\]" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="failed-body-skips-post" render={false} reason="Regression coverage: a non-zero task body keeps its exit code and skips post-task steps">
     <Step name="scaffold-body-failure">
       <UseFixture name="build-body-fails" />
@@ -203,7 +244,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
     </Step>
     <Step name="refresh-unknown-event">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.pre-deploy" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"events\",\\s*\"pre-deploy\"\\s*\\]" }} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "pre-build" }} />
     </Step>
     <Step name="cleanup-unknown-event">

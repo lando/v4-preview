@@ -63,6 +63,9 @@ export const CommandWarning = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
   remediation: Schema.optionalKey(Schema.String),
+  issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
+    description: "Structured validation issues associated with the warning.",
+  }),
   context: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
     description: "Structured string metadata that identifies the warning source and affected input.",
   }),

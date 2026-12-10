@@ -340,7 +340,6 @@ describe("physical volume lifecycle coordination", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([plan.provider]),
-              capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
               select: () => Effect.succeed(TestRuntimeProvider),
               appliedPlansFor: () => Effect.succeed([]),
               resolveAppliedPlan: () => Effect.succeed(undefined),

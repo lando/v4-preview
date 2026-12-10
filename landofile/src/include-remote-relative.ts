@@ -2,7 +2,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { FragmentResult, NormalizedInclude, ResolveContext } from "./include-context.ts";
 import { assertUnderRoot, includeError, realpathOrSelf } from "./include-guard.ts";
 import { readPinnedFragment } from "./include-pinned.ts";
-import { requiredSourceSession, runSource } from "./include-sources.ts";
+import { requiredSourceCache, requiredSourceSession, runSource } from "./include-sources.ts";
 
 /**
  * Remote-relative children bind to the parent's physical snapshot key
@@ -32,7 +32,7 @@ export const fetchRemoteRelative = async (
   const child = await assertUnderRoot(root, resolve(declaringDir, authored), entry.source, "remote snapshot");
   const path = relative(root, child).split(sep).join("/");
   const sourceId = `${origin.identity}/${path}`;
-  const session = await requiredSourceSession(ctx, signal);
+  const cache = await requiredSourceCache(ctx, signal);
 
   const fragment = await readPinnedFragment(
     { source: origin.identity, path, version: origin.resolved },
@@ -44,9 +44,10 @@ export const fetchRemoteRelative = async (
       fragmentRelPath: path,
       openCached: async () =>
         origin.key.kind === "git"
-          ? runSource(session.openGit(origin.key.commit), signal)
-          : runSource(session.openArchive(origin.key.sha256), signal),
+          ? runSource(cache.openGit(origin.key.commit), signal)
+          : runSource(cache.openArchive(origin.key.sha256), signal),
       acquire: async (_resolved, options) => {
+        const session = await requiredSourceSession(ctx, signal);
         if (origin.key.kind === "git") {
           return runSource(
             session.materializeGit({

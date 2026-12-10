@@ -1,0 +1,73 @@
+{
+  "justification": "A parked service (#3145) runs Lando's `lando-park` holder with an empty command, which neither the plan nor the image sets, so the create-config description's `entrypointSource` and `commandSource` gain `parked`. Only `RuntimeProvider.describeCreateConfig` of a plan that activation parked produces it; `lando info --create-config` describes the desired plan, which never parks, so its output never carries the value. Every description emitted before keeps its values and meaning.",
+  "changes": [
+    {
+      "fingerprint": "sha256:6d300b923f89063aa1a27bad838b82090f7d1b0993e83a9fadf6dd09e8a2a828",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "command:app:info",
+          "path": "$.services.items.createConfig.anyOf[0].entrypointSource"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.services.items.createConfig.anyOf[0].entrypointSource"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.services.items.createConfig.anyOf[0].entrypointSource"
+        },
+        {
+          "surface": "schema:ProviderServiceCreateConfig",
+          "path": "$.anyOf[0].entrypointSource"
+        },
+        {
+          "surface": "schema:ServiceCreateConfig",
+          "path": "$.anyOf[0].entrypointSource"
+        },
+        {
+          "surface": "schema:ServiceCreateDescription",
+          "path": "$.entrypointSource"
+        },
+        {
+          "surface": "schema:ServiceInfo",
+          "path": "$.createConfig.anyOf[0].entrypointSource"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:916c4c59794b97a19eeb0578ebf4ad7072b55b89b84ea1f65758dce9b2d4b806",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "command:app:info",
+          "path": "$.services.items.createConfig.anyOf[0].commandSource"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.services.items.createConfig.anyOf[0].commandSource"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.services.items.createConfig.anyOf[0].commandSource"
+        },
+        {
+          "surface": "schema:ProviderServiceCreateConfig",
+          "path": "$.anyOf[0].commandSource"
+        },
+        {
+          "surface": "schema:ServiceCreateConfig",
+          "path": "$.anyOf[0].commandSource"
+        },
+        {
+          "surface": "schema:ServiceCreateDescription",
+          "path": "$.commandSource"
+        },
+        {
+          "surface": "schema:ServiceInfo",
+          "path": "$.createConfig.anyOf[0].commandSource"
+        }
+      ]
+    }
+  ]
+}

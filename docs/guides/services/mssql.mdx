@@ -58,6 +58,33 @@ After a restart, Lando retries the login for a limited time while SQL Server ope
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="declared-architecture-refusal-asks-provider" render={false} reason="On a non-amd64 host the provider's offline declaration refuses architecture emulation, so refresh asks the provider, which emulates; lint reads only the declaration and reports a capability finding">
+    <Step name="plan-on-arm64">
+      <Run runtime="library" code={`yield* context.fixtures.use("mssql-demo");
+const arch = Object.getOwnPropertyDescriptor(process, "arch") ?? { value: process.arch, configurable: true };
+// Plan as an arm64 host, whatever CPU runs this scenario.
+const [refreshed, linted] = yield* Effect.acquireUseRelease(
+  Effect.sync(() => Object.defineProperty(process, "arch", { ...arch, value: "arm64" })),
+  () => Effect.all([
+    context.runCli("lando app:cache:refresh --format=json"),
+    context.runCli("lando app:config:lint --format=json"),
+  ]),
+  () => Effect.sync(() => Object.defineProperty(process, "arch", arch)),
+);
+expect(refreshed.exitCode).toBe(0);
+expect(JSON.parse(refreshed.stdout).result.services).toContainEqual(expect.objectContaining({ service: "database", type: "mssql" }));
+expect(JSON.parse(linted.stdout).result.violations).toContainEqual(expect.objectContaining({
+  rule: "landofile.capability",
+  path: ["services", "database", "type"],
+  message: "Upstream SQL Server images are amd64-only.",
+  suggestion: "Use an amd64 host or a provider with architecture emulation.",
+}));
+`} displayCode="lando app:cache:refresh --format=json" />
+    </Step>
+    <Step name="cleanup-arm64">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Pick a version
@@ -146,4 +173,6 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Plan on amd64
 
-Upstream SQL Server images are amd64-only. On a non-amd64 host the type fails at plan time unless the provider declares architecture emulation. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure.
+Upstream SQL Server images are amd64-only. On a non-amd64 host, planning fails with a `CapabilityError` naming `architectureEmulation` unless the provider can emulate amd64. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure, so `lando start` refuses before it pulls the image.
+
+`lando app:cache:refresh` checks the provider's offline declaration first. When that declaration has no emulation, refresh asks the provider itself and plans with what it reports. It fails with the same error only when the provider refuses too or Lando can't reach it. `lando app:config:lint` reads only the declaration and reports a `landofile.capability` finding at `services.<name>.type`.

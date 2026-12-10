@@ -12,7 +12,14 @@ const RENDERER_PANEL_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
  * Closed slot vocabulary for default-renderer panel contributions.
  * Renderers that do not implement slots ignore contributions; json/plain/non-TTY never render panels.
  */
-export const RendererPanelSlot = Schema.Literals(["status-bar", "task-tree:footer", "doctor:summary"]);
+export const RendererPanelSlot = Schema.Literals([
+  "status-bar",
+  "task-tree:footer",
+  "doctor:summary",
+]).annotate({
+  description:
+    "Named presentation location for a panel contribution. Default-renderer slot wiring is deferred.",
+});
 export type RendererPanelSlot = typeof RendererPanelSlot.Type;
 
 /**
@@ -28,22 +35,34 @@ export const RendererPanelId = Schema.String.pipe(
     }),
   ),
   Schema.brand("RendererPanelId"),
-);
+).annotate({
+  description:
+    "Plugin-local panel identifier, using 1 to 64 lowercase letters, digits and hyphen-separated segments, beginning with a letter.",
+});
 export type RendererPanelId = typeof RendererPanelId.Type;
+
+// JSON Schema reads the source annotation; metadata reads the final check's.
+const PANEL_WATCH_DESCRIPTION =
+  "List of 1 to 32 distinct event tags that identify when a panel should recompute its view. Event membership is checked separately from this list shape.";
 
 /**
  * Event tags a panel re-renders on: 1..32 entries, unique. Shape-only at schema decode;
  * known-event membership is validated by the plugin loader after command registration.
  */
-export const RendererPanelWatch = Schema.Array(Schema.String).pipe(
-  Schema.check(Schema.isMinLength(1)),
-  Schema.check(Schema.isMaxLength(32)),
-  Schema.check(
-    Schema.makeFilter((tags) => new Set(tags).size === tags.length, {
-      message: "RendererPanelWatch entries must be unique",
-    }),
-  ),
-);
+export const RendererPanelWatch = Schema.Array(Schema.String)
+  .annotate({
+    description: PANEL_WATCH_DESCRIPTION,
+  })
+  .pipe(
+    Schema.check(Schema.isMinLength(1)),
+    Schema.check(Schema.isMaxLength(32)),
+    Schema.check(
+      Schema.makeFilter((tags) => new Set(tags).size === tags.length, {
+        message: "RendererPanelWatch entries must be unique",
+      }),
+    ),
+  )
+  .annotate({ description: PANEL_WATCH_DESCRIPTION });
 export type RendererPanelWatch = typeof RendererPanelWatch.Type;
 
 /**
@@ -64,11 +83,24 @@ export const RendererPanelManifestEntry = Schema.Struct({
   module: Schema.String.annotate({
     description: "Relative module path under the plugin package root exporting a RendererPanel default.",
   }),
+}).annotate({
+  description:
+    "Plugin manifest declaration of a panel, its target presentation slot and the events it watches, with a reference to its implementation.",
 });
 export type RendererPanelManifestEntry = typeof RendererPanelManifestEntry.Type;
 
 /** Closed styling tone vocabulary for panel content. */
-export const StyledSpanTone = Schema.Literals(["default", "muted", "accent", "success", "warning", "danger"]);
+export const StyledSpanTone = Schema.Literals([
+  "default",
+  "muted",
+  "accent",
+  "success",
+  "warning",
+  "danger",
+]).annotate({
+  description:
+    "Semantic color role for panel text, such as muted secondary text or a success, warning or danger accent.",
+});
 export type StyledSpanTone = typeof StyledSpanTone.Type;
 
 /** One styled text span inside a panel row. */
@@ -99,27 +131,37 @@ export const StyledSpan = Schema.Struct({
       description: "Underline decoration when true.",
     }),
   ),
+}).annotate({
+  description:
+    "A text fragment in a panel row with a semantic tone and typographic styling. Omitted tone uses default; omitted style flags are false.",
 });
 export type StyledSpan = typeof StyledSpan.Type;
 
 const encodedByteLength = (text: string): number => new TextEncoder().encode(text).length;
 
+const PANEL_VIEW_DESCRIPTION =
+  "Rows of styled text spans for the panel contract. Bounds are eight rows, 32 spans per row and 4,096 UTF-8 text bytes in total; oversized views are rejected rather than clipped.";
+
 /**
  * Bounded rows-of-spans: ≤8 rows, ≤32 spans/row, ≤4096 UTF-8 text bytes total.
  * Over-bound results fail decode (dropped); never clipped or truncated.
  */
-export const PanelView = Schema.Array(
-  Schema.Array(StyledSpan).pipe(Schema.check(Schema.isMaxLength(32))),
-).pipe(
-  Schema.check(Schema.isMaxLength(8)),
-  Schema.check(
-    Schema.makeFilter(
-      (rows) =>
-        rows.reduce((n, row) => n + row.reduce((m, span) => m + encodedByteLength(span.text), 0), 0) <= 4096,
-      { message: "PanelView encoded text exceeds the 4096 UTF-8 byte total limit" },
+export const PanelView = Schema.Array(Schema.Array(StyledSpan).pipe(Schema.check(Schema.isMaxLength(32))))
+  .annotate({
+    description: PANEL_VIEW_DESCRIPTION,
+  })
+  .pipe(
+    Schema.check(Schema.isMaxLength(8)),
+    Schema.check(
+      Schema.makeFilter(
+        (rows) =>
+          rows.reduce((n, row) => n + row.reduce((m, span) => m + encodedByteLength(span.text), 0), 0) <=
+          4096,
+        { message: "PanelView encoded text exceeds the 4096 UTF-8 byte total limit" },
+      ),
     ),
-  ),
-);
+  )
+  .annotate({ description: PANEL_VIEW_DESCRIPTION });
 export type PanelView = typeof PanelView.Type;
 
 /** Positive terminal-size context for a panel slot. */
@@ -130,6 +172,9 @@ export const RendererPanelSize = Schema.Struct({
   rows: Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThan(0))).annotate({
     description: "Positive terminal row count for the slot.",
   }),
+}).annotate({
+  description:
+    "Available presentation area for a panel slot, expressed as positive integer terminal columns and rows.",
 });
 export type RendererPanelSize = typeof RendererPanelSize.Type;
 
@@ -147,6 +192,9 @@ export const RendererPanelContext = Schema.Struct({
   event: LandoEvent.annotate({
     description: "The LandoEvent that triggered this render (any published event).",
   }),
+}).annotate({
+  description:
+    "Input to the panel render contract, providing the triggering event, available slot dimensions and optional user-app identity.",
 });
 export type RendererPanelContext = typeof RendererPanelContext.Type;
 

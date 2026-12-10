@@ -33,9 +33,6 @@ const leftover = (port: number): LoopbackPortSnapshot =>
 const healthy = (port: number): LoopbackPortSnapshot =>
   snapshot(port, { listening: true, comm: "rootlessport", kind: "healthy-proxy" });
 
-const foreign = (port: number): LoopbackPortSnapshot =>
-  snapshot(port, { listening: true, comm: "nginx", kind: "foreign" });
-
 const otherDataRoot = (
   port: number,
   ownerRuntimeBinDir = "/other/share/lando/runtime/bin",
@@ -168,20 +165,6 @@ describe("makeLeftoverProxyPortsCheck", () => {
     const reports = await runCheck(readers);
 
     // Then: leftover-port warning is absent.
-    expect(reports).toEqual([]);
-  });
-
-  test("returns no reports when a foreign process holds the ports", async () => {
-    // Given: nginx is listening on both Traefik loopback ports.
-    const readers = readersFor({
-      [TRAEFIK_HTTP_PORT]: foreign(TRAEFIK_HTTP_PORT),
-      [TRAEFIK_HTTPS_PORT]: foreign(TRAEFIK_HTTPS_PORT),
-    });
-
-    // When: the doctor contribution runs.
-    const reports = await runCheck(readers);
-
-    // Then: a foreign holder is not a leftover-proxy warning.
     expect(reports).toEqual([]);
   });
 
@@ -323,17 +306,17 @@ describe("makeLeftoverProxyPortsCheck", () => {
     expect(reports).toEqual([]);
   });
 
-  test("does not warn when a foreign or unknown holder occupies persisted ports", async () => {
-    // Given: nginx and an unknown holder occupy the persisted pair.
+  test("does not warn when an unidentified holder occupies persisted ports", async () => {
+    // Given: listeners that are not rootlessport occupy the persisted pair.
     const readers = readersFor({
-      [chosenPair.httpPort]: foreign(chosenPair.httpPort),
+      [chosenPair.httpPort]: unknown(chosenPair.httpPort),
       [chosenPair.httpsPort]: unknown(chosenPair.httpsPort),
     });
 
     // When: the doctor contribution runs against the persisted pair.
     const reports = await runCheck(readers, "linux", chosenPair);
 
-    // Then: foreign and unknown holders are not leftover-proxy warnings.
+    // Then: unidentified holders are not leftover-proxy warnings.
     expect(reports).toEqual([]);
   });
 

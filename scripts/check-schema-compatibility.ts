@@ -7,17 +7,24 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "./schema-compatibility/classifier.ts";
-import { loadCompatibilityExceptions } from "./schema-compatibility/exceptions.ts";
+import {
+  type UnusedExceptionLocation,
+  liveExceptions,
+  reviewedExceptions,
+  unusedExceptionLocations,
+} from "./schema-compatibility/exception-liveness.ts";
+import { planExceptionRewrite } from "./schema-compatibility/exception-rewrite.ts";
+import type { ExceptionReviewInput } from "./schema-compatibility/exception-status.ts";
+import { applyExceptionRewrite, loadExceptionFiles } from "./schema-compatibility/exceptions.ts";
 import { changeFingerprint } from "./schema-compatibility/fingerprint.ts";
-import type { JsonSchema } from "./schema-compatibility/model.ts";
+import type { JsonSchema, SurfaceCompatibilityFinding } from "./schema-compatibility/model.ts";
 import { normalizeJsonSchema } from "./schema-compatibility/normalize.ts";
 import {
   buildPersistedSurfaceStores,
   legacyAppliedPayload,
   readPersistedStoreVersions,
 } from "./schema-compatibility/persisted.ts";
-import { loadBasePersistedStoreVersions } from "./schema-compatibility/store-versions.ts";
-import { suggestCompatibilityExceptions } from "./schema-compatibility/suggest-exceptions.ts";
+import { printCheck, printReviewInstruction, printRewrite } from "./schema-compatibility/report.ts";
 import {
   SCHEMA_ARTIFACT_FAMILIES,
   type SchemaArtifactFamily,
@@ -25,22 +32,21 @@ import {
   SchemaCompatibilityInputError,
   loadWorkingSchemaArtifacts,
 } from "./schema-compatibility-artifacts.ts";
-import { regenerateBaseSchemaArtifacts } from "./schema-compatibility-baseline.ts";
+import { loadBaseline } from "./schema-compatibility-baseline.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_BASE_REF = "origin/main";
-const EXCEPTIONS_PATH = resolve(REPO_ROOT, "sdk/compatibility-exceptions.json");
-
-export interface SurfaceCompatibilityFinding extends CompatibilityFinding {
-  readonly surface: string;
-}
 
 export interface SchemaCompatibilityResult {
   readonly baseRef: string;
+  /** The commit `baseRef` resolved to; every base input was read there. */
+  readonly baseCommit: string;
   readonly findings: ReadonlyArray<SurfaceCompatibilityFinding>;
   readonly skips: ReadonlyArray<SchemaCompatibilitySkip>;
-  /** Entries to review and record for every finding no exception covers. */
-  readonly suggestions: ReadonlyArray<CompatibilityException>;
+  /** Approvals this diff adds that accepted no finding; they warn and never fail. */
+  readonly unused: ReadonlyArray<UnusedExceptionLocation>;
+  /** The exception directory judged against this comparison; `--write` plans from it. */
+  readonly review: ExceptionReviewInput;
   readonly ok: boolean;
 }
 
@@ -163,13 +169,13 @@ export const checkSchemaCompatibility = async (
   baseRef = process.env.LANDO_SCHEMA_COMPATIBILITY_BASE_REF ?? DEFAULT_BASE_REF,
 ): Promise<SchemaCompatibilityResult> => {
   await buildPersistedSchemaSnapshot();
-  const [after, exceptions] = await Promise.all([
+  const [after, exceptionFiles] = await Promise.all([
     loadWorkingSchemaArtifacts(REPO_ROOT),
-    loadCompatibilityExceptions(EXCEPTIONS_PATH),
+    loadExceptionFiles(REPO_ROOT),
   ]);
   const storeVersions = readPersistedStoreVersions();
-  const before = await regenerateBaseSchemaArtifacts({ repoRoot: REPO_ROOT, baseRef });
-  const baseStoreVersions = await loadBasePersistedStoreVersions(REPO_ROOT, baseRef, before.artifacts);
+  const before = await loadBaseline({ repoRoot: REPO_ROOT, baseRef });
+  const exceptions = reviewedExceptions(liveExceptions(exceptionFiles, before.exceptionFiles));
   const skips = skippedFamilyNotices(after, baseRef, before.unavailableFamilies);
   const afterRoots = rootSchemasFromArtifacts(after);
   const beforeRoots = rootSchemasFromArtifacts(before.artifacts);
@@ -185,51 +191,36 @@ export const checkSchemaCompatibility = async (
     baseline.set(surface, { ...legacy, surface, schema: legacyAppliedPayload(legacy.schema) });
   }
   const comparable = comparableArtifacts(after, before.unavailableFamilies);
-  const policy = { persistedStoresBySurface, storeVersions, baseStoreVersions };
+  const policy = { persistedStoresBySurface, storeVersions, baseStoreVersions: before.storeVersions };
   const findings = compareArtifactSets(baseline, comparable, { ...policy, exceptions });
   return {
     baseRef,
+    baseCommit: before.commitSha,
     findings,
     skips,
-    suggestions: suggestCompatibilityExceptions(
+    unused: unusedExceptionLocations(exceptions, findings),
+    review: {
+      files: exceptionFiles,
+      baseFiles: before.exceptionFiles,
+      baseCommit: before.commitSha,
       findings,
-      exceptions,
-      withArtifactStores(baseline, comparable, policy),
-    ),
+      stores: withArtifactStores(baseline, comparable, policy),
+    },
     ok: findings.every((entry) => entry.accepted || entry.verdict === "compatible"),
   };
 };
 
-const formatFinding = (entry: SurfaceCompatibilityFinding): string => {
-  const status = entry.accepted ? `ACCEPTED ${entry.verdict.toUpperCase()}` : entry.verdict.toUpperCase();
-  const justification = entry.justification === undefined ? "" : ` Accepted: ${entry.justification}`;
-  return `${status} ${entry.surface} ${entry.changeKind} ${entry.path}: ${entry.message}${justification}`;
-};
-
 const main = async (): Promise<void> => {
   const result = await checkSchemaCompatibility();
-  for (const skip of result.skips) {
-    process.stdout.write(
-      `SKIPPED ${SCHEMA_ARTIFACT_FAMILIES[skip.family].label}: base ${skip.baseRef} predates ${skip.generatorPath}; skipped ${skip.count} current surfaces. Compare against a base containing this generator once it lands (LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>).\n`,
-    );
+  printCheck(result);
+  if (process.argv.includes("--write")) {
+    const plan = planExceptionRewrite(result.review);
+    await applyExceptionRewrite(REPO_ROOT, plan);
+    printRewrite(plan, result.ok);
+  } else {
+    printReviewInstruction(result);
+    if (!result.ok) process.exitCode = 1;
   }
-  for (const entry of result.findings) process.stdout.write(`${formatFinding(entry)}\n`);
-  const counts = {
-    compatible: result.findings.filter((entry) => entry.verdict === "compatible" && !entry.accepted).length,
-    breaking: result.findings.filter((entry) => entry.verdict === "breaking" && !entry.accepted).length,
-    unknown: result.findings.filter((entry) => entry.verdict === "unknown" && !entry.accepted).length,
-    accepted: result.findings.filter((entry) => entry.accepted).length,
-    skipped: result.skips.reduce((total, skip) => total + skip.count, 0),
-  };
-  process.stdout.write(
-    `[schema-compatibility] base=${result.baseRef} compatible=${counts.compatible} breaking=${counts.breaking} unknown=${counts.unknown} accepted=${counts.accepted} skipped=${counts.skipped}\n`,
-  );
-  if (result.suggestions.length > 0) {
-    process.stdout.write(
-      `[schema-compatibility] ${result.suggestions.length} unreviewed change(s). After review, add each entry below to sdk/compatibility-exceptions.json (an entry whose fingerprint already exists replaces it) and write its justification:\n${JSON.stringify(result.suggestions, null, 2)}\n`,
-    );
-  }
-  if (!result.ok) process.exitCode = 1;
 };
 
 if (import.meta.main) {

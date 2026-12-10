@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { RepairHost, RepairRequest } from "../../src/host/root-ownership-repair.ts";
 import { parseRepairArgs, repairArgv, runRepairCli } from "../../src/host/root-ownership-repair-cli.ts";
 
@@ -13,15 +13,38 @@ afterEach(() => {
   for (const path of tempDirs.splice(0)) fs.rmSync(path, { recursive: true, force: true });
 });
 
+/** Creates each directory with an explicit mode, so the walker sees the same tree under any umask. */
+const makeDirectories = (...paths: ReadonlyArray<string>) => {
+  for (const path of paths) {
+    fs.mkdirSync(path);
+    fs.chmodSync(path, 0o755);
+  }
+};
+
+/** Inode keys of the directories above `path`, up to and including the filesystem root. */
+const ancestorInodes = (path: string): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (let ancestor = dirname(path); ; ancestor = dirname(ancestor)) {
+    const stat = fs.statSync(ancestor, { bigint: true });
+    keys.add(`${stat.dev}:${stat.ino}`);
+    if (dirname(ancestor) === ancestor) return keys;
+  }
+};
+
 const fixture = () => {
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
   const home = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "lando-ownership-"));
   tempDirs.push(home);
+  fs.chmodSync(home, 0o700);
   const root = join(home, "data");
   const target = join(root, "target");
   const storage = join(target, "storage");
-  fs.mkdirSync(storage, { recursive: true });
+  makeDirectories(root, target, storage);
+  // The walker checks every directory from `/` down to a root. The fixture owns `home` and below;
+  // the directories above it are the host's ($TMPDIR and its parents, which may be writable by a
+  // group), so the walker sees them as on a stock host: owned by root and writable only by it.
+  const hostAncestors = ancestorInodes(home);
   const changed: Array<{ path: string; uid: number; gid: number }> = [];
   const host: RepairHost = {
     euid: 0,
@@ -33,7 +56,12 @@ const fixture = () => {
     openSync: fs.openSync,
     closeSync: fs.closeSync,
     lstatSync: (path) => fs.lstatSync(path, { bigint: true }),
-    fstatSync: (fd) => fs.fstatSync(fd, { bigint: true }),
+    fstatSync: (fd) => {
+      const stat = fs.fstatSync(fd, { bigint: true });
+      return hostAncestors.has(`${stat.dev}:${stat.ino}`)
+        ? Object.assign(stat, { uid: 0n, mode: stat.mode & ~0o022n })
+        : stat;
+    },
     statfsSync: fs.statfsSync,
     readdirSync: (path) => fs.readdirSync(path, { encoding: "buffer" }),
     fchownSync: (fd, uid, gid) => {
@@ -413,6 +441,15 @@ const refusals: readonly RefusalCase[] = [
     },
   ],
   [
+    "group-writable root",
+    "root-component-writable",
+    unmodified,
+    ({ root }) => {
+      fs.chmodSync(root, 0o775);
+      return {};
+    },
+  ],
+  [
     "foreign-owned ancestor",
     "root-component-foreign-owner",
     unmodified,
@@ -560,7 +597,7 @@ linux("repairs under another root when the request leaves the missing data root 
   const { home, request, host, changed, uid, gid } = fixture();
   const cache = join(home, "cache");
   const entry = join(cache, "entry");
-  fs.mkdirSync(entry, { recursive: true });
+  makeDirectories(cache, entry);
 
   // When the request names only the cache root and no storage.
   const result = run({ uid: request.uid, gid: request.gid, roots: [cache], paths: [entry] }, host);

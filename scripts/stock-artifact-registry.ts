@@ -1,10 +1,19 @@
 import { canonicalImageReference } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import {
+  type MaintenanceFetch,
+  fetchWithRetry,
+  isRedirectStatus,
+  parseJsonSafe,
+  sha256Hex,
+  validateSafeHttpsUrl,
+} from "./_maintenance-http.ts";
 
 export const DAY_MS = 24 * 60 * 60 * 1_000;
 export const STALE_AFTER_DAYS = 90;
 const LOOKUP_DEADLINE_MS = 12 * 60 * 1_000;
 const REQUEST_TIMEOUT_MS = 8_000;
+const MAX_BLOB_REDIRECTS = 2;
 const ZERO_TIME_MS = Date.parse("0001-01-01T00:00:00Z");
 const MANIFEST_ACCEPT =
   "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
@@ -46,13 +55,13 @@ export type TagLookup = {
 );
 
 export type LookupOptions = {
-  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  readonly fetch?: MaintenanceFetch;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly now?: () => number;
   readonly deadlineMs?: number;
 };
 
-const fetchRegistry = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
+const fetchRegistry: MaintenanceFetch = (url, init) => fetch(url, init);
 
 const bearerTokenUrl = (header: string | null): URL | undefined => {
   if (!header?.toLowerCase().startsWith("bearer ")) return undefined;
@@ -62,9 +71,8 @@ const bearerTokenUrl = (header: string | null): URL | undefined => {
       quoted ?? bare,
     ]),
   );
-  const realm = fields.get("realm");
-  const url = realm === undefined ? null : URL.parse(realm);
-  if (url?.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
+  const url = validateSafeHttpsUrl(fields.get("realm") ?? null);
+  if (url === undefined) return undefined;
   for (const key of ["service", "scope"]) {
     const value = fields.get(key);
     if (value !== undefined) url.searchParams.set(key, value);
@@ -72,45 +80,43 @@ const bearerTokenUrl = (header: string | null): URL | undefined => {
   return url;
 };
 
-const readJson = (response: Response | undefined): Promise<unknown> | undefined =>
-  response?.ok ? response.json().catch(() => undefined) : undefined;
-
 export const makeStockArtifactLookup = (options: LookupOptions = {}) => {
   const fetchImage = options.fetch ?? fetchRegistry;
   const sleep = options.sleep ?? Bun.sleep;
   const now = options.now ?? Date.now;
   const startedAt = now();
-  const deadline = options.deadlineMs ?? startedAt + LOOKUP_DEADLINE_MS;
+  const deadlineMs = options.deadlineMs ?? startedAt + LOOKUP_DEADLINE_MS;
   const tokens = new Map<string, string>();
 
-  const request = async (url: string, headers?: Headers): Promise<Response | undefined> => {
-    // One retry on transport errors, rate limiting, or 5xx; each request fits the shared budget.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const remaining = deadline - now();
-      if (remaining <= 0) return undefined;
-      const response = await fetchImage(url, {
-        ...(headers === undefined ? {} : { headers }),
-        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
-      }).catch(() => undefined);
-      if (attempt === 1 || (response !== undefined && response.status !== 429 && response.status < 500)) {
-        return response;
-      }
-      const retryAfter = response?.headers.get("retry-after");
-      const delay =
-        retryAfter != null && /^\d+$/u.test(retryAfter)
-          ? Math.min(Number(retryAfter) * 1_000, 60_000)
-          : 1_000;
-      if (response?.body) await response.body.cancel().catch(() => undefined);
-      await sleep(Math.max(0, Math.min(delay, deadline - now())));
-    }
-    return undefined;
-  };
+  const requestText = (url: string, headers?: Headers) =>
+    fetchWithRetry(url, {
+      fetch: fetchImage,
+      sleep,
+      now,
+      deadlineMs,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      ...(headers === undefined ? {} : { headers }),
+      redirect: "manual",
+      readBody: "text",
+    });
+
+  const requestBytes = (url: string, headers?: Headers) =>
+    fetchWithRetry(url, {
+      fetch: fetchImage,
+      sleep,
+      now,
+      deadlineMs,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      ...(headers === undefined ? {} : { headers }),
+      redirect: "manual",
+      readBody: "bytes",
+    });
 
   return async (ref: string): Promise<TagLookup> => {
     const unknown = (detail: string): TagLookup => ({
       tag: ref,
       verdict: "unknown",
-      detail: now() >= deadline ? "lookup budget exhausted" : detail,
+      detail: now() >= deadlineMs ? "lookup budget exhausted" : detail,
     });
     const dated = (timestamp: string | undefined, source: "hub-last-updated" | "registry-config-created") => {
       const rebuiltAtMs = timestamp === undefined ? Number.NaN : Date.parse(timestamp);
@@ -126,7 +132,7 @@ export const makeStockArtifactLookup = (options: LookupOptions = {}) => {
         source,
       } satisfies TagLookup;
     };
-    if (now() >= deadline) return unknown("lookup budget exhausted");
+    if (now() >= deadlineMs) return unknown("lookup budget exhausted");
     const { registry, repository, tag, digest } =
       IMAGE_ADDRESS.exec(canonicalImageReference(ref))?.groups ?? {};
     const target = digest ?? tag;
@@ -134,48 +140,107 @@ export const makeStockArtifactLookup = (options: LookupOptions = {}) => {
       return unknown("unparseable image reference");
     }
     if (registry === "docker.io" && digest === undefined) {
-      const response = await request(
+      const result = await requestText(
         `https://hub.docker.com/v2/repositories/${repository}/tags/${encodeURIComponent(target)}`,
       );
-      if (response === undefined) return unknown("Docker Hub lookup failed");
-      if (!response.ok) return unknown(`Docker Hub HTTP ${response.status}`);
-      const timestamp = asHubTimestamp(await readJson(response));
+      if (!result.ok) {
+        if (result.exhausted) return unknown("lookup budget exhausted");
+        if (result.status !== undefined && isRedirectStatus(result.status)) {
+          return unknown(`Docker Hub redirect rejected (HTTP ${result.status})`);
+        }
+        return unknown(
+          result.status === undefined
+            ? "Docker Hub lookup failed"
+            : result.status >= 400
+              ? `Docker Hub HTTP ${result.status}`
+              : `Docker Hub ${result.error}`,
+        );
+      }
+      const timestamp = asHubTimestamp(parseJsonSafe(result.text ?? ""));
       return dated(timestamp._tag === "Some" ? timestamp.value.last_updated : undefined, "hub-last-updated");
     }
 
     const host = registry === "docker.io" ? "registry-1.docker.io" : registry;
     const base = `https://${host}/v2/${repository}`;
-    const get = async (path: string): Promise<unknown> => {
+
+    const authorize = async (challenge: string | null): Promise<string | undefined> => {
+      const tokenUrl = bearerTokenUrl(challenge);
+      if (tokenUrl === undefined) return undefined;
+      const result = await requestText(tokenUrl.href);
+      if (!result.ok) return undefined;
+      const decoded = asToken(parseJsonSafe(result.text ?? ""));
+      const authorized =
+        decoded._tag === "Some" ? (decoded.value.token ?? decoded.value.access_token) : undefined;
+      if (authorized !== undefined) tokens.set(base, authorized);
+      return authorized;
+    };
+
+    const getManifestJson = async (path: string): Promise<unknown> => {
       const url = `${base}/${path}`;
       const headers = new Headers({ Accept: MANIFEST_ACCEPT });
       const token = tokens.get(base);
       if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
-      const response = await request(url, headers);
-      if (response?.status !== 401) return readJson(response);
-      const tokenUrl = bearerTokenUrl(response.headers.get("www-authenticate"));
-      if (tokenUrl === undefined) return undefined;
-      const decoded = asToken(await readJson(await request(tokenUrl.href)));
-      const authorized =
-        decoded._tag === "Some" ? (decoded.value.token ?? decoded.value.access_token) : undefined;
-      if (authorized === undefined) return undefined;
-      tokens.set(base, authorized);
-      headers.set("Authorization", `Bearer ${authorized}`);
-      return readJson(await request(url, headers));
+      let result = await requestText(url, headers);
+      if (!result.ok && result.status === 401) {
+        const authorized = await authorize(result.headers?.get("www-authenticate") ?? null);
+        if (authorized === undefined) return undefined;
+        headers.set("Authorization", `Bearer ${authorized}`);
+        result = await requestText(url, headers);
+      }
+      return result.ok ? parseJsonSafe(result.text ?? "") : undefined;
     };
+
+    const getVerifiedBlobJson = async (
+      expectedDigest: string,
+    ): Promise<{ readonly json?: unknown; readonly error?: string }> => {
+      const url = `${base}/blobs/${expectedDigest}`;
+      const headers = new Headers();
+      const token = tokens.get(base);
+      if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
+      let result = await requestBytes(url, headers);
+      if (!result.ok && result.status === 401) {
+        const authorized = await authorize(result.headers?.get("www-authenticate") ?? null);
+        if (authorized === undefined) return { error: "registry config authentication failed" };
+        headers.set("Authorization", `Bearer ${authorized}`);
+        result = await requestBytes(url, headers);
+      }
+      // Registries commonly redirect blobs to signed CDN URLs; follow only plain HTTPS
+      // without credentials and verify the downloaded bytes against expectedDigest below.
+      for (
+        let hops = 0;
+        !result.ok && result.status !== undefined && isRedirectStatus(result.status);
+        hops++
+      ) {
+        if (hops >= MAX_BLOB_REDIRECTS) return { error: "too many registry blob redirects" };
+        const redirectTarget = validateSafeHttpsUrl(result.headers?.get("location") ?? null);
+        if (redirectTarget === undefined) return { error: "unsafe registry blob redirect" };
+        result = await requestBytes(redirectTarget.href);
+      }
+      if (!result.ok || result.bytes === undefined) {
+        return { error: result.ok ? "image config body missing" : `registry config ${result.error}` };
+      }
+      if (`sha256:${sha256Hex(result.bytes)}` !== expectedDigest) {
+        return { error: "registry config digest mismatch" };
+      }
+      return { json: parseJsonSafe(new TextDecoder().decode(result.bytes)) };
+    };
+
     const manifestUrl = (reference: string) =>
       `manifests/${DIGEST.test(reference) ? reference : encodeURIComponent(reference)}`;
-    const body = await get(manifestUrl(target));
+    const body = await getManifestJson(manifestUrl(target));
     let manifest = asManifest(body);
     if (manifest._tag === "None") {
       const index = asIndex(body);
       if (index._tag === "Some") {
         const linux = index.value.manifests.filter(({ platform }) => platform?.os === "linux");
         const child = linux.find(({ platform }) => platform?.architecture === "amd64") ?? linux[0];
-        if (child !== undefined) manifest = asManifest(await get(manifestUrl(child.digest)));
+        if (child !== undefined) manifest = asManifest(await getManifestJson(manifestUrl(child.digest)));
       }
     }
     if (manifest._tag === "None") return unknown("registry config digest missing");
-    const config = asConfig(await get(`blobs/${manifest.value.config.digest}`));
+    const blob = await getVerifiedBlobJson(manifest.value.config.digest);
+    if (blob.error !== undefined) return unknown(blob.error);
+    const config = asConfig(blob.json);
     return dated(config._tag === "Some" ? config.value.created : undefined, "registry-config-created");
   };
 };

@@ -109,7 +109,7 @@ describe("doctor safe mode", () => {
       const bootstrapSelf = report.checks.find((check) => check.section === "global-config");
       expect(bootstrapSelf).toMatchObject({ status: "fail", severity: "error" });
       expect(bootstrapSelf?.details !== undefined && "remediation" in bootstrapSelf.details).toBe(true);
-      expect(bootstrapSelf?.context.message).toContain(detail);
+      expect(renderDoctorReport(report)).toContain(detail);
       expect(bootstrapSelf?.solutions.some((solution) => solution.command === "lando config validate")).toBe(
         true,
       );

@@ -9,17 +9,13 @@ import { getInteractionServiceOverride } from "../../interaction/testing-overrid
 import { acquireInitRecipe } from "../../recipes/acquire";
 import { getRecipeCatalog } from "../../recipes/catalog";
 import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
-import type { ChoicesCommandRunner, PromptAnswers } from "../../recipes/prompts/index";
+import type { PromptAnswers } from "../../recipes/prompts/index";
 import { readAnswersFile } from "../prompts/answer-flags";
 import { activeRendererMode } from "../renderer-mode-state";
 import { withAppNameDefault } from "./init-app-name";
 import { chromeForInitNamePrompt } from "./init-app-name-chrome";
 import { resolveInitDestination } from "./init-destination";
-import {
-  initOptionPrompts,
-  typedInitAnswers,
-  validateSuppliedInitSecretAnswers,
-} from "./init-option-answers";
+import { initOptionPrompts, typedInitAnswers, validateInitSecretReferences } from "./init-option-answers";
 import type { InitAppOptions } from "./init-options";
 import { parseInitSourceFlags } from "./init-source";
 
@@ -80,8 +76,8 @@ const composeAnswers = async (
 ): Promise<Record<string, string>> => {
   const fileAnswers =
     options.answersFile === undefined ? {} : await readAnswersFile(resolve(options.cwd, options.answersFile));
-  validateSuppliedInitSecretAnswers(prompts, fileAnswers);
-  validateSuppliedInitSecretAnswers(prompts, options.answers ?? {});
+  validateInitSecretReferences(prompts, fileAnswers);
+  validateInitSecretReferences(prompts, options.answers ?? {});
   const out: Record<string, string> = { ...fileAnswers, ...(options.answers ?? {}) };
   if (options.name !== undefined && options.name.trim() !== "") {
     out[APP_NAME_PROMPT] = options.name.trim();
@@ -90,22 +86,17 @@ const composeAnswers = async (
 };
 
 // Standalone callers still route through the single InteractionService chokepoint.
-const defaultInitPrompter = (
-  choicesRunner?: ChoicesCommandRunner,
-  signal?: AbortSignal,
-): InteractionPrompter =>
+const defaultInitPrompter = (signal?: AbortSignal): InteractionPrompter =>
   makePromiseInteractionPrompter(
     getInteractionServiceOverride() ??
       makeInteractionService({
         resolveDriver:
           activeRendererMode() === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
-        ...(choicesRunner === undefined ? {} : { choicesRunner }),
       }),
     signal,
   );
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
 };
 
@@ -121,7 +112,7 @@ export const prepareInitApp = async (
   readonly reviewEligible: boolean;
 }> => {
   const { cwd } = options;
-  const prompter = options.interaction ?? defaultInitPrompter(options.choicesRunner, options.signal);
+  const prompter = options.interaction ?? defaultInitPrompter(options.signal);
   const interactivePrompter = options.nonInteractive === true ? undefined : prompter;
   const sourceOptions = parseInitSourceFlags({
     source: options.source,
@@ -170,12 +161,12 @@ export const prepareInitApp = async (
     cwd,
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     interactive: options.nonInteractive !== true,
-    ...(manifest.runs === undefined ? {} : { runs: manifest.runs }),
-    ...(options.choicesRunner === undefined ? {} : { choicesRunner: options.choicesRunner }),
     chrome: chromeForInitNamePrompt({ appRoot: options.destination ?? cwd }),
   } satisfies InternalPromptBatchOptions;
   const prompted = await prompter.promptAll(prompts, promptOptions);
   options.signal?.throwIfAborted();
+  const collected = { ...presetAnswers, ...prompted };
+  validateInitSecretReferences(prompts, collected);
   const { compileResolvedRecipe } = await import("../../recipes/compiled-source");
   const compiled = await Effect.runPromise(
     compileResolvedRecipe(resolution),
@@ -185,7 +176,6 @@ export const prepareInitApp = async (
 
   // Prompt collection validates declared prompts. Preserve additional explicit
   // options for decomposers, which own their recipe-specific option contract.
-  const collected = { ...presetAnswers, ...prompted };
   const publicAnswers = typedInitAnswers(
     compiled.snapshot.optionTypes,
     stripSecretInitAnswers(prompts, collected),

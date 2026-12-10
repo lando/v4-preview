@@ -37,8 +37,6 @@ export interface InteractionServiceSpec {
   readonly stderr?: (chunk: string) => void;
   /** Renderer to provide to the service effect (routing assertion). */
   readonly renderer?: RendererServiceShape;
-  /** Dynamic-choices command result for `choicesFrom` prompts. */
-  readonly choicesResult?: { readonly exitCode: number; readonly stdout: string; readonly stderr: string };
 }
 
 /**
@@ -68,8 +66,6 @@ export interface InteractionContractHarness {
   readonly supportsInteractiveInput?: boolean;
   /** When true, the suite exercises external `Effect.interrupt` -> cancellation + TTY restore. */
   readonly supportsInterruption?: boolean;
-  /** When true, the suite exercises dynamic `choicesFrom` resolution + manual fallback. */
-  readonly supportsDynamicChoices?: boolean;
 }
 
 const interactionTextPrompt = (name: string, message = "Value?"): PromptSpec => ({
@@ -97,9 +93,7 @@ const interactionFailureTag = <A>(exit: Exit.Exit<A, InteractionError>): string 
  * `secret` non-echo + `Redacted` carriage; prompt output routes through
  * `Renderer.output.stderr` when a renderer is present; and (when the harness
  * declares support) external `Effect.interrupt` surfaces `InteractionCancelledError`
- * with TTY raw-mode restored, plus dynamic `choicesFrom` resolution and the
- * `InteractionRequiredError` manual fallback when choices cannot resolve
- * non-interactively.
+ * with TTY raw-mode restored.
  */
 export const runInteractionContract = Effect.fnUntraced(function* (
   harness: InteractionContractHarness,
@@ -252,54 +246,6 @@ export const runInteractionContract = Effect.fnUntraced(function* (
       interactionFailureTag(interruptExit) === "InteractionCancelledError",
       "external Effect.interrupt surfaces InteractionCancelledError",
       interruptExit,
-    );
-  }
-
-  if (harness.supportsDynamicChoices === true) {
-    const choicesService = harness.makeService({
-      neverStdin: true,
-      choicesResult: { exitCode: 0, stdout: "8.1\n8.2\n", stderr: "" },
-    });
-    const choicesExit = yield* runInteractionScoped(
-      choicesService.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP?",
-            choicesFrom: { command: "services:list", parse: "lines" },
-          },
-        ],
-        { answers: { phpVersion: "8.2" }, mode: "non-interactive", runs: ["services:list"] },
-      ),
-    );
-    yield* requireInteractionContract(
-      Exit.isSuccess(choicesExit) && (choicesExit.value as Record<string, unknown>).phpVersion === "8.2",
-      "a seeded answer resolves a dynamic choicesFrom prompt",
-      choicesExit,
-    );
-
-    const manualFallbackService = harness.makeService({
-      neverStdin: true,
-      choicesResult: { exitCode: 0, stdout: "8.1\n8.2\n", stderr: "" },
-    });
-    const manualExit = yield* runInteractionScoped(
-      manualFallbackService.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP?",
-            choicesFrom: { command: "services:list", parse: "lines" },
-          },
-        ],
-        { mode: "non-interactive", runs: ["services:list"] },
-      ),
-    );
-    yield* requireInteractionContract(
-      interactionFailureTag(manualExit) === "InteractionRequiredError",
-      "a resolvable dynamic-choices prompt with no answer fails fast non-interactively",
-      manualExit,
     );
   }
 });

@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -38,8 +37,9 @@ describe("AppPlanner PathsService wiring", () => {
     await withRoot(async (appRoot) => {
       // When: planner layer is provided registry + filesystem but not PathsService.
       // Intentionally omit PathsService: runtime must fail closed; widen R for runPromiseExit.
-      const incomplete = Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, appRoot), TestRuntimeProvider.capabilities),
+      const incomplete = planWithCapabilities(
+        literalTestLandofile(document, appRoot),
+        TestRuntimeProvider.capabilities,
       ).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
@@ -65,9 +65,7 @@ describe("AppPlanner PathsService wiring", () => {
 
       // When
       const plan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(literalTestLandofile(document, appRoot), TestRuntimeProvider.capabilities),
-        ).pipe(
+        planWithCapabilities(literalTestLandofile(document, appRoot), TestRuntimeProvider.capabilities).pipe(
           Effect.provide(
             AppPlannerLayer.layer.pipe(
               Layer.provide(
@@ -103,8 +101,9 @@ describe("AppPlanner PathsService wiring", () => {
       try {
         const planFor = (userDataRoot: string) =>
           Effect.runPromise(
-            Effect.flatMap(AppPlanner, (planner) =>
-              planner.plan(literalTestLandofile(document, appRoot), TestRuntimeProvider.capabilities),
+            planWithCapabilities(
+              literalTestLandofile(document, appRoot),
+              TestRuntimeProvider.capabilities,
             ).pipe(
               Effect.provide(
                 AppPlannerLayer.layer.pipe(

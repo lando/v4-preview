@@ -1,255 +1,273 @@
 import { expect, test } from "bun:test";
-import { Effect, Result } from "effect";
-import { selectEvent } from "../src/events/index.ts";
+import { isMapping } from "@actions/workflow-parser";
+import { Effect } from "effect";
+import { type EventRequest, selectEvent } from "../src/events/index.ts";
+import { coerceInputs } from "../src/events/inputs.ts";
+import { parseWorkflowLanguage } from "../src/language/parse.ts";
+import { tokenSource } from "../src/language/template.ts";
+import { workflowEventTriggers } from "../src/planning/events.ts";
 
-const source = { file: ".github/workflows/test.yml", line: 3, column: 1 };
-const run = (triggers: Parameters<typeof selectEvent>[0], request: Parameters<typeof selectEvent>[1]) =>
-  Effect.runPromise(selectEvent(triggers, request, source));
-const push = {
-  mode: "simulation" as const,
-  name: "push" as const,
-  payload: {},
-  ref: "refs/heads/main",
-  changedFiles: ["src/main.ts"],
+const workflow = async (on: string) => {
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage(
+      "ci.yml",
+      `on:\n${on}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo build\n`,
+    ),
+  );
+  const token = isMapping(parsed.token) ? parsed.token.find("on") : undefined;
+  return {
+    triggers: workflowEventTriggers(parsed),
+    source: tokenSource(token ?? parsed.token, "ci.yml"),
+  };
 };
-
-test("push applies ordered exclusions, reinclusion and branch AND path", async () => {
-  const trigger = {
-    name: "push" as const,
-    branches: ["**", "!release/**", "release/ok"],
-    paths: ["src/**", "!src/private/**"],
-  };
-  expect((await run([trigger], push)).kind).toBe("selected");
-  expect((await run([trigger], { ...push, ref: "refs/heads/release/no" })).kind).toBe("not-selected");
-  expect((await run([trigger], { ...push, ref: "refs/heads/release/ok" })).kind).toBe("selected");
-  expect((await run([trigger], { ...push, changedFiles: ["src/private/key"] })).kind).toBe("not-selected");
+const decide = async (on: string, request: EventRequest) => {
+  const { triggers, source } = await workflow(on);
+  return selectEvent(triggers, request, source);
+};
+const push = (ref: string, changedFiles?: readonly string[]): EventRequest => ({
+  name: "push",
+  ref,
+  ...(changedFiles === undefined ? {} : { changedFiles }),
 });
-test("path changes distinguish empty from absent; tags skip paths", async () => {
-  const triggers = [{ name: "push" as const, paths: ["**.ts"] }];
-  expect((await run(triggers, { ...push, changedFiles: [] })).kind).toBe("not-selected");
-  const { changedFiles: _, ...absent } = push;
-  expect((await run(triggers, absent)).kind).toBe("deferred");
-  expect((await run(triggers, { ...absent, ref: "refs/tags/v1" })).kind).toBe("selected");
-  expect((await run([{ name: "push", branches: ["**"] }], { ...push, ref: "refs/tags/v1" })).kind).toBe(
-    "not-selected",
-  );
-});
-test("PR targets base branch and default activity types", async () => {
-  const req = {
-    mode: "supplied" as const,
-    name: "pull_request" as const,
-    payload: {},
-    baseRef: "main",
-    activity: "opened",
-  };
-  expect((await run([{ name: "pull_request", branches: ["main"] }], req)).kind).toBe("selected");
-  expect((await run([{ name: "pull_request" }], { ...req, activity: "closed" })).kind).toBe("not-selected");
-  expect(
-    (await run([{ name: "pull_request", types: ["closed"] }], { ...req, activity: "closed" })).kind,
-  ).toBe("selected");
-});
-test("dispatch and call validate types, unknowns, defaults, choices and secrets", async () => {
-  const triggers = [
-    {
-      name: "workflow_dispatch" as const,
-      inputs: {
-        flag: { type: "boolean" as const, required: true },
-        choice: { type: "choice" as const, options: ["a", "b"], default: "a" },
-      },
-    },
-  ];
-  const req = {
-    mode: "simulation" as const,
-    name: "workflow_dispatch" as const,
-    payload: {},
-    inputs: { flag: true },
-  };
-  expect(await run(triggers, req)).toMatchObject({
-    kind: "selected",
-    mode: "simulation",
-    inputs: { flag: true, choice: "a" },
-  });
-  for (const inputs of [{ flag: "true" }, { flag: true, unknown: "x" }, { flag: true, choice: "c" }, {}]) {
-    const result = await Effect.runPromise(Effect.result(selectEvent(triggers, { ...req, inputs }, source)));
-    expect(Result.isFailure(result)).toBe(true);
-  }
-  expect(
-    await run([{ name: "workflow_call", inputs: { n: { type: "number" } } }], {
-      ...req,
-      name: "workflow_call",
-      inputs: {},
-    }),
-  ).toMatchObject({ inputs: { n: 0 } });
-  const secret = await Effect.runPromise(
-    Effect.result(
-      selectEvent(
-        [{ name: "workflow_call", secrets: { key: { required: true } } }],
-        { ...req, name: "workflow_call", inputs: {} },
-        source,
-      ),
-    ),
-  );
-  expect(Result.isFailure(secret)).toBe(true);
-});
-test("schedule selects explicit cron or bounded explicit simulation clock", async () => {
-  const triggers = [{ name: "schedule" as const, schedules: ["0 12 * * 1", "30 8 * * *"] }];
-  expect(
-    (await run(triggers, { mode: "supplied", name: "schedule", payload: {}, schedule: "0 12 * * 1" })).kind,
-  ).toBe("selected");
-  expect(
-    (
-      await run(triggers, {
-        mode: "simulation",
-        name: "schedule",
-        payload: {},
-        clock: { minute: 0, hour: 12, dayOfMonth: 2, month: 11, dayOfWeek: 1 },
-      })
-    ).kind,
-  ).toBe("selected");
-  expect((await run(triggers, { mode: "simulation", name: "schedule", payload: {} })).kind).toBe("deferred");
-});
-test("unsupported patterns and unsafe inputs fail with fixed located errors", async () => {
-  for (const pattern of ["[ab]", "a+", "../PRIVATE", "a\\b"]) {
-    const result = await Effect.runPromise(
-      Effect.result(selectEvent([{ name: "push", paths: [pattern] }], push, source)),
-    );
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result)) {
-      expect(result.failure.source).toEqual(source);
-      expect(result.failure).toMatchObject({ remediation: expect.any(String) });
-      expect(JSON.stringify(result.failure)).not.toContain("PRIVATE");
-    }
-  }
+const pullRequest = (
+  baseRef: string,
+  activity = "opened",
+  changedFiles?: readonly string[],
+): EventRequest => ({
+  name: "pull_request",
+  baseRef,
+  activity,
+  ...(changedFiles === undefined ? {} : { changedFiles }),
 });
 
-test("null input is invalid even with a default, and cron restricted days use OR", async () => {
-  const result = await Effect.runPromise(
-    Effect.result(
-      selectEvent(
-        [{ name: "workflow_dispatch", inputs: { flag: { type: "boolean", default: true } } }],
-        { mode: "simulation", name: "workflow_dispatch", payload: {}, inputs: { flag: null } },
-        source,
-      ),
-    ),
-  );
-  expect(Result.isFailure(result)).toBe(true);
-  expect(
-    (
-      await run([{ name: "schedule", schedules: ["0 12 1 * 1"] }], {
-        mode: "simulation",
-        name: "schedule",
-        payload: {},
-        clock: { minute: 0, hour: 12, dayOfMonth: 2, month: 11, dayOfWeek: 1 },
-      })
-    ).kind,
-  ).toBe("selected");
-});
-test("event admission bounds strings and rejects getters without invoking them", async () => {
-  let invoked = false;
-  const inputs = Object.defineProperty({}, "flag", {
-    enumerable: true,
-    get() {
-      invoked = true;
-      return true;
-    },
-  });
-  const result = await Effect.runPromise(
-    Effect.result(
-      selectEvent(
-        [{ name: "workflow_dispatch", inputs: { flag: { type: "boolean" } } }],
-        { mode: "simulation", name: "workflow_dispatch", payload: {}, inputs },
-        source,
-      ),
-    ),
-  );
-  expect(Result.isFailure(result)).toBe(true);
-  expect(invoked).toBe(false);
-  const long = await Effect.runPromise(
-    Effect.result(
-      selectEvent(
-        [{ name: "workflow_dispatch", inputs: { flag: { type: "string", default: "x".repeat(300000) } } }],
-        { mode: "simulation", name: "workflow_dispatch", payload: {} },
-        source,
-      ),
-    ),
-  );
-  expect(Result.isFailure(long)).toBe(true);
+test.each([
+  ["event-matched", "  push:\n    branches: [main]", push("refs/heads/main"), "matched", 2],
+  ["event-not-declared", "  pull_request:", push("refs/heads/main"), "not-matched", 2],
+  ["branch-filter", "  push:\n    branches: [main]", push("refs/heads/dev"), "not-matched", 3],
+  ["branch-ignore", "  push:\n    branches-ignore: [dev]", push("refs/heads/dev"), "not-matched", 3],
+  ["tag-filter", "  push:\n    tags: ['v2*']", push("refs/tags/v1.0"), "not-matched", 3],
+  ["tag-ignore", "  push:\n    tags-ignore: ['v1*']", push("refs/tags/v1.0"), "not-matched", 3],
+  ["ref-kind", "  push:\n    branches: [main]", push("refs/tags/v1"), "not-matched", 3],
+  ["path-filter", "  push:\n    paths: ['docs/**']", push("refs/heads/main", ["src/a.ts"]), "not-matched", 3],
+  [
+    "path-ignore",
+    "  push:\n    paths-ignore: ['docs/**']",
+    push("refs/heads/main", ["docs/a.md"]),
+    "not-matched",
+    3,
+  ],
+  ["activity-filter", "  pull_request:\n    types: [closed]", pullRequest("main"), "not-matched", 3],
+  [
+    "schedule-not-declared",
+    "  schedule:\n    - cron: '0 0 * * *'",
+    { name: "schedule", schedule: "5 4 * * *" },
+    "not-matched",
+    2,
+  ],
+  ["changed-files-required", "  push:\n    paths: ['src/**']", push("refs/heads/main"), "undetermined", 3],
+  ["schedule-required", "  schedule:\n    - cron: '0 0 * * *'", { name: "schedule" }, "undetermined", 2],
+  ["filter-unsupported", "  push:\n    branches: ['[z-a]']", push("refs/heads/main"), "undetermined", 3],
+] as const)("%s names the deciding declaration", async (reason, on, request, status, line) => {
+  const decision = await decide(on, request);
+  expect(decision).toMatchObject({ status, reason, source: { file: "ci.yml", line } });
+  if (decision.status === "undetermined") expect(decision.remediation.length).toBeGreaterThan(0);
 });
 
-// Official workflow syntax golden examples, deliberately restricted to our admitted
-// literal/*/** subset. https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet
-const eventGoldens: readonly [string, string, boolean][] = [
-  ["feature/*", "feature/my-branch", true],
-  ["feature/*", "feature/a/b", false],
-  ["feature/**", "feature/a/b", true],
-  ["**", "all/the/branches", true],
-  ["v1.*", "v1.9.1", true],
-  ["docs/*", "docs/file.txt", true],
-  ["docs/*", "docs/a/file.txt", false],
-  ["docs/**", "docs/a/file.txt", true],
-  ["docs/**/*.md", "docs/README.md", true],
-  ["docs/**/*.md", "docs/a/hello.md", true],
-  ["releases/**-alpha", "releases/beta/3-alpha", true],
+test("tag pushes skip path filters while branch pushes need the changed files", async () => {
+  const on = "  push:\n    tags: ['v*']\n    branches: [main]\n    paths: ['src/**']";
+  expect((await decide(on, push("refs/tags/v1"))).status).toBe("matched");
+  expect((await decide(on, push("refs/heads/main"))).reason).toBe("changed-files-required");
+  expect((await decide(on, push("refs/heads/main", ["src/a.ts"]))).status).toBe("matched");
+});
+
+test("a known empty diff is decided, an unknown diff is not", async () => {
+  expect((await decide("  push:\n    paths: ['src/**']", push("refs/heads/main", []))).reason).toBe(
+    "path-filter",
+  );
+  expect((await decide("  push:\n    paths-ignore: ['docs/**']", push("refs/heads/main", []))).reason).toBe(
+    "path-ignore",
+  );
+  expect((await decide("  push:\n    paths-ignore: ['docs/**']", push("refs/heads/main"))).reason).toBe(
+    "changed-files-required",
+  );
+});
+
+test("pull_request branch filters match the base branch and default activities apply", async () => {
+  const on = "  pull_request:\n    branches: [main]";
+  expect((await decide(on, pullRequest("main"))).status).toBe("matched");
+  expect((await decide(on, pullRequest("feature"))).reason).toBe("branch-filter");
+  for (const activity of ["opened", "synchronize", "reopened"])
+    expect((await decide(on, pullRequest("main", activity))).status).toBe("matched");
+  expect((await decide(on, pullRequest("main", "closed"))).reason).toBe("activity-filter");
+  expect((await decide("  pull_request:\n    types: [closed]", pullRequest("main", "closed"))).status).toBe(
+    "matched",
+  );
+});
+
+test("events the local planner does not model are kept and do not block a modeled match", async () => {
+  const on = "  push:\n  release:\n    types: [published]\n  issues:";
+  const { triggers } = await workflow(on);
+  expect(triggers.map((trigger) => trigger.name)).toEqual(["push", "release", "issues"]);
+  expect((await decide(on, push("refs/heads/main"))).status).toBe("matched");
+});
+
+test("schedule matches a declared cron exactly, including one with a timezone", async () => {
+  const on = "  schedule:\n    - cron: '0 12 * * 1'\n    - cron: '30 8 * * *'\n      timezone: Europe/Paris";
+  expect((await decide(on, { name: "schedule", schedule: "30 8 * * *" })).status).toBe("matched");
+  expect((await decide(on, { name: "schedule", schedule: "0 12 * * 1" })).status).toBe("matched");
+  expect((await decide(on, { name: "schedule", schedule: "0 12 * * *" })).reason).toBe(
+    "schedule-not-declared",
+  );
+});
+
+// GitHub's filter pattern cheat sheet:
+// https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet
+const branchGoldens: readonly (readonly [readonly string[], string, boolean])[] = [
+  [["feature/*"], "feature/my-branch", true],
+  [["feature/*"], "feature/your/branch", false],
+  [["feature/**"], "feature/mona/the/octocat", true],
+  [["main", "releases/mona-the-octocat"], "releases/mona-the-octocat", true],
+  [["*"], "main", true],
+  [["*"], "releases/a", false],
+  [["**"], "all/the/branches", true],
+  [["*feature"], "mona-feature", true],
+  [["v2*"], "v2.9", true],
+  [["v[12].[0-9]+.[0-9]+"], "v1.10.1", true],
+  [["v[12].[0-9]+.[0-9]+"], "v2.0.0", true],
+  [["v[12].[0-9]+.[0-9]+"], "v3.0.0", false],
+  [["v[12].[0-9]+.[0-9]+"], "v1..1", false],
+  [["releases/**-alpha"], "releases/beta/3-alpha", true],
+  [["releases/**", "!releases/**-alpha"], "releases/beta/3-alpha", false],
+  [["releases/**", "!releases/**-alpha"], "releases/10", true],
+  [["feature\\*"], "feature*", true],
+  [["feature\\*"], "feature-a", false],
 ];
-test("official event glob golden subset", async () => {
-  for (const [pattern, value, selected] of eventGoldens) {
-    const result = await run([{ name: "push", paths: [pattern] }], { ...push, changedFiles: [value] });
-    expect(result.kind === "selected").toBe(selected);
-  }
-});
-test("unsupported cron simulation grammar is rejected even after an earlier match", async () => {
-  const result = await Effect.runPromise(
-    Effect.result(
-      selectEvent(
-        [{ name: "schedule", schedules: ["0 12 * * *", "*/5 * * * *"] }],
-        {
-          mode: "simulation",
-          name: "schedule",
-          payload: {},
-          clock: { minute: 0, hour: 12, dayOfMonth: 2, month: 11, dayOfWeek: 1 },
-        },
-        source,
-      ),
-    ),
+const pathGoldens: readonly (readonly [readonly string[], string, boolean])[] = [
+  [["*"], "README.md", true],
+  [["*"], "docs/README.md", false],
+  [["*.jsx?"], "page.js", true],
+  [["*.jsx?"], "page.jsx", true],
+  [["*.jsx?"], "page.jsxx", false],
+  [["**.js"], "src/js/app.js", true],
+  [["docs/*"], "docs/file.txt", true],
+  [["docs/*"], "docs/a/file.txt", false],
+  [["docs/**"], "docs/mona/octocat.txt", true],
+  [["docs/**/*.md"], "docs/README.md", true],
+  [["docs/**/*.md"], "docs/mona/hello-world.md", true],
+  [["**/docs/**"], "docs/hello.md", true],
+  [["**/docs/**"], "space/docs/plan/space.doc", true],
+  [["**/README.md"], "README.md", true],
+  [["**/README.md"], "js/README.md", true],
+  [["**/*src/**"], "a/src/app.js", true],
+  [["**/*src/**"], "my-src/code/js/app.js", true],
+  [["**/*-post.md"], "path/their-post.md", true],
+  [["**/migrate-*.sql"], "db/sept/migrate-v1.sql", true],
+  [["*.md", "!README.md"], "hello.md", true],
+  [["*.md", "!README.md"], "README.md", false],
+  [["*.md", "!README.md", "README*"], "README.doc", true],
+  [["*.md", "!README.md", "README*"], "README.md", true],
+  [["[CB]at.txt"], "Bat.txt", true],
+  [["[CB]at.txt"], "Hat.txt", false],
+  [["[1-2]00.txt"], "200.txt", true],
+];
+test.each(branchGoldens)("branches %j against %s matches: %s", async (patterns, branch, matched) => {
+  const decision = await decide(
+    `  push:\n    branches: ${JSON.stringify(patterns)}`,
+    push(`refs/heads/${branch}`),
   );
-  expect(Result.isFailure(result)).toBe(true);
+  expect(decision.status).toBe(matched ? "matched" : "not-matched");
+});
+test.each(pathGoldens)("paths %j against %s matches: %s", async (patterns, file, matched) => {
+  const decision = await decide(
+    `  push:\n    paths: ${JSON.stringify(patterns)}`,
+    push("refs/heads/main", [file]),
+  );
+  expect(decision.status).toBe(matched ? "matched" : "not-matched");
+});
+test.each(["a\\", "x[]", "?a", "a++", "a***", "[z-a]"])(
+  "pattern %s outside the grammar leaves the filter undetermined",
+  async (pattern) => {
+    const decision = await decide(
+      `  push:\n    branches: [${JSON.stringify(pattern)}]`,
+      push("refs/heads/main"),
+    );
+    expect(decision).toMatchObject({ status: "undetermined", reason: "filter-unsupported" });
+  },
+);
+test.each(["branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"])(
+  "an empty %s list is left to GitHub whatever the changed files",
+  async (key) => {
+    const ref = key.startsWith("tags") ? "refs/tags/v1" : "refs/heads/main";
+    for (const changedFiles of [undefined, [], ["src/a.ts"]]) {
+      const decision = await decide(`  push:\n    ${key}: []`, push(ref, changedFiles));
+      expect(decision).toMatchObject({ status: "undetermined", reason: "filter-unsupported" });
+    }
+  },
+);
+test("an unsupported path pattern is still decided by a known-empty diff", async () => {
+  const on = (key: string) => `  push:\n    ${key}: ['[z-a]']`;
+  expect((await decide(on("paths"), push("refs/heads/main"))).reason).toBe("changed-files-required");
+  expect((await decide(on("paths"), push("refs/heads/main", []))).reason).toBe("path-filter");
+  expect((await decide(on("paths-ignore"), push("refs/heads/main", []))).reason).toBe("path-ignore");
+  expect((await decide(on("paths"), push("refs/heads/main", ["src/a.ts"]))).reason).toBe(
+    "filter-unsupported",
+  );
+});
+test("an expensive pattern stops at the work budget instead of running unbounded", async () => {
+  const pattern = `${"*a".repeat(255)}b`;
+  const decision = await decide(
+    `  push:\n    branches: ['${pattern}']`,
+    push(`refs/heads/${"a".repeat(4090)}`),
+  );
+  expect(decision).toMatchObject({ status: "undetermined", reason: "filter-unsupported" });
 });
 
-test("required delivery identity fields fail with source-located tagged errors", async () => {
-  const requests: Parameters<typeof selectEvent>[1][] = [
-    { mode: "supplied", name: "push", payload: {} },
-    { mode: "supplied", name: "pull_request", payload: {}, activity: "opened" },
-    { mode: "supplied", name: "pull_request", payload: {}, baseRef: "main" },
-    { mode: "supplied", name: "schedule", payload: {} },
-  ];
-  for (const request of requests) {
-    const result = await Effect.runPromise(
-      Effect.result(selectEvent([{ name: request.name }], request, source)),
-    );
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result))
-      expect(result.failure).toMatchObject({
-        _tag: "ActionsEventError",
-        code: "event-invalid",
-        source,
-        remediation: expect.any(String),
-      });
-  }
-});
-test("deferred changed files and simulation clock carry their source", async () => {
+test("dispatch inputs coerce to their declared types and name the failing input", async () => {
+  const { triggers } = await workflow(
+    "  workflow_dispatch:\n    inputs:\n      dry:\n        type: boolean\n        required: true\n      level:\n        type: choice\n        options: [low, high]\n        default: low\n      count:\n        type: number\n      note:\n        description: free text",
+  );
+  const trigger = triggers[0];
+  if (trigger === undefined) throw new Error("expected a dispatch trigger");
   expect(
-    await run([{ name: "push", paths: ["**"] }], {
-      mode: "simulation",
-      name: "push",
-      payload: {},
-      ref: "refs/heads/main",
-    }),
-  ).toMatchObject({ kind: "deferred", source });
+    coerceInputs(
+      trigger,
+      new Map([
+        ["dry", "true"],
+        ["count", "3"],
+      ]),
+    ),
+  ).toEqual({
+    status: "coerced",
+    inputs: { dry: true, level: "low", count: 3, note: "" },
+  });
+  expect(coerceInputs(trigger, new Map([["dry", "yes"]]))).toEqual({
+    status: "invalid",
+    input: "dry",
+    problem: "type",
+  });
   expect(
-    await run([{ name: "schedule", schedules: ["0 12 * * *"] }], {
-      mode: "simulation",
-      name: "schedule",
-      payload: {},
-    }),
-  ).toMatchObject({ kind: "deferred", source });
+    coerceInputs(
+      trigger,
+      new Map([
+        ["dry", "false"],
+        ["level", "medium"],
+      ]),
+    ),
+  ).toMatchObject({
+    input: "level",
+    problem: "choice",
+  });
+  expect(coerceInputs(trigger, new Map())).toMatchObject({ input: "dry", problem: "required" });
+  expect(
+    coerceInputs(
+      trigger,
+      new Map([
+        ["dry", "true"],
+        ["other", "x"],
+      ]),
+    ),
+  ).toMatchObject({
+    input: "other",
+    problem: "unknown",
+  });
 });

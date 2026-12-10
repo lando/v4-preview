@@ -3,8 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -49,12 +48,10 @@ test.each([
     });
     // When
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(landofile, root), {
-          ...TestRuntimeProvider.capabilities,
-          artifactBuild: true,
-        }),
-      ).pipe(
+      planWithCapabilities(literalTestLandofile(landofile, root), {
+        ...TestRuntimeProvider.capabilities,
+        artifactBuild: true,
+      }).pipe(
         Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
         Effect.provide(Registry.layer),
       ),

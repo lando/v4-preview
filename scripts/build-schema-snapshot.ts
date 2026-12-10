@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 
 import { Schema } from "effect";
 import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
-import { HelpCatalogResult } from "../core/src/cli/compiled-help.ts";
+import { HelpCatalogResult } from "../core/src/cli/help-catalog.ts";
 import { HelpTargetResult } from "../core/src/cli/help-target.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
 import { assertLayerMergeCompleteness } from "../sdk/src/landofile/layer-merge-trie.ts";

@@ -33,26 +33,42 @@ export const renderConfigWriteResult = (input: {
   readonly key?: string | undefined;
   readonly value?: unknown;
   readonly changed?: boolean | undefined;
+  readonly affectedPaths?: readonly string[] | undefined;
   readonly dryRun?: boolean | undefined;
+  readonly merged?: boolean | undefined;
   readonly editSavedLabel: string;
 }): string | undefined => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
+  const paths = input.affectedPaths ?? [];
+  const additionalPaths = paths.filter((path) => path !== key);
+  const pathSummary =
+    paths.length > 1
+      ? `\n${paths.includes(key ?? "") ? "Also changes" : "Changed paths:"} ${additionalPaths.join(", ")}.`
+      : "";
   switch (input.subcommand) {
     case "set": {
       const redactor = createStandaloneRedactor("secrets", { redactionTokens: configRedactionTokens(input) });
       const value = displayValue(redactor.redactValue(input.value));
       if (input.changed === false) return `${file}: ${key} is already set to ${value} (no change).`;
-      return dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`;
+      return (
+        (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
+        pathSummary
+      );
     }
     case "unset":
       if (input.changed !== true) return `${file}: ${key} was not present (no change).`;
-      return dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`;
-    case "edit":
-      if (input.changed === false) return `${file}: no edits made to ${input.editSavedLabel} (no change).`;
-      return dryRun
-        ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
-        : `${file}: saved edited ${input.editSavedLabel}.`;
+      return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
+    case "edit": {
+      const saved =
+        input.changed === false
+          ? `${file}: no edits made to ${input.editSavedLabel} (no change).`
+          : dryRun
+            ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
+            : `${file}: saved edited ${input.editSavedLabel}.`;
+      if (input.merged !== true) return saved;
+      return `${dryRun ? "Would merge" : "Merged"} your edits with changes made to ${file} while the editor was open.\n${saved}`;
+    }
     case "validate":
       return `${file}: valid.`;
     default:

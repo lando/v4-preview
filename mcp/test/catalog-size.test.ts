@@ -88,15 +88,21 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(19);
+  expect(tools).toHaveLength(22);
   expect(tools.map((tool) => tool.name)).toContain("app:check");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");
+  expect(tools.map((tool) => tool.name)).toContain("github-actions:plan");
+  expect(tools.map((tool) => tool.name)).toContain("app:storage:list");
   // Every tool advertises the per-call appPath selector
-  // (about 130 bytes each), start and restart results list the services removed from the
-  // Landofile (about 220 bytes each), stop --service lists servicesKeptRunning, and the
-  // default app:check tool returns the same URL check rows start does (about 4.2 KB).
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(97_000);
+  // (about 130 bytes each) and repeats the shared result-envelope output schema (about 2.8 KB each),
+  // start and restart results list the services removed from the Landofile (about 220 bytes each),
+  // stop --service lists servicesKeptRunning, the default app:check tool returns the same URL
+  // check rows start does (about 4.2 KB), each envelope's warnings carry structured issues
+  // (about 130 bytes each), the read-only github-actions:list and github-actions:plan tools
+  // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
+  // set/unset branches carry affectedPaths (about 844 bytes together).
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(112_000);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

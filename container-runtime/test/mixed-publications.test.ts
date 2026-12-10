@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PublishedEndpoint } from "@lando/sdk/schema";
-import { containerPortBindings } from "../src/plan.ts";
+import { containerPortBindings } from "../src/service-create-request.ts";
 import { copyInspectHostPorts } from "../src/service-publish-ports.ts";
 
 const fixed: PublishedEndpoint = {
@@ -58,8 +58,9 @@ test("leaves dynamic publication unassigned when inspect contains only the fixed
 });
 
 test("reserves bindings by listener, address and transport rather than host port alone", () => {
-  // Given separate IP and UDP bindings legitimately reusing the fixed TCP host port.
-  const ipv6 = { ...dynamic, publication: { bindAddress: "[::1]" } };
+  // Given separate IP and UDP bindings legitimately reusing the fixed TCP host port, with the
+  // IPv6 address spelled differently in the plan than the runtime reports it.
+  const ipv6 = { ...dynamic, publication: { bindAddress: "0:0:0:0:0:0:0:1" } };
   const udp = { ...dynamic, protocol: "udp" as const };
   const inspected = {
     NetworkSettings: {

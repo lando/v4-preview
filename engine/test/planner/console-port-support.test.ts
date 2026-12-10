@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -14,17 +14,15 @@ import { literalTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
 const plan = (service: typeof ServiceConfig.Encoded) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(
-      literalTestLandofile(
-        Schema.decodeUnknownSync(LandofileShape)({
-          name: "console-support",
-          services: { web: { home: false, certs: false, ...service } },
-        }),
-        process.cwd(),
-      ),
-      TestRuntimeProvider.capabilities,
+  planWithCapabilities(
+    literalTestLandofile(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "console-support",
+        services: { web: { home: false, certs: false, ...service } },
+      }),
+      process.cwd(),
     ),
+    TestRuntimeProvider.capabilities,
   ).pipe(Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))));
 
 test.each(["mailpit", "compose"])("planner rejects unsupported %s consolePort", async (type) => {

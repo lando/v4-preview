@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
 import { type RoutePlan, ServiceName } from "@lando/sdk/schema";
+import { parse } from "yaml";
 
 import { routeReloadDigest } from "../src/route-reload-state.ts";
 import { DEFAULT_AUTHORITY_PORTS, persistedAuthorities, renderTraefikDynamicConfig } from "../src/routing.ts";
@@ -57,17 +58,54 @@ const middlewares = {
   },
 } as const;
 
+const readers = [Bun.YAML.parse, parse] as const;
+
 describe("Traefik route filter YAML", () => {
+  test("preserves middleware text without raw controls or YAML line breaks", () => {
+    const route: RoutePlan = {
+      ...base,
+      filters: [
+        { kind: "stripPrefix", prefix: "/a\u0080b" },
+        { kind: "addPrefix", prefix: "/a\u2028b" },
+        { kind: "requestHeader", header: "X-Note", value: "a\u007fb" },
+        { kind: "responseHeader", header: "X-Note", value: "a\u2029b" },
+        { kind: "redirect", to: "/a\u0085b" },
+      ],
+    };
+    const text = renderTraefikDynamicConfig([route], app);
+    expect(text).not.toMatch(/[\u007f-\u009f\u2028\u2029]/u);
+    for (const read of readers)
+      expect(read(text)).toHaveProperty("http.middlewares", {
+        [names[0]]: { stripPrefix: { prefixes: ["/a\u0080b"] } },
+        [names[1]]: { addPrefix: { prefix: "/a\u2028b" } },
+        [names[2]]: { headers: { customRequestHeaders: { "X-Note": "a\u007fb" } } },
+        [names[3]]: { headers: { customResponseHeaders: { "X-Note": "a\u2029b" } } },
+        [names[4]]: { redirectRegex: { regex: "^.*$", replacement: "/a\u0085b" } },
+      });
+  });
+
   test("renders all five filters as middlewares in authored order", () => {
     // Given
     const route = { ...base, filters };
     // When
-    const parsed = Bun.YAML.parse(renderTraefikDynamicConfig([route], app));
+    const text = renderTraefikDynamicConfig([route], app);
     // Then
-    expect(parsed).toEqual({
-      http: { routers: { [routerHttp]: { ...router, middlewares: names } }, services, middlewares },
-    });
-    expect(parsed).toHaveProperty(`http.routers.${routerHttp}.middlewares`, names);
+    for (const read of readers)
+      expect(read(text)).toEqual({
+        http: { routers: { [routerHttp]: { ...router, middlewares: names } }, services, middlewares },
+      });
+  });
+
+  test("round-trips an oversized request header name in the flow mapping", () => {
+    const header = "A".repeat(1025);
+    const text = renderTraefikDynamicConfig(
+      [{ ...base, filters: [{ kind: "requestHeader", header, value: "off" }] }],
+      app,
+    );
+    for (const read of readers)
+      expect(read(text)).toHaveProperty("http.middlewares", {
+        [`${svc0}-f0-requestHeader`]: { headers: { customRequestHeaders: { [header]: "off" } } },
+      });
   });
 
   test("attaches the same middleware list to the http and https routers of a both-scheme route", () => {

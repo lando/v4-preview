@@ -23,6 +23,25 @@ test.each([
   expect(result.env).toEqual({ [key]: expected });
 });
 
+test.each([
+  {
+    platform: "linux" as const,
+    parent: { GIT_SSL_NO_VERIFY: "1", PATH: "/bin" },
+    unset: ["GIT_SSL_NO_VERIFY"],
+  },
+  {
+    platform: "win32" as const,
+    parent: { Git_Ssl_No_Verify: "1", PATH: "C:\\bin" },
+    unset: ["GIT_SSL_NO_VERIFY"],
+  },
+])("unsetEnv drops an inherited variable on $platform", ({ platform, parent, unset }) => {
+  const captured = captureHostExecutionContext(
+    { unsetEnv: unset, env: { CALLER: "kept" } },
+    { cwd: platform === "win32" ? "C:\\app" : "/app", env: parent, platform },
+  );
+  expect(captured.env).toEqual({ PATH: parent.PATH, CALLER: "kept" });
+});
+
 test.each([undefined, "explicit", ""])(
   "snapshots parent/caller values and defaults PWD with override %j",
   async (pwd) => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createServer as createHttpServer } from "node:http";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient } from "@lando/provider-docker";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { runProviderContract } from "@lando/sdk/test";
@@ -84,7 +84,10 @@ describe("provider-docker RuntimeProvider contract", () => {
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
-            makeProviderLayer({ platform: "linux", dockerApi: makeDockerApiClient(dockerHost ?? "") }),
+            makeProviderLayer({
+              platform: "linux",
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+            }),
           ),
         ),
       );
@@ -110,7 +113,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(dockerHost ?? ""),
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
             }),
           ),
         ),
@@ -139,7 +142,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(dockerHost ?? ""),
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
             }),
           ),
         ),

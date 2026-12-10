@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CacheError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
-import { AppPlanner, CacheService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { CacheService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, DateTime, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -21,7 +21,7 @@ import { pathsServiceLayer } from "../paths-service.ts";
 const plan = (name: string, root: string) =>
   Effect.gen(function* () {
     const landofile = yield* compileTestLandofile({ name }, root);
-    return yield* (yield* AppPlanner).plan(landofile, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
   });
 
 const cacheRuntime = AppCacheService.layerWithPrivateFileAccess.pipe(

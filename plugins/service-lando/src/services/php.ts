@@ -14,6 +14,7 @@ import { PHP_COMPOSER_CACHE, PHP_FEATURE_ID } from "./php-feature.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-policy.ts";
+import { validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
 
@@ -30,7 +31,6 @@ export {
   PHP_APT_PACKAGE_PINS,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_COMMAND,
   PHP_COMPOSER_RELEASES,
   PHP_COMPOSER_STEP_ID,
   PHP_PREREQUISITES_COMMAND,
@@ -100,6 +100,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const webroot = resolveWebroot("PHP", input.service.webroot, input.service.appMount);
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
+      validatePhpIni({ ini: input.service.ini, policy, xdebug });
       const owned = via === "apache" && policy.processAuthority === "lando";
       const generatedCertificateEndpoint = apacheGeneratedCertificateEndpoint({
         plainPort: phpListenPort("apache", input.service.port),

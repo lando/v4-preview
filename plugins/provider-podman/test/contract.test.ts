@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
+import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
@@ -200,6 +200,8 @@ const archiveForBindTarget = (binds: ReadonlyArray<string>, archivePath: string)
 const makeFakeApi = () => {
   const networks = new Map<string, object>();
   const configs = new Map<string, unknown>();
+  const containerIds = new Map<string, string>();
+  let createGeneration = 0;
   const createdVolumes = new Map<string, unknown>();
   const running = new Set<string>();
   const existing = new Set<string>();
@@ -281,7 +283,11 @@ const makeFakeApi = () => {
             existing.add(name);
             configs.set(name, request.body);
             containerBinds.set(name, createBodyBinds(request.body));
-            return { status: 201, body: JSON.stringify({ Id: `${name}-id` }) };
+            // A recreated container gets a new id, as a real engine assigns one per container.
+            const previous = containerIds.get(name);
+            createGeneration += 1;
+            containerIds.set(name, previous === undefined ? `${name}-id` : `${name}-g${createGeneration}-id`);
+            return { status: 201, body: JSON.stringify({ Id: containerIds.get(name) }) };
           }
         }
         if (request.path.endsWith("/exec") && request.method === "POST") {
@@ -295,7 +301,7 @@ const makeFakeApi = () => {
         }
         if (request.path.endsWith("/start")) {
           const key = decodeURIComponent(request.path.slice("/containers/".length, -"/start".length));
-          const name = existing.has(key) ? key : key.replace(/-id$/u, "");
+          const name = existing.has(key) ? key : key.replace(/(?:-g\d+)?-id$/u, "");
           existing.add(name);
           running.add(name);
           return { status: 204, body: "" };
@@ -305,7 +311,7 @@ const makeFakeApi = () => {
         }
         if (request.path.endsWith("/stop")) {
           const name = decodeURIComponent(request.path.slice("/containers/".length, -"/stop".length)).replace(
-            /-id$/u,
+            /(?:-g\d+)?-id$/u,
             "",
           );
           const wasRunning = running.delete(name);
@@ -314,7 +320,7 @@ const makeFakeApi = () => {
         if (request.path.endsWith("?force=true&v=true") && request.method === "DELETE") {
           const name = decodeURIComponent(
             request.path.slice("/containers/".length, -"?force=true&v=true".length),
-          ).replace(/-id$/u, "");
+          ).replace(/(?:-g\d+)?-id$/u, "");
           const existed = existing.delete(name);
           running.delete(name);
           return { status: existed ? 204 : 404, body: "" };
@@ -331,14 +337,14 @@ const makeFakeApi = () => {
         }
         if (request.path.endsWith("/json")) {
           const key = decodeURIComponent(request.path.slice("/containers/".length, -"/json".length));
-          const name = existing.has(key) ? key : key.replace(/-id$/u, "");
+          const name = existing.has(key) ? key : key.replace(/(?:-g\d+)?-id$/u, "");
           if (!existing.has(name)) {
             return { status: 404, body: "" };
           }
           return {
             status: 200,
             body: JSON.stringify({
-              Id: `${name}-id`,
+              Id: containerIds.get(name) ?? `${name}-id`,
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
               State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
@@ -351,7 +357,7 @@ const makeFakeApi = () => {
             status: 200,
             body: JSON.stringify(
               Array.from(existing).map((name) => ({
-                Id: `${name}-id`,
+                Id: containerIds.get(name) ?? `${name}-id`,
                 Names: [`/${name}`],
                 Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
                 State: running.has(name) ? "running" : "exited",
@@ -382,6 +388,7 @@ const makeFakeApi = () => {
           request.path.slice("/containers/".length, request.path.indexOf("/logs?")),
         );
         if (!existing.has(name)) return missingContainerStream("podman", request, name);
+        if (createsParkHolder(configs.get(name))) return Stream.empty;
         return Stream.fromIterable([
           attachFrame(1, "2026-05-17T12:00:00.000Z ready\n"),
           attachFrame(1, "2026-05-17T12:00:00.000Z lando-contract-split-"),
@@ -402,7 +409,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -722,7 +728,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -937,7 +942,6 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls, running, existing, volumes, containerIds, retentionHooks };
 };
@@ -1106,11 +1110,12 @@ describe("provider-podman RuntimeProvider contract", () => {
       : [];
     expect(failures).toContainEqual(
       expect.objectContaining({
-        _tag: "ServiceStartError",
-        operation: "bringUp.knobs",
+        _tag: "ProviderConfigError",
+        operation: "compose.preflight",
         providerId,
       }),
     );
+    expect(fake.calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
   test("returns what apply did to each service container", async () => {

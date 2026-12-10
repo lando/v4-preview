@@ -45,7 +45,7 @@ export const runMetaUninstall = async (
     hostEnv: context.env,
   });
   return runCompiledCommand(
-    uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }),
+    uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }, context.coldConfig),
     Layer.mergeAll(
       PrivateFileAccessService.layer,
       // sudo may ask once, before the first step, only in a terminal run.
@@ -72,8 +72,14 @@ export const runMetaMcp = async (
     "meta:mcp",
     "plugins",
     makeLandoRuntime(
-      cliRuntimeOptions({ bootstrap: "plugins", plugins: { policy: "discovery" } }, context.env),
+      cliRuntimeOptions(
+        { bootstrap: "plugins", plugins: { policy: "discovery" } },
+        context.env,
+        context.coldConfig,
+      ),
     ),
+    undefined,
+    context,
   ) as Layer.Layer<
     ConfigService | RedactionService | BuiltInCommandCatalog,
     ConfigError | LandoRuntimeBootstrapError
@@ -100,7 +106,7 @@ export const runMetaMcp = async (
       flags: input.flags,
       cwd: context.cwd,
     },
-    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context.env),
+    formatError: (failure, redactor) => commandErrorMessage(failure, "meta:mcp", redactor, context),
   });
 };
 

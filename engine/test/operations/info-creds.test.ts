@@ -89,7 +89,6 @@ const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"]
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -180,7 +179,7 @@ describe("infoForPlan creds from connection facts", () => {
       );
       // Then only the matching container listener receives canonical, password-free facts.
       const urls = result.services[0]?.connections.flatMap((row) =>
-        row.binding === "assigned" ? [row.url, ...row.alternateUrls] : [],
+        row.binding === "assigned" && row.url !== undefined ? [row.url, ...row.alternateUrls] : [],
       );
       expect(urls).toEqual([
         hasFacts ? "postgresql://canonical%20user@postgres:5544/canonical%2Fdb" : "tcp://postgres:5544",

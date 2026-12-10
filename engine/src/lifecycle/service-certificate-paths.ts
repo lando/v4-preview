@@ -1,5 +1,6 @@
 /**
- * Lando-owned locations for generated service leaf certificates.
+ * Lando-owned locations for generated service leaf certificates and for the
+ * copy of the local root an owner's services trust.
  *
  * The planner records these paths as bind sources, apply copies issued
  * material into them, and destroy removes the owner's directory. Keying by the
@@ -7,7 +8,7 @@
  * the files stable across a rename.
  */
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { makeLandoPaths } from "@lando/paths";
 import { orDieWithRole } from "@lando/sdk/command-result";
@@ -42,6 +43,20 @@ export const serviceCertificatePaths = (
   const stem = `${readable}-${sha256Hex(serviceName).slice(0, 12)}`;
   return { certPath: join(dir, `${stem}.crt`), keyPath: join(dir, `${stem}.key`) };
 };
+
+/** The owner's copy of the local root that its services bind; no service name can produce this stem. */
+export const localCaCertificatePath = (certsDir: string, ownerKey: string): string =>
+  join(serviceCertificatesOwnerDir(certsDir, ownerKey), "lando-local-ca.pem");
+
+/**
+ * The owner's file of the local root followed by a set of injected CAs, beside the root copy and
+ * keyed by the CAs' digests; the `+` keeps it off every service stem.
+ */
+export const localCaBundlePath = (localCaPath: string, injectedDigests: ReadonlyArray<string>): string =>
+  join(
+    dirname(localCaPath),
+    `lando-local-ca+${sha256Hex([...injectedDigests].sort().join("\n")).slice(0, 16)}.pem`,
+  );
 
 export const resolveCertsDir = Effect.fnUntraced(function* () {
   const paths = yield* Effect.serviceOption(PathsService);

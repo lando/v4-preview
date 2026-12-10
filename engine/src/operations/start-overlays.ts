@@ -18,6 +18,7 @@ import { resolveStartGpgAgentIntent } from "./start-gpg-agent-intent.ts";
 import { validateHostProxyOverlay, withStartedHostProxy } from "./start-host-proxy.ts";
 import { validateAgentSocketCapability, withStartedSshAgent } from "./start-ssh-agent.ts";
 import { resolveStartSshAgentIntent } from "./start-ssh-agent-intent.ts";
+import { adoptStepRelays } from "./step-relay-handoff.ts";
 
 export { projectDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 
@@ -47,19 +48,29 @@ export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function*
   return { ...debuggerOverlay, sshIntent, gpgIntent } satisfies PreparedStartOverlays;
 });
 
+interface StartOverlayOptions<A, E, R> {
+  readonly provider: RuntimeProviderShape;
+  readonly managed?: StartManagedScope;
+  readonly workerPlan: AppPlan;
+  readonly reusePolicy: "exact" | "adopt";
+  readonly use: (
+    plan: AppPlan,
+    afterApply: Effect.Effect<void, GpgAgentTransportError>,
+  ) => Effect.Effect<A, E, R>;
+}
+
+/** A launch's start overlays; it adopts relays an ephemeral `pre-start` step started for it. */
 export const withAcquiredStartOverlays = <A, E, R>(
   target: ResolvedAppTarget,
   prepared: PreparedStartOverlays,
-  options: {
-    readonly provider: RuntimeProviderShape;
-    readonly managed?: StartManagedScope;
-    readonly workerPlan: AppPlan;
-    readonly reusePolicy: "exact" | "adopt";
-    readonly use: (
-      plan: AppPlan,
-      afterApply: Effect.Effect<void, GpgAgentTransportError>,
-    ) => Effect.Effect<A, E, R>;
-  },
+  options: StartOverlayOptions<A, E, R>,
+) => adoptStepRelays.pipe(Effect.andThen(withStartOverlays(target, prepared, options)));
+
+/** GPG agent, SSH agent, and host-proxy overlays from the app's own relay workers. */
+export const withStartOverlays = <A, E, R>(
+  target: ResolvedAppTarget,
+  prepared: PreparedStartOverlays,
+  options: StartOverlayOptions<A, E, R>,
 ) => {
   const { provider, managed } = options;
   return withStartedGpgAgent(target.plan, target.app, provider.capabilities, prepared.gpgIntent, {

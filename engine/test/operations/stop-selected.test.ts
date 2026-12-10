@@ -735,6 +735,7 @@ describe("selected app stop", () => {
       health: _health,
       healthCheckedAt: _healthCheckedAt,
       exitCode: _exitCode,
+      parked: _parked,
       ...webRuntime
     } = runtimeFor(plannedApp, web.name);
     const containers = new Map<string, ServiceRuntimeInfo>([

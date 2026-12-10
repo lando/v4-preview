@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
-import {
-  collectPublicCredentialValues,
-  collectSecretEnvValues,
-  createStandaloneRedactor,
-  makeRedactionService,
-} from "../src/service.ts";
+import { collectSecretEnvValues, createStandaloneRedactor, makeRedactionService } from "../src/service.ts";
 
 test.each([
   { MARIADB_USER: "magento", MARIADB_PASSWORD: "magento", MARIADB_DATABASE: "shop" },
@@ -43,9 +38,8 @@ test("excludes public values supplied by the enclosing scope", () => {
   ).toEqual(["private-token"]);
 });
 
-test("compares tuple identities case-sensitively without treating empty values as public", () => {
+test("compares tuple identities case-sensitively", () => {
   expect(collectSecretEnvValues({ MYSQL_USER: "Magento", MYSQL_PASSWORD: "magento" })).toEqual(["magento"]);
-  expect(collectPublicCredentialValues({ MYSQL_USER: "", MYSQL_PASSWORD: "" }).size).toBe(0);
 });
 
 test("preserves package names in payload output with public credential values", () => {

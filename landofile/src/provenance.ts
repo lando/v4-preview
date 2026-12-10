@@ -5,6 +5,7 @@ import {
   emptyEnvironmentDependencies,
   unionEnvironmentDependencies,
 } from "./environment-dependencies.ts";
+import type { LandofileSourceDigest } from "./source-file.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
 
 export type AuthoredOrigin = Extract<
@@ -18,7 +19,13 @@ export interface SourceDocument {
   readonly layer: LandofileLayer;
   readonly document: unknown;
   readonly content: string;
-  readonly digest: string;
+  readonly digest: LandofileSourceDigest;
+  /** Set on a fragment an `includes:` entry acquired. */
+  readonly include?: {
+    readonly kind: "landofile" | "compose" | "tooling";
+    /** The app tree, the user's includes directory, or a pinned remote snapshot. */
+    readonly location: "app" | "user" | "remote";
+  };
 }
 
 export interface LandofileIncludeSource {
@@ -30,7 +37,7 @@ export interface LandofileReferencedFile {
   readonly absolutePath: string;
   readonly size: number;
   readonly mtimeMs: number;
-  readonly sha256: string;
+  readonly sha256: LandofileSourceDigest;
 }
 
 export interface LandofileProvenance {

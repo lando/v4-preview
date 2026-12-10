@@ -1,0 +1,69 @@
+import type { RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
+import { composerOption, webrootOption } from "../source-php.ts";
+
+/** Craft 5 requires PHP ^8.2, so this enum omits the shared phpOption 8.1 choice. */
+const craftPhpOption = {
+  type: { kind: "enum", values: ["8.2", "8.3", "8.4", "8.5", "8.6"] },
+  default: "8.4",
+  prompt: { message: "PHP version" },
+} as const satisfies RecipeSourceOption;
+
+const craftDotenvValues = {
+  CRAFT_DB_DRIVER: "mysql",
+  CRAFT_DB_SERVER: "database",
+  CRAFT_DB_PORT: "{{ services.database.port }}",
+  CRAFT_DB_DATABASE: "{{ services.database.creds.database }}",
+  CRAFT_DB_USER: "{{ services.database.creds.user }}",
+  CRAFT_DEV_MODE: true,
+  CRAFT_ENVIRONMENT: "dev",
+  CRAFT_ALLOW_ADMIN_CHANGES: true,
+  CRAFT_DISALLOW_ROBOTS: true,
+} as const;
+
+export const source = {
+  id: "craft",
+  title: "Craft CMS",
+  description: "Craft CMS 5 with Apache PHP and MariaDB or MySQL.",
+  version: "0.1.0",
+  authors: ["Lando Core Team"],
+  tags: ["craft", "php", "apache", "mariadb"],
+  extends: "lamp",
+  options: {
+    php: craftPhpOption,
+    composer: composerOption,
+    webroot: webrootOption("web"),
+  },
+  config: {
+    services: {
+      appserver: {
+        framework: "craft",
+        allowOverride: true,
+        uploadDirs: ["cpresources"],
+        dotenv: { seed: ".env.example.dev", values: craftDotenvValues },
+        environment: {
+          CRAFT_DB_PASSWORD: "{{ services.database.creds.password }}",
+          PRIMARY_SITE_URL: "{{ service.url }}",
+        },
+      },
+    },
+    tooling: {
+      craft: {
+        service: "appserver",
+        description: "Run the Craft CLI inside the appserver service.",
+        cmd: [":php-local", "craft"],
+        wrapper: true,
+      },
+      "craft-install": {
+        service: "appserver",
+        description: "Install Craft at the URL Lando publishes.",
+        cmd: [":php-local", "craft", "install", "--site-url={{ services.appserver.url }}", "--interactive=0"],
+        wrapper: true,
+      },
+    },
+  },
+  messages: [
+    {
+      text: "After start, run 'lando create-project craftcms/craft \"^5\"' and answer Craft's setup prompts. Without a terminal, add --no-scripts, then run 'lando craft-install'.",
+    },
+  ],
+} as const satisfies RecipeSource;

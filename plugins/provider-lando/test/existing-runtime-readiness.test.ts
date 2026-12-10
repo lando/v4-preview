@@ -11,6 +11,7 @@ import { DateTime, Effect, Stream } from "effect";
 import { makeRuntimeProvider, persistAppliedPlan } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
@@ -202,9 +203,8 @@ test.each([false, undefined])("starting init:%s does not prepare a sibling's nat
     runRoot,
     socketPath: join(runRoot, "podman.sock"),
   });
-  await mkdir(runtimeBinDir);
+  await installLinuxRuntimeFixture(runtimeBinDir, "0.1.7");
   await mkdir(runRoot);
-  await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.1.7");
   await writeFile(pidPath, "4321");
   await writeFile(`${pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: spec.env }));
   const current = plan.services[service];

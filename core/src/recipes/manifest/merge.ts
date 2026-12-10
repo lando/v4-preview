@@ -20,16 +20,28 @@ export const composeRecipeSources = (
     }
     for (const [index, file] of (declaration.value.files ?? []).entries()) {
       if ("drop" in file) files.delete(file.dest);
-      else files.set(file.dest, { ...declaration, value: file, declaration, prefix: ["files", index] });
+      else {
+        const { origin, evaluation, evidence } = declaration;
+        files.set(file.dest, {
+          origin,
+          evaluation,
+          evidence,
+          value: file,
+          declaration,
+          prefix: ["files", index],
+        });
+      }
     }
   }
-  const postInit = ordered.flatMap((declaration) =>
-    (declaration.value.postInit ?? []).map(
-      (action, index): ResolvedRecipeEntry<typeof action> => ({
-        ...declaration,
-        value: action,
+  const messages = ordered.flatMap((declaration) =>
+    (declaration.value.messages ?? []).map(
+      (message, index): ResolvedRecipeEntry<typeof message> => ({
+        origin: declaration.origin,
+        evaluation: declaration.evaluation,
+        evidence: declaration.evidence,
+        value: message,
         declaration,
-        prefix: ["postInit", index],
+        prefix: ["messages", index],
       }),
     ),
   );
@@ -40,11 +52,11 @@ export const composeRecipeSources = (
       ...metadata,
       options: Object.fromEntries([...options].map(([name, { value }]) => [name, value])),
       files: [...files.values()].map(({ value }) => value),
-      postInit: postInit.map(({ value }) => value),
+      messages: messages.map(({ value }) => value),
     },
     options: [...options.values()],
     files: [...files.values()],
-    postInit,
+    messages,
     configLayers: ordered.flatMap((declaration) => [
       { value: { config: declaration.value.config }, declaration, prefix: [] },
       ...(declaration.value.variants ?? []).map((variant, index) => ({

@@ -6,7 +6,6 @@ import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -18,6 +17,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import {
+  CommandStop,
   EnvironmentValueResolver,
   EventService,
   type EventServiceShape,
@@ -26,6 +26,7 @@ import {
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ShellRunner,
   StreamFrameSink,
@@ -223,6 +224,26 @@ describe("EventCommandExecutorLayer.layer", () => {
       }),
     );
     expect(harness.presentation).toContain(`stdout:${terminal.isTTY}:37:${terminal.colorMode}\n`);
+  });
+
+  test("a nested command inherits the stop its caller's host requested", async () => {
+    // Given a nested command whose only end is a stop request, run by a caller whose host requested one.
+    const harness = makeHarness();
+    const spec = testSpec(() =>
+      CommandStop.pipe(
+        Effect.flatMap((stop) => stop.requested),
+        Effect.as("stopped"),
+      ),
+    );
+    const executor = makeEventCommandExecutor(harness.context, [entryFor(spec)]);
+    // When the event step runs it.
+    const result = await Effect.runPromise(
+      executor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" })
+        .pipe(Effect.provideService(CommandStop, { requested: Effect.void })),
+    );
+    // Then the nested command returns its normal result instead of running forever.
+    expect(result.exitCode).toBe(0);
   });
 
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {

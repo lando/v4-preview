@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   type BindMountPlan,
   type MountPlan,
   PortablePath,
@@ -48,21 +50,26 @@ test.each([
   expect(appliedReads).toBe(0);
 });
 
+const localCaTrust = {
+  id: "lando.security:local-ca-trust",
+  phase: "app",
+  command: ["sh", "-c", "trust"],
+  advisory: { code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED", message: "m", remediation: "r" },
+};
+
 test.each([
-  ["app", false],
-  ["build", true],
-] as const)("a removed shadow keeps the warning with a %s-phase step", async (phase, advisesReinstall) => {
+  ["an app-phase step", [{ id: "install", phase: "app", command: { command: ["install"] } }], false],
+  ["a build-phase step", [{ id: "install", phase: "build", command: { command: ["install"] } }], true],
+  // The local CA install reinstalls nothing the volume held.
+  ["only an advisory app step", [localCaTrust], true],
+] as const)("a removed shadow keeps the warning with %s", async (_label, buildSteps, advisesReinstall) => {
   const desired = {
     ...plan,
     services: {
       [web.name]: {
         ...web,
         mounts: [appMount],
-        extensions: {
-          [SERVICE_FEATURES_EXTENSION_KEY]: {
-            buildSteps: [{ id: "install", phase, command: { command: ["install"] } }],
-          },
-        },
+        extensions: { [SERVICE_FEATURES_EXTENSION_KEY]: { buildSteps } },
       },
     },
   };
@@ -80,6 +87,45 @@ test.each([
     advisesReinstall ? "Rerun the dependency install or other setup the service needs there." : undefined,
   );
   expect(body).not.toContain("lando rebuild");
+});
+
+test("a removed shadow does not advise a reinstall when a prepare job runs on the new container", async () => {
+  const desired = {
+    ...plan,
+    services: {
+      [web.name]: {
+        ...web,
+        mounts: [appMount],
+        extensions: { [BUILD_PREPARE_EXTENSION_KEY]: { job: "web-prepare", digest: "abc" } },
+      },
+    },
+  };
+  const warnings = await runNotice(shadowedVendor, desired);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.remediation).toBeUndefined();
+});
+
+test("a removed shadow warns once for its service, not again for the service's prepare job", async () => {
+  const job = ServiceName.make("web-prepare");
+  const prepared = (mounts: readonly MountPlan[]): AppPlan => ({
+    ...plan,
+    services: {
+      [web.name]: { ...web, mounts },
+      [job]: {
+        ...web,
+        name: job,
+        mounts,
+        extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: String(web.name), digest: "abc" } },
+      },
+    },
+  });
+  const warnings = await runNotice(
+    prepared([{ ...appMount, excludes: ["vendor"] }, vendorShadow]),
+    prepared([appMount]),
+  );
+  expect(warnings.map((warning) => warning.context)).toEqual([
+    { service: String(web.name), target: vendorShadow.target, store: vendorShadow.store },
+  ]);
 });
 
 test.each([
@@ -159,6 +205,8 @@ for (const path of paths) {
       'storage: [{ store: "lando-test-web-home-node-old", target: "/home/node" }]',
     );
     expect(warnings[0]?.remediation).toContain("services.web");
+    expect(warnings[0]?.body).toContain("lando storage:list");
+    expect(warnings[0]?.body).toContain("lando storage:prune");
     if (home.state === "persisted") {
       expect(warnings[0]?.body).toContain(home.store);
       expect(warnings[0]?.body).toContain(home.target);
@@ -218,7 +266,7 @@ test("home type changes omit the reattachment declaration", async () => {
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.body).toContain(previousHome.store);
   expect(warnings[0]?.body).toContain(previousHome.target);
-  expect(warnings[0]?.body).not.toContain("storage:");
+  expect(warnings[0]?.body).not.toContain("storage: [");
 });
 
 test.each(["start", "rebuild", "restart"] as const)(

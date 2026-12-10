@@ -16,6 +16,11 @@ import { suggestionForUnknownKey } from "./validation-key-suggestion.ts";
 // Schema-derived config key documentation
 // ============================================================================
 
+export const ConfigAffectedPaths = Schema.Array(Schema.String).annotate({
+  description:
+    "Effective locations changed in the authored document, as round-trippable config selectors. Empty for an unchanged edit.",
+});
+
 export const ConfigKeyDescription = Schema.Struct({
   key: Schema.String.annotate({ description: "Full dotted config path; empty for the document root." }),
   summary: Schema.String.annotate({

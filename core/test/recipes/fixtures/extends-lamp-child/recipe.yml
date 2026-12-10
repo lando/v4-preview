@@ -1,6 +1,6 @@
 id: extends-lamp-child
 title: Lamp Child
-description: Extends lamp, overrides one option, and adds a file plus postInit.
+description: Extends lamp, overrides one option, and adds a support file and a next-step message.
 version: 0.2.0
 extends: lamp
 config:
@@ -17,6 +17,5 @@ options:
 files:
   - src: extra.txt
     dest: extra.txt
-postInit:
-  - type: message
-    text: Child initialized
+messages:
+  - text: Child initialized

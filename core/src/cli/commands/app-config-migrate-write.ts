@@ -1,3 +1,4 @@
+import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
 import { resolveLandoRoots } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -84,10 +85,11 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
         }),
     ),
   );
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
-  const env = (yield* CliInvocation).env;
+  const { env, coldConfig } = yield* CliInvocation;
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
+  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
   yield* makeManagedFileTransactions({
-    journalRoot: () => resolveLandoRoots({ env }).userDataRoot,
+    journalRoot: () => roots.userDataRoot,
     privateFileAccess,
   })
     .run({

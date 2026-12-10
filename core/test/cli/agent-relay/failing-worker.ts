@@ -22,7 +22,6 @@ void runAgentRelayWorkerProcess({
   runtime: Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   ),

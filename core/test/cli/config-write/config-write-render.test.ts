@@ -105,6 +105,33 @@ describe("config write rendering", () => {
   });
 
   test.each([
+    {
+      dryRun: false,
+      expected:
+        "Merged your edits with changes made to /f while the editor was open.\n/f: saved edited Landofile.",
+    },
+    {
+      dryRun: true,
+      expected:
+        "Would merge your edits with changes made to /f while the editor was open.\n/f: would save edited Landofile (dry run).",
+    },
+  ])("says a merged edit (dryRun=$dryRun) combined changes", ({ dryRun, expected }) => {
+    // Given
+    const input = {
+      file: "/f",
+      subcommand: "edit",
+      changed: true,
+      merged: true,
+      dryRun,
+      editSavedLabel: "Landofile",
+    };
+    // When
+    const result = renderConfigWriteResult(input);
+    // Then
+    expect(result).toBe(expected);
+  });
+
+  test.each([
     { editSavedLabel: "config", expected: "/f: saved edited config." },
     { editSavedLabel: "global-app Landofile", expected: "/f: saved edited global-app Landofile." },
   ])("preserves the $editSavedLabel edit label", ({ editSavedLabel, expected }) => {

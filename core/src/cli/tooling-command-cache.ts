@@ -2,9 +2,11 @@ import {
   type ReadAppCommandCacheOptions,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
-import { resolveLandoRoots } from "@lando/paths";
-import type { CacheError, LandofileFormConflictError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { withConfigRootResolution } from "@lando/engine/config/roots";
+import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
+import { type ColdConfigSnapshot, type LandoRoots, resolveLandoRoots } from "@lando/paths";
+import type { CacheError, ConfigError, LandofileFormConflictError } from "@lando/sdk/errors";
+import { Effect, Result } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 
@@ -15,16 +17,41 @@ export interface ReadCliAppCommandCacheOptions extends ReadAppCommandCacheOption
   readonly rebuildNotice?: boolean;
 }
 
+/**
+ * The roots of this invocation's command index. Outside any app there is no index to read, so uncertain
+ * roots resolve to `undefined` there instead of failing help; inside an app they fail with the ConfigError.
+ */
+export const commandIndexRoots = Effect.fnUntraced(function* (
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+  coldConfig?: ColdConfigSnapshot,
+): Effect.fn.Return<LandoRoots | undefined, ConfigError> {
+  const resolved = yield* Effect.result(
+    withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig })),
+  );
+  if (Result.isSuccess(resolved)) return resolved.success;
+  // Discovery normally skips Lando-managed directories, which needs the roots; skipping nothing is the safe side.
+  const discovery = makeAppDiscoveryResolver({
+    exists: (path) => Bun.file(path).exists(),
+    excluded: () => false,
+  });
+  const app = yield* Effect.promise(() => discovery.resolve(cwd));
+  return app.kind === "found" ? yield* Effect.fail(resolved.failure) : undefined;
+});
+
 /** Fresh reads stay cache-only; only a non-fresh index of a resolved app loads the rebuild path. */
 export const readCliAppCommandCache = Effect.fnUntraced(function* (
   options: ReadCliAppCommandCacheOptions = {},
-): Effect.fn.Return<CliAppCommandCacheReadResult, CacheError | LandofileFormConflictError> {
+): Effect.fn.Return<CliAppCommandCacheReadResult, CacheError | ConfigError | LandofileFormConflictError> {
   const invocation = yield* CliInvocation;
-  const roots = resolveLandoRoots({ env: invocation.env });
+  const cwd = options.cwd ?? invocation.cwd;
+  const env = options.env ?? invocation.env;
+  const roots = options.roots ?? (yield* commandIndexRoots(cwd, env, invocation.coldConfig));
+  if (roots === undefined) return { status: "missing" };
   const scoped = {
     ...options,
-    cwd: options.cwd ?? invocation.cwd,
-    env: options.env ?? invocation.env,
+    cwd,
+    env,
     cacheRoot: options.cacheRoot ?? roots.userCacheRoot,
     roots,
   };

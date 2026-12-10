@@ -12,7 +12,7 @@ import { resolve } from "node:path";
 import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 import { UNIT_SHARD_COUNT } from "./test-selections.ts";
-import { TEST_TIMINGS_FILE, parseTestTimings } from "./test-timing-data.ts";
+import { TEST_TIMINGS_FILE, parseTestTimings, planTimedShards } from "./test-timing-data.ts";
 import { runMeasuredUnitShard } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -116,34 +116,9 @@ export const selectUnitShard = (
   timings: ReadonlyMap<string, number>,
 ): readonly string[] => {
   const { index, count } = parseShardSpec(spec);
-  if (!Number.isSafeInteger(count) || count > files.length) {
-    throw new RangeError(`cannot split ${files.length} files into ${count} nonempty shards`);
-  }
-  const known = files
-    .flatMap((file) => {
-      const ms = timings.get(file);
-      return ms === undefined ? [] : [ms];
-    })
-    .sort((a, b) => a - b);
-  const median = known[Math.floor(known.length / 2)] ?? 1;
-  const weight = (file: string): number => Math.max(1, timings.get(file) ?? median);
-
-  // Bun packs contiguous path ranges. Assign the largest files first so one
-  // large file doesn't inherit every smaller file that sorts before it.
-  const shards: { readonly files: string[]; load: number }[] = Array.from({ length: count }, () => ({
-    files: [],
-    load: 0,
-  }));
-  for (const file of files.toSorted().sort((a, b) => weight(b) - weight(a))) {
-    const shard = shards.reduce((lightest, candidate) =>
-      candidate.load < lightest.load ? candidate : lightest,
-    );
-    shard.files.push(file);
-    shard.load += weight(file);
-  }
-  const selected = shards[index - 1];
+  const selected = planTimedShards(files, count, timings)[index - 1];
   if (selected === undefined) throw new RangeError(`shard index ${index} is not in the plan`);
-  return selected.files.sort();
+  return selected.files;
 };
 
 const runShard = async (spec: string): Promise<void> => {

@@ -2,13 +2,11 @@ import { Cron, Result, Schema } from "effect";
 
 import { executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
-import { CommandSpec, ContainerUser } from "./primitives.ts";
+import { ContainerUser } from "./primitives.ts";
 
 // ============================================================================
 // Cron cadence: named schedules, clock-aligned @every steps, 5-field cron.
 // ============================================================================
-
-const REPLACE = { kind: "replace" } as const;
 
 const CRON_MACROS = {
   "@yearly": "0 0 1 1 *",
@@ -37,14 +35,21 @@ const CRON_FIELD_COUNT = 5;
 const cronExpressionMessage =
   'Expected a 5-field cron expression, a named schedule (@hourly, @daily, @weekly, @monthly, @yearly, @annually, @midnight), or @every with seconds or minutes that divide 60, or hours that divide 24, such as "1s", "5m", or "1h".';
 
+const lineBreakMessage =
+  "Write the schedule on one line with its fields separated by spaces. Line breaks, tabs, and other control characters are not allowed.";
+
+// Control characters (including tab, CR, LF, and NEL) and the Unicode line and
+// paragraph separators. Letters such as the µ and μ in µs and μs are unaffected.
+const CRON_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
 const everyStepMessage =
-  "@every compiles to crontab */N, which only means every N when seconds and minutes divide 60 and hours divide 24. Use a 5-field cron expression instead.";
+  "@every follows the clock, so it only means every N when seconds and minutes divide 60 and hours divide 24. Use a 5-field cron expression instead.";
 
 /**
  * Parse a Go duration used by `@every`. Accepts a value with or without the
  * `@every ` prefix and returns its positive length in milliseconds, or
  * `undefined` when the text is not one positive Go duration with no
- * sub-millisecond remainder: the crontab can only express whole seconds, so
+ * sub-millisecond remainder: a cron step can only express whole seconds, so
  * truncating `1s1ns` to `1s` would schedule something the author never wrote.
  */
 export const parseEveryDurationMs = (value: string): number | undefined => {
@@ -66,7 +71,7 @@ export const parseEveryDurationMs = (value: string): number | undefined => {
 };
 
 /**
- * Decide whether a whole-second duration can be written as a crontab step.
+ * Decide whether a whole-second duration can be written as a cron step.
  * Takes milliseconds and returns true only when the seconds, minutes, or hours
  * step divides its clock field (60 seconds, 60 minutes, or 24 hours).
  */
@@ -84,14 +89,15 @@ export const isMappableEveryDurationMs = (ms: number): boolean => {
 };
 
 /**
- * Effect's Cron parser also accepts a leading seconds field, but the pinned
- * scheduler reads six fields as five plus a year, so a raw expression must be
- * exactly five fields for validation to mean what the scheduler does.
+ * Effect's Cron parser also accepts a leading seconds field, but Lando adds
+ * that field itself when it evaluates a schedule, so an authored expression
+ * must be exactly five fields.
  */
 const hasFiveCronFields = (value: string): boolean =>
   value.split(/\s+/u).filter((field) => field.length > 0).length === CRON_FIELD_COUNT;
 
 const cronExpressionCheck = (value: string): string | undefined => {
+  if (CRON_LINE_BREAK.test(value)) return lineBreakMessage;
   const trimmed = value.trim();
   if (Object.hasOwn(CRON_MACROS, trimmed)) return undefined;
   if (EVERY_PREFIX.test(trimmed)) {
@@ -125,7 +131,7 @@ export const CronExpression = Schema.String.annotate({
 export type CronExpression = typeof CronExpression.Type;
 
 // ============================================================================
-// Job identity: the name, cadence, command, and optional container user.
+// Job identity: the name, cadence, command, optional container user, and overlap policy.
 // ============================================================================
 
 const SCHEDULE_JOB_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/u;
@@ -138,17 +144,38 @@ export const ScheduleJobName = Schema.String.annotate({
 }).pipe(Schema.check(Schema.isMinLength(1), Schema.isPattern(SCHEDULE_JOB_NAME_PATTERN)));
 export type ScheduleJobName = typeof ScheduleJobName.Type;
 
+const emptyRunMessage =
+  "A scheduled job needs a command. Write run as a non-empty string, or as a list whose first item is the program to run.";
+
+const ScheduleRunText = Schema.String.check(Schema.isMinLength(1, { message: emptyRunMessage }));
+
+/**
+ * A job's command: a non-empty shell string, or an argv list whose first item
+ * names the program. The scheduler accepts exactly these forms, so an empty
+ * command fails at load instead of at every run.
+ */
+const ScheduleRun = Schema.Union([
+  ScheduleRunText,
+  Schema.TupleWithRest(Schema.Tuple([ScheduleRunText.annotateKey({ messageMissingKey: emptyRunMessage })]), [
+    Schema.String,
+  ]),
+]);
+
 export const ScheduleJob = Schema.Struct({
   name: ScheduleJobName,
   every: CronExpression.annotate({
     description:
       "When the job runs: a 5-field cron expression, a named schedule, or @every with seconds or minutes that divide 60, or hours that divide 24.",
   }),
-  run: executionSiteKey(CommandSpec, "schedule-job").annotate({
+  run: executionSiteKey(ScheduleRun, "schedule-job").annotate({
     description: "Command the job runs, as a shell string or argv array.",
   }),
   user: Schema.optionalKey(ContainerUser).annotate({
     description: "Container user the job runs as. Defaults to the parent service user.",
+  }),
+  overlap: Schema.optionalKey(Schema.Literals(["skip", "allow"])).annotate({
+    description:
+      "What happens when a run comes due while an earlier run of this job is still going. `skip` (the default) skips a timed run and makes a manual run wait; `allow` starts it alongside.",
   }),
 }).annotate({
   identifier: "ScheduleJob",
@@ -158,7 +185,7 @@ export const ScheduleJob = Schema.Struct({
 export type ScheduleJob = typeof ScheduleJob.Type;
 
 // ============================================================================
-// Service schedule list: replacing array with unique job names.
+// Service schedule list: jobs merge across layers by name, which stays unique.
 // ============================================================================
 
 const uniqueScheduleJobNames = Schema.makeFilter((jobs: ReadonlyArray<ScheduleJob>) => {
@@ -172,7 +199,12 @@ const uniqueScheduleJobNames = Schema.makeFilter((jobs: ReadonlyArray<ScheduleJo
   return undefined;
 });
 
-export const ScheduleConfig = layerMerge(Schema.Array(ScheduleJob), REPLACE)
+export const ScheduleConfig = layerMerge(Schema.Array(ScheduleJob), {
+  kind: "keyed",
+  identity: "schedule-name",
+  whenUnkeyed: "replace",
+  onMatch: "merge",
+})
   .annotate({
     identifier: "ScheduleConfig",
     title: "Schedule",

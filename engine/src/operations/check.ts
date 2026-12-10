@@ -58,24 +58,40 @@ const checkNotFound = (input: {
   readonly unknown: ReadonlyArray<string>;
   readonly available: ReadonlyArray<string>;
   readonly servicesDown: ReadonlyArray<string>;
+  readonly servicesParked: ReadonlyArray<string>;
 }): CheckNotFoundError => {
-  const { unknown, available, servicesDown } = input;
+  const { unknown, available, servicesDown, servicesParked } = input;
   // A check id names its service first, so a request for a stopped service can say why it is missing.
-  const stopped = servicesDown.filter((name) => unknown.some((id) => id.startsWith(`http:${name}:`)));
-  const why =
-    stopped.length === 0 ? "" : ` ${stopped.join(", ")} ${stopped.length === 1 ? "is" : "are"} not running.`;
+  const named = (names: ReadonlyArray<string>) =>
+    names.filter((name) => unknown.some((id) => id.startsWith(`http:${name}:`)));
+  const stopped = named(servicesDown);
+  const parked = named(servicesParked);
+  const are = (names: ReadonlyArray<string>) => (names.length === 1 ? "is" : "are");
+  const why = [
+    ...(stopped.length === 0 ? [] : [` ${stopped.join(", ")} ${are(stopped)} not running.`]),
+    ...(parked.length === 0
+      ? []
+      : [
+          ` ${parked.join(", ")} ${are(parked)} parked, so ${parked.length === 1 ? "its" : "their"} own process is not running and Lando does not check ${parked.length === 1 ? "it" : "them"}.`,
+        ]),
+  ].join("");
   const offer =
     available.length === 0
       ? " This app has no checks to run."
       : ` Available checks: ${available.join(", ")}.`;
+  // A parked service is already running; `lando start` runs its own process instead.
+  const startAdvice = [
+    ...(stopped.length === 0 ? [] : ["start the stopped services"]),
+    ...(parked.length === 0 ? [] : ["run the parked services' own processes"]),
+  ].join(" and ");
   return new CheckNotFoundError({
     message: `No check matches ${unknown.join(", ")}.${why}${offer}`,
     ids: unknown,
     available,
     remediation:
-      stopped.length === 0
+      startAdvice.length === 0
         ? "Pass an id from `available`, or omit `--only`."
-        : "Run `lando start` to start the stopped services, pass an id from `available`, or omit `--only`.",
+        : `Run \`lando start\` to ${startAdvice}, pass an id from \`available\`, or omit \`--only\`.`,
   });
 };
 
@@ -104,6 +120,7 @@ export const checkApp = Effect.fn("AppOperation.check")(function* (
   yield* requireOwningEngine(provider, "user", [plan]);
   const observations = yield* collectPlanObservations(plan, plan, provider);
   const servicesDown = observations.filter((row) => isDown(row.state)).map((row) => row.name);
+  const servicesParked = observations.filter((row) => row.runtime.parked === true).map((row) => row.name);
   // A one-shot job still reads `completed` after `lando stop`, so it cannot keep a stopped app
   // looking up; it only stays out of `servicesDown`.
   if (
@@ -131,7 +148,7 @@ export const checkApp = Effect.fn("AppOperation.check")(function* (
       const unknown = requested.filter((id) => !available.includes(id));
       return unknown.length === 0
         ? Effect.succeed(requested)
-        : Effect.fail(checkNotFound({ unknown, available, servicesDown }));
+        : Effect.fail(checkNotFound({ unknown, available, servicesDown, servicesParked }));
     },
   });
   if (checks === undefined) {

@@ -6,7 +6,7 @@ import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
 import { readRuntimePid } from "./linux-runtime-reaper.ts";
-import { validateManagedSocketPathLength } from "./managed-runtime-socket-path.ts";
+import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth, serviceSchedulesNativeHealth } from "./native-health-runtime.ts";
 import type { PodmanServiceRunner } from "./podman-service-runner.ts";
 import { applyPrerequisiteHostChanges } from "./prerequisite-changes.ts";
@@ -132,11 +132,11 @@ export const makeManagedSetupOperations = (
     planHostChanges: Effect.fn("RuntimeProvider.planHostChanges")(function* () {
       if (shouldManageRuntime && family === "linux") {
         if (managedSocketPath !== undefined) {
-          const overLimit = validateManagedSocketPathLength(managedSocketPath, {
+          const invalidSocketPath = validateManagedSocketPath(managedSocketPath, {
             operation: "plan-setup",
           });
-          if (overLimit !== undefined) {
-            return yield* Effect.fail(overLimit);
+          if (invalidSocketPath !== undefined) {
+            return yield* Effect.fail(invalidSocketPath);
           }
         }
         return yield* planPrerequisiteHostChanges({

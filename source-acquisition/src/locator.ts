@@ -8,6 +8,14 @@ export const splitSourceRef = (raw: string): { readonly value: string; readonly 
   const ref = raw.slice(at + 1);
   return ref === "" ? { value: raw } : { value: raw.slice(0, at), ref };
 };
+export const isHttpGitUrl = (url: string): boolean => /^https?:\/\//iu.test(url);
+export const httpsOrigin = (source: string): string | undefined => {
+  const url = URL.parse(source);
+  return url === null || url.protocol !== "https:" ? undefined : url.origin;
+};
+/** Full ref names a short branch-or-tag name can match; a name both match is left to fetch. */
+export const gitRefCandidates = (ref: string): readonly string[] =>
+  ref === "HEAD" || ref.startsWith("refs/") ? [ref] : [`refs/tags/${ref}`, `refs/heads/${ref}`];
 export const isGitSource = (source: string): boolean =>
   source.startsWith("git@") || source.startsWith("github:") || /^(?:git\+)?(?:https?|ssh):\/\//u.test(source);
 export const gitCloneUrl = (source: string): string => {

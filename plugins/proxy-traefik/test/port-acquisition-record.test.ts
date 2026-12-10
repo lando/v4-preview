@@ -31,6 +31,18 @@ test.each(currentRecords)("reads existing $mode records without changing their c
   expect(Schema.decodeUnknownSync(AcquisitionState)(record)).toEqual(record);
 });
 
+test("reads recorded router bind addresses in the spelling the router resolves now", async () => {
+  const { dependencies, files } = makeHarness();
+  const expanded = { ...common.fingerprint, bindAddress: "0:0:0:0:0:0:0:1" };
+  const record = { ...direct, fingerprint: expanded, appliedFingerprint: expanded };
+  files.set(acquisitionStateFile(dependencies.paths), JSON.stringify(record));
+
+  const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
+
+  const canonical = { ...common.fingerprint, bindAddress: "::1" };
+  expect(state).toEqual({ ...direct, fingerprint: canonical, appliedFingerprint: canonical });
+});
+
 test.each([
   { ...common, mode: "socket-helper", helperInstalled: true, socketsActive: true },
   { ...activeHelper, helperInstalled: false },

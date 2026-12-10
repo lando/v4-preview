@@ -10,6 +10,7 @@ import { bindCommandPositionals, parseCommandTokens, setParsedFlag } from "./com
 import { specTailKind } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
+import { typeableName } from "./help-names";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
 export const pluginOwnedCliFlagError = (
@@ -55,7 +56,7 @@ export const pluginOwnedCommandInputFromArgv = (
 
 export const renderPluginOwnedCommandHelp = (
   spec: ExecutableCommandSpec,
-  options?: Pick<CommandHelpOptions, "styled"> & { readonly aliases?: readonly string[] },
+  options?: Pick<CommandHelpOptions, "styled" | "resolution"> & { readonly aliases?: readonly string[] },
 ): string => {
   const args: CommandHelpSpec["args"] = Object.fromEntries(
     Object.entries(spec.args ?? {}).map(([name, definition]) => [
@@ -75,7 +76,6 @@ export const renderPluginOwnedCommandHelp = (
     spec: {
       id: spec.id,
       summary: spec.summary ?? "",
-      ...(options?.aliases === undefined ? {} : { aliases: options.aliases }),
       args,
       flags: pluginFlagDefinitions(spec),
       ...(spec.strict === undefined ? {} : { strict: spec.strict }),
@@ -83,5 +83,6 @@ export const renderPluginOwnedCommandHelp = (
     },
     status: { kind: "implemented" },
   };
-  return renderCommandHelp(entry, options);
+  const names = typeableName({ canonicalId: spec.id, builtInAliases: options?.aliases ?? [] });
+  return renderCommandHelp(entry, names, options);
 };

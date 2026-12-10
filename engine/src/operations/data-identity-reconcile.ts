@@ -1,8 +1,8 @@
 import { AppDataIdentityError } from "@lando/sdk/errors";
 import { type AppPlan, planAppIdentity } from "@lando/sdk/schema";
-import { AppPlanner, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { AppPlanner, type PlanCapabilitySource, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, plannedAppTarget } from "../landofile/app-resolution.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 
 const isUserAppliedPlan = (plan: AppPlan): boolean =>
@@ -25,9 +25,11 @@ const unambiguousAppliedDataName = Effect.fnUntraced(function* (root: AppPlan["r
  * resolve the folder's data name from the durable record, else an unambiguous same-root user applied
  * plan name on any provider, else the target plan's identity.dataName ?? name. When that differs from
  * the target plan's stamped dataName, replan with the explicit dataName and available landofile.
+ * A `live` caller also replans a target whose plan was not made against live capabilities.
  */
 export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(function* (
   target: ResolvedAppTarget,
+  options: { readonly capabilities: PlanCapabilitySource; readonly readOnly?: boolean },
 ) {
   if (target.app.kind !== "user") return target;
 
@@ -40,9 +42,12 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
     target.plan.name;
 
   // A plan recorded without a data name owns its data under its own name.
-  if ((target.plan.identity?.dataName ?? target.plan.name) === dataName) return target;
-
+  const named = (target.plan.identity?.dataName ?? target.plan.name) === dataName;
+  const placed = options.capabilities !== "live" || target.capabilities === "live";
   const landofile = target.landofile;
+  // A plan without its Landofile was planned when it was applied, so only its data name is checked.
+  if (named && (placed || landofile === undefined)) return target;
+
   if (landofile === undefined) {
     return yield* Effect.fail(
       new AppDataIdentityError({
@@ -54,13 +59,11 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
   }
 
   const planner = yield* AppPlanner;
-  const registry = yield* RuntimeProviderRegistry;
-  const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities, { kind: "user", dataName });
+  const plan = yield* planner.plan(landofile, { ...options, kind: "user", dataName });
+  const { capabilities: _previous, ...unplaced } = target;
   return {
-    ...target,
-    plan,
-    root: plan.root,
+    ...unplaced,
+    ...plannedAppTarget(plan, landofile, options.capabilities),
     app: { ...target.app, id: plan.id, root: plan.root },
   } satisfies ResolvedAppTarget;
 });

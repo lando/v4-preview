@@ -178,7 +178,6 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
         cwd: dir,
         full: false,
         interaction,
-        postInitIO: { out: () => {}, err: () => {} },
       });
       expect(result.appName).toBe("valid-app");
       expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
@@ -197,34 +196,10 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
         full: false,
         recipe: "empty",
         interaction: prompter,
-        postInitIO: { out: () => {}, err: () => {} },
       });
       expect(result.appName).toBe("bypass-app");
       const promptedNames = calls.flatMap((call) => call.specs.map((spec) => spec.name));
       expect(promptedNames).not.toContain("__recipe__");
-    });
-  });
-
-  test("custom interaction receives the init choicesRunner override", async () => {
-    await withTempCwd(async (dir) => {
-      const choicesRunner = async () => ({ exitCode: 0, stdout: "from-runner\n", stderr: "" });
-      const { prompter, calls } = fakePrompter({ name: "runner-app" });
-      const result = await initApp({
-        cwd: dir,
-        full: false,
-        recipe: "empty",
-        interaction: prompter,
-        choicesRunner,
-        postInitIO: { out: () => {}, err: () => {} },
-      });
-
-      expect(result.appName).toBe("runner-app");
-      expect(
-        calls.some(
-          (call) =>
-            (call.options as { choicesRunner?: unknown } | undefined)?.choicesRunner === choicesRunner,
-        ),
-      ).toBe(true);
     });
   });
 });

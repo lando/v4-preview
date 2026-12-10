@@ -1,9 +1,14 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalDatabaseUrl, drupalSiteTestingVariants } from "../drupal-testing.ts";
 import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
-import { composerTool, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
+import {
+  composerTool,
+  drupalCronVariant,
+  drupalSiteOptions,
+  drupalWebVariants,
+  phpAppserver,
+} from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
-import { DRUPAL_CMS_PHP_INI_PATH, DRUPAL_CMS_PHP_INI_TARGET } from "./php-config.ts";
 
 const scaffold = (testing: boolean) => ({
   services: {
@@ -33,10 +38,7 @@ export const source = {
     services: {
       appserver: {
         ...phpAppserver("drupal"),
-        environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl("mysql") },
-        mounts: [
-          { source: `./${DRUPAL_CMS_PHP_INI_PATH}`, target: DRUPAL_CMS_PHP_INI_TARGET, readOnly: true },
-        ],
+        environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl },
         build: {
           artifact: [DRUPAL_CMS_GIT_ARTIFACT],
           ...scaffold(false).services.appserver.build,
@@ -60,19 +62,12 @@ export const source = {
   },
   variants: [
     ...drupalWebVariants,
+    drupalCronVariant,
     ...drupalSiteTestingVariants,
     { when: "{{ options.testing }}", config: scaffold(true) },
-    {
-      when: '{{ eq(options.database, "postgres:16") }}',
-      config: {
-        services: { appserver: { environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl("pgsql") } } },
-      },
-    },
   ],
-  files: [{ src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH, template: false }],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'.",
     },
   ],

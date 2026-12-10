@@ -28,7 +28,6 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { ProviderInternalError } from "@lando/sdk/errors";
 import { type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   EventService,
   LandofileService,
   ManagedFileTransactionGuard,
@@ -39,7 +38,12 @@ import {
   SecretStore,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Queue, Stream } from "effect";
@@ -150,7 +154,6 @@ test.each([
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -212,8 +215,7 @@ test.each([
             const view = yield* appConfig();
             const get = yield* appConfig({ subcommand: "get", key: "services.web.environment.VALUE" });
             const landofile = yield* (yield* LandofileService).discover;
-            const planner = yield* AppPlanner;
-            const plan = yield* planner.plan(landofile, provider.capabilities);
+            const plan = yield* planWithCapabilities(landofile, provider.capabilities);
             yield* writeAppCommandCacheStrict({
               landofile: landofile.document,
               entries: [
@@ -235,7 +237,7 @@ test.each([
               {},
               { plan, landofile, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
             ).pipe(Effect.result);
-            const cachedPlan = yield* planner.plan(landofile, provider.capabilities);
+            const cachedPlan = yield* planWithCapabilities(landofile, provider.capabilities);
             return {
               view,
               get,

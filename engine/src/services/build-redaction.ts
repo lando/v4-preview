@@ -14,7 +14,7 @@ import {
 } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
-import { appSteps } from "./build-app-plan.ts";
+import { advisoryAppSteps, appSteps } from "./build-app-plan.ts";
 import { registerPlanRedaction } from "./plan-redaction.ts";
 
 export interface BuildRedaction {
@@ -32,7 +32,9 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
         ? [service.artifact.args]
         : [],
     ),
-    ...appSteps(plan).flatMap(({ command }) => (command.env === undefined ? [] : [command.env])),
+    ...[...appSteps(plan), ...advisoryAppSteps(plan)].flatMap(({ command }) =>
+      command.env === undefined ? [] : [command.env],
+    ),
   ];
   const values = yield* registerPlanRedaction(plan, extraEnvironments);
   const proxyUrls = collectProxyUrls(process.env);

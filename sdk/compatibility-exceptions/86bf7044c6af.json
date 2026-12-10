@@ -1,0 +1,127 @@
+{
+  "justification": "Adds the optional ephemeral boolean to cmd, defer, and for-cmd event steps (authored EventStep and the compiled EventStepPlan step). Every existing step still decodes and means the same: omitted keeps exec in the running service. The anyOf change is that new optional member field in each step variant; additionalProperties changes are the same record of event-step lists. The compiled events plan is not part of the applied plan record, so no persisted store changes. The CommandWarningCode change is the LANDO_EVENT_STEP_SKIPPED code this branch adds, whose summary now also covers an ephemeral post-stop step destroy skips; it is an additive output literal, so readers that ignore unknown warning codes keep working.",
+  "changes": [
+    {
+      "fingerprint": "sha256:19cd73bcd3abf5ca0cdb609d8cdbd64149471a98603b9bc0f20aa96423276352",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:78575089fce073d44ef8da6740a2b86e892bbc5483d005738114cd0a480f6957",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:8824a175145eb323434b0f6fd746ce7a9901ccd41c13f22e3170c533a1a64a82",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:b1af3aae57d4716ad2072d68fff31e7045ff54160681bf72e69d2f44fefb0ceb",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:b3549a06dfe02649821207b0d7fd311fb69101230f5ee48d0f5c4d30c39d63e2",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:dd7e5fdeccddf756ab2029789836e4ca7c0360d0a6dae9ed2fea0fa494ef1708",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:fac18513c557a2526574bb9fc82926d8647dddd13d8e81c67148e24873756d03",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

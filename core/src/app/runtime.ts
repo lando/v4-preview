@@ -1,6 +1,5 @@
 import type { AppHandleRuntimeServices } from "@lando/engine/app/handle";
 import type { ResolvedAppTarget } from "@lando/engine/landofile/app-resolution";
-import type { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { provideRuntime, runtimeServiceContext } from "@lando/engine/runtime/observability";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
@@ -9,7 +8,7 @@ import { acquireScratchAppWithPlan, scratchProjectRoot } from "@lando/engine/scr
 import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
 import type { AppResolveError, ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
+import { type RuntimeCwd, type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Scope } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { type LandoRuntimeOptions, makeLandoRuntime } from "../runtime/layer";

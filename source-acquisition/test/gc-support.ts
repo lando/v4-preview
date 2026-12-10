@@ -16,7 +16,7 @@ import {
   makeTestSourceStore,
   withTestSession,
 } from "../src/testing.ts";
-import type { SourceStore } from "../src/types.ts";
+import type { SourceKey, SourceStore } from "../src/types.ts";
 import {
   makeFakeArchiveTransport,
   makeFakeGitTransport,
@@ -31,10 +31,10 @@ import {
 /** Fixed virtual epoch for TestClock + entry.json utimes (ms). */
 export const GC_CLOCK_NOW_MS = 1_700_000_000_000;
 
-export const entryJsonPath = (root: string, kind: "git" | "archive", id: string): string =>
+export const entryJsonPath = (root: string, kind: SourceKey["kind"], id: string): string =>
   join(root, kind, id, "entry.json");
 
-export const entryDirPath = (root: string, kind: "git" | "archive", id: string): string =>
+export const entryDirPath = (root: string, kind: SourceKey["kind"], id: string): string =>
   join(root, kind, id);
 
 /** Set path atime/mtime to an absolute ms timestamp (filesystem clock). */
@@ -46,7 +46,7 @@ export const setPathMtimeMs = async (path: string, mtimeMs: number): Promise<voi
 /** Set entry.json atime/mtime to an absolute ms timestamp (filesystem clock). */
 export const setEntryMtimeMs = async (
   root: string,
-  kind: "git" | "archive",
+  kind: SourceKey["kind"],
   id: string,
   mtimeMs: number,
 ): Promise<void> => {
@@ -124,7 +124,7 @@ export const runGc = (
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-export const findEntry = (report: SourceGcReport, kind: "git" | "archive", id: string) => {
+export const findEntry = (report: SourceGcReport, kind: SourceKey["kind"], id: string) => {
   const hit = report.entries.find((e) => e.kind === kind && e.id === id);
   if (hit === undefined) throw new Error(`Expected ${kind}/${id} in GC report`);
   return hit;
@@ -219,7 +219,7 @@ export const publishNpm = async (
   return { sha256: snap.key.sha256, name, version, registry: snap.pin.registry };
 };
 
-export const writeInvalidEntry = async (root: string, kind: "git" | "archive", id: string): Promise<void> => {
+export const writeInvalidEntry = async (root: string, kind: SourceKey["kind"], id: string): Promise<void> => {
   const dir = entryDirPath(root, kind, id);
   await mkdir(join(dir, "tree"), { recursive: true });
   await writeFile(join(dir, "tree", "x.txt"), "invalid-entry");
@@ -255,7 +255,7 @@ export const writeLeaseFile = async (root: string, name: string, body: unknown):
 
 export const ageEntryRelativeToClock = async (
   root: string,
-  kind: "git" | "archive",
+  kind: SourceKey["kind"],
   id: string,
   ageMs: number,
   clockNowMs: number = GC_CLOCK_NOW_MS,

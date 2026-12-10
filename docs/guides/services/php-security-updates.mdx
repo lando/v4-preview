@@ -133,7 +133,7 @@ rm public/version.php
 - There was no warning, so the pull succeeded and you are running whatever that tag points at. If the fix still is not there, the registry does not have the new build under that tag yet. Lando can only pull what is published. Check the tag on Docker Hub, then rebuild.
 - `image:` is pinned to a patch tag, such as `php:8.4.12-apache-bookworm`. That tag does not move to a newer patch. A floating tag such as `php:8.4-apache-bookworm` does. Remove `image:` to return to the stock tag for the service `type:`.
 - You need a new minor, such as 8.4 to 8.5. Change `type:`. Rebuild does not do that. See [Pin a PHP version](./php-version-matrix.mdx).
-- Rebuilding to a patched PHP does not drop the `session.upload_progress.enabled = 0` line that Lando adds to stock images. Patched releases default that setting to `0` anyway, and Lando keeps the line while it ships PHP 8.1, which gets no fix. That drop-in belongs to Lando and changes only with a Lando release. [See the security baseline](./php-customization.mdx#see-the-security-baseline) for what it does and how to override it.
+- Rebuilding to a patched PHP does not drop the `session.upload_progress.enabled = 0` line that Lando adds to stock images. Patched releases default that setting to `0` anyway, and Lando keeps the line while it ships PHP 8.1, which gets no fix. That drop-in belongs to Lando and changes only with a Lando release. [See the PHP baseline](./php-customization.mdx#security-setting) for what it does and how to override it.
 
 ## Next
 

@@ -2,6 +2,7 @@ import { type AppPlan, CertificateName, ServiceName } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, type EnvironmentValueResolverSession } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { withLocalCaTrust } from "../../src/planner/local-ca-trust.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { service } from "./service-certificates-support.ts";
 
@@ -78,4 +79,16 @@ export const refusalCases: readonly { readonly name: string; readonly change: (p
         ),
       }),
     })),
+    {
+      name: "unprepared local root copy",
+      change: (plan) => ({
+        ...plan,
+        services: Object.fromEntries(
+          Object.entries(plan.services).map(([name, service]) => [
+            name,
+            withLocalCaTrust(service, "/host/certs/services/owner/lando-local-ca.pem", "lando"),
+          ]),
+        ),
+      }),
+    },
   ];

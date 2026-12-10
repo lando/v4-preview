@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { supervisedExecFixtureOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { exec, execStream } from "@lando/provider-lando";
-import { Effect, Fiber, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Stream } from "effect";
 import { appId, decodeChunks, makeFakeApi, node, plan, textEncoder } from "./support/exec-fixture.ts";
 
 describe("provider-lando exec", () => {
@@ -24,26 +24,63 @@ describe("provider-lando exec", () => {
     );
   });
 
-  test("passes TTY and inherited stdin settings into exec create/start", async () => {
+  test("sends a terminal command as one piped exec with its initial size in the supervisor argv", async () => {
     const fake = makeFakeApi(0, "");
+    const creates: NonNullable<import("@lando/container-runtime/engine-api").EngineHttpRequest>[] = [];
+    const baseRequest = fake.api.request;
+    if (baseRequest === undefined) throw new TypeError("fixture requires a request transport");
+    (fake.api as { request: NonNullable<typeof fake.api.request> }).request = (request) => {
+      if (request.method === "POST" && request.path.endsWith("/exec")) creates.push(request);
+      return baseRequest(request);
+    };
 
     await Effect.runPromise(
       execStream(
         plan,
         { app: appId, service: node.name },
-        { command: ["sh", "-l"], stdin: "inherit", tty: true },
+        {
+          command: ["sh", "-l"],
+          stdin: "inherit",
+          tty: true,
+          terminalSize: { columns: 132, rows: 43 },
+        },
         { api: fake.api, ...supervisedExecFixtureOptions(fake.api) },
       ).pipe(Stream.runCollect, Effect.scoped),
     );
 
-    const create = fake.calls.find((call) => call.path === "/containers/lando-execapp--node/exec");
+    const body = creates[0]?.body as { Cmd: ReadonlyArray<string>; Tty: boolean; AttachStdin: boolean };
+    expect(body.Tty).toBe(false);
+    expect(body.AttachStdin).toBe(true);
+    expect(body.Cmd.slice(0, 2)).toEqual(["/run/lando/helper/lando-container-helper", "exec-run"]);
+    expect(body.Cmd.slice(4, 6)).toEqual(["--tty", "132x43"]);
     const start = fake.calls.find((call) => call.path === "/exec/exec-1/start");
-    expect(create?.body).toMatchObject({ AttachStdin: true, Tty: true });
-    expect(start?.body).toMatchObject({ Tty: true });
+    expect(start?.body).toEqual({ Detach: false, Tty: false });
   });
 
-  test("emits raw stdout chunks for TTY exec streams and forwards stdin and terminal resize events", async () => {
-    const fake = makeFakeApi(0, "ignored", "", () => Stream.fromIterable([textEncoder.encode("raw-tty\n")]));
+  test("streams a terminal payload's output and carries resizes as frames, never as engine requests", async () => {
+    const fake = makeFakeApi(0, "ignored");
+    const frames: Uint8Array[] = [];
+    const baseStream = fake.api.stream;
+    (fake.api as { stream: NonNullable<typeof fake.api.stream> }).stream = (request) => {
+      if (request.path.endsWith("/start") && request.stdin !== undefined) {
+        const stdin = request.stdin;
+        const payload = textEncoder.encode("raw-tty\n");
+        const output = new Uint8Array(8 + payload.length);
+        output[0] = 1;
+        new DataView(output.buffer).setUint32(4, payload.length);
+        output.set(payload, 8);
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            // The helper owns the framed channel; this test's drainer is the only reader.
+            yield* Effect.promise(async () => {
+              for await (const chunk of stdin) frames.push(chunk);
+            }).pipe(Effect.forkScoped);
+            return Stream.fromIterable([output]);
+          }),
+        );
+      }
+      return baseStream?.(request) ?? Stream.empty;
+    };
     const stdinStream = (async function* () {
       yield textEncoder.encode("typed\n");
     })();
@@ -63,19 +100,39 @@ describe("provider-lando exec", () => {
         { api: fake.api, ...supervisedExecFixtureOptions(fake.api) },
       ).pipe(Stream.runCollect, Effect.scoped),
     );
-    const decoded = decodeChunks(chunks);
 
-    expect(decoded).toEqual({ exitCode: 0, stdout: "raw-tty\n", stderr: "" });
-    expect(fake.calls.find((call) => call.path === "/exec/exec-1/start")?.stdin).toBe(stdinStream);
-    expect(fake.calls.some((call) => call.path === "/exec/exec-1/resize?h=43&w=132")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/exec/exec-1/resize?h=20&w=100")).toBe(true);
+    expect(decodeChunks(chunks)).toEqual({ exitCode: 0, stdout: "raw-tty\n", stderr: "" });
+    expect(fake.calls.some((call) => call.path.includes("/resize?"))).toBe(false);
+    const resizes = frames
+      .filter((frame) => frame[0] === 3)
+      .map((frame) => {
+        const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        return [view.getUint16(5), view.getUint16(7)];
+      });
+    expect(resizes).toEqual([[100, 20]]);
+    expect(frames.map((frame) => frame[0])).toContain(0);
+    expect(frames.map((frame) => frame[0])).toContain(1);
   });
 
-  test("interrupts provider exec streams when the abort signal fires", async () => {
+  test("an aborted TTY exec interrupts the run after stopping the supervisor", async () => {
     const fake = makeFakeApi(0, "ignored", "", () => Stream.never);
+    const baseRequest = fake.api.request;
+    if (baseRequest === undefined) throw new TypeError("fixture requires a request transport");
+    // The engine answers the control exec by stopping the payload, and its inspection shows that.
+    let stopped = false;
+    (fake.api as { request: NonNullable<typeof fake.api.request> }).request = (request) => {
+      const command = (request.body as { Cmd?: ReadonlyArray<string> } | undefined)?.Cmd;
+      if (request.method === "POST" && command?.[1] === "exec-signal") stopped = true;
+      if (stopped && request.path === "/exec/exec-1/json")
+        return Effect.succeed({
+          status: 200,
+          body: JSON.stringify({ Running: false, ExitCode: 137, Pid: 7 }),
+        });
+      return baseRequest(request);
+    };
     const controller = new AbortController();
 
-    const chunks = await Effect.runPromise(
+    const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const fiber = yield* execStream(
@@ -86,12 +143,12 @@ describe("provider-lando exec", () => {
           ).pipe(Stream.runCollect, Effect.forkChild);
           yield* Effect.sleep("10 millis");
           controller.abort();
-          return yield* Fiber.join(fiber);
+          return yield* Fiber.await(fiber);
         }),
       ),
     );
 
-    expect(Array.from(chunks)).toEqual([]);
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     const attachSignal = fake.calls.find((call) => call.path === "/exec/exec-1/start")?.signal;
     expect(attachSignal).toBeInstanceOf(AbortSignal);
     expect(attachSignal?.aborted).toBe(true);

@@ -278,6 +278,7 @@ describe("bare node version inference", () => {
       );
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
+        if (result.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
         expect(result.failure.issues?.[0]?.source).toMatchObject({
           layer: "project-file",
           file: expected,
@@ -302,7 +303,9 @@ describe("bare node version inference", () => {
       ),
     );
     expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure.issues?.[0]?.source).toBeUndefined();
+    if (result._tag !== "Failure") return;
+    if (result.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
+    expect(result.failure.issues?.[0]?.source).toBeUndefined();
   });
 
   test("keeps a nested packageRoot in the attributed project-file path", async () => {
@@ -322,6 +325,7 @@ describe("bare node version inference", () => {
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
+      if (result.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
       expect(result.failure.issues?.[0]?.source).toEqual({
         layer: "project-file",
         file: "apps/web/.nvmrc",

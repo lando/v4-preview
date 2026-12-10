@@ -98,7 +98,14 @@ describe("authoring JSON Schema publication", () => {
         additionalProperties: { anyOf: values },
         propertyNames:
           field === "environment" ? { pattern: expect.any(String) } : { not: { const: "__proto__" } },
-        ...(field === "environment" ? { allOf: [{ propertyNames: { pattern: expect.any(String) } }] } : {}),
+        ...(field === "environment"
+          ? {
+              allOf: [
+                { propertyNames: { pattern: expect.any(String) } },
+                { propertyNames: { pattern: "^[^=]*$" } },
+              ],
+            }
+          : {}),
       },
       {
         type: "array",

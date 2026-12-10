@@ -32,6 +32,8 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
       );
     const pinned = /^[a-f\d]{40}$/iu.test(locator.ref ?? "") ? locator.ref?.toLowerCase() : undefined;
     const verify = acquisition.repair === true;
+    const eligibleFallback = (error: SourceAcquisitionError) =>
+      error.kind === "fetch-failed" && error.transient === true;
     if (pinned !== undefined) {
       const snapshot = yield* storage.open(
         { kind: "git", commit: pinned },
@@ -47,7 +49,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
           message: "Git source transport is unavailable.",
           source: displaySource(locator.url),
           kind: "fetch-failed",
-          remediation: "Provide the host git transport and retry.",
+          remediation: "Enable a Git source transport and retry.",
         }),
       );
     const refs = yield* sourceRecords(options.stateStore).ref(locator.url, locator.ref ?? "HEAD");
@@ -76,7 +78,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
         }),
       );
       if (cachedHit._tag === "Failure") {
-        if (cachedHit.failure.kind !== "fetch-failed") return yield* Effect.fail(cachedHit.failure);
+        if (!eligibleFallback(cachedHit.failure)) return yield* Effect.fail(cachedHit.failure);
       } else if (cachedHit.success !== undefined) {
         return cachedHit.success;
       }
@@ -93,8 +95,8 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
             new SourceAcquisitionError({
               message: `Git acquisition returned commit ${commit}, not a full SHA${pinned === undefined ? "" : ` matching ${pinned}`}.`,
               source: displaySource(locator.url),
-              kind: "fetch-failed",
-              remediation: "Fetch the exact requested full commit SHA.",
+              kind: pinned === undefined ? "integrity-mismatch" : "fetch-failed",
+              remediation: "Check that the Git remote serves a valid commit, then retry.",
               ...(pinned === undefined ? {} : { expected: pinned, actual: displaySource(commit) }),
             }),
           );
@@ -113,7 +115,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
     return yield* fetched.pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
-          if (error.kind !== "fetch-failed" || acquisition.onStaleFallback === undefined)
+          if (pinned !== undefined || !eligibleFallback(error) || acquisition.onStaleFallback === undefined)
             return yield* Effect.fail(error);
           const previous = yield* refs.get.pipe(
             mapFailures((cause) => acquisitionError("cache", "git ref", cause)),

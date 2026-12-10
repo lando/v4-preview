@@ -1,0 +1,16 @@
+name: park-demo
+primary: web
+services:
+  web:
+    type: "ruby:3.3"
+    port: 4567
+    command: bundle exec ruby app.rb
+    depends_on: [db]
+  db:
+    type: postgres
+tooling:
+  bundle:
+    service: web
+    cmd: [bundle]
+    wrapper: true
+    whenStopped: park

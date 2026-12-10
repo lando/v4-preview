@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { LANDO_SHARED_CROSS_APP_NETWORK, PortablePath, ServiceName } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { mongodbServiceType } from "../src/services/mongodb.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
@@ -71,8 +71,8 @@ describe("MongoDB final-server readiness", () => {
             };
             if (db.readiness === undefined || db.healthcheck === undefined)
               throw new Error("MongoDB probes are missing");
-            const probe = compileServiceProbe(db.readiness, plan, db);
-            const cheapProbe = compileServiceProbe(db.healthcheck, plan, db);
+            const probe = Result.getOrThrow(compileServiceProbe(db.readiness, plan, db));
+            const cheapProbe = Result.getOrThrow(compileServiceProbe(db.healthcheck, plan, db));
             if (probe === undefined || cheapProbe === undefined)
               throw new Error("MongoDB commands are missing");
             const app = yield* acquireLiveApp({ plan, socketPath });

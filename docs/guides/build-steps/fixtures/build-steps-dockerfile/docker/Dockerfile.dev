@@ -1,0 +1,2 @@
+FROM docker.io/library/alpine:3.20
+RUN echo from-dockerfile > /opt/dockerfile-marker

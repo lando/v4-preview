@@ -15,6 +15,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -35,7 +36,12 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
-import { disposeTestSourceStore, makeTestSourceStore } from "@lando/source-acquisition/testing";
+import { makeGitTransport } from "@lando/source-acquisition/git";
+import {
+  disposeTestSourceStore,
+  makeTestProcessRunner,
+  makeTestSourceStore,
+} from "@lando/source-acquisition/testing";
 import {
   Cause,
   type Context,
@@ -140,7 +146,6 @@ const registryLayer = (provider = TestRuntimeProvider) =>
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -312,7 +317,328 @@ describe("BuildOrchestratorLayer.layer", () => {
       }
     });
   });
-  test("drops only the temporary CA bundle mount after successful and cached trust-store builds", async () => {
+  test("acquires a pinned file only on an image miss and hands its verified bytes to the provider", async () => {
+    await withTempUserRoots(async () => {
+      // Given a build step that declares a pinned file acquisition,
+      const bytes = new TextEncoder().encode("pinned tool\n");
+      const sha256 = sha256Hex(bytes);
+      const fetched: string[] = [];
+      const source = await makeTestSourceStore({
+        archive: {
+          fetch: async (url) => {
+            fetched.push(url);
+            return bytes;
+          },
+        },
+      });
+      const context = await mkdtemp(join(tmpdir(), "lando-build-file-context-"));
+      try {
+        let opens = 0;
+        const requests: ArtifactBuildRequest[] = [];
+        const store = Layer.succeed(BuildSourceStore, {
+          session: Effect.suspend(() => {
+            opens++;
+            return source.store.session;
+          }),
+        });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.sync(() => {
+              requests.push(request);
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "build", context: AbsolutePath.make(context) },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: "tool --version",
+                  acquisitions: [
+                    {
+                      kind: "file",
+                      url: "https://downloads.test/tool",
+                      sha256,
+                      contextName: "tool-1.0.0",
+                      path: "/usr/local/bin/tool",
+                      executable: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const desired = { ...plan, services: { [web.name]: service } };
+
+        // When the app builds twice,
+        const staged = await Effect.runPromise(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            yield* orchestrator.build(desired);
+            yield* orchestrator.build(desired);
+            const file = requests[0]?.contextFiles?.[0];
+            return file === undefined
+              ? undefined
+              : yield* Effect.promise(() => readFile(file.source, "utf8"));
+          }).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then only the miss opened the source store, and the provider received the pinned bytes.
+        expect({ opens, dispatches: requests.length, fetched }).toEqual({
+          opens: 1,
+          dispatches: 1,
+          fetched: ["https://downloads.test/tool"],
+        });
+        expect(requests[0]?.contextFiles).toMatchObject([
+          { contextName: "tool-1.0.0", path: "/usr/local/bin/tool", sha256 },
+        ]);
+        expect(staged).toBe("pinned tool\n");
+      } finally {
+        await rm(context, { recursive: true, force: true });
+        await disposeTestSourceStore(source);
+      }
+    });
+  });
+  test("fetches a git source on the host on an image miss and resolves its branch again on rebuild", async () => {
+    await withTempUserRoots(async () => {
+      // Given a local repository whose main branch a build step copies into the image,
+      const work = await realpath(await mkdtemp(join(tmpdir(), "lando-build-git-")));
+      const git = (...args: string[]) => {
+        const result = Bun.spawnSync(["git", ...args], {
+          cwd: join(work, "src"),
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "t",
+            GIT_AUTHOR_EMAIL: "t@t",
+            GIT_COMMITTER_NAME: "t",
+            GIT_COMMITTER_EMAIL: "t@t",
+          },
+        });
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      };
+      const commit = async (text: string) => {
+        await writeFile(join(work, "src", "VERSION"), text);
+        git("add", "VERSION");
+        git("commit", "-q", "-m", text);
+        git("push", "-q", join(work, "tool.git"), "main");
+      };
+      await mkdir(join(work, "src"));
+      git("init", "-q", "-b", "main");
+      Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "main", join(work, "tool.git")]);
+      await commit("1\n");
+      const source = await makeTestSourceStore({ git: makeGitTransport(makeTestProcessRunner()) });
+      try {
+        const requests: ArtifactBuildRequest[] = [];
+        const versions: string[] = [];
+        const store = Layer.succeed(BuildSourceStore, { session: source.store.session });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.promise(async () => {
+              requests.push(request);
+              const tree = request.contextTrees?.[0];
+              if (tree !== undefined) {
+                versions.push(await readFile(join(tree.root, "VERSION"), "utf8"));
+                expect(await readdir(tree.root)).not.toContain(".git");
+              }
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: ["sh", "-c", "cat /opt/tool/VERSION"],
+                  acquisitions: [
+                    {
+                      kind: "git",
+                      url: join(work, "tool.git"),
+                      ref: "main",
+                      contextName: "authored-git-1-1",
+                      destination: "/opt/tool",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const desired = { ...plan, services: { [web.name]: service } };
+
+        // When it builds, the branch moves, it starts again, and then it rebuilds,
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            yield* orchestrator.build(desired);
+            yield* Effect.promise(() => commit("2\n"));
+            yield* orchestrator.build(desired);
+            yield* orchestrator.build(desired, { refresh: true });
+          }).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then the moved branch reaches the image only through the rebuild.
+        expect(versions).toEqual(["1\n", "2\n"]);
+        expect(requests[0]?.contextTrees).toMatchObject([
+          { contextName: "authored-git-1-1", destination: "/opt/tool" },
+        ]);
+      } finally {
+        await disposeTestSourceStore(source);
+        await rm(work, { recursive: true, force: true });
+      }
+    });
+  });
+  test("refuses a git source that carries a password before any fetch, and never repeats it", async () => {
+    await withTempUserRoots(async () => {
+      // Given a plugin-declared git acquisition whose URL embeds a password,
+      const canary = "s3cr3t-canary";
+      let opens = 0;
+      const requests: ArtifactBuildRequest[] = [];
+      const store = Layer.succeed(BuildSourceStore, {
+        session: Effect.suspend(() => {
+          opens++;
+          return Effect.die("a credentialed source must not open the source store");
+        }),
+      });
+      const provider = {
+        ...TestRuntimeProvider,
+        buildArtifact: (request: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return { providerId, ref: request.ref };
+          }),
+      };
+      const service: ServicePlan = {
+        ...web,
+        artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [
+              {
+                phase: "build",
+                command: ["sh", "-c", "true"],
+                acquisitions: [
+                  {
+                    kind: "git",
+                    url: `https://deploy:${canary}@git.example.test/tool.git`,
+                    ref: "main",
+                    contextName: "plugin-tool",
+                    destination: "/opt/tool",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
+
+      // When it builds,
+      const { failed, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const failed = yield* Effect.flip(
+              orchestrator.build({ ...plan, services: { [web.name]: service } }),
+            );
+            return { failed, events: [...(yield* Queue.clear(queue))] };
+          }),
+        ).pipe(Effect.provide(layer(provider, undefined, store))),
+      );
+
+      // Then nothing is fetched or dispatched, and no error, event, or transcript repeats the password.
+      const start = events.find((event) => event._tag === "task.start");
+      const transcript =
+        start?._tag === "task.start" ? await readFile(String(start.transcriptPath), "utf8") : "";
+      expect({ tag: failed._tag, opens, dispatches: requests.length }).toEqual({
+        tag: "ArtifactBuildError",
+        opens: 0,
+        dispatches: 0,
+      });
+      expect(JSON.stringify({ failed, events, transcript })).not.toContain(canary);
+    });
+  });
+  test("notes an acquisition failure in the advertised transcript and dispatches no build", async () => {
+    await withTempUserRoots(async () => {
+      // Given a pinned file whose download does not match its SHA-256,
+      const source = await makeTestSourceStore({
+        archive: { fetch: async () => new TextEncoder().encode("tampered\n") },
+      });
+      const context = await mkdtemp(join(tmpdir(), "lando-build-file-failure-"));
+      try {
+        const requests: ArtifactBuildRequest[] = [];
+        const store = Layer.succeed(BuildSourceStore, { session: source.store.session });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.sync(() => {
+              requests.push(request);
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "build", context: AbsolutePath.make(context) },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: "tool --version",
+                  acquisitions: [
+                    {
+                      kind: "file",
+                      url: "https://downloads.test/tool",
+                      sha256: "a".repeat(64),
+                      contextName: "tool-1.0.0",
+                      path: "/usr/local/bin/tool",
+                      executable: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+
+        // When the app builds,
+        const { failed, events } = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const queue = yield* (yield* EventService).subscribeQueue;
+              const orchestrator = yield* BuildOrchestrator;
+              const failed = yield* Effect.flip(
+                orchestrator.build({ ...plan, services: { [web.name]: service } }),
+              );
+              return { failed, events: [...(yield* Queue.clear(queue))] };
+            }),
+          ).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then the build fails before dispatch and its transcript ends with the reason.
+        const start = events.find((event) => event._tag === "task.start");
+        if (start?._tag !== "task.start") throw new TypeError("task start event is missing");
+        const transcript = await readFile(String(start.transcriptPath), "utf8");
+        expect({ tag: failed._tag, dispatches: requests.length }).toEqual({
+          tag: "ArtifactBuildError",
+          dispatches: 0,
+        });
+        expect(transcript.trimEnd().endsWith(`Error: ${failed.message}`)).toBe(true);
+      } finally {
+        await rm(context, { recursive: true, force: true });
+        await disposeTestSourceStore(source);
+      }
+    });
+  });
+  test("keeps the CA mounts and environment after successful and cached trust-store builds", async () => {
     await withTempUserRoots(async () => {
       // Given
       const digest = "a".repeat(64);
@@ -338,13 +664,6 @@ describe("BuildOrchestratorLayer.layer", () => {
             type: "bind",
             source: "/host/corp.pem",
             target: PortablePath.make(`/usr/local/share/ca-certificates/lando-${digest}.crt`),
-            readOnly: true,
-            realization: "passthrough",
-          },
-          {
-            type: "bind",
-            source: "/host/ca-bundle.pem",
-            target: PortablePath.make("/etc/lando/certs/ca-bundle.pem"),
             readOnly: true,
             realization: "passthrough",
           },
@@ -491,6 +810,48 @@ describe("BuildOrchestratorLayer.layer", () => {
         ["post-build", ServiceName.make("cache")],
       ]),
     );
+  });
+
+  test("runs a build.prepare job on its service's built image without building one for it", async () => {
+    // Given a service with an artifact step and its generated prepare job carrying the same steps
+    const steps = {
+      "@lando/core/service-features": {
+        buildSteps: [{ id: "authored-artifact:1", phase: "build", command: ["sh", "-c", "apk add jq"] }],
+      },
+    };
+    const built = { ...web, artifact: { kind: "ref" as const, ref: "node:22" }, extensions: steps };
+    const job: ServicePlan = {
+      ...built,
+      name: ServiceName.make("web-prepare"),
+      user: "1000:1000",
+      provenance: { clonedBy: { feature: BUILD_PREPARE_JOB_EXTENSION_KEY, from: "web" } },
+      extensions: { ...steps, [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" } },
+    };
+    const prepared: AppPlan = { ...plan, services: { [built.name]: built, [job.name]: job } };
+    const dispatched: string[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      buildArtifact: (spec: ArtifactBuildRequest) =>
+        Effect.sync(() => {
+          dispatched.push(String(spec.service));
+          return { providerId, ref: `${spec.service}:${spec.buildKey.slice(0, 8)}` };
+        }),
+    };
+
+    // When
+    const builtPlan = await withTempUserRoots(() =>
+      Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) => orchestrator.build(prepared)).pipe(
+          Effect.provide(layer(provider)),
+        ),
+      ),
+    );
+
+    // Then
+    expect(dispatched).toEqual(["web"]);
+    expect(builtPlan.services[job.name]?.artifact).toEqual(builtPlan.services[built.name]?.artifact);
+    expect(builtPlan.services[job.name]?.artifact).toMatchObject({ kind: "ref", origin: "build" });
+    expect(builtPlan.services[job.name]?.user).toBe("1000:1000");
   });
 
   test("publishes transcript-bearing task lifecycle events for real service builds", async () => {
@@ -1013,6 +1374,103 @@ describe("BuildOrchestratorLayer.layer", () => {
         digest: "sha256:derived-1",
         origin: "build",
       });
+    });
+  });
+
+  test("a one-service build before start is the start's cache hit, overlays and peers included", async () => {
+    await withTempUserRoots(async () => {
+      const derived: ServicePlan = {
+        ...web,
+        artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
+          },
+        },
+      };
+      const peer: ServicePlan = { ...web, name: ServiceName.make("peer") };
+      const builds: string[] = [];
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
+        pullArtifact: () =>
+          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+        buildArtifact: (spec: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            builds.push(String(spec.service));
+            return { providerId, ref: `php-derived:${builds.length}`, digest: `sha256:d${builds.length}` };
+          }),
+      };
+      // The start builds the whole plan after its overlays added mounts and environment.
+      const started: ServicePlan = {
+        ...derived,
+        environment: { ...derived.environment, SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [
+          ...derived.mounts,
+          {
+            type: "bind",
+            source: "/relay",
+            target: PortablePath.make("/run/lando/ssh-agent"),
+            readOnly: true,
+            realization: "passthrough",
+          },
+        ],
+      };
+
+      const [early, start] = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          Effect.all([
+            orchestrator.build({ ...plan, services: { [web.name]: derived } }),
+            orchestrator.build({ ...plan, services: { [web.name]: started, [peer.name]: peer } }),
+          ]),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      expect(builds.filter((service) => service === String(web.name))).toHaveLength(1);
+      expect(start.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
+    });
+  });
+
+  test("one operation refreshes a service once, however many of its steps build it", async () => {
+    await withTempUserRoots(async () => {
+      const built: ServicePlan = { ...web, artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" } };
+      const derived: ServicePlan = {
+        ...built,
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "test:step", phase: "build", command: "true", buildKeyInputs: {} }],
+          },
+        },
+      };
+      const operationPlan: AppPlan = { ...plan, services: { [web.name]: derived } };
+      const builds: string[] = [];
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true, artifactBuild: true },
+        pullArtifact: () =>
+          Effect.succeed({ providerId, ref: "php:8.2-apache-bookworm", digest: "sha256:base" }),
+        buildArtifact: (spec: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            builds.push(spec.buildKey);
+            return { providerId, ref: `php-derived:${builds.length}`, digest: `sha256:d${builds.length}` };
+          }),
+      };
+
+      // An early step build and the operation's own build, both asked to refresh.
+      const [early, main] = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          BuildOrchestratorLayer.withOperationBuilds(
+            Effect.all([
+              orchestrator.build(operationPlan, { refresh: true }),
+              orchestrator.build(operationPlan, { refresh: true }),
+            ]),
+            { refresh: true },
+          ),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      expect(builds).toHaveLength(1);
+      expect(main.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
     });
   });
 
@@ -2719,17 +3177,55 @@ describe("BuildOrchestratorLayer.layer", () => {
     });
   });
 
-  test("dispatches a user artifact build again when its build key changes", async () => {
+  test("reuses a user artifact when only container settings change", async () => {
     await withTempUserRoots(async () => {
-      // Given the same user app described with different build inputs.
+      // Given the same user app with a changed environment, command, and working directory.
       const firstPlan: AppPlan = {
         ...plan,
-        services: { [web.name]: derivedService({ environment: { BUILD_INPUT: "one" } }) },
+        services: { [web.name]: derivedService({ environment: { RUNTIME_SETTING: "one" } }) },
       };
-      const secondPlan: AppPlan = {
-        ...plan,
-        services: { [web.name]: derivedService({ environment: { BUILD_INPUT: "two" } }) },
+      const changed: ServicePlan = {
+        ...derivedService({ environment: { RUNTIME_SETTING: "two" } }),
+        command: ["apache2-foreground", "-X"],
+        workingDirectory: PortablePath.make("/srv"),
       };
+      const secondPlan: AppPlan = { ...plan, services: { [web.name]: changed } };
+      const { provider, calls } = derivedProvider();
+
+      // When the changed plan builds against the same state store.
+      const second = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          Effect.gen(function* () {
+            yield* orchestrator.build(firstPlan);
+            return yield* orchestrator.build(secondPlan);
+          }),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      // Then the image is reused and the service keeps its new container settings.
+      expect(calls.builds).toBe(1);
+      expect(second.services[web.name]).toMatchObject({
+        environment: { RUNTIME_SETTING: "two" },
+        command: ["apache2-foreground", "-X"],
+        workingDirectory: "/srv",
+        artifact: { kind: "ref", ref: "php-derived:1", digest: "sha256:derived-1", origin: "build" },
+      });
+    });
+  });
+
+  test("dispatches a user artifact build again when its build key changes", async () => {
+    await withTempUserRoots(async () => {
+      // Given the same user app described with a different image build step.
+      const withStep = (command: ReadonlyArray<string>): ServicePlan => ({
+        ...derivedService(),
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "php-extension", phase: "build", command }],
+          },
+        },
+      });
+      const firstPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "one"]) } };
+      const secondPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "two"]) } };
       const { provider, calls } = derivedProvider();
 
       // When the changed plan builds against the same state store.

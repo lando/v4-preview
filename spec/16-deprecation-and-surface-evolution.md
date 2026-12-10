@@ -98,8 +98,8 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Plugin command | Manifest command descriptor `deprecated` | Manifest field |
 | Top-level alias | `LandoCommandSpec.topLevelAlias` or plugin descriptor `topLevelAlias` | Alias-scoped notice |
 | Namespaced alias | `LandoCommandSpec.aliases[]` or plugin descriptor `aliases[]` | Per-alias notice |
-| Command flag | `FlagSpec` | `deprecated` contract field |
-| Command arg | `ArgSpec` | `deprecated` contract field |
+| Command flag | `ExecutableCommandFlagSpec` | `deprecated` contract field |
+| Command arg | `ExecutableCommandArgSpec` | `deprecated` contract field |
 | Tooling task | Tooling schema | Task `deprecated` field |
 | Tooling flag/arg | Tooling schema | Flag/arg `deprecated` field |
 | Recipe | `recipe.yml` | Root `deprecated` field |
@@ -118,7 +118,7 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Route filter | `RouteFilter` registry | `deprecated` contract field |
 | Provider extension | Provider-extension schema | Schema annotation |
 | Plugin manifest field | Plugin manifest schema | Schema annotation |
-| Plugin contribution entry | `provides.<surface>[]` | Manifest `deprecated` field |
+| Plugin contribution entry | `contributes.<surface>[]` | Manifest `deprecated` field |
 | Whole plugin | Plugin manifest root | Manifest `deprecated` field |
 | Public TS export | `package.json#exports` surface | TSDoc `@deprecated` plus `markDeprecated` runtime declaration |
 | Tagged error class | `@lando/sdk` error registry | TSDoc plus class deprecation metadata |

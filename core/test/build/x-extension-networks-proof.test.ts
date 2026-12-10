@@ -4,6 +4,7 @@ import { jsonEquals } from "../../../scripts/schema-compatibility/model.ts";
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import delta from "./fixtures/x-extension-networks.delta.json";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import { tightenWireString, wireObject } from "./x-extension-wire-proof.ts";
 
 test("pins the reviewed networks delta independently of live schemas", () => {
@@ -81,7 +82,7 @@ for (const [label, projection] of [
   test(`rejects a current ${label} network mutation after positive whole-subtree equality`, () => {
     // Given a successful whole-subtree comparison with the pinned current projection.
     const expected = evolveHistoricalNetworks(before, projection);
-    expect(jsonEquals(expected, after)).toBe(true);
+    assertProofEquals(expected, after);
     // When an unrelated nested string constraint changes in the current projection.
     const mutated = normalizeJsonSchema(wireObject(tightenWireString(after)));
     // Then the comparison still detects the unapproved change.
