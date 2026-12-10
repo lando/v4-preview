@@ -79,7 +79,7 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
 
   const selection = yield* Effect.result(
     selectAppFeatureServices(
-      { feature: feature.id, selectors: feature.selectors, config: input.config },
+      { featureId: feature.id, selectors: feature.selectors, config: input.config },
       {
         appName: input.appName,
         appRoot: input.appRoot ?? "/srv/apps/myapp",

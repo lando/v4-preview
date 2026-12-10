@@ -62,7 +62,7 @@ export const triggeredAppFeatureServices = (
  * selector failures), its selectors, and its configuration (`vars` scope).
  */
 export interface AppFeatureSelectorSubject {
-  readonly feature: string;
+  readonly featureId: string;
   readonly selectors?: AppFeatureSelectors | undefined;
   readonly config?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -104,7 +104,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
         message: `fromConfig selector failed to parse: ${expression}`,
-        feature: subject.feature,
+        feature: subject.featureId,
         remediation: "Fix the fromConfig expression so it resolves to a list of service names.",
       }),
     );
@@ -121,7 +121,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
         message: `fromConfig selector failed to evaluate: ${expression}`,
-        feature: subject.feature,
+        feature: subject.featureId,
         remediation: "Ensure the referenced service config yields a list of service names.",
       }),
     );
@@ -130,7 +130,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
         message: `fromConfig selector must yield a string[] of service names: ${expression}`,
-        feature: subject.feature,
+        feature: subject.featureId,
         remediation: "Return a list of service names from the fromConfig expression.",
       }),
     );

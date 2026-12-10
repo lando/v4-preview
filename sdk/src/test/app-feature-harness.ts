@@ -66,10 +66,10 @@ export const appFeatureServiceViews = (
     ...(service.connection === undefined ? {} : { connection: service.connection }),
   }));
 
-export type AppFeatureMutatorName = Exclude<keyof AppFeatureServiceMutators, "service">;
+type AppFeatureMutatorName = Exclude<keyof AppFeatureServiceMutators, "service">;
 
 /** One mutator call `apply` made, in order, with the arguments it passed. */
-export interface RecordedAppFeatureMutation {
+interface RecordedAppFeatureMutation {
   readonly serviceName: string;
   readonly mutator: AppFeatureMutatorName;
   readonly args: ReadonlyArray<unknown>;
@@ -77,21 +77,14 @@ export interface RecordedAppFeatureMutation {
 
 /**
  * A recording `AppFeatureContext` over the seeded views. Every mutator call is
- * logged, and the shared conflict ledger decides whether a write diverges from
- * the value another feature already recorded for the same field.
+ * logged, and the shared conflict ledger decides whether a repeated write
+ * diverges from the value already recorded for the same field.
  */
 export const makeRecordingAppFeatureContext = (input: {
   readonly harness: AppFeatureContractHarness;
   readonly services: ReadonlyArray<AppFeatureServiceView>;
   readonly selectedNames: readonly string[];
 }) => {
-  const byName = new Map(input.services.map((view) => [view.serviceName, view]));
-  const selected = input.selectedNames.map((name) => {
-    const view = byName.get(name);
-    if (view === undefined) throw new Error(`App feature contract selected unknown service ${name}`);
-    return { view, mutators: makeMutators(view) };
-  });
-
   const ledger = makeAppFeatureMutationLedger();
   const conflicts: Array<AppFeatureMutationConflictError> = [];
   const log: Array<RecordedAppFeatureMutation> = [];
@@ -118,83 +111,86 @@ export const makeRecordingAppFeatureContext = (input: {
     else conflicts.push(conflict);
   };
 
-  function makeMutators(view: AppFeatureServiceView): AppFeatureServiceMutators {
-    return {
-      service: view,
-      addEnv: (name, value) =>
-        record({
-          service: view,
-          mutator: "addEnv",
-          args: [name, value],
-          write: { field: "environment", key: name, value },
-        }),
-      addMount: (mount) => record({ service: view, mutator: "addMount", args: [mount] }),
-      setAppMount: (mount) =>
-        record({
-          service: view,
-          mutator: "setAppMount",
-          args: [mount],
-          write: { field: "appMount", value: mount },
-        }),
-      addBuildStep: (step) => record({ service: view, mutator: "addBuildStep", args: [step] }),
-      addStorage: (storage) => record({ service: view, mutator: "addStorage", args: [storage] }),
-      addDependency: (dependency) => record({ service: view, mutator: "addDependency", args: [dependency] }),
-      addHostAlias: (alias) => record({ service: view, mutator: "addHostAlias", args: [alias] }),
-      setHealthcheck: (healthcheck) =>
-        record({
-          service: view,
-          mutator: "setHealthcheck",
-          args: [healthcheck],
-          write: { field: "healthcheck", value: healthcheck },
-        }),
-      setReadiness: (readiness) =>
-        record({
-          service: view,
-          mutator: "setReadiness",
-          args: [readiness],
-          write: { field: "readiness", value: readiness },
-        }),
-      setCerts: (certs) =>
-        record({
-          service: view,
-          mutator: "setCerts",
-          args: [certs],
-          write: { field: "certs", value: certs },
-        }),
-      setEntrypoint: (entrypoint) =>
-        record({
-          service: view,
-          mutator: "setEntrypoint",
-          args: [entrypoint],
-          write: { field: "entrypoint", value: entrypoint },
-        }),
-      setCommand: (command, options) =>
-        record({
-          service: view,
-          mutator: "setCommand",
-          args: [command, options],
-          write: { field: "command", value: command },
-        }),
-      setInit: (init) =>
-        record({ service: view, mutator: "setInit", args: [init], write: { field: "init", value: init } }),
-      setArtifact: (artifact) =>
-        record({
-          service: view,
-          mutator: "setArtifact",
-          args: [artifact],
-          write: { field: "artifact", value: artifact },
-        }),
-      setUser: (user) =>
-        record({ service: view, mutator: "setUser", args: [user], write: { field: "user", value: user } }),
-      setWorkingDirectory: (path) =>
-        record({
-          service: view,
-          mutator: "setWorkingDirectory",
-          args: [path],
-          write: { field: "workingDirectory", value: path },
-        }),
-    };
-  }
+  const makeMutators = (view: AppFeatureServiceView): AppFeatureServiceMutators => ({
+    service: view,
+    addEnv: (name, value) =>
+      record({
+        service: view,
+        mutator: "addEnv",
+        args: [name, value],
+        write: { field: "environment", key: name, value },
+      }),
+    addMount: (mount) => record({ service: view, mutator: "addMount", args: [mount] }),
+    setAppMount: (mount) =>
+      record({
+        service: view,
+        mutator: "setAppMount",
+        args: [mount],
+        write: { field: "appMount", value: mount },
+      }),
+    addBuildStep: (step) => record({ service: view, mutator: "addBuildStep", args: [step] }),
+    addStorage: (storage) => record({ service: view, mutator: "addStorage", args: [storage] }),
+    addDependency: (dependency) => record({ service: view, mutator: "addDependency", args: [dependency] }),
+    addHostAlias: (alias) => record({ service: view, mutator: "addHostAlias", args: [alias] }),
+    setHealthcheck: (healthcheck) =>
+      record({
+        service: view,
+        mutator: "setHealthcheck",
+        args: [healthcheck],
+        write: { field: "healthcheck", value: healthcheck },
+      }),
+    setReadiness: (readiness) =>
+      record({
+        service: view,
+        mutator: "setReadiness",
+        args: [readiness],
+        write: { field: "readiness", value: readiness },
+      }),
+    setCerts: (certs) =>
+      record({
+        service: view,
+        mutator: "setCerts",
+        args: [certs],
+        write: { field: "certs", value: certs },
+      }),
+    setEntrypoint: (entrypoint) =>
+      record({
+        service: view,
+        mutator: "setEntrypoint",
+        args: [entrypoint],
+        write: { field: "entrypoint", value: entrypoint },
+      }),
+    setCommand: (command, options) =>
+      record({
+        service: view,
+        mutator: "setCommand",
+        args: [command, options],
+        write: { field: "command", value: command },
+      }),
+    setInit: (init) =>
+      record({ service: view, mutator: "setInit", args: [init], write: { field: "init", value: init } }),
+    setArtifact: (artifact) =>
+      record({
+        service: view,
+        mutator: "setArtifact",
+        args: [artifact],
+        write: { field: "artifact", value: artifact },
+      }),
+    setUser: (user) =>
+      record({ service: view, mutator: "setUser", args: [user], write: { field: "user", value: user } }),
+    setWorkingDirectory: (path) =>
+      record({
+        service: view,
+        mutator: "setWorkingDirectory",
+        args: [path],
+        write: { field: "workingDirectory", value: path },
+      }),
+  });
+
+  const selectedSet = new Set(input.selectedNames);
+  const selected = input.services
+    .filter((view) => selectedSet.has(view.serviceName))
+    .map((view) => ({ view, mutators: makeMutators(view) }));
 
   const context: AppFeatureContext = {
     featureId: input.harness.feature.id,

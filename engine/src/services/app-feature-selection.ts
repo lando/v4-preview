@@ -96,7 +96,7 @@ export const resolveAppFeatureActivation = Effect.fnUntraced(function* (
   if (triggeredByServices.length === 0) return undefined;
   const selectedServices = yield* selectAppFeatureServices(
     {
-      feature: feature.definition.id,
+      featureId: feature.definition.id,
       selectors: feature.definition.selectors,
       config: feature.config,
     },
