@@ -73,7 +73,7 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
       } else {
         const selected = yield* selectAppFeatureServices(
           {
-            featureId: feature.definition.id,
+            featureId: feature.id,
             selectors: feature.definition.selectors,
             config: feature.config,
           },
