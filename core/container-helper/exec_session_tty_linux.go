@@ -74,8 +74,11 @@ func (s *execSession) flushOutput() bool {
 // while the command still reports success. Only output that arrives afterwards
 // can come from a background process that still holds the slave open, so that
 // part is bounded by execTailDrainWindow and execTailDrainMax. Either phase
-// stops at once when the host is gone (control hangup or raw EOF), when
-// cancellation arrives, or when the helper's own stdout fails.
+// stops at once when the host is gone (control hangup or raw EOF), when a
+// cancellation request arrives, or when the helper's own stdout fails. The
+// payload's status is final by then, so those events end the drain without
+// rewriting it and without signalling the tree a natural completion left
+// running.
 func (s *execSession) drainTail(cancelSignals <-chan os.Signal) {
 	// The payload is gone: keystrokes cannot reach it any more, and only a
 	// hangup or a cancellation still matters on the control channel.

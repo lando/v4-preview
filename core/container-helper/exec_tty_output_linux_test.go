@@ -93,9 +93,9 @@ func TestExecRunTTYSlowHostReceivesTheWholeTail(t *testing.T) {
 	}
 }
 
-// TestExecRunTTYHostDisconnectDuringTailFlush proves the full tail flush is
-// still abandoned at once when the host disappears: a slow reader that still
-// owes the helper a tail must not hold the helper in the drain.
+// TestExecRunTTYHostDisconnectDuringTailFlush proves a host that disappears
+// during the full tail flush only ends the drain: the payload's status is
+// final, and the helper exits at once instead of flushing the rest.
 func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
 	root := t.TempDir()
 	payloadPath, finished := filepath.Join(root, "payload"), filepath.Join(root, "finished")
@@ -123,7 +123,7 @@ func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
 			pace := 2 * time.Millisecond
 			select {
 			case <-slow:
-				pace = 20 * time.Millisecond
+				pace = 30 * time.Millisecond
 			default:
 			}
 			time.Sleep(pace)
@@ -141,11 +141,68 @@ func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
 		_ = pipes.cmd.Process.Kill()
 		t.Fatalf("helper kept flushing %v after the host disconnected", time.Since(closed))
 	}
-	if err := pipes.cmd.Wait(); err == nil || pipes.cmd.ProcessState.ExitCode() != 129 {
-		t.Fatalf("exit=%v stderr=%q, want a terminal hangup", pipes.cmd.ProcessState, pipes.stderr.String())
+	if err := pipes.cmd.Wait(); err != nil || pipes.cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("exit=%v stderr=%q, want the payload's own status", pipes.cmd.ProcessState, pipes.stderr.String())
 	}
 	if elapsed := time.Since(closed); elapsed > 2*time.Second {
-		t.Fatalf("helper took %v to abandon the flush", elapsed)
+		t.Fatalf("helper took %v to end the drain", elapsed)
+	}
+}
+
+// TestExecRunTTYLateSignalKeepsThePayloadStatus proves a cancellation request
+// that arrives after the payload was reaped only ends the tail flush: the
+// command keeps the status it actually exited with.
+func TestExecRunTTYLateSignalKeepsThePayloadStatus(t *testing.T) {
+	root := t.TempDir()
+	payloadPath, pidPath := filepath.Join(root, "payload"), filepath.Join(root, "pid")
+	if err := os.WriteFile(payloadPath, bytes.Repeat([]byte{'x'}, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The shell execs cat, so the recorded pid is the payload's and disappears
+	// from procfs only once the helper reaped it.
+	pipes := execTestTTYPipes(t, "/bin/sh", "-c", "echo $$ > "+pidPath+"; exec cat "+payloadPath)
+	if err := pipes.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	slow := make(chan struct{})
+	readDone := make(chan int, 1)
+	go func() {
+		buf := make([]byte, 16*1024)
+		total := 0
+		for {
+			n, err := pipes.stdout.Read(buf)
+			total += n
+			if err != nil {
+				readDone <- total
+				return
+			}
+			pace := 5 * time.Millisecond
+			select {
+			case <-slow:
+				pace = 50 * time.Millisecond
+			default:
+			}
+			time.Sleep(pace)
+		}
+	}()
+	payloadPID := execTestProcessID(t, execTestWaitFile(t, pidPath))
+	execTestWaitGone(t, payloadPID)
+	if _, err := pipes.stdin.Write(execEncodeFrame(execFrameSignal, []byte{execSignalInterrupt})); err != nil {
+		t.Fatalf("signal write: %v", err)
+	}
+	sent := time.Now()
+	close(slow)
+	select {
+	case <-readDone:
+	case <-time.After(3 * time.Second):
+		_ = pipes.cmd.Process.Kill()
+		t.Fatalf("helper kept flushing %v after a late cancellation", time.Since(sent))
+	}
+	if err := pipes.cmd.Wait(); err != nil || pipes.cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("exit=%v stderr=%q, want the payload's own status", pipes.cmd.ProcessState, pipes.stderr.String())
+	}
+	if elapsed := time.Since(sent); elapsed > 2*time.Second {
+		t.Fatalf("helper took %v to end the drain", elapsed)
 	}
 }
 

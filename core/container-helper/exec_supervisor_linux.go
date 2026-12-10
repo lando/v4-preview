@@ -27,6 +27,8 @@ func execSignalValue(sig os.Signal) syscall.Signal {
 // modes share: forward the requested signal to the owned descendant tree,
 // escalate to SIGKILL after the grace period, reap the payload and every
 // adopted descendant, and report 128+signal once cancellation was requested.
+// The payload's status becomes final when it is joined (sealed), so a request
+// that arrives afterwards can only abandon the helper's own channels to it.
 type execSupervisor struct {
 	process      *os.Process
 	mainPID      int
@@ -38,6 +40,7 @@ type execSupervisor struct {
 	delivered    map[int]syscall.Signal
 	mainReaped   bool
 	code         int
+	sealed       bool
 }
 
 // newExecSupervisor wraps a launched payload. onCancel abandons the helper's
@@ -52,11 +55,17 @@ func newExecSupervisor(process *os.Process, scan func() ([]int, error), onCancel
 	}
 }
 
+// beginCancel forwards a cancellation request to the owned tree and makes
+// exitCode report 128+signal. Once the payload is joined its status is final,
+// so a request that arrives afterwards only abandons the helper's own channels
+// to it: it neither signals the tree nor rewrites the payload's status.
 func (s *execSupervisor) beginCancel(sig syscall.Signal) {
 	if s.cancelling {
 		return
 	}
-	s.cancelling, s.cancelAt, s.cancelSignal = true, time.Now(), sig
+	if !s.sealed {
+		s.cancelling, s.cancelAt, s.cancelSignal = true, time.Now(), sig
+	}
 	s.onCancel()
 }
 
@@ -95,24 +104,31 @@ func (s *execSupervisor) signalRound(now time.Time) {
 }
 
 // settle reaps what it can and reports whether the payload is joined and the
-// helper may finish; exitCode then reports the status to use. Natural payload
-// completion leaves intentionally backgrounded descendants running;
-// cancellation joins the whole owned tree first.
+// helper may finish; exitCode then reports the status to use, which is final
+// from that point on. Natural payload completion leaves intentionally
+// backgrounded descendants running; cancellation joins the whole owned tree
+// first.
 func (s *execSupervisor) settle() bool {
+	if !s.joined() {
+		return false
+	}
+	s.process.Release()
+	s.sealed = true
+	return true
+}
+
+// joined reaps what it can and reports whether the payload is joined, and when
+// it was cancelled, whether the whole owned descendant tree is gone with it.
+func (s *execSupervisor) joined() bool {
 	if s.reap() {
-		s.process.Release()
 		return true
 	}
 	if s.mainReaped && !s.cancelling {
-		s.process.Release()
 		return true
 	}
 	if s.cancelling {
 		s.signalRound(time.Now())
-		if s.reap() {
-			s.process.Release()
-			return true
-		}
+		return s.reap()
 	}
 	return false
 }

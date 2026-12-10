@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -50,6 +51,22 @@ func execTestProcessID(t *testing.T, text []byte) int {
 		t.Fatalf("invalid pid %q", text)
 	}
 	return pid
+}
+
+// execTestWaitGone waits until pid is no longer a process. A reaped child is
+// removed from procfs, so this proves the helper reaped the payload (a zombie
+// would still be listed).
+func execTestWaitGone(t *testing.T, pid int) {
+	t.Helper()
+	path := filepath.Join("/proc", strconv.Itoa(pid))
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("process %d is still listed; the helper did not reap the payload", pid)
 }
 
 // execTestWaitContent waits until path holds exactly want.
