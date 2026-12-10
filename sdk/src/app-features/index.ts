@@ -186,8 +186,8 @@ const mutationKey = (write: AppFeatureMutationWrite): string =>
 
 /**
  * The conflict ledger shared by planning and the contract kit. A repeated write
- * to the same field agrees by canonical JSON equality, except a keyed write
- * (an environment name), which agrees only on the identical value.
+ * to the same target agrees by canonical JSON equality, whether the target is a
+ * whole field or a keyed entry (an environment name).
  */
 export interface AppFeatureMutationLedger {
   /** The conflict `write` raises against the recorded value, if any, without recording it. */
@@ -202,8 +202,7 @@ export const makeAppFeatureMutationLedger = (): AppFeatureMutationLedger => {
     const key = mutationKey(write);
     if (!recorded.has(key)) return undefined;
     const existing = recorded.get(key);
-    const agrees =
-      write.key === undefined ? sameMutationValue(existing, write.value) : existing === write.value;
+    const agrees = sameMutationValue(existing, write.value);
     if (agrees) return undefined;
     return new AppFeatureMutationConflictError({
       message: `App feature ${write.feature} wrote a conflicting ${write.field} value for service ${write.serviceName}`,
