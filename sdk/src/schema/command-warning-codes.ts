@@ -292,13 +292,6 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_EXEC_SHELL_MISSING: {
-    summary: "Lando skipped umask compensation because /bin/sh could not run as the selected exec user.",
-    remediation:
-      "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
-    context: { service: "Service receiving the exec request." },
-    owner: "@lando/container-runtime",
-  },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
       "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",

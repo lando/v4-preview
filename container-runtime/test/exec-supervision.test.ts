@@ -6,8 +6,6 @@ import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { execDataFrames, execEofFrame, execSignalFrame } from "../src/exec-control.ts";
 import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { execStream as dispatchExecStream } from "../src/podman/exec.ts";
-import { execStream as plainExecStream } from "../src/podman/exec-transport.ts";
-import { rememberExecUmask } from "../src/podman/exec-umask.ts";
 
 const ctx = { providerId: "docker", remediation: "Reconnect the provider.", env: {} };
 const service = ServiceName.make("web");
@@ -245,29 +243,16 @@ test("a disconnected attach preserves its provider error and confirms the same e
   ]);
 });
 
-test("supervision uses exactly the warm plain transport engine request set, even cold", async () => {
+test("supervision inspects the container, runs the helper payload, and observes the exit", async () => {
   const supervised = fixture();
-  const plain = fixture();
-  rememberExecUmask(plain.api, "container", { status: "ok", umask: "0022" });
   await Effect.runPromise(
     Effect.scoped(
       Stream.runDrain(dispatchExecStream(plan, target, { command: ["payload"] }, supervised.options)),
     ),
   );
-  await Effect.runPromise(
-    Effect.scoped(
-      Stream.runDrain(plainExecStream(plan, target, { command: ["payload"] }, { api: plain.api, ctx })),
-    ),
-  );
-  const execRequests = (requests: readonly EngineHttpRequest[]) =>
-    requests.map(
-      (request) =>
-        `${request.method} ${request.path.replace("/container/", "/lando-exec-supervision--web/")}`,
-    );
-  expect(execRequests(supervised.requests)).toEqual(execRequests(plain.requests));
-  expect(execRequests(supervised.requests)).toEqual([
+  expect(supervised.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "GET /containers/lando-exec-supervision--web/json",
-    "POST /containers/lando-exec-supervision--web/exec",
+    "POST /containers/container/exec",
     "POST /exec/exec/start",
     "GET /exec/exec/json",
   ]);

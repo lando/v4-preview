@@ -102,8 +102,10 @@ const processShellIO: ShellIO = {
     return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
   },
   onResize: (listener) => {
-    (process as NodeJS.EventEmitter).on("SIGWINCH", listener);
-    return () => (process as NodeJS.EventEmitter).off("SIGWINCH", listener);
+    // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the
+    // new one, as `lando exec` and `lando ssh` already rely on.
+    process.stdout.on("resize", listener);
+    return () => process.stdout.off("resize", listener);
   },
 };
 

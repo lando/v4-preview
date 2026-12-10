@@ -1,0 +1,15 @@
+{
+  "justification": "Removing LANDO_EXEC_SHELL_MISSING narrows the producer-only warning-code vocabulary: Lando no longer runs a /bin/sh umask wrapper for execs, so the condition it reported cannot occur. No warning code is persisted, so no stored value becomes stale or unreadable, and a publisher can no longer emit a code this surface does not declare.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a4c8fda05546bf4a81062fbbb210d18fd2e7791bfb77959e75e2f47157248586",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

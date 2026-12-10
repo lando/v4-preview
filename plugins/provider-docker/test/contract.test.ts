@@ -1496,7 +1496,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     const plan = makePlan(makeService());
 
     await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
-    const chunks = await Effect.runPromise(
+    const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const fiber = yield* provider
@@ -1507,12 +1507,12 @@ describe("provider-docker RuntimeProvider contract", () => {
             .pipe(Stream.runCollect, Effect.forkChild);
           yield* Effect.promise(() => started).pipe(Effect.timeout("2 seconds"));
           controller.abort();
-          return yield* Fiber.join(fiber);
+          return yield* Fiber.await(fiber);
         }),
       ),
     );
 
-    expect(Array.from(chunks)).toEqual([]);
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     expect(
       fake.calls.find((call) => call.path === "/exec/lando-myapp--web-exec/start")?.signal?.aborted,
     ).toBe(true);

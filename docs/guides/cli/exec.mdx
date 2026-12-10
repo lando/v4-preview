@@ -145,13 +145,20 @@ If the output stream ends on its own before Lando sees the command's exit status
 
 ## Interrupt a command
 
-At a terminal, Ctrl-C reaches the command through its terminal, the same as in any shell.
+Press Ctrl+C on `lando exec` and the command stops inside the container. A port the command was listening on is free for the next run, so you don't need to hunt down leftover processes or restart the service.
 
-Without a terminal, when a script, editor task, CI step, or agent runs `lando exec` and sends it `SIGINT` or `SIGTERM`, Lando stops the command inside the container along with everything it started, waits for them to exit, and then exits `130` for `SIGINT` or `143` for `SIGTERM` with a `CommandInterruptedError`. A port the command was listening on is free for the next run, so you don't need to hunt down leftover processes or restart the service. When the command exits on its own, processes it deliberately backgrounded keep running, as with `docker exec`.
+The exit status depends on who receives the interrupt:
 
-If Lando cannot set up that supervision for a command, it fails with a tagged error and remediation before the command runs rather than running it unsupervised. On native Windows with the default `lando` provider, non-TTY exec does not yet get this cleanup.
+- Without `-i`, your keyboard isn't attached to the command, so Ctrl+C goes to Lando. Lando stops the command and its child processes, waits for them to exit, and exits `130` with a `CommandInterruptedError`.
+- With `-i` at a terminal, your keystrokes go to the command, so Ctrl+C reaches it the same as in any shell. `lando exec` then exits with the command's own status: `130` when the interrupt ends it, or whatever the command returns if it handles the interrupt itself.
 
-The same rules apply to tooling commands, `lando ssh -- <command>`, and `lando run`.
+A script, editor task, CI step, or agent that signals `lando exec` gets the first behavior. `SIGINT` exits `130`, `SIGTERM` exits `143`, and a closed terminal (`SIGHUP`) exits `129`. Lando asks the processes to stop, kills any that ignore the request, and allows six seconds in total. If it can't confirm by then that they're gone, it reports a cleanup failure instead of a clean interrupt.
+
+When the command exits on its own, processes it deliberately backgrounded keep running, as with `docker exec`.
+
+Lando stops commands through a helper it mounts into every service it creates. If a service's container doesn't have that mount, `lando exec` fails with `ServiceExecError` before the command runs instead of running a command it couldn't stop. Run `lando start` to recreate the service, then try again. On native Windows with the default `lando` provider, a command that runs without a terminal doesn't get this cleanup yet.
+
+The same rules apply to `lando ssh`, `lando shell --service`, and `lando run`, and to tooling commands. Those attach your keyboard at a terminal, so Ctrl+C goes to the shell or tool.
 
 ## Masked output
 

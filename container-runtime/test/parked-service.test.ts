@@ -171,12 +171,12 @@ describe("parked create identity", () => {
         healthcheck,
         extensions: { compose: processKnobs.compose },
       },
-      "v4:0d641376af45370d1e631f71b848c2c36d723af74ffcc1d7c92d8b8c74989294",
+      "v4:518f681c94f25d20c568c21e17d1f8cb143c931482865b855ec192ed4c3d1921",
     ],
     [
       "a supervised process with stop and restart knobs",
       { command: "node server.mjs", healthcheck, extensions: processKnobs },
-      "v4:7e139ae4d6c359aadbff36b8cd3fde4df3099bcba8bd4fe658fe6ab06917dadd",
+      "v4:f8fb2665cdfab80b8be8d989298ee836897147fd555db95fa9a329c657002554",
     ],
   ])("keeps %s byte-identical", (_label, overrides, expected) => {
     expect(fingerprint(overrides)).toBe(expected);

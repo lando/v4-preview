@@ -82,7 +82,7 @@ From a terminal with nothing piped in, the tool gets your keyboard and a real te
 lando run --no-mount -- bash
 ```
 
-Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. Without a terminal, `SIGINT` or `SIGTERM` stops the tool inside the scratch along with everything it started, then Lando exits `130` or `143`.
+Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. When `lando run` itself gets `SIGINT` or `SIGTERM`, from a script or a CI step for example, Lando stops the tool inside the scratch along with everything it started, then exits `130` or `143`.
 
 With `--format=json`, `--format=yaml`, or `--renderer=json`, piped input still arrives but the keyboard does not, so a tool that waits for typed input reads end of input instead of hanging an agent.
 

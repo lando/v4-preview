@@ -571,18 +571,11 @@ describe("ci workflow codegen", () => {
       const commands = job.steps.flatMap((step) => (step.run === undefined ? [] : [step.run]));
       expect(commands.filter((command) => command.startsWith("bun run test:selection"))).toEqual([
         "bun run test:selection process-signals",
-        "bun run test:selection exec-umask",
         "bun run test:selection loopback-forwarder-darwin",
       ]);
       expect(commands).toContain("bun install --frozen-lockfile");
       expect(commands.indexOf("bun run codegen")).toBeLessThan(
         commands.indexOf("bun run test:selection process-signals"),
-      );
-      expect(commands.indexOf("bun run test:selection process-signals")).toBeLessThan(
-        commands.indexOf("bun run test:selection exec-umask"),
-      );
-      expect(job.steps.find((step) => step.name === "Test exec umask behavior")?.run).toBe(
-        "bun run test:selection exec-umask",
       );
       expect(job.steps.find((step) => step.name === "Isolate Lando roots")?.run).toContain(
         "LANDO_USER_CONF_ROOT=$RUNNER_TEMP/lando-conf",

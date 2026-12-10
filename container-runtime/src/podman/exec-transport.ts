@@ -5,19 +5,10 @@ import {
   ServiceExecError,
   type ServiceNotFoundError,
 } from "@lando/sdk/errors";
-import { commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ContainerHelperTarget, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
-import {
-  type CommandSpec,
-  EventService,
-  type ExecChunk,
-  type ExecResult,
-  type ExecTarget,
-  type ProviderError,
-} from "@lando/sdk/services";
-import { Clock, DateTime, Duration, Effect, Option, Ref, type Scope, Stream } from "effect";
-import { containerHelperDelivery, hasContainerHelperMount } from "../container-helper.ts";
+import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProviderError } from "@lando/sdk/services";
+import { Clock, Duration, Effect, Ref, type Scope, Stream } from "effect";
 import {
   type EngineHttpApi,
   type EngineHttpRequest,
@@ -26,32 +17,12 @@ import {
   isSuccessStatus,
 } from "../engine-api.ts";
 import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
-import { type ExecTargetObservation, type InspectMounts, observeExecTarget } from "../exec-refusal.ts";
-import type { ResolveContainerHelper } from "../log-source-binding.ts";
+import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
-import {
-  EXEC_UMASK_COMPENSATION,
-  EXEC_UMASK_IF_ZERO_FLAG,
-  EXEC_UMASK_PROBE_COMMAND,
-  EXEC_UMASK_SHELL_PROBE_COMMAND,
-  type ExecUmaskProbeResult,
-  type ShellProbeOutcome,
-  claimMissingShellWarning,
-  isWorldWritableUmask,
-  isWrappedExecCommand,
-  missingShellWarning,
-  parseProcSelfStatusUmask,
-  peekContainerHasShell,
-  peekExecUmask,
-  rememberContainerHasShell,
-  rememberExecUmask,
-  shellProbeOutcome,
-  wrapExecCommand,
-} from "./exec-umask.ts";
 
 const textDecoder = new TextDecoder();
 
@@ -75,12 +46,6 @@ interface ExecInspectResponse {
 export interface ExecOptions {
   readonly api?: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
-  /** Skip umask probe and wrap. Internal probes set this; argv matching must not. */
-  readonly raw?: boolean;
-  /** With both, a container that has the helper mount compensates its umask through `exec-direct`. */
-  readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
-  readonly helperTarget?: ContainerHelperTarget | undefined;
-  readonly onWarn?: (message: string) => void;
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
@@ -385,171 +350,6 @@ export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effec
         return Effect.sync(() => signal.removeEventListener("abort", abort));
       });
 
-const rawExecCommand = (command: ReadonlyArray<string>): CommandSpec => ({
-  command: [...command],
-  raw: true,
-});
-
-/** The inspection that finds the helper mount and keys the umask cache also refuses a stopped container. */
-const inspectExecTarget = Effect.fnUntraced(function* (
-  session: ExecSession,
-  plan: AppPlan,
-): Effect.fn.Return<Extract<ExecTargetObservation, { _tag: "inconclusive" }>, ServiceExecError> {
-  const observed = yield* observeExecTarget(session.api, containerName(plan, session.service));
-  switch (observed._tag) {
-    case "not-running":
-      return yield* Effect.fail(
-        serviceNotRunning(session.ctx, session.service.name, observed.containerState),
-      );
-    case "inconclusive":
-      return observed;
-    default:
-      return observed satisfies never;
-  }
-});
-
-const probeUmask = (
-  plan: AppPlan,
-  target: ExecTarget,
-  options: ExecOptions,
-): Effect.Effect<ExecUmaskProbeResult, never, Scope.Scope> =>
-  exec(plan, target, rawExecCommand(EXEC_UMASK_PROBE_COMMAND), { ...options, raw: true }).pipe(
-    Effect.map((result): ExecUmaskProbeResult => {
-      if (result.exitCode !== 0) return { status: "unavailable" };
-      const umask = parseProcSelfStatusUmask(`${result.stdout}${result.stderr}`);
-      return umask === undefined ? { status: "unavailable" } : { status: "ok", umask };
-    }),
-    Effect.catch(() => Effect.succeed({ status: "unavailable" as const })),
-  );
-
-const probeContainerHasShell = (
-  plan: AppPlan,
-  target: ExecTarget,
-  options: ExecOptions,
-): Effect.Effect<ShellProbeOutcome, never, Scope.Scope> =>
-  exec(plan, target, rawExecCommand(EXEC_UMASK_SHELL_PROBE_COMMAND), { ...options, raw: true }).pipe(
-    Effect.map((result) => shellProbeOutcome(result.exitCode)),
-    Effect.catch(() => Effect.succeed("unknown" as const)),
-  );
-
-const warnMissingShell = Effect.fnUntraced(function* (
-  session: ExecSession,
-  options: ExecOptions,
-  containerId: string | undefined,
-): Effect.fn.Return<void> {
-  if (containerId !== undefined && !claimMissingShellWarning(session.api, containerId)) return;
-  const message = missingShellWarning(String(session.service.name));
-  options.onWarn?.(message);
-  const events = yield* Effect.serviceOption(EventService);
-  if (Option.isNone(events)) return;
-  yield* events.value
-    .publish(
-      commandWarningEvent(
-        {
-          code: "LANDO_EXEC_SHELL_MISSING",
-          message,
-          remediation:
-            "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
-          context: { service: session.service.name },
-        } satisfies LandoCommandWarning,
-        yield* DateTime.now,
-      ),
-    )
-    .pipe(Effect.catch(() => Effect.void));
-});
-
-const resolveExecUmask = Effect.fnUntraced(function* (
-  session: ExecSession,
-  plan: AppPlan,
-  target: ExecTarget,
-  options: ExecOptions,
-  containerId: string | undefined,
-): Effect.fn.Return<ExecUmaskProbeResult, never, Scope.Scope> {
-  const cached = containerId === undefined ? undefined : peekExecUmask(session.api, containerId, target.user);
-  if (cached !== undefined) return cached;
-  const probed = yield* probeUmask(plan, target, options);
-  if (containerId !== undefined) rememberExecUmask(session.api, containerId, probed, target.user);
-  return probed;
-});
-
-/** The helper path when the inspected mounts prove this CLI's helper is bound; otherwise the probe runs. */
-const mountedHelperExecutable = (
-  mounts: typeof InspectMounts.Type | undefined,
-  options: ExecOptions,
-): Effect.Effect<string | undefined> => {
-  const { resolveContainerHelper, helperTarget } = options;
-  if (mounts === undefined || resolveContainerHelper === undefined || helperTarget === undefined)
-    return Effect.succeed(undefined);
-  return resolveContainerHelper(helperTarget).pipe(
-    Effect.map((helper) => {
-      const delivery = containerHelperDelivery(helper);
-      return hasContainerHelperMount(mounts, delivery) ? delivery.executable : undefined;
-    }),
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
-};
-
-const resolveExecCommand = Effect.fnUntraced(function* (
-  session: ExecSession,
-  plan: AppPlan,
-  target: ExecTarget,
-  command: CommandSpec,
-  options: ExecOptions,
-): Effect.fn.Return<CommandSpec, ServiceExecError, Scope.Scope> {
-  if (options.raw === true || command.raw === true || isWrappedExecCommand(command.command)) {
-    return command;
-  }
-
-  const observed =
-    options.containerId === undefined
-      ? yield* inspectExecTarget(session, plan)
-      : { containerId: options.containerId, mounts: undefined };
-  const helper = yield* mountedHelperExecutable(observed.mounts, options);
-  if (helper !== undefined)
-    return {
-      ...command,
-      command: [
-        helper,
-        "exec-direct",
-        EXEC_UMASK_IF_ZERO_FLAG,
-        EXEC_UMASK_COMPENSATION,
-        "--",
-        ...command.command,
-      ],
-    };
-
-  const containerId = observed.containerId;
-  const umaskResult = yield* resolveExecUmask(session, plan, target, options, containerId);
-  if (umaskResult.status !== "ok" || !isWorldWritableUmask(umaskResult.umask)) {
-    return command;
-  }
-
-  const cachedShell =
-    containerId === undefined ? undefined : peekContainerHasShell(session.api, containerId, target.user);
-  const shell =
-    cachedShell === true
-      ? "present"
-      : cachedShell === false
-        ? "missing"
-        : yield* probeContainerHasShell(plan, target, options).pipe(
-            Effect.tap((outcome) =>
-              Effect.sync(() => {
-                if (containerId === undefined) return;
-                if (outcome === "present")
-                  rememberContainerHasShell(session.api, containerId, true, target.user);
-                if (outcome === "missing")
-                  rememberContainerHasShell(session.api, containerId, false, target.user);
-              }),
-            ),
-          );
-  if (shell !== "present") {
-    if (shell === "missing") yield* warnMissingShell(session, options, containerId);
-    return command;
-  }
-
-  return { ...command, command: wrapExecCommand(command.command) };
-});
-
 export const execStream = (
   plan: AppPlan,
   target: ExecTarget,
@@ -575,8 +375,7 @@ export const execStream = (
     };
 
     return Stream.fromEffect(
-      resolveExecCommand(session, plan, target, command, options).pipe(
-        Effect.flatMap((resolved) => createExec(session, plan, target, resolved)),
+      createExec(session, plan, target, command).pipe(
         Effect.tap((id) => Effect.sync(() => options.onExecCreated?.(id))),
       ),
     ).pipe(

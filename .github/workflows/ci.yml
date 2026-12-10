@@ -253,9 +253,6 @@ jobs:
       - name: Test native process signal handling
         run: bun run test:selection process-signals
 
-      - name: Test exec umask behavior
-        run: bun run test:selection exec-umask
-
       - name: Test loopback forwarder shapes
         run: bun run test:selection loopback-forwarder-darwin
 

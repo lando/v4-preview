@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const execTestNonce = "0123456789abcdef0123456789abcdef"
+
 // Each exec-run owns Wait4; run it in a child process so it never competes
 // with the Go test runner's subprocess reaper.
 func TestExecRunProcess(t *testing.T) {
@@ -53,7 +55,7 @@ func execRunStartArgs(t *testing.T, helperArgs ...string) *execRunFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"-test.run=^TestExecRunProcess$", "--"}, helperArgs...)
+	args := append([]string{"-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce}, helperArgs...)
 	cmd := exec.Command(binary, args...)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
 	stdin, err := cmd.StdinPipe()
@@ -226,7 +228,7 @@ func TestExecRunNaturalExitPreservesBackgroundAndUnrelatedProcesses(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-test.run=^TestExecRunProcess$", "--", "--", "/bin/sh", "-c",
+	args := []string{"-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--", "/bin/sh", "-c",
 		setsid + " /bin/sh -c 'trap \"\" TERM; echo $$ > " + marker + "; while :; do sleep 1; done' & while [ ! -s " + marker + " ]; do sleep 0.01; done; exit 7"}
 	cmd := exec.Command(binary, args...)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
@@ -368,13 +370,16 @@ func TestExecRunDataBackpressureDoesNotBlockSignal(t *testing.T) {
 
 func TestExecRunDispatchArgv(t *testing.T) {
 	var out, stderr bytes.Buffer
-	code := dispatch("helper", []string{"exec-run"}, helperIO{stdout: &out, stderr: &stderr})
-	if code != 64 {
-		t.Fatalf("code=%d", code)
-	}
-	code = dispatch("helper", []string{"exec-run", "no-dashdash", "true"}, helperIO{stdout: &out, stderr: &stderr})
-	if code != 64 {
-		t.Fatalf("code=%d", code)
+	for _, helperArgs := range [][]string{
+		{"exec-run"},
+		{"exec-run", "no-dashdash", "true"},
+		{"exec-run", "--", "true"},
+		{"exec-run", "--tty", "--nonce", execTestNonce, "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "true"},
+	} {
+		if code := dispatch("helper", helperArgs, helperIO{stdout: &out, stderr: &stderr}); code != 64 {
+			t.Fatalf("%q code=%d", helperArgs, code)
+		}
 	}
 }
 
@@ -385,7 +390,7 @@ func TestExecRunRefusesUnsupportedProcBeforePayload(t *testing.T) {
 	os.WriteFile(filepath.Join(procRoot, "self", "status"), []byte("NStgid:\t74\n"), 0600)
 	binary, _ := os.Executable()
 	marker := filepath.Join(t.TempDir(), "spawned")
-	cmd := exec.Command(binary, "-test.run=^TestExecRunProcess$", "--", "--", "/bin/sh", "-c", "touch "+marker)
+	cmd := exec.Command(binary, "-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--", "/bin/sh", "-c", "touch "+marker)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1", "LANDO_TEST_EXEC_PROC_ROOT="+procRoot)
 	err := cmd.Run()
 	if err == nil {

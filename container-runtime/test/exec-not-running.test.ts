@@ -5,8 +5,9 @@ import { DateTime, Effect, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { execStream } from "../src/podman/exec.ts";
-import { exec } from "../src/podman/exec-transport.ts";
+import { exec, execStream } from "../src/podman/exec.ts";
+import { exec as transportExec } from "../src/podman/exec-transport.ts";
+import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
 const providerId = ProviderId.make("lando");
 const service = ServiceName.make("web");
@@ -45,7 +46,9 @@ const plan = {
   extensions: {},
 } as const satisfies AppPlan;
 
-const containerPath = `/containers/${encodeURIComponent(serviceContainerName(plan, service))}`;
+const containerName = serviceContainerName(plan, service);
+const containerId = "cid-web";
+const containerPath = `/containers/${encodeURIComponent(containerName)}`;
 
 // What each engine answers when asked to create an exec session in a container that is not running.
 const engines = [
@@ -66,9 +69,20 @@ const engines = [
   },
 ] as const;
 
+// The pinned helper mount a supervised exec must prove before it creates anything.
+const helperMount = {
+  Source: fixtureHelperMount.source,
+  Destination: fixtureHelperMount.target,
+  RW: false,
+};
+
 const inspected = (status: string): EngineHttpResponse => ({
   status: 200,
-  body: JSON.stringify({ Id: "cid-web", State: { Status: status, Running: status === "running" } }),
+  body: JSON.stringify({
+    Id: containerId,
+    State: { Status: status, Running: status === "running" },
+    Mounts: [helperMount],
+  }),
 });
 
 const fakeEngine = (create: EngineHttpResponse, inspect: EngineHttpResponse) => {
@@ -76,8 +90,17 @@ const fakeEngine = (create: EngineHttpResponse, inspect: EngineHttpResponse) => 
   const api: EngineHttpApi = {
     request: (input) => {
       requests.push(input);
-      if (input.method === "POST" && input.path === `${containerPath}/exec`) return Effect.succeed(create);
-      if (input.method === "GET" && input.path === `${containerPath}/json`) return Effect.succeed(inspect);
+      // A raw exec names the container; a supervised one names the container id its inspection saw.
+      if (
+        input.method === "POST" &&
+        (input.path === `${containerPath}/exec` || input.path === `/containers/${containerId}/exec`)
+      )
+        return Effect.succeed(create);
+      if (
+        input.method === "GET" &&
+        (input.path === `${containerPath}/json` || input.path === `/containers/${containerId}/json`)
+      )
+        return Effect.succeed(inspect);
       throw new Error(`Unexpected engine request: ${input.method} ${input.path}`);
     },
     stream: () => Stream.die("exec start must not run"),
@@ -96,29 +119,35 @@ const target = { app: plan.id, service };
 const payload = { command: ["php", "-v"] } satisfies CommandSpec;
 
 const rawExec: ExecPath = (api, id) =>
-  Effect.runPromise(Effect.flip(exec(plan, target, payload, { api, ctx: ctxFor(id), raw: true })));
+  Effect.runPromise(Effect.flip(transportExec(plan, target, payload, { api, ctx: ctxFor(id) })));
+const supervisorOptions = (api: EngineHttpApi, id: string) => ({
+  api,
+  ctx: ctxFor(id),
+  resolveContainerHelper: fixtureHelperOptions.resolveContainerHelper,
+  helperTarget: fixtureHelperOptions.helperTarget,
+});
 const ttyExec: ExecPath = (api, id) =>
-  Effect.runPromise(Effect.flip(exec(plan, target, { ...payload, tty: true }, { api, ctx: ctxFor(id) })));
+  Effect.runPromise(Effect.flip(exec(plan, target, { ...payload, tty: true }, supervisorOptions(api, id))));
 const ttyExecStream: ExecPath = (api, id) =>
   Effect.runPromise(
     Effect.flip(
       Effect.scoped(
-        Stream.runCollect(execStream(plan, target, { ...payload, tty: true }, { api, ctx: ctxFor(id) })),
+        Stream.runCollect(execStream(plan, target, { ...payload, tty: true }, supervisorOptions(api, id))),
       ),
     ),
   );
 
 const paths = [
-  { path: "raw exec", run: rawExec, preInspects: false },
-  { path: "tty exec", run: ttyExec, preInspects: true },
-  { path: "tty execStream", run: ttyExecStream, preInspects: true },
+  { path: "raw exec", run: rawExec, supervises: false },
+  { path: "tty exec", run: ttyExec, supervises: true },
+  { path: "tty execStream", run: ttyExecStream, supervises: true },
 ] as const;
 
 const matrix = engines.flatMap((engine) => paths.map((path) => ({ ...engine, ...path })));
 
 const startRemediation = "Run `lando start`, then retry.";
 
-describe.each(matrix)("$engine $path", ({ engine, refusal, run, preInspects }) => {
+describe.each(matrix)("$engine $path", ({ engine, refusal, run, supervises }) => {
   test.each(["exited", "created", "dead"])("a %s container fails as not running", async (state) => {
     // Given an engine that refuses exec create and inspects the container in that state
     const fake = fakeEngine(refusal, inspected(state));
@@ -134,10 +163,10 @@ describe.each(matrix)("$engine $path", ({ engine, refusal, run, preInspects }) =
       details: { containerState: state },
       remediation: startRemediation,
     });
-    // A wrapped exec reads the state from the inspection it already makes, so it creates nothing,
-    // not even the umask probe; a raw exec inspects once, after the refused create.
+    // A supervised exec reads the state from the inspection it makes before creating anything;
+    // a raw exec inspects once, after the refused create.
     expect({ creates: fake.creates(), inspections: fake.inspections() }).toEqual(
-      preInspects ? { creates: 0, inspections: 1 } : { creates: 1, inspections: 1 },
+      supervises ? { creates: 0, inspections: 1 } : { creates: 1, inspections: 1 },
     );
   });
 
@@ -157,13 +186,9 @@ describe.each(matrix)("$engine $path", ({ engine, refusal, run, preInspects }) =
     });
   });
 
-  test.each([
-    { observed: "running", inspect: inspected("running") },
-    { observed: "unavailable", inspect: { status: 503, body: "" } },
-    { observed: "malformed", inspect: { status: 200, body: '{"State":{"Status":42}}' } },
-  ])("an inspection that shows $observed keeps the create refusal", async ({ inspect }) => {
-    // Given an engine that refuses exec create while inspect does not show a stopped container
-    const fake = fakeEngine(refusal, inspect);
+  test("an inspection that shows a running container keeps the create refusal", async () => {
+    // Given an engine that refuses exec create while inspect shows a running container
+    const fake = fakeEngine(refusal, inspected("running"));
 
     // When a command is run in the service
     const error = await run(fake.api, engine);
@@ -174,7 +199,41 @@ describe.each(matrix)("$engine $path", ({ engine, refusal, run, preInspects }) =
       message: `provider-${engine} failed to create an exec session.`,
       details: { status: refusal.status },
     });
-    if (!preInspects) expect(fake.inspections()).toBe(1);
+    // A supervised exec inspects before its create and again after the refusal; a raw exec only after.
+    expect({ creates: fake.creates(), inspections: fake.inspections() }).toEqual(
+      supervises ? { creates: 1, inspections: 2 } : { creates: 1, inspections: 1 },
+    );
+  });
+
+  test.each([
+    { observed: "unavailable", inspect: { status: 503, body: "" } },
+    { observed: "malformed", inspect: { status: 200, body: '{"State":{"Status":42}}' } },
+  ])("an inspection that shows $observed keeps the create refusal", async ({ inspect }) => {
+    // Given an engine that refuses exec create while its inspect cannot prove the container stopped
+    const fake = fakeEngine(refusal, inspect);
+
+    // When a command is run in the service
+    const error = await run(fake.api, engine);
+
+    // Then the engine's refusal is reported, not a stopped service
+    if (!supervises) {
+      expect(error).toMatchObject({
+        _tag: "ServiceExecError",
+        message: `provider-${engine} failed to create an exec session.`,
+        details: { status: refusal.status },
+      });
+      expect(fake.inspections()).toBe(1);
+      return;
+    }
+    // A supervised exec fails closed when its own inspection cannot prove the container's state.
+    expect(error).toMatchObject({
+      _tag: "ServiceExecError",
+      message: "Container command supervision failed (container-inspect).",
+    });
+    expect({ creates: fake.creates(), inspections: fake.inspections() }).toEqual({
+      creates: 0,
+      inspections: 1,
+    });
   });
 });
 

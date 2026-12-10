@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { supervisedExecFixtureOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { exec, execStream } from "@lando/provider-lando";
-import { Effect, Fiber, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Stream } from "effect";
 import { appId, decodeChunks, makeFakeApi, node, plan, textEncoder } from "./support/exec-fixture.ts";
 
 describe("provider-lando exec", () => {
@@ -71,11 +71,11 @@ describe("provider-lando exec", () => {
     expect(fake.calls.some((call) => call.path === "/exec/exec-1/resize?h=20&w=100")).toBe(true);
   });
 
-  test("interrupts provider exec streams when the abort signal fires", async () => {
+  test("an aborted TTY exec interrupts the run after stopping the supervisor", async () => {
     const fake = makeFakeApi(0, "ignored", "", () => Stream.never);
     const controller = new AbortController();
 
-    const chunks = await Effect.runPromise(
+    const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const fiber = yield* execStream(
@@ -86,12 +86,12 @@ describe("provider-lando exec", () => {
           ).pipe(Stream.runCollect, Effect.forkChild);
           yield* Effect.sleep("10 millis");
           controller.abort();
-          return yield* Fiber.join(fiber);
+          return yield* Fiber.await(fiber);
         }),
       ),
     );
 
-    expect(Array.from(chunks)).toEqual([]);
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     const attachSignal = fake.calls.find((call) => call.path === "/exec/exec-1/start")?.signal;
     expect(attachSignal).toBeInstanceOf(AbortSignal);
     expect(attachSignal?.aborted).toBe(true);

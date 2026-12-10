@@ -19,6 +19,8 @@ import {
 export interface ExecOptions extends TransportOptions, ExecSupervisionOptions {
   /** The engine is known to fail execs with crun's oom_score_adj denial (`LANDO_CRUN_EXEC_DENIED`). */
   readonly crunExecDenied?: boolean;
+  /** An internal probe or control command: dispatch straight to the transport, never supervised. */
+  readonly raw?: boolean;
 }
 
 // Podman's exit status when the OCI runtime could not start the exec'd command.
@@ -70,15 +72,10 @@ export const execStream = (
     if (plan.services[target.service] === undefined)
       return Stream.fail(missingService(options.ctx, target, "exec"));
     if (options.api === undefined) return Stream.fail(missingApi(options.ctx, "exec"));
-    if (command.tty === true || command.raw === true || options.raw === true)
-      return withCrunExecDenial(
-        target,
-        options,
-        transportExecStream(plan, target, command, {
-          ...options,
-          ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
-        }),
-      );
+    // Every user command runs under the in-container supervisor so a host interruption can stop and
+    // join it. Only Lando's own probes and control execs go straight to the runtime.
+    if (command.raw === true || options.raw === true)
+      return withCrunExecDenial(target, options, transportExecStream(plan, target, command, options));
     return withCrunExecDenial(target, options, supervisedExecStream(plan, target, command, options));
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));
 

@@ -14,6 +14,7 @@ import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "./container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "./create-fingerprint.ts";
 import type { ContainerHealthcheck } from "./create-values.ts";
 import type { LifecycleDialect } from "./dialect.ts";
+import { HELPER_SOURCE_LABEL } from "./labels.ts";
 import { PARKED_ENTRYPOINT } from "./parking.ts";
 import type { PodmanComposeKnobRealization } from "./podman/compose-knobs.ts";
 import { type ServiceCreateLowering, lowerServiceCreate } from "./service-create-lowering.ts";
@@ -189,7 +190,13 @@ const describeLowered = (
     ) && "private-file-copies",
     networkNames === "start" && "network-names",
   ];
-  const landoLabels = new Set([...Object.keys(lowered.labels.planned), CREATE_CONFIG_LABEL]);
+  // `apply` binds the helper directory into every service it creates and records its source, so the
+  // request carries this label even though a description never holds the resolved helper path.
+  const landoLabels = new Set([
+    ...Object.keys(lowered.labels.planned),
+    CREATE_CONFIG_LABEL,
+    HELPER_SOURCE_LABEL,
+  ]);
   return {
     name: lowered.hostname,
     hostname: lowered.hostname,

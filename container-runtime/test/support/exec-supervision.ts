@@ -9,7 +9,7 @@ import {
   PortablePath,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema, Stream } from "effect";
 import { engineInfoArchitecture, hostProxyContainerTargets } from "../../src/capabilities.ts";
 import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
 import {
@@ -123,23 +123,33 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
     });
   const names = new Map<string, string>();
   const mains = new Set<string>();
+  const supervisedTty = new Set<string>();
   Object.assign(api, {
     request: (input: EngineHttpRequest) =>
       Effect.gen(function* () {
         const body = Schema.decodeUnknownOption(ExecBody)(input.body);
+        // The helper's nonce-addressed control exec always finds the supervisor in these fixtures.
+        if (body._tag === "Some" && body.value.Cmd[1] === "exec-signal")
+          return { status: 200, body: JSON.stringify({ Id: "control" }) };
+        if (input.method === "GET" && input.path === "/exec/control/json")
+          return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 0 }) };
         if (body._tag === "Some" && body.value.Cmd[1] === "exec-run") {
           const match = /^\/containers\/([^/]+)\/exec$/.exec(input.path);
           const id = decodeURIComponent(match?.[1] ?? "");
+          const command = body.value.Cmd.slice(body.value.Cmd.indexOf("--", 4) + 1);
           const response = yield* request({
             ...input,
             path: `/containers/${encodeURIComponent(names.get(id) ?? id)}/exec`,
             body: {
               ...(typeof input.body === "object" && input.body !== null ? input.body : {}),
-              Cmd: body.value.Cmd.slice(body.value.Cmd.indexOf("--", 4) + 1),
+              Cmd: command,
             },
           });
           const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(Container))(response.body);
-          if (decoded.Id !== undefined) mains.add(decoded.Id);
+          if (decoded.Id !== undefined) {
+            mains.add(decoded.Id);
+            if (body.value.Cmd.includes("--tty")) supervisedTty.add(decoded.Id);
+          }
           return response;
         }
         const response = yield* request(input);
@@ -167,7 +177,18 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
       }),
     stream: (input: EngineHttpRequest) => {
       const id = /^\/exec\/([^/]+)\/start$/.exec(input.path)?.[1];
-      if (id === undefined || !mains.has(decodeURIComponent(id)) || input.stdin === undefined)
+      // The control exec is the helper's own client: no fixture workload sees its pty.
+      if (id !== undefined && decodeURIComponent(id) === "control") {
+        input.onResponseHead?.();
+        return Stream.empty;
+      }
+      // A TTY payload's stdin is the engine pty itself, never the helper's control frames.
+      if (
+        id === undefined ||
+        !mains.has(decodeURIComponent(id)) ||
+        supervisedTty.has(decodeURIComponent(id)) ||
+        input.stdin === undefined
+      )
         return stream(input);
       const control = input.stdin;
       const stdin: AsyncIterable<Uint8Array> = {

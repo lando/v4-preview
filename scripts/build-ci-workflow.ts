@@ -155,9 +155,6 @@ ${codegenStep}
       - name: Test native process signal handling
         run: ${testSelectionCommand("process-signals")}
 
-      - name: Test exec umask behavior
-        run: ${testSelectionCommand("exec-umask")}
-
       - name: Test loopback forwarder shapes
         run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
