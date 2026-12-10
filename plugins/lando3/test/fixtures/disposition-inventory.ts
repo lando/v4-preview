@@ -1237,10 +1237,15 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   },
   {
     pattern: ["tooling", "*", "options", "*", "interactive"],
-    disposition: "drop",
-    owner: "lower-tooling-input",
+    disposition: "target",
+    owner: "lower-tooling-prompt",
     golden: [
-      diagnostic(tooling("options: {word: {interactive: {type: input}}}"), "dropped", [
+      output(
+        tooling("options: {word: {interactive: {type: input, message: What is the word?, default: bird}}}"),
+        ["tooling", "task", "flags", "word"],
+        { default: "bird", prompt: { message: "What is the word?" } },
+      ),
+      diagnostic(tooling("options: {word: {default: bird, interactive: {type: input}}}"), "dropped", [
         "tooling",
         "task",
         "options",

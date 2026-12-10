@@ -4,9 +4,11 @@
  * Lando 4 rejects a default outside the declared choices, a boolean flag with
  * choices or a non-boolean default, and a required input that also has a
  * default, so each such Lando 3 combination drops the part Lando 3 could never
- * have honored and reports it.
+ * have honored and reports it. An option's `interactive` question becomes the
+ * flag's `prompt`.
  */
 import type { Lando3Path } from "./contract.ts";
+import { applyQuestion, readQuestion } from "./lower-tooling-prompt.ts";
 import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
@@ -108,6 +110,8 @@ export const lowerFlags = (
   serviceFlags: ReadonlyMap<string, string>,
 ): V4Wire | undefined => {
   const flags: Record<string, unknown> = {};
+  // Lando 4 asks in declaration order, so flags are written in the order Lando 3 asked.
+  const weights = new Map<string, number>();
   for (const [name, spec] of Object.entries(options)) {
     const flagPath = [...path, name];
     const target = serviceFlags.get(name);
@@ -121,7 +125,8 @@ export const lowerFlags = (
       continue;
     }
     const out: Record<string, unknown> = {};
-    const boolean = spec.boolean === true || spec.type === "boolean";
+    const question = readQuestion(name, spec, flagPath, report);
+    const boolean = spec.boolean === true || spec.type === "boolean" || question?.kind === "confirm";
     if (boolean) out.boolean = true;
     for (const [key, value] of Object.entries(spec)) {
       if (lowerCommonInput(key, value, out, flagPath, report)) continue;
@@ -152,17 +157,12 @@ export const lowerFlags = (
             );
           }
           break;
+        // readQuestion and applyQuestion own the question.
+        case "interactive":
+          break;
         case "demandOption":
         case "required":
           if (value === true) out.required = true;
-          break;
-        case "interactive":
-          report(
-            "dropped",
-            [...flagPath, key],
-            "Lando 4 tooling does not prompt for flag values.",
-            "Pass the flag on the command line, or give it a default.",
-          );
           break;
         default:
           report(
@@ -172,6 +172,11 @@ export const lowerFlags = (
             "Remove it, or enforce it inside the command.",
           );
       }
+    }
+    const flag = target ?? name;
+    if (question !== undefined) {
+      applyQuestion(name, question, out, flagPath, report);
+      if (out.prompt !== undefined) weights.set(flag, question.weight);
     }
     if (boolean) {
       if (out.choices !== undefined) {
@@ -194,7 +199,7 @@ export const lowerFlags = (
       }
     }
     reconcile(out, spec, flagPath, report);
-    flags[target ?? name] = out;
+    flags[flag] = out;
   }
   if (Object.keys(flags).length === 0) return undefined;
   const selector = [...serviceFlags.values()]
@@ -206,7 +211,9 @@ export const lowerFlags = (
     `Options became flags. Lando 4 forwards unconsumed declared flags that have a value to the command as --name=value and rejects flags the task does not declare.${selector}`,
     "Review the flags and how the command reads them.",
   );
-  return flags;
+  return Object.fromEntries(
+    Object.entries(flags).toSorted(([left], [right]) => (weights.get(left) ?? 0) - (weights.get(right) ?? 0)),
+  );
 };
 
 /**
@@ -256,14 +263,22 @@ export const lowerPositionals = (
     const specPath = [...taskPath, "positionals", name];
     if (hasPlainObjectPrototype(spec)) {
       for (const [key, value] of Object.entries(spec)) {
-        if (!lowerCommonInput(key, value, out, specPath, report)) {
+        if (lowerCommonInput(key, value, out, specPath, report)) continue;
+        if (key === "interactive") {
           report(
             "dropped",
             [...specPath, key],
-            `${key} has no Lando 4 argument field.`,
-            "Remove it, or enforce it inside the command.",
+            "Lando 3 asked questions for options only, never for positional arguments.",
+            "Add prompt.message to the argument in the generated Landofile to ask for it in Lando 4.",
           );
+          continue;
         }
+        report(
+          "dropped",
+          [...specPath, key],
+          `${key} has no Lando 4 argument field.`,
+          "Remove it, or enforce it inside the command.",
+        );
       }
       reconcile(out, spec, specPath, report);
     }

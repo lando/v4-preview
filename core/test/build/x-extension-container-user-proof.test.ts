@@ -51,6 +51,7 @@ import { evolveHistoricalShorthand } from "./x-extension-shorthand-proof.ts";
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -224,7 +225,7 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalBuildPrepare(
+  const beforePrompt = evolveHistoricalBuildPrepare(
     evolveHistoricalBuildSteps(
       evolveHistoricalWhenStopped(
         evolveHistoricalIni(
@@ -255,6 +256,7 @@ test.each([
       ),
     ),
   );
+  const expected = evolveHistoricalToolingPrompt(beforePrompt, "bare");
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
   assertProofEquals(expected, current);
   const properties = current.properties;

@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { LEGACY_TAGGED, type LegacyTagged, isPlainRecord } from "@lando/sdk/landofile";
-import { LandofileAuthoringFragment, classifyAuthoringSource } from "@lando/sdk/schema";
+import {
+  LEGACY_TAGGED,
+  type LegacyTagged,
+  decodeLandofileLayer,
+  isPlainRecord,
+  mergeLandofiles,
+} from "@lando/sdk/landofile";
+import {
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  classifyAuthoringSource,
+} from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { lowerLegacyTag } from "../src/legacy-tags.ts";
@@ -26,6 +36,48 @@ const fragment = (result: Awaited<ReturnType<typeof translate>>) => {
   if (!isPlainRecord(output.fragment)) throw new Error("expected a mapping fragment");
   return output.fragment;
 };
+/** The written key order of one task's flags; `toEqual` on the mapping alone ignores order. */
+const flagOrder = (output: unknown, task: string): ReadonlyArray<string> => {
+  const tooling = isPlainRecord(output) ? output.tooling : undefined;
+  const entry = isPlainRecord(tooling) ? tooling[task] : undefined;
+  const flags = isPlainRecord(entry) ? entry.flags : undefined;
+  if (!isPlainRecord(flags)) throw new Error(`expected flags for ${task}`);
+  return Object.keys(flags);
+};
+/** Translate a base file and a `.lando.local.yml` overlay, each as its own Lando 3 layer. */
+const translateLayers = (base: string, local: string) =>
+  Effect.runPromise(
+    makeLando3ConfigTranslator({
+      decomposers: fakeDecomposers().decomposers,
+      redactor: createRedactor("secrets"),
+    }).translate(
+      documentSet([
+        document(".lando.yml", base),
+        { ...document(".lando.local.yml", local), layerId: "local" },
+      ]),
+    ),
+  );
+/** The order Lando 4 asks in: the flag order of the written layers merged as the loader merges them. */
+const askingOrder = (result: Awaited<ReturnType<typeof translate>>, task: string): ReadonlyArray<string> =>
+  flagOrder(
+    mergeLandofiles(
+      result.outputs.map(({ fragment: output }) =>
+        Effect.runSync(
+          decodeLandofileLayer(
+            "fragment.yml",
+            Schema.encodeSync(LandofileAuthoringFragmentNative)(
+              Schema.decodeUnknownSync(LandofileAuthoringFragment)(output),
+            ),
+          ),
+        ),
+      ),
+    ),
+    task,
+  );
+const deployOptions = (...options: ReadonlyArray<string>) =>
+  ["tooling:", "  deploy:", "    service: web", "    cmd: /app/deploy.sh", "    options:"]
+    .concat(options.map((option) => `      ${option}`))
+    .join("\n");
 const section = (result: Awaited<ReturnType<typeof translate>>, key: string): unknown =>
   result.outputs
     .map(({ fragment: output }): unknown => {
@@ -119,7 +171,7 @@ describe("tooling", () => {
         "    service: appserver",
         "    cmd: /app/word.sh",
         "    options:",
-        "      word: {passthrough: true, alias: [w, x], describe: The word, interactive: {type: input}}",
+        "      word: {passthrough: true, alias: [w, x], describe: The word}",
         "      env: {choices: [dev, live], default: test, demandOption: true}",
         "      no-wipe: {boolean: true, default: 'no'}",
         "  'drupal-update <core> [module]':",
@@ -152,12 +204,271 @@ describe("tooling", () => {
       "needs-review services.appserver.type",
       "needs-review tooling.word.options",
       "dropped tooling.word.options.word.alias.1",
-      "dropped tooling.word.options.word.interactive",
       "dropped tooling.word.options.env.default",
       "dropped tooling.word.options.no-wipe.default",
       "needs-review tooling.drupal-update <core> [module]",
       "needs-review tooling.drupal-update <core> [module].cmd",
     ]);
+  });
+
+  test("lowers interactive questions to prompts on the flags they ask for", async () => {
+    // Given / When
+    const result = await translate(
+      [
+        "tooling:",
+        "  deploy:",
+        "    service: web",
+        "    cmd: /app/deploy.sh",
+        "    options:",
+        "      word:",
+        "        passthrough: true",
+        "        describe: Print what the word is",
+        "        interactive: {type: input, message: What is the word?, default: bird, weight: 600}",
+        "      environment:",
+        "        interactive:",
+        "          type: list",
+        "          message: Choose an environment",
+        "          choices: [dev, {name: Testing, value: test}, live]",
+        "          default: test",
+        "      wipe: {interactive: {type: confirm, message: Wipe first?, default: false}}",
+        "      secret: {interactive: {type: password, message: Deploy secret?, default: hunter2}}",
+        "      api-token: {interactive: {message: API token?, default: abc}}",
+        "      count: {interactive: {type: number, message: How many?}}",
+        "      plain: {interactive: {type: input}}",
+      ].join("\n"),
+    );
+    // Then
+    expect(fragment(result).tooling).toEqual({
+      deploy: {
+        service: "web",
+        cmd: "/app/deploy.sh",
+        flags: {
+          word: {
+            description: "Print what the word is",
+            default: "bird",
+            prompt: { message: "What is the word?" },
+          },
+          environment: {
+            choices: ["dev", "test", "live"],
+            default: "test",
+            prompt: { message: "Choose an environment" },
+          },
+          wipe: { boolean: true, default: false, prompt: { message: "Wipe first?" } },
+          secret: { sensitive: true, prompt: { message: "Deploy secret?" } },
+          "api-token": { sensitive: true, prompt: { message: "API token?" } },
+          count: { prompt: { message: "How many?" } },
+          plain: { prompt: { message: "plain" } },
+        },
+      },
+    });
+    expect(summary(result)).toEqual([
+      "needs-review tooling.deploy.options",
+      "needs-review tooling.deploy.options.environment.interactive.choices",
+      "dropped tooling.deploy.options.secret.interactive.default",
+      "dropped tooling.deploy.options.api-token.interactive.default",
+      "needs-review tooling.deploy.options.count.interactive.type",
+      "generated tooling.deploy.options.plain.interactive",
+    ]);
+  });
+
+  test("keeps the question of an option whose default is false or null, which Lando 3 still asked", async () => {
+    // Given: Lando 3 asked while the option's value, default included, was null, undefined, or false.
+    const result = await translate(
+      [
+        "tooling:",
+        "  deploy:",
+        "    service: web",
+        "    cmd: /app/deploy.sh",
+        "    options:",
+        "      wipe: {boolean: true, default: false, interactive: {type: confirm, message: Wipe first?}}",
+        "      note: {default: null, interactive: {message: Any note?}}",
+        "      count: {default: 0, interactive: {message: How many?}}",
+      ].join("\n"),
+    );
+    // Then
+    const flags = (fragment(result).tooling as { deploy: { flags: Record<string, Record<string, unknown>> } })
+      .deploy.flags;
+    expect(flags.wipe?.prompt).toEqual({ message: "Wipe first?" });
+    expect(flags.note?.prompt).toEqual({ message: "Any note?" });
+    expect(flags.count?.prompt).toBeUndefined();
+    expect(summary(result)).toContain("dropped tooling.deploy.options.count.interactive");
+    expect(summary(result)).not.toContain("dropped tooling.deploy.options.wipe.interactive");
+    expect(summary(result)).not.toContain("dropped tooling.deploy.options.note.interactive");
+  });
+
+  test("the question's default is what Enter gives when Lando 3 asked despite a false option default", async () => {
+    // Given: Lando 3 asked (the option's value was false) and Enter took the question's default.
+    const result = await translate(
+      [
+        "tooling:",
+        "  deploy:",
+        "    service: web",
+        "    cmd: /app/deploy.sh",
+        "    options:",
+        "      backup: {boolean: true, default: false, interactive: {type: confirm, message: Back up first?, default: true}}",
+        "      note: {default: null, interactive: {message: Any note?, default: none}}",
+      ].join("\n"),
+    );
+    // Then: the flag default, which Enter and a run without a terminal both use, is the question's.
+    expect(fragment(result).tooling).toMatchObject({
+      deploy: {
+        flags: {
+          backup: { boolean: true, default: true, prompt: { message: "Back up first?" } },
+          note: { default: "none", prompt: { message: "Any note?" } },
+        },
+      },
+    });
+    expect(summary(result)).toContain("rewritten tooling.deploy.options.backup.interactive.default");
+    expect(summary(result)).not.toContain("dropped tooling.deploy.options.backup.interactive.default");
+  });
+
+  test("writes flags in the order Lando 3 asked them, so Lando 4 asks in that order too", async () => {
+    // Given: Lando 3 asked in ascending weight (unset is 0), in declaration order among equal weights.
+    const result = await translate(
+      [
+        "tooling:",
+        "  deploy:",
+        "    service: web",
+        "    cmd: /app/deploy.sh",
+        "    options:",
+        "      word: {interactive: {message: Word?, weight: 600}}",
+        "      zone: {interactive: {message: Zone?, weight: -5}}",
+        "      quiet: {boolean: true}",
+        "      beta: {interactive: {message: Beta?}}",
+        "      alpha: {interactive: {message: Alpha?, weight: 600}}",
+        "      never: {default: set, interactive: {message: Never asked, weight: -10}}",
+      ].join("\n"),
+    );
+    // When / Then: a flag that does not ask, like `quiet` or the never-asked `never`, counts as 0.
+    expect(flagOrder(result.outputs[0]?.fragment, "deploy")).toEqual([
+      "zone",
+      "quiet",
+      "beta",
+      "never",
+      "word",
+      "alpha",
+    ]);
+  });
+
+  test("keeps the asking order in the base file when a local overlay changes a question", async () => {
+    // Given
+    const word = (message: string) => `word: {interactive: {message: ${message}, weight: 2}}`;
+    const zone = "zone: {interactive: {message: Zone?, weight: 1}}";
+    // When
+    const result = await translateLayers(
+      deployOptions(word("Word?"), zone),
+      deployOptions(word("Which?"), zone),
+    );
+    // Then
+    const layer = (id: string) => result.outputs.find(({ targetLayer }) => targetLayer === id)?.fragment;
+    expect(flagOrder(layer("canonical"), "deploy")).toEqual(["zone", "word"]);
+    expect(flagOrder(layer("local"), "deploy")).toEqual(["word"]);
+    expect(askingOrder(result, "deploy")).toEqual(["zone", "word"]);
+    expect(summary(result)).not.toContain("generated tooling.deploy.options");
+  });
+
+  test("asks a lower-weight question a local overlay adds before the base file's questions", async () => {
+    // Given: Lando 3 merged the files, then asked first (-5), zone (1), word (2).
+    const base = deployOptions(
+      "word: {interactive: {message: Word?, weight: 2}}",
+      "zone: {interactive: {message: Zone?, weight: 1}}",
+    );
+    const local = deployOptions("first: {interactive: {message: First?, weight: -5}}");
+    // When
+    const result = await translateLayers(base, local);
+    // Then
+    expect(askingOrder(result, "deploy")).toEqual(["first", "zone", "word"]);
+    // The local file repeats every flag with !override, and says why.
+    expect(
+      result.diagnostics.find(
+        ({ kind, sourceId, keyPath }) =>
+          kind === "generated" &&
+          sourceId === ".lando.local.yml" &&
+          keyPath.join(".") === "tooling.deploy.options",
+      ),
+    ).toMatchObject({
+      message:
+        "The flags are written whole with !override, because the order of the lower files' flags cannot give the order Lando 3 asked its questions in. Later edits to these flags in a lower file no longer reach this task.",
+      remediation:
+        "Edit this task's flags in this file, or reorder them in the lower file and remove the override.",
+    });
+  });
+
+  test("follows a local overlay that only reweights the base file's questions", async () => {
+    // Given: the base asks word then zone; the overlay swaps their weights.
+    const base = deployOptions(
+      "word: {interactive: {message: Word?, weight: 1}}",
+      "zone: {interactive: {message: Zone?, weight: 2}}",
+    );
+    const local = deployOptions(
+      "word: {interactive: {message: Word?, weight: 3}}",
+      "zone: {interactive: {message: Zone?, weight: 2}}",
+    );
+    // When
+    const result = await translateLayers(base, local);
+    // Then
+    expect(askingOrder(result, "deploy")).toEqual(["zone", "word"]);
+  });
+
+  test("reports the parts of an interactive question Lando 4 does not ask", async () => {
+    // Given / When
+    const result = await translate(
+      [
+        "tooling:",
+        "  ask:",
+        "    service: web",
+        "    cmd: /app/ask.sh",
+        "    options:",
+        "      never: {default: set, interactive: {type: input, message: Never asked}}",
+        "      many: {interactive: {type: checkbox, message: Pick several, choices: [a, b]}}",
+        "      empty: {interactive: true}",
+        "      first: {interactive: {message: Asked second, weight: 2, when: answers.x}}",
+        "      second: {interactive: {message: Asked first, weight: 1}}",
+        "      fixed: {choices: [a, b], interactive: {type: list, message: Which?, choices: [a, c], default: c}}",
+        "      loose: {interactive: {type: list, message: Which one?}}",
+        "      flag: {boolean: true, interactive: {type: input, message: Sure?, default: 'yes'}}",
+        "    positionals: {target: {interactive: {type: input, message: Where?}}}",
+      ].join("\n"),
+    );
+    // Then
+    expect(section(result, "tooling")).toEqual({
+      ask: {
+        service: "web",
+        cmd: "/app/ask.sh",
+        flags: {
+          never: { default: "set" },
+          many: {},
+          empty: {},
+          first: { prompt: { message: "Asked second" } },
+          second: { prompt: { message: "Asked first" } },
+          fixed: { choices: ["a", "b"], prompt: { message: "Which?" } },
+          loose: { prompt: { message: "Which one?" } },
+          flag: { boolean: true, prompt: { message: "Sure?" } },
+        },
+        args: { target: { order: 0 } },
+      },
+    });
+    expect(summary(result)).toEqual([
+      "needs-review tooling.ask.options",
+      "dropped tooling.ask.options.never.interactive",
+      "dropped tooling.ask.options.many.interactive.type",
+      "dropped tooling.ask.options.empty.interactive",
+      "dropped tooling.ask.options.first.interactive.when",
+      "dropped tooling.ask.options.fixed.interactive.choices",
+      "dropped tooling.ask.options.fixed.interactive.default",
+      "dropped tooling.ask.options.loose.interactive.type",
+      "needs-review tooling.ask.options.flag.interactive.type",
+      "dropped tooling.ask.options.flag.interactive.default",
+      "needs-review tooling.ask.positionals",
+      "dropped tooling.ask.positionals.target.interactive",
+    ]);
+    expect(
+      result.diagnostics.find(({ keyPath }) => keyPath.join(".") === "tooling.ask.options.never.interactive"),
+    ).toMatchObject({
+      message: "Lando 3 never asked this question, because the option's default always gave it a value.",
+      remediation:
+        "Add prompt.message to the flag in the generated Landofile to ask for the value in Lando 4.",
+    });
   });
 
   test("reads the service from a declared option and renames a host option", async () => {
