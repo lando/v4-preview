@@ -98,11 +98,11 @@ func TestExecRunTTYSlowHostReceivesTheWholeTail(t *testing.T) {
 // final, and the helper exits at once instead of flushing the rest.
 func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
 	root := t.TempDir()
-	payloadPath, finished := filepath.Join(root, "payload"), filepath.Join(root, "finished")
+	payloadPath, pidPath := filepath.Join(root, "payload"), filepath.Join(root, "pid")
 	if err := os.WriteFile(payloadPath, bytes.Repeat([]byte{'x'}, 2<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pipes := execTestTTYPipes(t, "/bin/sh", "-c", "cat "+payloadPath+"; echo done > "+finished)
+	pipes := execTestTTYPipes(t, "/bin/sh", "-c", "echo $$ > "+pidPath+"; cat "+payloadPath)
 	if err := pipes.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,9 @@ func TestExecRunTTYHostDisconnectDuringTailFlush(t *testing.T) {
 			time.Sleep(pace)
 		}
 	}()
-	execTestWaitFile(t, finished)
+	// The shell is the payload: it leaves procfs only once the helper reaped it, so
+	// the disconnect below always lands after the status became final.
+	execTestWaitGone(t, execTestProcessID(t, execTestWaitFile(t, pidPath)))
 	closed := time.Now()
 	if err := pipes.stdin.Close(); err != nil {
 		t.Fatal(err)
