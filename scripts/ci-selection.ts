@@ -160,6 +160,8 @@ const affectsPlatformBuild = (path: string): boolean =>
     path,
   );
 
+const GUIDE_FIXTURE_DIGESTS_PATH = "landofile/test/fixtures/golden-corpus-digests.json";
+
 export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   const providerChanges = paths.some(affectsProviders);
   const arm64PlanningChanges = paths.some(affectsArm64Planning);
@@ -173,7 +175,7 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
     return { profile: "providers", broad: false, reason: "provider or CI coverage path", ...changes };
   let profile: CiProfile = "docs";
   for (const path of paths) {
-    if (path.startsWith("docs/guides/")) {
+    if (path.startsWith("docs/guides/") || path === GUIDE_FIXTURE_DIGESTS_PATH) {
       profile = "guides";
       continue;
     }

@@ -694,10 +694,11 @@ describe("ci workflow codegen", () => {
           "        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**",
         ].join("\n"),
       );
+      expect(workflow).toContain("run: bun run test:selection guide-fixtures");
       expect(workflow).toContain("name: lando-linux-x64");
       expect(workflow).toContain('LANDO_GUIDE_E2E: "1"');
       expect(workflow).toContain(
-        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       );
       expect(workflow).toContain(
         "name: guide-scenario-transcripts-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip",

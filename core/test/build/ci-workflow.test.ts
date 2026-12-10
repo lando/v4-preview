@@ -1095,6 +1095,8 @@ ${command}`;
     expect(guideScenariosRunner).toContain("          bun run check:guide-drift");
     // The assignment stands alone so bash -e stops on a failed PR-body lookup.
     expect(guideScenariosRunner).not.toContain('--jq .body)" bun run check:guide-drift');
+    expect(guideScenariosRunner).toContain("      - name: Run guide fixture parity tests");
+    expect(guideScenariosRunner).toContain("        run: bun run test:selection guide-fixtures");
     expect(guideScenariosRunner).toContain(guideScenarioRunLine);
     expect(guideScenariosRunner).toContain(guideScenarioStepWithLiveOutput);
     expect(guideScenariosRunner).not.toContain("Run e2e smoke guide scenarios");
@@ -1113,6 +1115,9 @@ ${command}`;
       guideScenariosRunner.indexOf("bun run check:guide-drift"),
     );
     expect(guideScenariosRunner.indexOf("bun run check:guide-drift")).toBeLessThan(
+      guideScenariosRunner.indexOf("bun run test:selection guide-fixtures"),
+    );
+    expect(guideScenariosRunner.indexOf("bun run test:selection guide-fixtures")).toBeLessThan(
       guideScenariosRunner.indexOf(guideScenarioRunCommand),
     );
   });
@@ -1129,6 +1134,7 @@ ${command}`;
     expect(guideE2eRunner).toContain("        shard: [1, 2, 3]");
     expect(guideE2eRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(guideE2eRunner).toContain("    timeout-minutes: 30");
+    expect(guideE2eRunner).toContain("          fetch-depth: 0");
     expect(guideE2eRunner).toContain("        run: bun install --frozen-lockfile");
     expect(guideE2eRunner).toContain("        run: bun run codegen");
     expect(guideE2eRunner).not.toContain("bun run lint:guides");
@@ -1152,7 +1158,10 @@ ${command}`;
         "        env:",
         '          LANDO_GUIDE_E2E: "1"',
         guideScenarioLiveOutputEnvLine,
-        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        "          # A pull request checks out its merge commit, whose first parent is the current base branch.",
+        "          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}",
+        "          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}",
+        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       ].join("\n"),
     );
     expect(guideE2eRunner).toContain("      - name: Teardown guide e2e provider");
@@ -1205,6 +1214,7 @@ ${command}`;
       expect(guideScenarios).toContain("        run: bun run check:guide-coverage");
       expect(guideScenarios).toContain("        run: bun run check:public-transcripts");
       expect(guideScenarios).toContain("      - name: Check guide drift");
+      expect(guideScenarios).not.toContain("bun run test:selection guide-fixtures");
       if (jobId === "guide-scenarios-darwin-x64") {
         expect(guideScenarios).toContain(
           guideScenarioStepWithLiveOutput.replace("test/scenarios/generated/guides/**", "--non-live"),

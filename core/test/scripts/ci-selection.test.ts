@@ -34,6 +34,7 @@ describe("CI selection", () => {
     ["docs/test/sidebar.test.ts", "docs"],
     ["docs/guides/start.mdx", "guides"],
     ["docs/guides/start/fixtures/input.json", "guides"],
+    ["landofile/test/fixtures/golden-corpus-digests.json", "guides"],
     ["docs/guides/tooling/db-creds-apply.mdx", "providers"],
     ["docs/guides/db-creds-apply/fixtures/mssql/.lando.yml", "providers"],
     ["recipes/drupal/README.mdx", "runtime"],
@@ -151,6 +152,17 @@ describe("CI selection", () => {
     expect(selectPaths(["docs/guides/start.mdx", "docs/intro.md"]).profile).toBe("guides");
     expect(selectPaths(["docs/intro.md", "scripts/tool.ts"]).profile).toBe("runtime");
     expect(selectPaths([])).toMatchObject({ profile: "runtime", reason: "empty diff" });
+  });
+
+  test("selects guides without unit shards when updating a guide fixture and its golden digest", () => {
+    const selection = pullRequest([
+      "docs/guides/start.mdx",
+      "docs/guides/start/fixtures/demo/.lando.yml",
+      "landofile/test/fixtures/golden-corpus-digests.json",
+    ]);
+    expect(selection).toMatchObject({ profile: "guides", broad: false });
+    expect(jobSelected("guides", selection)).toBe(true);
+    expect(jobSelected("runtime", selection)).toBe(false);
   });
 
   test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
