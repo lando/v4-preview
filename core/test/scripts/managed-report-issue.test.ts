@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { reportCode } from "../../../scripts/managed-report-issue.ts";
+import { managedIssueListArgs, reportCode } from "../../../scripts/managed-report-issue.ts";
+
+test("scopes managed issue listing to github-actions[bot] across open and closed issues", () => {
+  expect(managedIssueListArgs("owner/repo")).toEqual([
+    "api",
+    "--paginate",
+    "--slurp",
+    "repos/owner/repo/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100",
+  ]);
+});
 
 test("wraps text in a code span that stays readable in the raw body", () => {
   expect(reportCode("unit-tests-linux-x64-shard (1, ubuntu-26.04)")).toBe(
