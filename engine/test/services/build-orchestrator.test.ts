@@ -36,7 +36,12 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
-import { disposeTestSourceStore, makeTestSourceStore } from "@lando/source-acquisition/testing";
+import { makeGitTransport } from "@lando/source-acquisition/git";
+import {
+  disposeTestSourceStore,
+  makeTestProcessRunner,
+  makeTestSourceStore,
+} from "@lando/source-acquisition/testing";
 import {
   Cause,
   type Context,
@@ -397,6 +402,168 @@ describe("BuildOrchestratorLayer.layer", () => {
         await rm(context, { recursive: true, force: true });
         await disposeTestSourceStore(source);
       }
+    });
+  });
+  test("fetches a git source on the host on an image miss and resolves its branch again on rebuild", async () => {
+    await withTempUserRoots(async () => {
+      // Given a local repository whose main branch a build step copies into the image,
+      const work = await realpath(await mkdtemp(join(tmpdir(), "lando-build-git-")));
+      const git = (...args: string[]) => {
+        const result = Bun.spawnSync(["git", ...args], {
+          cwd: join(work, "src"),
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "t",
+            GIT_AUTHOR_EMAIL: "t@t",
+            GIT_COMMITTER_NAME: "t",
+            GIT_COMMITTER_EMAIL: "t@t",
+          },
+        });
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      };
+      const commit = async (text: string) => {
+        await writeFile(join(work, "src", "VERSION"), text);
+        git("add", "VERSION");
+        git("commit", "-q", "-m", text);
+        git("push", "-q", join(work, "tool.git"), "main");
+      };
+      await mkdir(join(work, "src"));
+      git("init", "-q", "-b", "main");
+      Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "main", join(work, "tool.git")]);
+      await commit("1\n");
+      const source = await makeTestSourceStore({ git: makeGitTransport(makeTestProcessRunner()) });
+      try {
+        const requests: ArtifactBuildRequest[] = [];
+        const versions: string[] = [];
+        const store = Layer.succeed(BuildSourceStore, { session: source.store.session });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.promise(async () => {
+              requests.push(request);
+              const tree = request.contextTrees?.[0];
+              if (tree !== undefined) {
+                versions.push(await readFile(join(tree.root, "VERSION"), "utf8"));
+                expect(await readdir(tree.root)).not.toContain(".git");
+              }
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: ["sh", "-c", "cat /opt/tool/VERSION"],
+                  acquisitions: [
+                    {
+                      kind: "git",
+                      url: join(work, "tool.git"),
+                      ref: "main",
+                      contextName: "authored-git-1-1",
+                      destination: "/opt/tool",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const desired = { ...plan, services: { [web.name]: service } };
+
+        // When it builds, the branch moves, it starts again, and then it rebuilds,
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            yield* orchestrator.build(desired);
+            yield* Effect.promise(() => commit("2\n"));
+            yield* orchestrator.build(desired);
+            yield* orchestrator.build(desired, { refresh: true });
+          }).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then the moved branch reaches the image only through the rebuild.
+        expect(versions).toEqual(["1\n", "2\n"]);
+        expect(requests[0]?.contextTrees).toMatchObject([
+          { contextName: "authored-git-1-1", destination: "/opt/tool" },
+        ]);
+      } finally {
+        await disposeTestSourceStore(source);
+        await rm(work, { recursive: true, force: true });
+      }
+    });
+  });
+  test("refuses a git source that carries a password before any fetch, and never repeats it", async () => {
+    await withTempUserRoots(async () => {
+      // Given a plugin-declared git acquisition whose URL embeds a password,
+      const canary = "s3cr3t-canary";
+      let opens = 0;
+      const requests: ArtifactBuildRequest[] = [];
+      const store = Layer.succeed(BuildSourceStore, {
+        session: Effect.suspend(() => {
+          opens++;
+          return Effect.die("a credentialed source must not open the source store");
+        }),
+      });
+      const provider = {
+        ...TestRuntimeProvider,
+        buildArtifact: (request: ArtifactBuildRequest) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return { providerId, ref: request.ref };
+          }),
+      };
+      const service: ServicePlan = {
+        ...web,
+        artifact: { kind: "ref", ref: "debian:12", digest: `sha256:${"a".repeat(64)}` },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [
+              {
+                phase: "build",
+                command: ["sh", "-c", "true"],
+                acquisitions: [
+                  {
+                    kind: "git",
+                    url: `https://deploy:${canary}@git.example.test/tool.git`,
+                    ref: "main",
+                    contextName: "plugin-tool",
+                    destination: "/opt/tool",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
+
+      // When it builds,
+      const { failed, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const failed = yield* Effect.flip(
+              orchestrator.build({ ...plan, services: { [web.name]: service } }),
+            );
+            return { failed, events: [...(yield* Queue.clear(queue))] };
+          }),
+        ).pipe(Effect.provide(layer(provider, undefined, store))),
+      );
+
+      // Then nothing is fetched or dispatched, and no error, event, or transcript repeats the password.
+      const start = events.find((event) => event._tag === "task.start");
+      const transcript =
+        start?._tag === "task.start" ? await readFile(String(start.transcriptPath), "utf8") : "";
+      expect({ tag: failed._tag, opens, dispatches: requests.length }).toEqual({
+        tag: "ArtifactBuildError",
+        opens: 0,
+        dispatches: 0,
+      });
+      expect(JSON.stringify({ failed, events, transcript })).not.toContain(canary);
     });
   });
   test("notes an acquisition failure in the advertised transcript and dispatches no build", async () => {

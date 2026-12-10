@@ -96,6 +96,19 @@ export const CONFIG_LINT_RULES = {
       },
       { id: "build.empty", summary: "The build object has no keys." },
       {
+        id: "build.git-locator",
+        summary:
+          "A build.artifact git source is not a URL scheme host Git fetches, an scp-style host:path, or an absolute path, or it has surrounding spaces, hidden characters, a query, or a fragment.",
+      },
+      {
+        id: "build.git-credentials",
+        summary: "A build.artifact git source carries a user name, password, or token in its locator.",
+      },
+      {
+        id: "build.git-relative-path",
+        summary: "A build.artifact git source names a local repository by a relative path.",
+      },
+      {
         id: "key.renamed",
         summary: "An authored key uses a removed spelling; the suggestion names the canonical key.",
       },

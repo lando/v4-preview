@@ -222,6 +222,7 @@ export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string>
       step.acquisitions.map((acquisition) => {
         switch (acquisition.kind) {
           case "npm":
+          case "git":
             return `COPY ${JSON.stringify([treeArchivePath(acquisition.contextName), `${acquisition.destination}/`])}`;
           case "file":
             return `COPY ${JSON.stringify([fileArchivePath(acquisition.contextName), acquisition.path])}`;

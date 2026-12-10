@@ -1002,6 +1002,99 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test("build.artifact git sources become host acquisitions on their step", async () => {
+    await withTempCwd(async () => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "artifact-git-sources",
+        runtime: 4,
+        services: {
+          worker: {
+            type: "socket-only",
+            home: false,
+            build: {
+              artifact: [
+                "apt-get install -y make",
+                {
+                  run: "make -C /opt/tool install",
+                  sources: [
+                    { git: "git@github.com:acme/tool.git", ref: "v2.1.0", path: "/opt/tool" },
+                    { git: "https://github.com/acme/data.git", path: "/opt/data" },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      // When
+      const appPlan = await planWithCustomRegistry(landofile);
+
+      // Then
+      expect(
+        appPlan.services[ServiceName.make("worker")]?.extensions["@lando/core/service-features"],
+      ).toMatchObject({
+        buildSteps: [
+          { id: "authored-artifact:1", command: ["sh", "-c", "apt-get install -y make"] },
+          {
+            id: "authored-artifact:2",
+            phase: "build",
+            command: ["sh", "-c", "make -C /opt/tool install"],
+            acquisitions: [
+              {
+                kind: "git",
+                url: "git@github.com:acme/tool.git",
+                ref: "v2.1.0",
+                contextName: "authored-git-2-1",
+                destination: "/opt/tool",
+              },
+              {
+                kind: "git",
+                url: "https://github.com/acme/data.git",
+                contextName: "authored-git-2-2",
+                destination: "/opt/data",
+              },
+            ],
+          },
+        ],
+      });
+    });
+  });
+
+  test.each([
+    ["the same directory", "/opt/tool", ["build", "artifact", 1, "sources", 0, "path"]],
+    ["a directory inside another", "/opt/tool/vendor", ["build", "artifact", 1, "sources", 0, "path"]],
+  ] as const)("git sources that fill %s fail planning", async (_case, second, path) => {
+    await withTempCwd(async () => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "overlapping-git-sources",
+        runtime: 4,
+        services: {
+          worker: {
+            type: "socket-only",
+            home: false,
+            build: {
+              artifact: [
+                { run: "true", sources: [{ git: "/srv/tool.git", path: "/opt/tool" }] },
+                { run: "true", sources: [{ git: "/srv/vendor.git", path: second }] },
+              ],
+            },
+          },
+        },
+      });
+
+      // When
+      const exit = await planExitWithCustomRegistry(landofile);
+
+      // Then
+      const failure = expectSomeFailure(exit);
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues.map((issue) => issue.path)).toEqual([["services", "worker", ...path]]);
+    });
+  });
+
   for (const phase of ["artifact", "app"] as const) {
     for (const scenario of [
       {
@@ -1070,6 +1163,58 @@ describe("AppPlannerLayer.layer", () => {
       });
     }
   }
+
+  test("a feature git acquisition with credentials fails planning without entering the plan", async () => {
+    await withTempCwd(async () => {
+      // Given a plugin feature that declares a credentialed git source
+      const canary = "s3cr3t-canary";
+      const feature: ServiceFeatureDefinition = {
+        ...socketOnlyServiceType.testFeature,
+        apply: Effect.fnUntraced(function* (ctx) {
+          yield* socketOnlyServiceType.testFeature.apply(ctx);
+          ctx.addBuildStep({
+            id: "plugin-tool",
+            phase: "build",
+            command: ["sh", "-c", "make -C /opt/tool"],
+            acquisitions: [
+              {
+                kind: "git",
+                url: `https://deploy:${canary}@git.example.test/tool.git`,
+                contextName: "plugin-tool",
+                destination: "/opt/tool",
+              },
+            ],
+          });
+        }),
+      };
+      const registry = {
+        ...customPluginRegistry,
+        loadServiceFeature: (id: string) =>
+          id === feature.id ? Effect.succeed(feature) : customPluginRegistry.loadServiceFeature(id),
+      };
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "feature-git-credentials",
+        runtime: 4,
+        services: { worker: { type: "socket-only", home: false } },
+      });
+
+      // When
+      const exit = await Effect.runPromiseExit(
+        Effect.flatMap(AppPlanner, (planner) =>
+          planTestLandofile(planner, landofile, providerLandoCapabilities),
+        ).pipe(
+          Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+          Effect.provide(Layer.succeed(PluginRegistry, registry)),
+        ),
+      );
+
+      // Then planning fails, so no plan holds the locator, and the failure never repeats it
+      const failure = expectSomeFailure(exit);
+      expect(JSON.stringify(failure)).toContain("plugin-tool declares a source acquisition");
+      expect(JSON.stringify(failure)).not.toContain(canary);
+      expect(String(failure)).not.toContain(canary);
+    });
+  });
 
   test("feature-contributed build steps inherit the composed planned user", async () => {
     await withTempCwd(async () => {

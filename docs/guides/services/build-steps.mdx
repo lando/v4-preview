@@ -196,6 +196,66 @@ Two limits:
 - Lando doesn't read the files a `build.app` step uses. Editing `package-lock.json` doesn't rerun `npm ci` in a container that stayed. Run `lando rebuild` for that.
 - A `tmpfs` mount is emptied whenever its container stops, including `lando stop` and `lando restart`, which keep the container, and the step isn't rerun to fill it.
 
+## Fetch private code
+
+An image build can't use your SSH agent or SSH keys. A `build.artifact` step that runs `git clone git@...` fails for lack of credentials, and `lando app:config:lint` rejects Compose `build.ssh`, so a Dockerfile can't use `RUN --mount=type=ssh` either. Nothing secret ends up in an image that way, and your images stay shareable between apps. You have two other ways in: let Lando fetch the repository for the image, or clone it after the service starts.
+
+### Copy a repository into the image
+
+List the repository under `sources:` on a `build.artifact` step. Lando fetches it on your host with your own `git` and SSH setup before it builds the image, then copies its files to `path` in the image, so the step finds them there:
+
+```yaml fixture="build-steps-git-sources/.lando.yml"
+name: build-steps-git-sources
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      artifact:
+        - run: make -C /opt/tool install
+          user: root
+          sources:
+            - git: git@github.com:acme/tool.git
+              ref: v2.1.0
+              path: /opt/tool
+```
+
+| Key | What it takes |
+| --- | --- |
+| `git` | An SSH URL such as `git@github.com:acme/tool.git`, an HTTPS URL, or the absolute path of a repository on your machine. It can't hold a password or token: an HTTPS URL takes no `user@` part at all (drop the one Bitbucket and Azure DevOps clone URLs include), and an SSH URL can name a user but no password. A relative path is refused too |
+| `ref` | A tag, a branch, or a full 40-character commit SHA. Leave it out for the repository's default branch |
+| `path` | The absolute image directory that receives the files |
+
+Lando runs `git` without prompts, so it can't ask for a key passphrase or accept a new host key. Load your key into your SSH agent and run `git ls-remote git@github.com:acme/tool.git` once in your terminal first. For a private HTTPS repository, store its credentials in your Git credential helper instead of the URL. Lando accepts only locators host Git fetches: an `http`, `https`, `ssh`, `git`, or `file` URL, an scp-style `host:path`, or an absolute path. `lando app:config:lint` and `lando start` reject anything else, and any locator with credentials in it, without repeating it, so a password or token never reaches Lando's saved plans or build records. If the fetch fails, `lando start` stops before the build and shows what `git` said.
+
+The image gets the repository's files without its `.git` directory, owned by root. Only the files at that commit arrive: no submodules and no Git LFS content. Each source needs its own `path`; one inside another fails `lando app:config:lint`. The repository must hold only regular files and directories, with names made of letters, digits, spaces, and `.`, `_`, `-`, `+`, or `@`, and paths of at most 200 characters. A service's fetched sources share a limit of 20,000 entries and 128 MiB. A symlink, or anything past those limits, fails the build.
+
+When the image is built again depends on `ref`. A full commit SHA is part of the build key, so changing it builds a new image, and the same commit always gives the same files. A tag or branch name is resolved only while Lando builds the image. `lando start` keeps reusing the image after the branch moves, and `lando rebuild` fetches the branch again. Lando keeps each fetched commit in its source cache under your user cache root, so a commit it has fetched before builds without network access.
+
+`sources` works only on `build.artifact` steps, including steps beside a Dockerfile build, where the files arrive after the Dockerfile's own instructions; `build.prepare` and `build.app` steps refuse it. It doesn't help a package manager inside the build reach a private registry or repository. Clone or install those after start instead.
+
+### Clone after the service starts
+
+App steps run after the service starts, inside the container, and Lando has already connected your SSH agent there and shared your host's `known_hosts`. [Deliver the sidecar SSH agent](../subsystems/ssh-sidecar.mdx#what-lands-in-the-container) explains how.
+
+```yaml fixture="build-steps-private-clone/.lando.yml"
+name: build-steps-private-clone
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      app:
+        - test -d vendor/acme || git clone git@github.com:acme/private.git vendor/acme
+        - npm ci
+```
+
+The `test -d` guard keeps the step harmless when it runs again, because the clone lands in your app mount and outlives the container. The service's image needs `git` and an SSH client. A private dependency that `composer install` or `npm ci` resolves over SSH works the same way.
+
+A service built from a Dockerfile takes `build.app` steps too; see [Add steps to a Dockerfile build](#add-steps-to-a-dockerfile-build). A `post-start` event on the service can run the clone as well; see [Run tasks at app lifecycle events](../landofile/events.mdx).
+
+Lando connects your SSH agent to every service except those on the `l337` base, such as `type: compose`. Those services get no SSH agent, and that includes a `type: compose` service converted from a Lando 3 `l337` or raw Compose service, so neither `build.app` steps nor events can clone over SSH there. Clone the repository on your host into the app folder the service mounts instead.
+
 ## Read step output and failures
 
 Lando shows every line a step prints while the step runs, in both phases. In a terminal the latest lines sit under the running step in the task tree. Piped or in CI, each line is printed with the step's id in front. For `build.artifact` steps the lines are the container engine's build output: each instruction, then what its command printed.
@@ -275,6 +335,116 @@ lando app:cache:refresh
     </Step>
   </Scenario>
 
+  <Scenario id="git-sources-in-image" render>
+    <Step name="scaffold-git-sources">
+      <UseFixture name="build-steps-git-sources" />
+    </Step>
+    <Step name="lint-git-sources">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect-git-sources">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sources\":\\s*\\[\\s*\\{\\s*\"git\":\\s*\"git@github\\.com:acme/tool\\.git\",\\s*\"ref\":\\s*\"v2\\.1\\.0\",\\s*\"path\":\\s*\"/opt/tool\"" } }} />
+    </Step>
+    <Step name="cleanup-git-sources">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="git-source-fetched-on-host" render={false} platforms={["linux", "darwin"]} reason="Regression coverage: start fetches a local repository on the host, rebuild fetches its moved branch again, a failed fetch or a bad source stops Lando before the build, and a credential or relative path in a git source is refused without reaching any saved state">
+    <Step name="fetch-build-and-rebuild">
+      <Run runtime="library" displayCode="lando start --format=json" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = yield* context.fixtures.use("build-steps-git-sources");
+const work = join(context.testDir, "tool-work");
+const repo = join(context.testDir, "tool.git");
+const git = (cwd: string, args: ReadonlyArray<string>): string => {
+  const result = Bun.spawnSync(["git", "-c", "user.name=Lando", "-c", "user.email=lando@example.test", ...args], { cwd });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString().trim();
+};
+const release = (version: string): string => {
+  git(work, ["commit", "-q", "--allow-empty", "-m", version]);
+  git(work, ["push", "-q", repo, "main"]);
+  return git(work, ["rev-parse", "HEAD"]);
+};
+yield* Effect.promise(() => fs.mkdir(work));
+git(context.testDir, ["init", "-q", "--bare", "-b", "main", repo]);
+git(work, ["init", "-q", "-b", "main"]);
+const first = release("1");
+const landofile = (source: string, path: string): string =>
+  "name: build-steps-git-sources\nservices:\n  app:\n    type: node:22\n    build:\n      artifact:\n        - run: ls /opt/tool\n          sources:\n            - git: " + JSON.stringify(source).replace(/[^\x20-\x7e]/gu, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")) + "\n              ref: main\n              path: /opt/tool\n" + path;
+yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), landofile(repo, "")));
+const config = JSON.parse((yield* context.runCli("lando config get userCacheRoot --format=json")).stdout);
+const fetched = (): Promise<string[]> => fs.readdir(join(config.result.value, "sources", "git")).catch(() => []);
+expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
+expect(yield* Effect.promise(fetched)).toEqual([first]);
+const second = release("2");
+expect((yield* context.runCli("lando rebuild -y --format=json")).exitCode).toBe(0);
+expect((yield* Effect.promise(fetched)).sort()).toEqual([first, second].sort());
+yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), landofile(join(context.testDir, "missing.git"), "")));
+const failed = yield* context.runCli("lando rebuild -y --format=json");
+expect(failed.exitCode).not.toBe(0);
+expect(failed.stdout + failed.stderr).toContain("Unable to fetch the git source for /opt/tool");
+const overlap = "            - git: " + repo + "\n              path: /opt/tool/vendor\n";
+yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), landofile(repo, overlap)));
+const lint = JSON.parse((yield* context.runCli("lando app:config:lint --format=json")).stdout);
+expect(lint.result.valid).toBe(false);
+expect(lint.result.violations.map((violation: { readonly path: unknown }) => violation.path)).toContainEqual(["services", "app", "build", "artifact", 0, "sources", 1, "path"]);
+yield* context.runCli("lando destroy -y --format=json");
+const canary = "s3cr3t-canary";
+const leaks = async (root: string): Promise<string[]> => {
+  const hits: string[] = [];
+  for (const entry of await fs.readdir(root, { recursive: true, withFileTypes: true }).catch(() => [])) {
+    if (!entry.isFile()) continue;
+    const file = join(entry.parentPath, entry.name);
+    const bytes = await fs.readFile(file);
+    if (bytes.includes(canary) || bytes.includes(Buffer.from(canary, "utf16le"))) hits.push(file);
+  }
+  return hits;
+};
+for (const locator of ["https://deploy:" + canary + "@git.example.test/tool.git", "https://" + canary + "@git.example.test/tool.git", "ssh://git:" + canary + "@git.example.test/tool.git", "../" + canary + "/tool.git", " https://" + canary + "@git.example.test/tool.git", "\thttps://" + canary + "@git.example.test/tool.git", "\nhttps://" + canary + "@git.example.test/tool.git", "https::https://" + canary + "@git.example.test/tool.git", "ftps://" + canary + "@git.example.test/tool.git", "git:" + canary + "@git.example.test:acme/tool.git", "https:" + canary + "@git.example.test/tool.git", "[deploy:" + canary + "@git.example.test:22]:acme/tool.git", "\u200Bhttps://" + canary + "@git.example.test/tool.git", "deploy:ab/" + canary + "@git.example.test:acme/tool.git", "deploy:" + canary + "+a/b=@git.example.test:acme/tool.git", "deploy:" + canary + "%2Fa@git.example.test:acme/tool.git", "git@git.example.test:acme/tool.git?token=" + canary, "git@git.example.test:acme/tool.git#" + canary, "//deploy:" + canary + "@git.example.test/tool.git", "\\\\deploy:" + canary + "@git.example.test\\share", "file:///srv/deploy%3A" + canary + "%40git.example.test/tool.git", "deploy:" + canary + "@git.example.test/tool.git", "deploy:ab/" + canary + "+a/b=@git.example.test"]) {
+  yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), landofile(locator, "")));
+  const refusedLint = yield* context.runCli("lando app:config:lint --format=json");
+  expect(JSON.parse(refusedLint.stdout).result.valid).toBe(false);
+  const refusedStart = yield* context.runCli("lando start --format=json");
+  expect(refusedStart.exitCode).not.toBe(0);
+  expect(refusedLint.stdout + refusedLint.stderr + refusedStart.stdout + refusedStart.stderr).not.toContain(canary);
+}
+const data = JSON.parse((yield* context.runCli("lando config get userDataRoot --format=json")).stdout).result.value;
+expect(yield* Effect.promise(() => leaks(data))).toEqual([]);
+expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
+`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="app-step-sources-rejected" render={false} reason="Regression coverage: sources on a build.app step fails lint and points at build.artifact">
+    <Step name="scaffold-app-sources">
+      <UseFixture name="build-steps-app-sources" />
+    </Step>
+    <Step name="lint-app-sources">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"build\",\\s*\"app\",\\s*0,\\s*\"sources\"\\s*\\][^\\n]*\"suggestion\":\\s*\"Move sources to a build\\.artifact step" } }} />
+    </Step>
+    <Step name="cleanup-app-sources">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="private-clone-after-start" render>
+    <Step name="scaffold-private-clone">
+      <UseFixture name="build-steps-private-clone" />
+    </Step>
+    <Step name="lint-private-clone">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-private-clone">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="prepare-steps-mixed-users" render={false} reason="A build.prepare list whose steps name different users fails planning">
     <Step name="plan-mixed-users">
       <UseFixture name="build-steps-prepare-mixed-users" />
@@ -282,6 +452,19 @@ lando app:cache:refresh
       <Verify errorTag="LandofileValidationError" expect={{ regex: "build[.]prepare steps as different users" }} />
     </Step>
     <Step name="cleanup-mixed-users">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compose-build-ssh-rejected" render={false} reason="Regression coverage: Compose build.ssh fails lint and the suggestion points at git sources and a build.app clone">
+    <Step name="scaffold-build-ssh">
+      <UseFixture name="build-steps-compose-ssh" />
+    </Step>
+    <Step name="lint-build-ssh">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"build\",\\s*\"ssh\"\\s*\\][^\\n]*\"suggestion\":\\s*\"Remove build\\.ssh\\.[^\"]*sources:[^\"]*build\\.app" } }} />
+    </Step>
+    <Step name="cleanup-build-ssh">
       <Cleanup />
     </Step>
   </Scenario>
