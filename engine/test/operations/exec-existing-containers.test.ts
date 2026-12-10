@@ -26,6 +26,7 @@ import {
 import { reconcileAppDataIdentity } from "../../src/operations/data-identity-reconcile.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { logsApp } from "../../src/operations/logs.ts";
+import { buildLogsApp } from "../../src/operations/logs-build.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
@@ -118,6 +119,7 @@ const harness = async () => {
     Layer.succeed(RuntimeProviderRegistry, registry),
     Layer.succeed(HostProviderOverride, providerId),
     makeTestStateStore().layer,
+    pathsServiceLayer(),
   );
   return {
     calls,
@@ -165,6 +167,19 @@ test("logs reads containers the provider's withholding knob did not create", asy
     // When
     const result = await Effect.runPromise(logsApp({}).pipe(Effect.provide(h.layer)));
     // Then logs names the app instead of failing on the withheld knob
+    expect(result.app).toBe("exec-existing");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("build logs read saved transcripts for an app the provider's withholding knob did not create", async () => {
+  // Given the same started app
+  const h = await harness();
+  try {
+    // When
+    const result = await Effect.runPromise(buildLogsApp({}).pipe(Effect.provide(h.layer)));
+    // Then the saved build output is read instead of failing on the withheld knob
     expect(result.app).toBe("exec-existing");
   } finally {
     await h.cleanup();
