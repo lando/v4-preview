@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { appIdentityKey } from "@lando/sdk/schema";
+import { appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { Effect, Exit, type Layer } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -10,7 +10,7 @@ import { startAppForTarget } from "../../src/operations/start.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { registryLayer } from "../providers/fixtures/error-registry.ts";
 import { providerFaults } from "./provider-fault-fixtures.ts";
-import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const applied = appliedPlanRecord({
   ...plan,

@@ -10,6 +10,7 @@ import {
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   fileSyncVolumeName,
   planAppIdentity,
 } from "@lando/sdk/schema";
@@ -25,7 +26,7 @@ import {
   session as acceleratedSession,
   recoveryHarness,
 } from "./accelerated-start-recovery-support.ts";
-import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const adminer: ServicePlan = makeServicePlanFixture({
   ...web,

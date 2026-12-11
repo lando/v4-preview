@@ -5,6 +5,7 @@ import {
   ServiceName,
   type ServicePlan,
   type ServiceRunObservation,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -18,7 +19,7 @@ import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { type CheckAppOptions, checkApp } from "../../src/operations/check.ts";
 import { checkScanTreeId } from "../../src/operations/start-progress.ts";
-import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const api: ServicePlan = makeServicePlanFixture({
   ...web,

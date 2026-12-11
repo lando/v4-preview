@@ -11,6 +11,7 @@ import {
   ServiceName,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
@@ -19,7 +20,7 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { previewAppStorageReset } from "../../src/operations/storage-reset-app.ts";
-import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 // Admission for a storage reset: content approval, the volume proof, and holder evidence all run
 // under the app lock before anything stops. Every refusal here must leave the app untouched.

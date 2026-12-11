@@ -13,13 +13,12 @@ import {
   type AppPlan,
   type AppPlanBase,
   type AppRef,
-  type AppliedAppPlan,
-  AppliedAppPlan as AppliedAppPlanSchema,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -123,18 +122,6 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
   byTag(events, "task.tree.start")
     .map((event) => event.parentId)
     .filter((parentId) => parentId.startsWith("start-"));
-
-/** Round-trips a plan through JSON the way provider applied state does, dropping Landofile events. */
-export const appliedPlanRecord = (plan: AppPlanBase): AppliedAppPlan =>
-  Schema.decodeUnknownSync(AppliedAppPlanSchema)(
-    JSON.parse(
-      JSON.stringify(
-        Schema.encodeSync(AppliedAppPlanSchema)(
-          "events" in plan ? (({ events: _events, ...record }) => record)(plan) : plan,
-        ),
-      ),
-    ),
-  );
 
 export const makeHarness = (
   options: {

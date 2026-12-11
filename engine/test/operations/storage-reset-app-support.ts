@@ -7,12 +7,13 @@ import {
   ServiceName,
   type ServicePlan,
   type VolumeMountPlan,
+  appliedPlanRecord,
   planDataId,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { previewAppStorageReset, resetAppStorage } from "../../src/operations/storage-reset-app.ts";
-import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 export const db = ServiceName.make("db");
 export const queue = ServiceName.make("queue");
