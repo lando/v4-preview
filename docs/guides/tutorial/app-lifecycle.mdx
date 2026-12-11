@@ -302,11 +302,12 @@ Lando removes a container only when its labels prove it belongs to this app. If 
 );
 const cwd = join(context.testDir, "app-lifecycle-demo");
 const memory = makeTestRuntimeProvider();
-const applied = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const applied = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...memory,
   apply: (plan, options) => memory.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => applied.set(plan.root, plan))),
+    Effect.tap(() => Effect.sync(() => applied.set(plan.root, appliedPlanRecord(plan)))),
   ),
 });
 const registry = LandoTesting.makeTestRuntimeProviderRegistry({
@@ -742,10 +743,7 @@ lando destroy --provider=lando --yes
 
 Only the selected provider's state and resources are touched. See [Recover an app left on another provider](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider).
 
-`stop` and `destroy` use the provider's last applied plan when the Landofile is
-missing or invalid. That means you can still tear down an app after deleting its
-directory or breaking its config. Lando verifies the stored app root, owner, and
-provider before it touches anything.
+`stop` and `destroy` use the provider's last applied record for what is running, so you can still tear down an app after deleting its directory or breaking its config. They take hooks from the Landofile at that root when it is there and still describes the app; otherwise they skip those steps with the notice described in [Run tasks at app lifecycle events](../landofile/events.mdx#change-stop-and-destroy-hooks). Lando verifies the stored app root, owner, and provider before it touches anything.
 
 If that saved state is damaged or unreadable, `start`, `stop`, `restart`, and
 `destroy` refuse to change anything and name the state file. Restore the file

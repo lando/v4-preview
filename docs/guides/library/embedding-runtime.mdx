@@ -74,7 +74,7 @@ Author `readiness` independently of native `healthcheck`. Omitted readiness keep
 
 `app.info()` only observes runtime state and projects safe configuration metadata. Native `health` and lifecycle `readiness` are separate. Readiness is `disabled`, `not-configured`, or `not-observed`, not a retained proof that start passed. Native health is `unknown` when the provider's `capabilities.serviceHealth` is `none`, because nothing runs the check there. Info does not execute probes. Use the result of `app.start()` for the gate observed by that invocation; neither a running container nor native healthy state proves it.
 
-The handle retains its resolved plan and captured Landofile. `exec`, deep `info`, and handle-bound tooling reuse that object, including when `agentEnv` is omitted. A later file edit does not refresh the handle. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
+The handle retains the plan it captured. When that plan came from a Landofile, it also retains that Landofile snapshot. `exec`, deep `info`, and handle-bound tooling reuse the captured plan, including when `agentEnv` is omitted, so a later file edit does not change them. `start`, `restart`, and `rebuild` execute desired intent instead: when the handle's plan came from applied state, they plan the Landofile at the recorded root before any mutation, so an edit takes effect and a missing or invalid Landofile fails the call before anything changes, matching the CLI. A handle resolved from a Landofile keeps its snapshot for those operations too. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits for a desired handle and for the retained-plan operations; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
 
@@ -226,12 +226,13 @@ reporter? See [Observe an embedded runtime](./embedding-observability.mdx).
         code={`const [{ RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
   ),
 });
 const providerLayers = [
@@ -297,12 +298,13 @@ console.log(info.app, info.services.map((service) => service.service));`}
         code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const hostRouter = makeTestRouterService();
@@ -408,12 +410,13 @@ const handle = yield* runtime.scratch({ source: { kind: "fork" }, detached: true
         code={`const [{ RouterService }, { makeTestRouterService }, { Layer }, { ProxyApplyError }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect"), import("@lando/sdk/errors")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const hostRouter = makeTestRouterService();
@@ -503,12 +506,13 @@ const failure = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, d
         code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const hostRouter = makeTestRouterService();
@@ -640,12 +644,13 @@ const handle = yield* runtime.scratch({ source: { kind: "fork", path: "../../oth
         code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const hostRouter = makeTestRouterService();
@@ -731,12 +736,13 @@ const handle = yield* ScratchAppService.pipe(Effect.flatMap((scratch) => scratch
         code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 let selections = 0;
