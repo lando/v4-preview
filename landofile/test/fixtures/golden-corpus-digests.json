@@ -62,7 +62,7 @@
     },
     {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
-      "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
+      "digest": "c3d9ed74d62b4e9319852da4f50e269fc62f4a42398154b340d9646ec9c9dc03"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/artifact-inputs",
@@ -711,7 +711,7 @@
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/bind-mounted-config",
-      "digest": "3e39b8a2e2c089d0a555f2329585223dfb753e56b7a05a34394eb1b0bde3f4dd"
+      "digest": "dd76ef4b966a6a0537c10fe9b3d960ecda8a8c26c675af722fb94fcd99f960ba"
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/database-image-pin",
@@ -719,11 +719,11 @@
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/drush-uri-webroot",
-      "digest": "933f2c3627af48cc22f4a86e7a6ffa305822b8b7099a9cf3fe9ca44a3f8f217c"
+      "digest": "e26480c531b6561919b088652ff0aed154a7200e360f5f0a259bd97501d214eb"
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/php-version-override",
-      "digest": "26f6eb592a45e04f3c4d797bcb7d7340ebd70661aaddc9ca97c15034d1336002"
+      "digest": "f31bcdbacd051e973fc9bfbad200f8570aef6052f397326993d48037ffe30fad"
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/two-database-services",
@@ -1133,11 +1133,11 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "dfa0c20b3b6ca26a1c3f0ec58b3d035dc0f7a3f5ffd0eac62bea229486287889"
+      "digest": "667f6ba8fe8944e79fcd8b24662218bae05cdd9c7f1de09bfd9b050000f3e14e"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "7818ce058906185e544f330f6ae872829646b81d4279eb047db78c7ceb813377"
+      "digest": "db0e1603c739176333c9304e0eab06a153dba262588f8cc3d17b206d354be2ff"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1145,7 +1145,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "fdb6fa32ccd2b5c907fd239f6210f82c72013842be30448a54e45470aec005cf"
+      "digest": "afad796e1d50729b5f4c74eeca4a71003db0fb06b8170872781d93c0b350160b"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1408,19 +1408,19 @@
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
-      "digest": "aacda36b301dfff298553c229df6418a250969c090b319f85ac59d8821e31b69"
+      "digest": "88f69cb3e3c7223748a9c0938405148d045e2814f51615b1aee1df67a88ff3b8"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-drupal",
-      "digest": "f192ae37b3d37b9a5393bcd231392a143b0cfdf5f4c72495bf8dd5375e53d645"
+      "digest": "6570dfd1e569f8837c5d5e6cc03f694a09e4dd7ddac2673eced055bdf04bbefe"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-infer",
-      "digest": "2d8a59d17439dac6a0d98aafa71afe2f78fd5141300381526cceb4f1d822d4c0"
+      "digest": "8d085bffcf5453ae686ed4e748f90f6fda5fe82d26e45412dbd4f1f8705c2c16"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-package-root-pinned",
-      "digest": "92b66e62878402beae4f4c700eb3b40e36d1171ce8a80f6e65564aacd53aa747"
+      "digest": "4d965040e929215e0f68f105960ece473173246356bd403038835dfc37aed81e"
     },
     {
       "fixture": "docs/guides/node-typescript/fixtures/node-typescript-demo",
@@ -2084,7 +2084,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "e9428440bb6271110c980eb54f29938148919d6e1cf0c1922d27a3d54b9b2661"
+      "digest": "2fd8dc5f73caa15f3d31ea707b3ba7a204e7bf43127e1aaf3bb15f02abd55321"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2450,18 +2450,18 @@
         "digest": "3f256ed2c224bc94bc91ee335eb6a8fa1111d4f4bd8d7aa0d391d1ff2e44a585"
       },
       "after": {
-        "digest": "17d47742abd1de0523d3f77f1647d51c97beedeac6e092c2e90e8650874440ce"
+        "digest": "10059d996e553cdce9b9016a502aa1712a9415b43794c31a97e7fef686121ad7"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document. Removed the dead framework: drupal key now that PHP only accepts wordpress or none."
     },
     "docs/guides/drupal-stack-overrides/fixtures/two-database-services": {
       "before": {
         "digest": "c5d890ccf5168bac68eb47a4a55d47145d21cd7fee243fe96175b0b2bdf3514e"
       },
       "after": {
-        "digest": "1ac39a7fb77c0be394ee0573303ca183b74a3c0baa9edc9c93e101c2b12f1d70"
+        "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document. Removed the dead framework: drupal key now that PHP only accepts wordpress or none."
     },
     "docs/guides/elasticsearch/fixtures/elasticsearch-demo": {
       "before": {

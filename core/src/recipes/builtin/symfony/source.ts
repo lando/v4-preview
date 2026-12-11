@@ -31,7 +31,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("symfony"),
+        ...phpAppserver(),
         allowOverride: true,
         port: 80,
         environment: {
