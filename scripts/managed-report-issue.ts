@@ -18,12 +18,13 @@ export type ManagedIssueIdentity = {
   readonly marker: string;
 };
 
-// Paginated REST listing includes closed issues and avoids the search index's create lag.
+// Paginated REST listing scoped to github-actions[bot] includes closed issues,
+// skips unrelated repo issues/PRs, and avoids the search index's create lag.
 export const managedIssueListArgs = (repo: string): readonly string[] => [
   "api",
   "--paginate",
   "--slurp",
-  `repos/${repo}/issues?state=all&per_page=100`,
+  `repos/${repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100`,
 ];
 
 export const ownedReportIssues = (output: string, { title, marker }: ManagedIssueIdentity) =>

@@ -27,11 +27,15 @@ const apiId = "http:api:http://localhost:4000/";
 
 type Status = ServiceRunObservation["status"];
 
-const runtime = (service: ServiceName, status: Status, exitCode = 1): ServiceRuntimeInfo => ({
+const runtime = (service: ServiceName, status: Status, exitCode = 1, parked = false): ServiceRuntimeInfo => ({
   app: applied.id,
   service,
   providerId: applied.provider,
-  ...(status === "exited" ? { status, exitCode } : { status }),
+  ...(status === "exited"
+    ? { status, exitCode }
+    : status === "running" && parked
+      ? { status, parked: true as const }
+      : { status }),
   publications: {
     status: "present",
     bindings: [
@@ -75,6 +79,7 @@ const answering = (verdict: ScanVerdict = "ready") => {
 const runCheck = (input: {
   readonly statuses?: Partial<Record<string, Status>>;
   readonly exitCodes?: Partial<Record<string, number>>;
+  readonly parked?: ReadonlyArray<string>;
   readonly appliedPlan?: AppPlan | undefined;
   readonly scanner?: UrlScannerShape | undefined;
   readonly options?: CheckAppOptions;
@@ -97,7 +102,12 @@ const runCheck = (input: {
     inspect: ({ service }) =>
       Effect.sync(() => {
         inspected++;
-        return runtime(service, input.statuses?.[service] ?? "running", input.exitCodes?.[service]);
+        return runtime(
+          service,
+          input.statuses?.[service] ?? "running",
+          input.exitCodes?.[service],
+          input.parked?.includes(service) === true,
+        );
       }),
     providerOverrides: {
       execStream: () => {
@@ -239,6 +249,30 @@ test("a partly running app checks its live addresses and lists the services that
   // Then web is checked and api is reported down.
   expect(scanned).toEqual(["http://localhost:3000/"]);
   expect(result).toMatchObject({ checks: [{ id: webId }], servicesDown: ["api"] });
+});
+
+test("a parked service is not checked: its own process is not running", async () => {
+  // Given api runs parked while web runs normally.
+  const { scanner, scanned } = answering();
+  const run = runCheck({ parked: ["api"], scanner });
+  // When its URLs are checked.
+  const result = successOf(await run.exit());
+  // Then only web is probed and api is not called down.
+  expect(scanned).toEqual(["http://localhost:3000/"]);
+  expect(result).toEqual({ app: applied.name, checks: [expect.objectContaining({ id: webId })] });
+});
+
+test("--only naming a parked service's check says the service is parked", async () => {
+  // Given api runs parked.
+  const { scanner } = answering();
+  const run = runCheck({ parked: ["api"], scanner, options: { only: [apiId] } });
+  // When api's check is requested.
+  const error = failureOf(await run.exit());
+  // Then the error explains why that check is missing and how to run api's own process.
+  expect(error).toBeInstanceOf(CheckNotFoundError);
+  expect(error).toMatchObject({ ids: [apiId], available: [webId] });
+  expect(error.message).toContain("api is parked");
+  expect(error.remediation).toContain("Run `lando start` to run the parked services' own processes");
 });
 
 /** web waits on api, a one-shot job, so api reads `completed` once it has exited successfully. */

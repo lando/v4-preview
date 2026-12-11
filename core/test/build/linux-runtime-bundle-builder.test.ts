@@ -265,14 +265,22 @@ describe("Linux runtime bundle builder", () => {
     const { sources } = (await map.json()) as { sources: string[] };
     // Workspace packages can appear through their node_modules link; third-party packages stay excluded.
     const local = sources
-      .map((path) => path.replace(/^node_modules\/@lando\/sdk\//u, "sdk/"))
+      .map((path) =>
+        path
+          .replace(/^node_modules\/@lando\/sdk\//u, "sdk/")
+          .replace(/^node_modules\/@lando\/container-runtime\//u, "container-runtime/"),
+      )
       .filter((path) => !path.startsWith("node_modules/") || path.startsWith("node_modules/@lando/"));
     expect(local).toContain("scripts/assemble-runtime-bundle.ts");
     const outside = local.filter(
       (path) =>
         !path.startsWith("scripts/") &&
         !path.startsWith("plugins/provider-lando/src/") &&
-        !["sdk/src/digest/index.ts", "sdk/src/errors/errno.ts"].includes(path),
+        ![
+          "sdk/src/digest/index.ts",
+          "sdk/src/errors/errno.ts",
+          "container-runtime/src/podman/socket-url.ts",
+        ].includes(path),
     );
     expect(outside).toEqual([]);
   });

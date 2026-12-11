@@ -37,7 +37,6 @@ import type { DoctorFinding } from "../../src/cli/commands/doctor-contract.ts";
 const buildRegistry = (provider: RuntimeProviderShape) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 

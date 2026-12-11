@@ -1,6 +1,6 @@
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { type NormalizedRoute, normalizeRoute } from "@lando/landofile/route-normalize";
-import { getLandofileValueSource, pathHasPrefix, probeTargetIsBlocked } from "@lando/landofile/validation";
+import { getLandofileValueSource, pathHasPrefix } from "@lando/landofile/validation";
 import type { ConfigExpressionError } from "@lando/sdk/errors";
 import {
   type ConfigLintRuleId,
@@ -13,15 +13,14 @@ import {
   ServiceName,
   type ValidationIssue,
   type ValidationIssuePath,
-  authoredProbeTargetError,
   isLandoScopedSharedNetworkName,
   landoAuthoredNetworkName,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { dnsNameIssues } from "./dns-name-validation.ts";
-import { hostReadinessShellIssues } from "./host-shell-issues.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import { appNetworkName } from "./naming.ts";
+import { resolvedProbeIssues } from "./resolved-probe-issues.ts";
 import { httpsAlternative, httpsRouteCoverageGap } from "./route-coverage.ts";
 
 export type PlannerIssue = ValidationIssue & { readonly rule: ConfigLintRuleId };
@@ -245,33 +244,14 @@ export const validateResolvedLandofile = (input: {
         });
       }
     }
-    for (const role of ["healthcheck", "readiness"] as const) {
-      const healthcheck = service[role];
-      if (healthcheck === undefined || healthcheck === false) continue;
-      const probePath: ValidationIssuePath = ["services", name, role];
-      // A blocked probe field (for example readiness.command) drops findings at the probe and below.
-      if (isLoadBlocked(probePath)) continue;
-      const invalid =
-        blocked !== undefined && probeTargetIsBlocked(probePath, isBlocked)
-          ? undefined
-          : authoredProbeTargetError(healthcheck, ServiceName.make(name), role);
-      if (invalid !== undefined)
-        issues.push({
-          path: probePath,
-          rule: `${role}.execution-target`,
-          message: invalid.message,
-          suggestion: invalid.remediation,
-        });
-      if (
-        role === "readiness" &&
-        healthcheck.target === "host" &&
-        typeof healthcheck.command === "string" &&
-        (blocked === undefined ||
-          (!isBlocked([...probePath, "target"]) && !isBlocked([...probePath, "kind"])))
-      ) {
-        issues.push(...hostReadinessShellIssues(input.provenance, name, healthcheck.command, isBlocked));
-      }
-    }
+    issues.push(
+      ...resolvedProbeIssues({
+        service: name,
+        config: service,
+        provenance: input.provenance,
+        scope: { hasDeferredSites: blocked !== undefined, isBlocked, isLoadBlocked },
+      }),
+    );
   }
   // Proxy entries need validation even when no service with that name was declared.
   for (const [name, entries] of Object.entries(landofile.proxy ?? {})) {

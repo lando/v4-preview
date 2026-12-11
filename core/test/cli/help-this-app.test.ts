@@ -4,30 +4,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { Effect } from "effect";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
 type RunOptions = {
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
 };
 
-const runCli = async (argv: ReadonlyArray<string>, options: RunOptions = {}) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    cwd: options.cwd ?? repoRoot,
-    ...(options.env === undefined ? {} : { env: options.env }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
+  runSource({ root: options.cwd ?? repoRoot, env: options.env }, argv);
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;

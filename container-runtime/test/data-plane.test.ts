@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type DataPlaneApiClient, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { makeRedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import {
@@ -818,6 +819,35 @@ describe("provider data plane", () => {
     });
   });
 
+  test.each([
+    [libpodLifecycleDialect, { Type: "k8s-file", Config: { "max-size": "30m" } }],
+    [dockerLifecycleDialect, { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } }],
+  ] as const)(
+    "caps the log of a streamed helper and leaves a read-back helper's log to the engine (%j)",
+    async (dialect, logConfig) => {
+      // Given
+      const bodies: unknown[] = [];
+      const engine = new FakeEngine();
+      engine.observers.set("container.create", (request) => bodies.push(request.body));
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        dialect,
+        api: engine.api,
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+      const spec = { image: "alpine:3.20", command: ["true"], remove: true };
+      // When
+      await Effect.runPromise(Effect.scoped(provider.runStream(spec).pipe(Stream.runDrain)));
+      await Effect.runPromise(Effect.scoped(provider.run({ ...spec, captureStdout: true })));
+      // Then
+      const [streamed, readBack] = bodies;
+      expect(streamed).toHaveProperty("HostConfig.LogConfig", logConfig);
+      expect(readBack).toHaveProperty("HostConfig");
+      expect(readBack).not.toHaveProperty("HostConfig.LogConfig");
+    },
+  );
+
   test("adopts an existing ephemeral volume without treating submitted labels as observed", async () => {
     // Given: the daemon reports that the declared volume already exists.
     const requests: Array<{ readonly path: string; readonly body?: unknown }> = [];
@@ -1071,12 +1101,62 @@ describe("provider data plane", () => {
     expect(volumes[0]?.provenance).toBe("known");
   });
 
+  test.each([
+    ["", "Failure"],
+    ["{", "Failure"],
+    ["{}", "Failure"],
+    ['{"Volumes":[{}]}', "Failure"],
+    ['{"Volumes":null}', "Success"],
+    ['{"Volumes":[]}', "Success"],
+    ["[]", "Success"],
+  ] as const)("distinguishes an empty inventory from an invalid response: %j", async (body, tag) => {
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: { request: () => Effect.succeed({ status: 200, body }) },
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const result = await Effect.runPromise(Effect.result(provider.listVolumes({ app: AppId.make("app") })));
+    expect(result).toMatchObject(
+      tag === "Success"
+        ? { _tag: "Success", success: [] }
+        : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "listVolumes" } },
+    );
+  });
+
+  test.each([
+    { body: { Volumes: null, Warnings: ["volume plugin unavailable"] }, complete: false, strict: true },
+    { body: { Volumes: [], Warnings: ["volume plugin unavailable"] }, complete: true, strict: false },
+    { body: { Volumes: [], Warnings: [] }, complete: true, strict: true },
+    { body: { Volumes: null, Warnings: null }, complete: true, strict: true },
+    { body: [], complete: true, strict: true },
+  ])(
+    "fails an incomplete volume list only when the caller requires completeness: %j",
+    async ({ body, complete, strict }) => {
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        api: { request: () => Effect.succeed({ status: 200, body: JSON.stringify(body) }) },
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+      const outcome = await Effect.runPromise(
+        Effect.result(provider.listVolumes({ app: appId }, strict ? { requireComplete: true } : undefined)),
+      );
+      expect(outcome).toMatchObject(
+        complete
+          ? { _tag: "Success", success: [] }
+          : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "listVolumes" } },
+      );
+    },
+  );
+
   test("reads Podman bare-array volume listings", async () => {
     const engine = new FakeEngine();
     engine.assets.volumeListFormat = "podman";
     for (const volume of [
       {
         Name: "app-data",
+        CreatedAt: "2026-10-01T12:00:00.123456789+02:00",
         Labels: {
           "dev.lando.app": "app",
           "dev.lando.scope": "app",
@@ -1098,6 +1178,7 @@ describe("provider data plane", () => {
 
     expect(volumes[0]?.instanceId).toBe("volume-instance-1");
     expect(volumes[0]?.provenance).toBe("known");
+    expect(volumes[0]?.createdAt?.epochMilliseconds).toBe(Date.UTC(2026, 9, 1, 10, 0, 0, 123));
   });
 
   test("includes legacy unlabeled volumes for exact app and store lookups", async () => {

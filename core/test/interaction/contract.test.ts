@@ -45,12 +45,6 @@ const liveServiceFromSpec = (spec: InteractionServiceSpec): InteractionServiceSh
   return makeInteractionService({
     stdin: baseStdin,
     stderr: noopWritable(spec.tty === true),
-    ...(spec.choicesResult === undefined
-      ? {}
-      : {
-          choicesRunner: async () =>
-            spec.choicesResult as { exitCode: number; stdout: string; stderr: string },
-        }),
   });
 };
 
@@ -67,7 +61,6 @@ const liveHarness: InteractionContractHarness = {
   },
   supportsInteractiveInput: true,
   supportsInterruption: true,
-  supportsDynamicChoices: true,
 };
 
 const testDoubleHarness: InteractionContractHarness = {

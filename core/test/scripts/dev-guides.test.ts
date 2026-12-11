@@ -1,16 +1,34 @@
-import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
-import { delimiter, dirname, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, relative, resolve } from "node:path";
 
-import { resolveGeneratedGuideTestRoot } from "../../../scripts/build-guide-scenarios.ts";
 import {
-  missingGeneratedGuideIds,
-  pruneOrphanGeneratedGuides,
-} from "../../../scripts/guides/dev-guides-pipeline.ts";
+  discoverGuideMdxFiles,
+  resolveGeneratedGuideTestRoot,
+} from "../../../scripts/build-guide-scenarios.ts";
+import { missingGeneratedGuideIds } from "../../../scripts/guides/dev-guides-pipeline.ts";
 import { computeAffectedGuides, parseDevGuidesArgs } from "../../../scripts/guides/dev-guides-selection.ts";
+import { type DevGuidesWorkspace, makeDevGuidesWorkspace } from "./fixtures/dev-guides-workspace.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const generatedRoot = resolve(repoRoot, "test/scenarios/generated/guides");
+let workspacePromise: Promise<DevGuidesWorkspace> | undefined;
+const fixtureWorkspace = (): Promise<DevGuidesWorkspace> =>
+  (workspacePromise ??= makeDevGuidesWorkspace(repoRoot));
+const prepareFixtureWorkspace = async (): Promise<void> => {
+  await fixtureWorkspace();
+};
+const generatedRoot = (root: string) => resolve(root, "test/scenarios/generated/guides");
+afterAll(async () => {
+  const workspace = await workspacePromise?.catch(() => undefined);
+  await workspace?.dispose();
+});
+
+const workspaceEnv = (): NodeJS.ProcessEnv => {
+  const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(delimiter) };
+  Reflect.deleteProperty(env, "LANDO_DEV_GUIDES_GENERATED_ROOT");
+  return env;
+};
 
 const guideContent = (guideId: string, run = '<Run command="version" />'): string =>
   [
@@ -30,16 +48,19 @@ const guideContent = (guideId: string, run = '<Run command="version" />'): strin
   ].join("\n");
 
 const writeGuide = async (guideId: string, content: string): Promise<string> => {
-  const guidePath = resolve(repoRoot, "docs/guides", `${guideId}.mdx`);
+  const { root } = await fixtureWorkspace();
+  const guidePath = resolve(root, "docs/guides", `${guideId}.mdx`);
   await mkdir(dirname(guidePath), { recursive: true });
   await Bun.write(guidePath, content);
   return `docs/guides/${guideId}.mdx`;
 };
 
 const removeGuide = async (guideId: string): Promise<void> => {
-  await rm(resolve(repoRoot, "docs/guides", `${guideId}.mdx`), { force: true });
-  await rm(resolve(repoRoot, "docs/guides", guideId), { force: true, recursive: true });
-  await rm(resolve(generatedRoot, guideId), { force: true, recursive: true });
+  const workspace = await workspacePromise?.catch(() => undefined);
+  if (workspace === undefined) return;
+  await rm(resolve(workspace.root, "docs/guides", `${guideId}.mdx`), { force: true });
+  await rm(resolve(workspace.root, "docs/guides", guideId), { force: true, recursive: true });
+  await rm(resolve(generatedRoot(workspace.root), guideId), { force: true, recursive: true });
 };
 
 interface SpawnResult {
@@ -59,7 +80,8 @@ const runDevGuides = async (
   args: ReadonlyArray<string>,
   options: RunDevGuidesOptions = {},
 ): Promise<SpawnResult> => {
-  const isolatedParent = resolve(repoRoot, "node_modules/.cache");
+  const workspace = await fixtureWorkspace();
+  const isolatedParent = resolve(workspace.root, "node_modules/.cache");
   await mkdir(isolatedParent, { recursive: true });
   const isolatedGeneratedRoot = await mkdtemp(resolve(isolatedParent, "lando-dev-guides-generated-"));
   try {
@@ -70,11 +92,10 @@ const runDevGuides = async (
     }
     const proc = Bun.spawn({
       cmd: [process.execPath, "run", "scripts/dev-guides.ts", ...args],
-      cwd: repoRoot,
+      cwd: workspace.root,
       env: {
-        ...process.env,
+        ...workspaceEnv(),
         LANDO_DEV_GUIDES_GENERATED_ROOT: isolatedGeneratedRoot,
-        PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -134,31 +155,29 @@ describe("dev:guides argument parsing", () => {
 
 describe("resolveGeneratedGuideTestRoot", () => {
   test("allows only canonical direct test-owned cache children", async () => {
-    const cacheRoot = resolve(repoRoot, "node_modules/.cache");
-    await mkdir(cacheRoot, { recursive: true });
-    const valid = await mkdtemp(resolve(cacheRoot, "lando-dev-guides-generated-"));
-    const outside = await mkdtemp(resolve(repoRoot, "lando-dev-guides-outside-"));
-    const siblingCache = resolve(repoRoot, "node_modules/.cache-sibling");
-    await mkdir(siblingCache, { recursive: true });
-    const sibling = await mkdtemp(resolve(siblingCache, "lando-dev-guides-generated-"));
-    const nestedParent = await mkdtemp(resolve(cacheRoot, "lando-dev-guides-generated-parent-"));
-    const nested = resolve(nestedParent, "child");
-    await mkdir(nested);
+    const root = await mkdtemp(resolve(tmpdir(), "lando-dev-guides-root-"));
+    const cacheRoot = resolve(root, "node_modules/.cache");
+    const valid = resolve(cacheRoot, "lando-dev-guides-generated-valid");
+    const outside = resolve(root, "outside");
+    const sibling = resolve(root, "node_modules/.cache-sibling/lando-dev-guides-generated-sibling");
+    const nested = resolve(cacheRoot, "lando-dev-guides-generated-parent/child");
     const link = resolve(cacheRoot, "lando-dev-guides-generated-link");
+    let linkCreated = false;
     try {
-      await symlink(outside, link, "dir");
-      expect(resolveGeneratedGuideTestRoot(valid, repoRoot)).toBe(valid);
-      for (const rejected of [".", repoRoot, outside, sibling, nested, link]) {
-        expect(() => resolveGeneratedGuideTestRoot(rejected, repoRoot)).toThrow(
+      for (const directory of [valid, outside, sibling, nested]) {
+        await mkdir(directory, { recursive: true });
+      }
+      await symlink(outside, link, "junction");
+      linkCreated = true;
+      expect(resolveGeneratedGuideTestRoot(valid, root)).toBe(await realpath(valid));
+      for (const rejected of [".", root, outside, sibling, nested, link]) {
+        expect(() => resolveGeneratedGuideTestRoot(rejected, root)).toThrow(
           "must name a direct lando-dev-guides-generated-* child",
         );
       }
     } finally {
-      await rm(valid, { force: true, recursive: true });
-      await rm(outside, { force: true, recursive: true });
-      await rm(siblingCache, { force: true, recursive: true });
-      await rm(nestedParent, { force: true, recursive: true });
-      await rm(link, { force: true });
+      if (linkCreated) await unlink(link);
+      await rm(root, { force: true, recursive: true });
     }
   });
 });
@@ -199,18 +218,35 @@ describe("missingGeneratedGuideIds", () => {
 });
 
 describe("pruneOrphanGeneratedGuides", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
   test("removes generated dirs without a matching guide id and keeps valid ones", async () => {
+    const workspace = await fixtureWorkspace();
     const orphanId = "dev-guides-orphan-prune";
     const keepId = "dev-guides-keep-prune";
-    const orphanDir = resolve(generatedRoot, orphanId);
-    const keepDir = resolve(generatedRoot, keepId);
+    const orphanDir = resolve(generatedRoot(workspace.root), orphanId);
+    const keepDir = resolve(generatedRoot(workspace.root), keepId);
     try {
       await mkdir(orphanDir, { recursive: true });
       await mkdir(keepDir, { recursive: true });
       await Bun.write(resolve(orphanDir, "stale.test.ts"), "// stale\n");
       await Bun.write(resolve(keepDir, "live.test.ts"), "// live\n");
 
-      await pruneOrphanGeneratedGuides(new Set([keepId]));
+      // Invoke the real pruning function from the copied script so it cannot
+      // remove generated scenarios from the developer's checkout.
+      const proc = Bun.spawn({
+        cmd: [
+          process.execPath,
+          "-e",
+          `import { pruneOrphanGeneratedGuides } from "./scripts/guides/dev-guides-pipeline.ts"; await pruneOrphanGeneratedGuides(new Set([${JSON.stringify(keepId)}]));`,
+        ],
+        cwd: workspace.root,
+        env: workspaceEnv(),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+      expect(code, stderr).toBe(0);
 
       expect(await Bun.file(resolve(orphanDir, "stale.test.ts")).exists()).toBe(false);
       expect(await Bun.file(resolve(keepDir, "live.test.ts")).exists()).toBe(true);
@@ -222,6 +258,33 @@ describe("pruneOrphanGeneratedGuides", () => {
 });
 
 describe.serial("dev:guides one-shot pipeline", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
+  test("fixture guides are outside source discovery and Git's tracked tree", async () => {
+    const guideId = "dev-guides-isolation";
+    try {
+      const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
+      expect(await discoverGuideMdxFiles(workspace.root)).toContain(path);
+      const checkoutPaths = await discoverGuideMdxFiles(repoRoot);
+      expect(checkoutPaths).not.toContain(path);
+      const ignored = Bun.spawn({
+        cmd: [
+          "git",
+          "check-ignore",
+          "--quiet",
+          relative(repoRoot, resolve(workspace.root, path)).replaceAll("\\", "/"),
+        ],
+        cwd: repoRoot,
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      expect(await ignored.exited).toBe(0);
+    } finally {
+      await removeGuide(guideId);
+    }
+  });
+
   test("runs a green guide and reports a pass", async () => {
     const guideId = "dev-guides-green";
     try {
@@ -278,7 +341,8 @@ describe.serial("dev:guides one-shot pipeline", () => {
     try {
       const targetPath = await writeGuide(targetId, guideContent(targetId));
       await writeGuide(otherId, guideContent(otherId));
-      await rm(resolve(generatedRoot, otherId), { force: true, recursive: true });
+      const workspace = await fixtureWorkspace();
+      await rm(resolve(generatedRoot(workspace.root), otherId), { force: true, recursive: true });
 
       const result = await runDevGuides(["--once", targetPath]);
 
@@ -297,10 +361,11 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const guideId = "dev-guides-sigint-early";
     try {
       const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
       const proc = Bun.spawn({
         cmd: [process.execPath, "run", "scripts/dev-guides.ts", path],
-        cwd: repoRoot,
-        env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+        cwd: workspace.root,
+        env: workspaceEnv(),
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -320,10 +385,11 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const guideId = "dev-guides-sigint";
     try {
       const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
       const proc = Bun.spawn({
         cmd: [process.execPath, "run", "scripts/dev-guides.ts", path],
-        cwd: repoRoot,
-        env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+        cwd: workspace.root,
+        env: workspaceEnv(),
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -350,14 +416,18 @@ describe.serial("dev:guides one-shot pipeline", () => {
 });
 
 describe.serial("dev:guides one-shot batch", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
   test("runs two green guides in one pass and leaves a third guide's output alone", async () => {
     const firstId = "dev-guides-batch-one";
     const secondId = "dev-guides-batch-two";
+    const thirdId = "dev-guides-batch-third";
     try {
       const firstPath = await writeGuide(firstId, guideContent(firstId));
       const secondPath = await writeGuide(secondId, guideContent(secondId));
+      await writeGuide(thirdId, guideContent(thirdId));
       const result = await runDevGuides(["--once", firstPath, secondPath], {
-        seed: { guideId: "app-lifecycle", file: "marker.test.ts" },
+        seed: { guideId: thirdId, file: "marker.test.ts" },
       });
 
       expect(result.exitCode, [result.stdout, result.stderr].join(String.fromCharCode(10))).toBe(0);
@@ -368,6 +438,7 @@ describe.serial("dev:guides one-shot batch", () => {
     } finally {
       await removeGuide(firstId);
       await removeGuide(secondId);
+      await removeGuide(thirdId);
     }
   }, 60000);
 

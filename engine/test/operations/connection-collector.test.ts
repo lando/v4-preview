@@ -20,7 +20,6 @@ test("observes an unapplied service as absent while preserving provider failures
   const provider = makeTestRuntimeProvider();
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([plan.provider]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const rows = await Effect.runPromise(

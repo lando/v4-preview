@@ -261,7 +261,6 @@ describe("openForPlan", () => {
             resolveAppliedPlan: () => Effect.succeed(plan),
             appliedPlansFor: () => Effect.succeed([plan]),
             resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
-            capabilities: Effect.succeed(provider.capabilities),
             list: Effect.succeed([providerId]),
             select: () => Effect.succeed(provider),
           }),

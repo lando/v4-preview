@@ -8,6 +8,9 @@ type ServiceAddresses = Pick<StartedService, "connections" | "routes">;
 export const ROUTE_PATTERN_OPEN_NOTE =
   "Open a hostname a route pattern matches with `lando open <hostname>`.";
 
+const PARAMETER_CONNECTION_GUIDANCE =
+  "no URI names this database; pass host, port, database, and user separately";
+
 export const patternRouteText = (
   address: PatternRouteAddress,
   state: ServiceConnection["state"] = "active",
@@ -17,6 +20,11 @@ export const patternRouteText = (
 export const connectionText = (connection: ServiceConnection): string => {
   switch (connection.binding) {
     case "assigned": {
+      if (connection.url === undefined) {
+        const parameters = `database=${JSON.stringify(connection.database)} user=${JSON.stringify(connection.user)}`;
+        const state = connection.state === "active" ? "" : `; ${connection.state}`;
+        return `${connectionAuthority(connection)} ${parameters} [${PARAMETER_CONNECTION_GUIDANCE}${state}]`;
+      }
       const addresses = [connection.url, ...connection.alternateUrls].join(", ");
       return connection.state === "active" ? addresses : `${addresses} [${connection.state}]`;
     }
@@ -85,7 +93,9 @@ export const unambiguousHostHttpUrls = (services: readonly ServiceAddresses[]): 
   const excluded = new Set(
     services.flatMap((service) => [
       ...service.connections.flatMap((connection) =>
-        connection.binding === "assigned" && (connection.scope === "app" || connection.state !== "active")
+        connection.binding === "assigned" &&
+        connection.url !== undefined &&
+        (connection.scope === "app" || connection.state !== "active")
           ? [connection.url, ...connection.alternateUrls]
           : [],
       ),

@@ -2,8 +2,15 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DOCKER_TLS_FIXTURES } from "@lando/container-runtime/testing/docker-tls-engine";
 
 const roots: string[] = [];
+
+const FIXTURE_TLS_FILES: Readonly<Record<string, string>> = {
+  "ca.pem": DOCKER_TLS_FIXTURES.engineCa,
+  "cert.pem": DOCKER_TLS_FIXTURES.clientCertificate,
+  "key.pem": DOCKER_TLS_FIXTURES.clientKey,
+};
 
 /** Register with `afterEach` in each test file that creates config dirs. */
 export const removeDockerConfigs = (): void => {
@@ -25,6 +32,8 @@ export interface DockerConfigDir {
     tlsFiles?: readonly string[],
   ) => DockerConfigDir;
   readonly rawContext: (name: string, metaJson: string) => DockerConfigDir;
+  /** Where the CLI keeps a context's `ca.pem`, `cert.pem`, and `key.pem`. */
+  readonly tlsDir: (name: string) => string;
 }
 
 /** A Docker CLI config dir laid out the way `docker context create` and `docker context use` write it. */
@@ -46,13 +55,16 @@ export const dockerConfig = (dir = tempDir()): DockerConfigDir => {
     context: (name, docker, tlsFiles = []) => {
       writeMeta(name, JSON.stringify({ Name: name, Metadata: { Description: "" }, Endpoints: { docker } }));
       if (tlsFiles.length > 0) mkdirSync(join(contextDir("tls", name), "docker"), { recursive: true });
-      for (const file of tlsFiles) writeFileSync(join(contextDir("tls", name), "docker", file), "pem");
+      for (const file of tlsFiles) {
+        writeFileSync(join(contextDir("tls", name), "docker", file), FIXTURE_TLS_FILES[file] ?? "");
+      }
       return api;
     },
     rawContext: (name, metaJson) => {
       writeMeta(name, metaJson);
       return api;
     },
+    tlsDir: (name) => join(contextDir("tls", name), "docker"),
   };
   return api;
 };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readText } from "../src/include-local.ts";
+import { readFragment } from "../src/include-local.ts";
 import { includeReadError } from "../src/include-read-error.ts";
 
 test.each([
@@ -32,7 +32,7 @@ test("maps a real missing fragment through the shared read boundary", async () =
   // Given
   const path = `/tmp/lando-missing-${crypto.randomUUID()}.yml`;
   // When / Then
-  await expect(readText(path, "./missing.yml")).rejects.toMatchObject({
+  await expect(readFragment(path, "./missing.yml")).rejects.toMatchObject({
     _tag: "LandofileIncludeError",
     kind: "fetch-failed",
     message: `Include ./missing.yml at ${path} does not exist.`,

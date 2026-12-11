@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
+import { firstGuideFixture } from "../../core/src/docs/guide-compiler/fixtures.ts";
 import { walkAllNodes } from "./editorial-lint.ts";
 import type { GuideFixtureInventoryEntry } from "./fixture-lint.ts";
 import { type GuideLintDiagnostic, diagnostic } from "./lint-diagnostic.ts";
@@ -60,7 +61,7 @@ const findSnippetFile = async (
   fixtures: readonly GuideFixtureInventoryEntry[],
 ): Promise<string | undefined> => {
   // <UseFixture> copies the first fixture directory with this name, local before shared, and never merges them.
-  const entry = fixtures.find((candidate) => candidate.name === snippet.fixture);
+  const entry = firstGuideFixture(snippet.fixture, fixtures);
   if (entry?.kind !== "directory") return undefined;
   const path = `${entry.sourcePath}/${snippet.file}`;
   const candidate = resolve(root, path);

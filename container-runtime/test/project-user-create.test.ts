@@ -8,15 +8,15 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
+import { projectUserNumericCreateUser } from "../src/service-create-lowering.ts";
 import {
   commonContainerLabels,
   containerCreateBodyFragment,
   containerHostConfigFragment,
-  projectUserNumericCreateUser,
-} from "../src/plan.ts";
+} from "../src/service-create-request.ts";
 import { service as creationService, ctx, fakeEngine, withService } from "./fixtures/environment-values.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -71,39 +71,45 @@ describe("project-user container creation", () => {
   const projectUser = { name: "www-data", uid: 33, gid: 33 };
 
   test("Given a realized project user, Then HostConfig maps that id with keep-id", () => {
-    const config = containerHostConfigFragment(plan(service({ projectUser })), service({ projectUser }));
+    const config = Result.getOrThrow(
+      containerHostConfigFragment(plan(service({ projectUser })), service({ projectUser })),
+    );
     expect(config.UsernsMode).toBe("keep-id:uid=33,gid=33");
   });
 
   test("Given no project user, Then no user namespace is requested", () => {
-    expect(containerHostConfigFragment(plan(service()), service())).not.toHaveProperty("UsernsMode");
+    expect(Result.getOrThrow(containerHostConfigFragment(plan(service()), service()))).not.toHaveProperty(
+      "UsernsMode",
+    );
   });
 
   test("Given an explicit create user, Then it overrides the authored process user", () => {
     const value = service({ projectUser, user: "root" });
-    const body = containerCreateBodyFragment(plan(value), value, { createUser: "node" });
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan(value), value, { createUser: "node" }));
     expect(body.User).toBe("node");
   });
 
   test("Given a project user and an inspected image user, Then the image user is preserved", () => {
     const value = service({ projectUser });
-    const body = containerCreateBodyFragment(plan(value), value, { createUser: "node" });
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan(value), value, { createUser: "node" }));
     expect(body.User).toBe("node");
   });
 
   test("Given no process user, Then the create body omits User", () => {
-    const body = containerCreateBodyFragment(plan(service()), service());
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan(service()), service()));
     expect(body).not.toHaveProperty("User");
   });
 
   test("The mapping is part of the create fingerprint", () => {
-    const without = commonContainerLabels(plan(service()), service())[CREATE_CONFIG_LABEL];
-    const withMapping = commonContainerLabels(plan(service({ projectUser })), service({ projectUser }))[
-      CREATE_CONFIG_LABEL
-    ];
-    const changedIds = commonContainerLabels(
-      plan(service({ projectUser: { name: "www-data", uid: 34, gid: 34 } })),
-      service({ projectUser: { name: "www-data", uid: 34, gid: 34 } }),
+    const without = Result.getOrThrow(commonContainerLabels(plan(service()), service()))[CREATE_CONFIG_LABEL];
+    const withMapping = Result.getOrThrow(
+      commonContainerLabels(plan(service({ projectUser })), service({ projectUser })),
+    )[CREATE_CONFIG_LABEL];
+    const changedIds = Result.getOrThrow(
+      commonContainerLabels(
+        plan(service({ projectUser: { name: "www-data", uid: 34, gid: 34 } })),
+        service({ projectUser: { name: "www-data", uid: 34, gid: 34 } }),
+      ),
     )[CREATE_CONFIG_LABEL];
     expect(withMapping).not.toBe(without);
     expect(changedIds).not.toBe(withMapping);
@@ -118,7 +124,9 @@ describe("image-renumber container creation", () => {
   const renumbered = withMapping(service({ projectUser: { name: "www-data", uid: 1000, gid: 1000 } }));
 
   test("Given an image-renumber plan, Then no user namespace is requested", () => {
-    expect(containerHostConfigFragment(plan(renumbered), renumbered)).not.toHaveProperty("UsernsMode");
+    expect(Result.getOrThrow(containerHostConfigFragment(plan(renumbered), renumbered))).not.toHaveProperty(
+      "UsernsMode",
+    );
   });
 
   test("Given a numeric renumbered identity, Then the create user is the host id pair", () => {
@@ -135,17 +143,20 @@ describe("image-renumber container creation", () => {
 
   test("Given a numeric renumbered identity, Then the create body names it explicitly", () => {
     const value = withMapping(service({ projectUser: { name: "1000", uid: 1000, gid: 1000 } }));
-    const body = containerCreateBodyFragment(plan(value), value, { createUser: "1000:1000" });
+    const body = Result.getOrThrow(
+      containerCreateBodyFragment(plan(value), value, { createUser: "1000:1000" }),
+    );
     expect(body.User).toBe("1000:1000");
   });
 
   test("The realization is part of the create fingerprint", () => {
     const keepId = { name: "www-data", uid: 1000, gid: 1000 };
-    const namespaced = commonContainerLabels(
-      plan(service({ projectUser: keepId })),
-      service({ projectUser: keepId }),
+    const namespaced = Result.getOrThrow(
+      commonContainerLabels(plan(service({ projectUser: keepId })), service({ projectUser: keepId })),
     )[CREATE_CONFIG_LABEL];
-    const renamed = commonContainerLabels(plan(renumbered), renumbered)[CREATE_CONFIG_LABEL];
+    const renamed = Result.getOrThrow(commonContainerLabels(plan(renumbered), renumbered))[
+      CREATE_CONFIG_LABEL
+    ];
     expect(renamed).not.toBe(namespaced);
   });
 });

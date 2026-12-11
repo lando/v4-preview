@@ -1,6 +1,14 @@
 import { CapabilityError, PublicationUnsupportedError } from "@lando/sdk/errors";
-import type { ProviderCapabilities, ProviderId, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
+import type {
+  EventsPlan,
+  MountPlan,
+  ProviderCapabilities,
+  ProviderId,
+  ServicePlan,
+  ServiceProjectUser,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import {
   missingCapability,
@@ -8,6 +16,33 @@ import {
   serviceArtifactBuildRemediation,
   serviceBindRemediation,
 } from "./compose-capabilities.ts";
+
+/**
+ * The provider capabilities a service's mounts need. Inline files are realized
+ * as read-only binds of private copies, so they need bind mounts too.
+ */
+export const mountResourceIntent = (
+  mounts: ReadonlyArray<MountPlan>,
+): { readonly bindMounts: boolean; readonly persistentStorage: boolean } => {
+  let bindMounts = false;
+  let persistentStorage = false;
+  for (const mount of mounts) {
+    switch (mount.type) {
+      case "bind":
+      case "inline":
+        bindMounts = true;
+        break;
+      case "volume":
+        persistentStorage = true;
+        break;
+      case "tmpfs":
+        break;
+      default:
+        mount satisfies never;
+    }
+  }
+  return { bindMounts, persistentStorage };
+};
 
 export const serviceResourceCapabilityErrors = (
   provider: ProviderId,
@@ -82,6 +117,62 @@ export const assertServiceInitSupported = (
         ),
       );
 };
+
+export const assertParkedServicesSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  services: ReadonlyArray<string>,
+): Effect.Effect<void, CapabilityError> => {
+  const [service] = services;
+  return service === undefined || capabilities.parkedServices === true
+    ? Effect.void
+    : Effect.fail(
+        missingCapability(
+          provider,
+          service,
+          "parked start",
+          "parkedServices",
+          `Start service ${service} without parking it, or choose a provider that supports parked services.`,
+        ),
+      );
+};
+
+export const ephemeralStepsUnsupported = (provider: string): CapabilityError =>
+  new CapabilityError({
+    message: "Event steps with ephemeral: true require provider capability ephemeralServiceRun.",
+    feature: "ephemeral event steps",
+    capability: "ephemeralServiceRun",
+    providerId: provider,
+    remediation:
+      "Choose a provider that runs one-off service containers, or remove ephemeral: true from the event steps.",
+  });
+
+/** Steps that run in a one-off container of their service need a provider that creates one. */
+export const assertEphemeralStepsSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  used: boolean,
+): Effect.Effect<void, CapabilityError> =>
+  !used || capabilities.ephemeralServiceRun === true
+    ? Effect.void
+    : Effect.fail(ephemeralStepsUnsupported(provider));
+
+/** Whether any active compiled event step runs in a one-off container. */
+export const planUsesEphemeralSteps = (events: EventsPlan | undefined): boolean =>
+  Object.values(events ?? {}).some((steps) =>
+    steps.some((entry) => entry.status === "active" && isEphemeralStep(entry.step)),
+  );
+
+/** How the provider must run a plan's service containers: native init and one-off event-step copies. */
+export const assertServiceRunsSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  services: Parameters<typeof assertServiceInitSupported>[2],
+  events: EventsPlan | undefined,
+): Effect.Effect<void, CapabilityError> =>
+  assertServiceInitSupported(provider, capabilities, services).pipe(
+    Effect.andThen(assertEphemeralStepsSupported(provider, capabilities, planUsesEphemeralSteps(events))),
+  );
 
 export const assertRouteNetworkingSupported = (
   provider: ProviderId,

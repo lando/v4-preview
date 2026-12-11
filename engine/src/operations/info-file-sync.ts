@@ -5,6 +5,7 @@ import {
   type FileSyncInfo,
   FileSyncPolicyInfo,
   type FileSyncPolicyReason,
+  fileSyncOwner,
   serviceAppMount,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -63,7 +64,8 @@ export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[
     services: selectedServices.map(([name, service]) => {
       const mount = serviceAppMount(service);
       const accelerated = mount?.realization === "accelerated";
-      const sessions = plan.fileSync.filter(({ session }) => session.service === name);
+      const owner = mount === undefined ? name : fileSyncOwner(name, mount);
+      const sessions = plan.fileSync.filter(({ session }) => session.service === owner);
       return {
         service: name,
         mode: !valid ? "unknown" : mount === undefined ? "absent" : accelerated ? "accelerated" : "ordinary",

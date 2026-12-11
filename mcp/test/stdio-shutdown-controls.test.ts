@@ -2,11 +2,13 @@ import { expect, test } from "bun:test";
 import { McpService } from "@lando/mcp/service";
 import { startStdioClient } from "@lando/mcp/testing";
 import { Deferred, Effect, Fiber, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { serverLayer } from "./server";
+import { expectMcpTransportFailure } from "./stdio-transport-test-support";
 
 for (const kind of ["tool", "resource"] as const) {
   for (const shutdown of ["EOF", "interrupt", "cancel"] as const) {
-    test(`${kind} yielded cleanup emits no abandoned response on ${shutdown}`, async () => {
+    test(`${kind} yielded cleanup emits no abandoned response on ${shutdown === "EOF" ? "the EOF drain deadline" : shutdown}`, async () => {
       let finalized = 0;
       const observed = await Effect.runPromise(
         Effect.scoped(
@@ -61,7 +63,9 @@ for (const kind of ["tool", "resource"] as const) {
             let ping: Schema.JsonObject | undefined;
             switch (shutdown) {
               case "EOF":
+                // EOF drains, so work that never ends is abandoned only at the drain deadline.
                 yield* client.close;
+                yield* TestClock.adjust("30 minutes");
                 break;
               case "interrupt":
                 yield* Fiber.interrupt(client.fiber);
@@ -82,11 +86,15 @@ for (const kind of ["tool", "resource"] as const) {
             // Then cleanup completes without an abandoned reply, and later sessions remain usable.
             return { exit, messages, ping, freshPing };
           }),
-        ),
+        ).pipe(Effect.provide(TestClock.layer())),
       );
       expect(finalized).toBe(1);
       expect(observed.messages.filter((message) => message.id === "abandoned")).toEqual([]);
-      expect(observed.exit._tag).toBe(shutdown === "interrupt" ? "Failure" : "Success");
+      if (shutdown === "EOF")
+        expect(expectMcpTransportFailure(observed.exit)?.message).toBe(
+          "MCP stdio requests did not finish within 30 minutes after stdin closed.",
+        );
+      else expect(observed.exit._tag).toBe(shutdown === "interrupt" ? "Failure" : "Success");
       if (shutdown === "cancel") expect(observed.ping).toMatchObject({ result: {} });
       expect(observed.freshPing).toMatchObject({ result: {} });
     });

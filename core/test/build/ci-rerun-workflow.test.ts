@@ -79,6 +79,10 @@ test("the retry allowlist matches every validator in rendered ci.yml by its REST
       .map(({ name }) => [job.name ?? id, name]),
   );
   expect(JSON.parse(step.env.CI_SUMMARY_VALIDATORS ?? "{}")).toEqual(Object.fromEntries(validators));
+  // The reporter is matched by REST job name, which is its id only while it has no display name.
+  const reporter = step.env.CI_FAILURE_REPORTER ?? "";
+  expect(jobs[reporter]).toBeDefined();
+  expect(jobs[reporter]?.name).toBeUndefined();
 });
 
 const abandoned = {
@@ -90,9 +94,28 @@ const validationFailure = { name: "Validate selected job results", conclusion: "
 const gateFailure = { name: "ci", conclusion: "failure", steps: [validationFailure] };
 const runnerLoss = [abandoned, gateFailure, { name: "docs", conclusion: "skipped", steps: [] }];
 const ran = [{ name: "Run tests", conclusion: "failure" }];
+const reporterFailure = {
+  name: "report-failure",
+  conclusion: "failure",
+  steps: [{ name: "Report automation failure", conclusion: "failure" }],
+};
 
 test.skipIf(process.platform === "win32").each([
   ["runner loss and derived gate failures", runnerLoss, 1, ".github/workflows/ci.yml", true],
+  [
+    "runner loss with a failed issue report",
+    [...runnerLoss, reporterFailure],
+    1,
+    ".github/workflows/ci.yml",
+    true,
+  ],
+  [
+    "a leaf failure alongside a failed issue report",
+    [...runnerLoss, reporterFailure, { name: "tests", conclusion: "failure", steps: ran }],
+    1,
+    ".github/workflows/ci.yml",
+    false,
+  ],
   [
     "a leaf failure on the next page",
     [...runnerLoss, { name: "tests", conclusion: "failure", steps: ran }],

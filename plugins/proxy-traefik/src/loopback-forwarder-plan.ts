@@ -48,7 +48,7 @@ const planForwarder = Effect.fnUntraced(function* ({ dependencies, host, root }:
     snapshot.ownership === "other-root"
   )
     return undefined;
-  const probed = yield* probeCurrent(dependencies, lists);
+  const probed = yield* probeCurrent(dependencies, lists, { holders: "occupied" });
   const bind = dependencies.probeBind ?? probeBind;
   for (const scheme of FORWARDER_SCHEMES) {
     if (snapshot.entries.some(({ agent, job }) => agent.scheme === scheme && job === "loaded")) continue;

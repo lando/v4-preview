@@ -1,5 +1,5 @@
 import { EnvironmentValueResolutionError, PlanReplanRequiredError } from "@lando/sdk/errors";
-import type { AppPlan, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
+import { type AppPlan, type ServicePlan, isAssignableEnvironmentName } from "@lando/sdk/schema";
 
 /** Observation is intentionally broader than permission to create containers. */
 export const requireCurrentCreationPlan = (plan: AppPlan): void => {
@@ -12,6 +12,21 @@ export const requireCurrentCreationPlan = (plan: AppPlan): void => {
       remediation: "Replan the app with `lando start` before creating or replacing containers.",
     });
   }
+};
+
+export const requireAssignableEnvironmentNames = (
+  plan: AppPlan,
+  service: ServicePlan,
+  environment: Readonly<Record<string, unknown>> = service.environment,
+): void => {
+  if (Object.keys(environment).every(isAssignableEnvironmentName)) return;
+  throw new PlanReplanRequiredError({
+    providerId: plan.provider,
+    operation: "bringUp.create",
+    app: plan.id,
+    message: `Service ${service.name} has an environment variable name containing "=", which the container would read as a different name.`,
+    remediation: "Replan the app with `lando start`, which reports the variable to rename.",
+  });
 };
 
 /** No callback means literals only, never implicit descriptor coercion. */
@@ -29,7 +44,3 @@ export const literalServiceEnvironment = (service: ServicePlan): Readonly<Record
       return [variable, value];
     }),
   );
-
-/** Preview only: descriptor identity is visible without looking up secret bytes. */
-export const previewEnvironmentValue = (value: EnvironmentValue): string =>
-  typeof value === "string" ? value : JSON.stringify(value);

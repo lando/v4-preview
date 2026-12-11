@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
@@ -45,9 +45,9 @@ const plan = async (appRoot: string, landofile: LandofileShape) => {
     ),
   );
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (service) =>
-      service.plan(literalTestLandofile(landofile, appRoot), capabilities),
-    ).pipe(Effect.provide(planner)),
+    planWithCapabilities(literalTestLandofile(landofile, appRoot), capabilities).pipe(
+      Effect.provide(planner),
+    ),
   );
 };
 

@@ -36,18 +36,14 @@ import {
   type StartFailureRemediation,
   isMissingImageCreateResponse,
 } from "@lando/container-runtime/podman/bring-up";
-import type {
-  EmitComposeResult,
-  EmitComposeOptions as RuntimeEmitComposeOptions,
-} from "@lando/container-runtime/podman/compose";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
   mountObservationFromInspect,
   publicationObservationFromInspect,
+  stopObservationFromInspect,
 } from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs } from "@lando/container-runtime/podman/logs";
 import {
-  composeAdaptersFor,
   makeResourceOwnershipStore,
   notImplementedError,
   providerHostInputs,
@@ -61,7 +57,7 @@ import {
   standaloneSecretsRedactor,
   withApiReason,
 } from "@lando/container-runtime/redact";
-import { runObservationFromListState } from "@lando/container-runtime/run-observation";
+import { parkedRunObservation, runObservationFromListState } from "@lando/container-runtime/run-observation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
@@ -95,6 +91,7 @@ import {
   removeAppliedPlan,
 } from "./applied-state.ts";
 import {
+  type DockerEndpoint,
   type UnsupportedDockerEndpointError,
   endpointLabel,
   resolveDockerHost,
@@ -109,6 +106,7 @@ export type {
   DockerHttpRequest,
   DockerHttpResponse,
 } from "@lando/container-runtime/docker/api-client";
+export type { DockerTlsMaterial } from "@lando/container-runtime/docker/tls";
 export { scratchLabelsForPlan } from "@lando/container-runtime/podman/bring-up";
 export {
   appliedPlanPath,
@@ -119,7 +117,12 @@ export {
   pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-export { resolveDockerHost } from "./docker-endpoint.ts";
+export {
+  type DockerEndpoint,
+  type DockerTransport,
+  PLAIN_DOCKER_TRANSPORT,
+  resolveDockerHost,
+} from "./docker-endpoint.ts";
 
 export const PLUGIN_NAME = "@lando/provider-docker" as const;
 
@@ -130,8 +133,6 @@ const DOCKER_CTX_BASE = {
   remediation:
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
 } as const;
-
-const DOCKER_CTX: ProviderErrorContext = { ...DOCKER_CTX_BASE, env: {} };
 
 const dockerContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorContext => ({
   ...DOCKER_CTX_BASE,
@@ -144,7 +145,8 @@ const IMAGE_MISSING_REMEDIATION =
 
 export interface ProviderLayerOptions {
   readonly dockerApi?: DockerApiClient;
-  readonly dockerApiFactory?: (dockerHost: string) => DockerApiClient;
+  /** Test seam: receives the resolved endpoint, including whether and how it uses TLS. */
+  readonly dockerApiFactory?: (endpoint: DockerEndpoint) => DockerApiClient;
   readonly dockerHost?: string;
   readonly platform?: HostPlatform;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -159,9 +161,6 @@ export interface ProviderLayerOptions {
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
   readonly fileModeStagingRoot?: string;
 }
-
-export type EmitComposeOptions = Omit<RuntimeEmitComposeOptions, "ctx">;
-export type { EmitComposeResult };
 
 const unavailable = (
   operation: string,
@@ -336,6 +335,7 @@ export const dockerCapabilitiesForHost = (
     composeKnobs: { supported: composeKnobsForDialect("docker") },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    appNetworkAttach: true,
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(platform, containerTargets, "host.docker.internal"),
@@ -394,8 +394,21 @@ export const introspectProviderCapabilities = (
   dockerHost?: string,
 ) => inspectEngine(api, platform, dockerHost).pipe(Effect.map(({ capabilities }) => capabilities));
 
-export const makeDockerApiClient = (dockerHost: string): DockerApiClient =>
-  makeRuntimeDockerApiClient(dockerHost, dockerContextForEnv({ ...process.env }));
+type ClientEndpoint = Pick<DockerEndpoint, "host" | "transport">;
+
+const dockerApiFor = (
+  endpoint: ClientEndpoint,
+  ctx: ProviderErrorContext,
+  env?: ProviderErrorContext["env"],
+): DockerApiClient =>
+  makeRuntimeDockerApiClient(endpoint.host, ctx, {
+    ...(env === undefined ? {} : { env }),
+    ...(endpoint.transport.kind === "tls" ? { tls: endpoint.transport.material } : {}),
+  });
+
+/** A client for a resolved endpoint: a TLS endpoint cannot be reached without its material. */
+export const makeDockerApiClient = (endpoint: ClientEndpoint): DockerApiClient =>
+  dockerApiFor(endpoint, dockerContextForEnv({ ...process.env }));
 
 const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =>
   new ProviderUnavailableError({
@@ -406,8 +419,6 @@ const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =
     details: { ...unsupportedEndpointDetails(error), reason: error.reason },
     cause: error,
   });
-
-export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(DOCKER_CTX);
 
 const dockerEnsureImage = (
   api: DockerApiClient,
@@ -549,8 +560,8 @@ const makeRuntimeProviderWithContext = (
   const dockerApi =
     options.dockerApi ??
     (options.dockerApiFactory === undefined
-      ? makeRuntimeDockerApiClient(resolvedDockerHost, DOCKER_CTX, { env: effectiveEnv })
-      : options.dockerApiFactory(resolvedDockerHost));
+      ? dockerApiFor(endpoint.success, DOCKER_CTX, effectiveEnv)
+      : options.dockerApiFactory(endpoint.success));
   const defaultFactoryConstruction =
     options.dockerApi === undefined && options.dockerApiFactory === undefined;
   const capabilities = inspectEngine(dockerApi, platform, resolvedDockerHost).pipe(
@@ -708,12 +719,14 @@ const makeRuntimeProviderWithContext = (
 
                   let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
                   let mounts: ServiceRuntimeInfo["mounts"];
+                  let stop: ServiceRuntimeInfo["stop"];
                   if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
                     const inspected = yield* parseJson(inspectResponse, "list", DOCKER_CTX);
                     publications = publicationObservationFromInspect(inspected);
                     // The same inspection proves what the container still mounts, so a holder
                     // check does not have to fall back to the applied plan on this provider.
                     mounts = mountObservationFromInspect(inspected);
+                    stop = stopObservationFromInspect(inspected);
                   } else if (inspectResponse.status === 404) {
                     publications = { status: "missing" };
                   }
@@ -725,12 +738,13 @@ const makeRuntimeProviderWithContext = (
                       : { appRoot: AbsolutePath.make(container.labels[APP_ROOT_LABEL]) }),
                     service: ServiceName.make(serviceName),
                     providerId: ProviderId.make(PROVIDER_ID),
-                    ...runObservationFromListState(container.state),
+                    ...parkedRunObservation(runObservationFromListState(container.state), container.labels),
                     containerId: container.id,
                     nativeName: container.name,
                     labels: container.labels,
                     publications,
                     ...(mounts === undefined ? {} : { mounts }),
+                    ...(stop === undefined ? {} : { stop }),
                   };
                 }),
             ),
@@ -790,7 +804,7 @@ export const plugin = definePlugin({
             scope,
             { list: listAppliedPlans, remove: removeAppliedPlan },
             {
-              api: makeRuntimeDockerApiClient(endpoint, ctx, { env: input.env }),
+              api: dockerApiFor(resolved.success, ctx, input.env),
               endpoint,
               identify: dockerEngineIdentity,
             },
@@ -799,9 +813,9 @@ export const plugin = definePlugin({
         declaredCapabilities: dockerCapabilitiesForPlatform,
         resourceOwnership: (ctx, root) =>
           makeResourceOwnershipStore(PROVIDER_ID, ctx.stateStore).summary(root),
-        appliedStateInventory: (ctx) =>
+        appliedStateInventory: (ctx, scope) =>
           Effect.flatMap(PathsService, (paths) =>
-            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
+            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME), scope),
           ),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),

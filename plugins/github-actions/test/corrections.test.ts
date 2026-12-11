@@ -4,7 +4,7 @@ import { Effect, Result } from "effect";
 import { createContext, evaluateCondition, evaluateContextExpression } from "../src/contexts/index.ts";
 import { evaluateExpression } from "../src/language/expressions.ts";
 import { parseWorkflowLanguage } from "../src/language/parse.ts";
-import { advancePlan, planWorkflow } from "../src/planning/plan.ts";
+import { advanceSchedule, scheduleWorkflow } from "../src/planning/schedule.ts";
 
 const source = { file: "ci.yml", line: 4, column: 5 };
 const success = { cancelled: false, previousSteps: [], ancestorJobs: [] } as const;
@@ -13,7 +13,7 @@ const body = (extra = "", id = "build") =>
   `  ${id}:\n    runs-on: ubuntu-latest\n${extra}    steps:\n      - run: echo fixture\n`;
 const parse = (jobs: string, top = "") =>
   run(parseWorkflowLanguage("ci.yml", `on: push\n${top}jobs:\n${jobs}`));
-const plan = async (extra = "") => run(planWorkflow(await parse(body(extra))));
+const plan = async (extra = "") => run(scheduleWorkflow(await parse(body(extra))));
 const firstId = (plan: { legs: readonly { id: string }[] }) => {
   const id = plan.legs[0]?.id;
   if (id === undefined) throw new Error("expected fixture leg");
@@ -57,9 +57,9 @@ it.each([undefined, "null", "''", '""', "'   '", '"   "'])(
     const initial = await plan(extra);
     expect(initial.legs[0]?.state).toBe("ready");
     const workflow = await parse(body() + body(`    needs: build\n${extra}`, "after"));
-    const waiting = await run(planWorkflow(workflow));
+    const waiting = await run(scheduleWorkflow(workflow));
     const failed = await run(
-      advancePlan(waiting, { completions: [{ legId: firstId(waiting), outcome: "failure" }] }),
+      advanceSchedule(waiting, { completions: [{ legId: firstId(waiting), outcome: "failure" }] }),
     );
     expect(failed.jobs.find((job) => job.id === "after")?.state).toBe("skipped");
   },
@@ -78,49 +78,69 @@ it.each(["always()", "!cancelled()", "success()"])(
   "running workflow cancellation reevaluates %s and keeps active occupancy",
   async (condition) => {
     const initial = await plan(`    if: \${{ ${condition} }}\n`);
-    const running = await run(advancePlan(initial, { started: [firstId(initial)] }));
-    const cancelled = await run(advancePlan(running, { cancelled: true }));
+    const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+    const cancelled = await run(advanceSchedule(running, { cancelled: true }));
     expect(cancelled.legs[0]).toMatchObject({
       state: condition === "always()" ? "running" : "cancel-requested",
       active: true,
     });
     expect(running.legs[0]?.state).toBe("running");
     const done = await run(
-      advancePlan(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
+      advanceSchedule(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
     );
     expect(done.legs[0]?.active).toBe(false);
   },
 );
-it("default running condition cancels and always keeps waiting legs cancellation unchanged", async () => {
+it("default running condition cancels and always keeps its waiting legs scheduled", async () => {
   const initial = await plan();
-  const running = await run(advancePlan(initial, { started: [firstId(initial)] }));
-  expect((await run(advancePlan(running, { cancelled: true }))).legs[0]).toMatchObject({
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+  expect((await run(advanceSchedule(running, { cancelled: true }))).legs[0]).toMatchObject({
     state: "cancel-requested",
     active: true,
     cancellation: "workflow",
   });
   const queued = await run(
-    planWorkflow(await parse(body("    if: always()\n    strategy:\n      matrix:\n        x: [1, 2]\n")), {
-      maxParallel: 1,
-    }),
+    scheduleWorkflow(
+      await parse(body("    if: always()\n    strategy:\n      matrix:\n        x: [1, 2]\n")),
+      {
+        maxParallel: 1,
+      },
+    ),
   );
-  const active = await run(advancePlan(queued, { started: [firstId(queued)] }));
-  const cancelled = await run(advancePlan(active, { cancelled: true }));
-  expect(cancelled.legs.map((leg) => leg.state)).toEqual(["running", "cancel-requested"]);
+  const active = await run(advanceSchedule(queued, { started: [firstId(queued)] }));
+  const cancelled = await run(advanceSchedule(active, { cancelled: true }));
+  expect(cancelled.legs.map((leg) => leg.state)).toEqual(["running", "queued"]);
 });
+it.each([
+  ["always()", "ready"],
+  ["success()", "cancel-requested"],
+] as const)(
+  "a cancelled run decides every unstarted leg of a %s matrix job by the job's condition",
+  async (condition, after) => {
+    const matrix = `    if: \${{ ${condition} }}\n    strategy:\n      max-parallel: 1\n      matrix:\n        x: [1, 2]\n`;
+    const initial = await plan(matrix);
+    const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+    const cancelled = await run(advanceSchedule(running, { cancelled: true }));
+    const done = await run(
+      advanceSchedule(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
+    );
+    expect(done.legs[1]?.state).toBe(after);
+  },
+);
 it("independent timeout and fail-fast take precedence over true or deferred cancellation conditions", async () => {
   const initial = await plan("    if: always()\n    timeout-minutes: 1\n");
-  const running = await run(advancePlan(initial, { started: [firstId(initial)] }));
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
   expect(
-    (await run(advancePlan(running, { cancelled: true, elapsedMs: { [firstId(initial)]: 60000 } }))).legs[0],
+    (await run(advanceSchedule(running, { cancelled: true, elapsedMs: { [firstId(initial)]: 60000 } })))
+      .legs[0],
   ).toMatchObject({ cancellation: "timeout", active: true });
   for (const condition of ["always()", "!cancelled() || vars.missing"]) {
     const initial = await plan(
       `    if: \${{ ${condition} }}\n    strategy:\n      matrix:\n        x: [1, 2]\n`,
     );
-    const running = await run(advancePlan(initial, { started: initial.legs.map((leg) => leg.id) }));
+    const running = await run(advanceSchedule(initial, { started: initial.legs.map((leg) => leg.id) }));
     const failed = await run(
-      advancePlan(running, {
+      advanceSchedule(running, {
         cancelled: true,
         completions: [{ legId: firstId(initial), outcome: "failure" }],
       }),
@@ -134,8 +154,8 @@ it("independent timeout and fail-fast take precedence over true or deferred canc
 });
 it("deferred running cancellation is a sourced typed error and leaves the old plan intact", async () => {
   const initial = await plan("    if: ${{ !cancelled() || vars.missing }}\n");
-  const running = await run(advancePlan(initial, { started: [firstId(initial)] }));
-  const result = await run(Effect.result(advancePlan(running, { cancelled: true })));
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+  const result = await run(Effect.result(advanceSchedule(running, { cancelled: true })));
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result))
     expect(result.failure).toMatchObject({
@@ -149,16 +169,16 @@ it("captures converted conditions privately before caller mutation and deferred 
   const workflow = await parse(
     body("    if: always()\n") + body("    needs: build\n    if: needs.build.result == 'success'\n", "after"),
   );
-  const initial = await run(planWorkflow(workflow));
+  const initial = await run(scheduleWorkflow(workflow));
   expect(initial.jobs.find((job) => job.id === "after")?.state).toBe("deferred");
   const falseCondition = (await parse(body("    if: false\n"))).workflow.jobs[0]?.if;
   if (falseCondition === undefined) throw new Error("expected converted false condition");
   for (const job of workflow.workflow.jobs) job.if = falseCondition;
-  const running = await run(advancePlan(initial, { started: [firstId(initial)] }));
-  expect((await run(advancePlan(running, { cancelled: true }))).legs[0]?.state).toBe("running");
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+  expect((await run(advanceSchedule(running, { cancelled: true }))).legs[0]?.state).toBe("running");
   expect(JSON.stringify(initial.jobs)).not.toContain("always");
   const next = await run(
-    advancePlan(initial, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
+    advanceSchedule(initial, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
   );
   expect(next.legs.find((leg) => leg.jobId === "after")?.state).toBe("ready");
 });
@@ -167,7 +187,7 @@ it.each(["workflow", "job"])("rejects scalar write-all OIDC intent at %s scope",
     body(scope === "job" ? "    permissions: write-all\n" : "    permissions: {}\n"),
     scope === "workflow" ? "permissions: write-all\n" : "",
   );
-  expect(await run(Effect.flip(planWorkflow(workflow)))).toMatchObject({
+  expect(await run(Effect.flip(scheduleWorkflow(workflow)))).toMatchObject({
     code: "unsupported-oidc",
     source: { file: "ci.yml" },
   });
@@ -176,7 +196,7 @@ it.each(["read-all", "{}", "{id-token: none}", "{contents: read}"])(
   "accepts permission control %s",
   async (permission) => {
     const workflow = await parse(body(`    permissions: ${permission}\n`), `permissions: ${permission}\n`);
-    expect((await run(planWorkflow(workflow))).legs[0]?.state).toBe("ready");
+    expect((await run(scheduleWorkflow(workflow))).legs[0]?.state).toBe("ready");
   },
 );
 it.each(["1e999", "-1e999", "NaN", "fromJSON('1e999')", "fromJSON('-1e999')"])(
@@ -184,13 +204,13 @@ it.each(["1e999", "-1e999", "NaN", "fromJSON('1e999')", "fromJSON('-1e999')"])(
   async (expression) => {
     for (const field of ["timeout-minutes", "continue-on-error"])
       expect(
-        await run(Effect.flip(planWorkflow(await parse(body(`    ${field}: \${{ ${expression} }}\n`))))),
+        await run(Effect.flip(scheduleWorkflow(await parse(body(`    ${field}: \${{ ${expression} }}\n`))))),
       ).toMatchObject({ code: "job-field-invalid" });
     for (const field of ["max-parallel", "fail-fast"])
       expect(
         await run(
           Effect.flip(
-            planWorkflow(await parse(body(`    strategy:\n      ${field}: \${{ ${expression} }}\n`))),
+            scheduleWorkflow(await parse(body(`    strategy:\n      ${field}: \${{ ${expression} }}\n`))),
           ),
         ),
       ).toMatchObject({ code: "strategy-invalid" });
@@ -200,7 +220,7 @@ it.each(["1e999", "-1e999"])(
   "rejects nested nonfinite matrix %s without JSON normalization",
   async (number) => {
     const initial = await parse(body(`    strategy:\n      matrix: \${{ fromJSON('{"x":[${number}]}') }}\n`));
-    expect(await run(Effect.flip(planWorkflow(initial)))).toMatchObject({ code: "matrix-input-limit" });
+    expect(await run(Effect.flip(scheduleWorkflow(initial)))).toMatchObject({ code: "matrix-input-limit" });
   },
 );
 it("keeps finite and null defaults plus pure nonfinite expression semantics", async () => {
@@ -224,16 +244,18 @@ it("keeps finite and null defaults plus pure nonfinite expression semantics", as
 });
 it("incomplete needs enumeration defers while result access and short circuits stay known", async () => {
   const facts = { needs: { build: { result: "success" as const } } };
-  for (const text of [
-    "toJSON(needs.build)",
-    "toJSON(needs)",
-    "needs.build.*",
-    "needs.*.*",
-    "toJSON(needs.*)",
-  ])
+  for (const [text, reference] of [
+    ["toJSON(needs.build)", "needs.build"],
+    ["toJSON(needs)", "needs"],
+    ["needs.build.*", "needs.build.*"],
+    ["needs.*.*", "needs.*.*"],
+    ["toJSON(needs.*)", "needs.*"],
+  ] as const)
     expect(await run(evaluateContextExpression(text, "job.if", facts, source, success))).toEqual({
       kind: "deferred",
       reason: "context-unavailable",
+      depends: ["needs"],
+      references: [reference],
     });
   for (const text of [
     "needs.build.result == 'success'",
@@ -248,7 +270,7 @@ it("incomplete needs enumeration defers while result access and short circuits s
         evaluateContextExpression(
           "toJSON(needs)",
           "job.if",
-          { needs: { build: { result: "success", outputs: {} } } },
+          { needs: { build: { result: "success", outputs: { values: {}, complete: true } } } },
           source,
           success,
         ),
@@ -289,15 +311,17 @@ it("enumerated needs conditions defer until output resolution, and whole-object 
         ? body("    needs: build\n", "after").replace("    runs-on: ubuntu-latest\n", extra)
         : body(`    needs: build\n${extra}`, "after");
     const initial = await run(
-      planWorkflow(await parse(body("    outputs:\n      allow: resolved-externally\n") + after)),
+      scheduleWorkflow(await parse(body("    outputs:\n      allow: resolved-externally\n") + after)),
     );
     const missing = await run(
-      advancePlan(initial, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
+      advanceSchedule(initial, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
     );
     expect(missing.jobs.find((job) => job.id === "after")?.state).toBe("deferred");
     if (field === "condition") {
       const resolved = await run(
-        advancePlan(missing, { resolvedOutputs: [{ legId: firstId(initial), outputs: { allow: "yes" } }] }),
+        advanceSchedule(missing, {
+          resolvedOutputs: [{ legId: firstId(initial), outputs: { allow: "yes" } }],
+        }),
       );
       expect(resolved.legs.find((leg) => leg.jobId === "after")?.state).toBe("ready");
     }
@@ -306,9 +330,9 @@ it("enumerated needs conditions defer until output resolution, and whole-object 
 
 it("an always-admitted rescue job starts with successful ordinary step status after failed needs", async () => {
   const workflow = await parse(body() + body("    needs: build\n    if: always()\n", "rescue"));
-  const initial = await run(planWorkflow(workflow));
+  const initial = await run(scheduleWorkflow(workflow));
   const advanced = await run(
-    advancePlan(initial, { completions: [{ legId: firstId(initial), outcome: "failure" }] }),
+    advanceSchedule(initial, { completions: [{ legId: firstId(initial), outcome: "failure" }] }),
   );
   expect(advanced.legs.find((leg) => leg.jobId === "rescue")?.state).toBe("ready");
   const ancestor = advanced.legs.find((leg) => leg.jobId === "build")?.conclusion;
@@ -324,4 +348,19 @@ it("an always-admitted rescue job starts with successful ordinary step status af
       kind: "known",
       value,
     });
+});
+it("decides a cancelled() job only once its needs finish, and runs it after a cancellation", async () => {
+  const workflow = await parse(body() + body("    needs: build\n    if: cancelled()\n", "cleanup"));
+  const initial = await run(scheduleWorkflow(workflow));
+  expect(initial.jobs.find((job) => job.id === "cleanup")?.state).toBe("deferred");
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+  const cancelled = await run(advanceSchedule(running, { cancelled: true }));
+  const stopped = await run(
+    advanceSchedule(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
+  );
+  expect(stopped.legs.find((leg) => leg.jobId === "cleanup")?.state).toBe("ready");
+  const finished = await run(
+    advanceSchedule(running, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
+  );
+  expect(finished.jobs.find((job) => job.id === "cleanup")?.state).toBe("skipped");
 });

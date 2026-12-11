@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
 import type { FileSyncStatus } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
 import { fileSyncStatusLine } from "../core/src/cli/command-specs/meta/setup-summary.ts";
 import { cleanupWorkflowPerformanceSample } from "./workflow-performance-cleanup.ts";
@@ -146,7 +147,12 @@ const prepareSample = async (
   const podman = join(dataRoot, "runtime/bin/podman");
   for (const image of imagesFor(lane.id)) {
     const pulled = await runCommand(
-      performanceCommand("prepare:pre-pull", [podman, "--url", `unix://${socket}`, "pull", image], cwd, env),
+      performanceCommand(
+        "prepare:pre-pull",
+        [podman, "--url", managedPodmanSocketUrl(socket), "pull", image],
+        cwd,
+        env,
+      ),
     );
     if (pulled.exitCode !== 0) return { appRoot, env, failure: pulled, fileSyncStatus };
   }
@@ -163,7 +169,7 @@ const prepareSample = async (
     if (started.exitCode !== 0)
       return { appRoot, env, failure: await withPodmanServiceEvidence(started), fileSyncStatus };
   }
-  if (lane.id === "warm-stop-start" || lane.id === "unchanged-rebuild" || lane.fixtureFamily !== undefined) {
+  if (lane.preparation.includes("prepare-running-app") || lane.fixtureFamily !== undefined) {
     const started = await runCommand(performanceCommand("prepare:start", [binary, "start"], appRoot, env));
     if (started.exitCode !== 0)
       return {

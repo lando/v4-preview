@@ -18,7 +18,7 @@ import {
   landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService } from "@lando/sdk/services";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import { validateGlobalServiceContributions } from "../../src/services/global-services.ts";
@@ -352,7 +352,7 @@ test.each(["127.0.0.1", "192.0.2.24", "0.0.0.0", "::"])(
     );
     const service = plan.services[ServiceName.make("traefik")];
     if (service === undefined) throw new Error("missing Traefik plan");
-    expect(containerHostConfigFragment(plan, service)).toHaveProperty("PortBindings", {
+    expect(Result.getOrThrow(containerHostConfigFragment(plan, service))).toHaveProperty("PortBindings", {
       "80/tcp": [{ HostIp: bindAddress, HostPort: "38080" }],
       "443/tcp": [{ HostIp: bindAddress, HostPort: "38443" }],
     });

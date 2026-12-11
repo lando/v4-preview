@@ -65,6 +65,7 @@ export {
   type StyledSpanTone as StyledSpanToneType,
 } from "../schema/renderer-panel.ts";
 export * from "./format.ts";
+export { describeFailure, escapeDiagnosticText, formatStructuredIssue } from "./validation-issue-text.ts";
 
 /**
  * Narration-only terminal access. Event consumers cannot write command stdout.
@@ -152,6 +153,11 @@ export interface RendererIO extends RendererNarrationIO {
 
 export interface InteractivePromptDriver {
   readonly readRaw: (request: unknown, signal?: AbortSignal) => Promise<string>;
+  /**
+   * Prompt types the driver never renders. A batch holding one of them is asked through line
+   * input as a whole, so the driver and line input never read stdin in the same batch.
+   */
+  readonly declines?: (promptType: string) => boolean;
 }
 
 /**

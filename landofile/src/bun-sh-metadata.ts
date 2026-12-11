@@ -40,17 +40,14 @@ export const isBunShellScriptMetadataFailure = (error: BunShellScriptDiscoveryEr
 /** Shared by discovery, execution and cache fingerprinting; never evaluates expressions. */
 export const normalizeBunShellScript = (
   script: DiscoveredBunShellScript,
+  coordinates?: (path: ValidationIssue["path"]) => Pick<ValidationIssue, "line" | "column">,
 ): Result.Result<NormalizedBunShellScript, BunShellScriptFrontMatterError> => {
   const normalized = inspectToolingInput(script.frontMatter);
   const env = inspectBunShellScriptEnv(script.frontMatter.env, script.path);
   const inputFailed = Result.isFailure(normalized);
   const envFailed = Result.isFailure(env);
-  const located = (issue: ValidationIssue): ValidationIssue => ({
-    ...issue,
-    source: issue.source ?? { layer: "script", file: script.path, path: issue.path },
-  });
   const issues: ValidationIssue[] = [];
-  if (inputFailed) issues.push(...normalized.failure.map(located));
+  if (inputFailed) issues.push(...normalized.failure);
   if (envFailed) issues.push(...env.failure);
   const inputEnvSuffixes = { flags: {}, args: {} };
   if (!inputFailed)
@@ -60,14 +57,12 @@ export const normalizeBunShellScript = (
         const suffix = input.name.replace(/[^A-Za-z0-9_]/g, "_").toUpperCase();
         const previous = suffixes.get(suffix);
         if (previous !== undefined)
-          issues.push(
-            located({
-              path: [group, input.name],
-              reason: "input-env-suffix",
-              message: `${group} ${previous} and ${input.name} collide on environment suffix ${suffix}.`,
-              suggestion: "Rename one of them so each environment suffix is unique.",
-            }),
-          );
+          issues.push({
+            path: [group, input.name],
+            reason: "input-env-suffix",
+            message: `${group} ${previous} and ${input.name} collide on environment suffix ${suffix}.`,
+            suggestion: "Rename one of them so each environment suffix is unique.",
+          });
         suffixes.set(suffix, input.name);
       }
       inputEnvSuffixes[group] = Object.fromEntries([...suffixes].map(([suffix, name]) => [name, suffix]));
@@ -94,7 +89,11 @@ export const normalizeBunShellScript = (
     new BunShellScriptFrontMatterError({
       path: script.path,
       message: `.bun.sh front-matter at ${script.path} has invalid ${declarations}.`,
-      issues,
+      issues: issues.map((issue) => ({
+        ...issue,
+        source: issue.source ?? { layer: "script", file: script.path, path: issue.path },
+        ...coordinates?.(issue.path),
+      })),
       remediation: `Correct the script's ${declarations}.`,
     }),
   );

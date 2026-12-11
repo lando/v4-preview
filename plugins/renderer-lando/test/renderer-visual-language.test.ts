@@ -478,6 +478,17 @@ describe("lando renderer visual language", () => {
     expect(unicodeLines.join("\n")).not.toContain("�");
   });
 
+  test("decorated warnings show the structured issue line and remediation", () => {
+    const event = {
+      ...messageWarn("Issues remain."),
+      remediation: "Fix the setting.",
+      issues: [{ path: ["services", "web", "environment", "API_TOKEN"], message: "Expected string." }],
+    };
+    const output = stripAnsi(renderLandoLine(event, true, 100, true) ?? "");
+    expect(output).toContain("services.web.environment.API_TOKEN: Expected string.");
+    expect(output).toContain("Fix the setting.");
+  });
+
   test("json renderer stays undecorated NDJSON with no spaceship styling", async () => {
     const events = [
       ...failureEvents(),

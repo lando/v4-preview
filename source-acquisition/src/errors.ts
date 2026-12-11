@@ -15,6 +15,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     source: Schema.String,
     kind: Schema.Literals([
       "invalid-locator",
+      "missing-executable",
       "not-found",
       "version-not-found",
       "auth",
@@ -29,6 +30,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     remediation: Remediation,
     expected: Schema.optionalKey(Schema.String),
     actual: Schema.optionalKey(Schema.String),
+    transient: Schema.optionalKey(Schema.Literal(true)),
     phase: Schema.optionalKey(Schema.Literals(["metadata", "download"])),
   },
 ) {}
@@ -90,7 +92,27 @@ const isUnwrappedTrailingPunctuation = (candidate: string, trimEnd: number): boo
   return true;
 };
 
-export const displaySource = (source: string): string =>
+// Locator forms without `scheme://` that can still carry `user:password@`: protocol-relative `//`
+// and UNC `\\` tokens, and scp-style `user:password@host:path`, whose password may hold `/`.
+const SEPARATOR_TOKEN = /(?<=^|[\s'"<([])(?:\/\/|\\\\)\S+/gu;
+const SCP_USERINFO =
+  /(?<=^|[\s'"<([])(?![a-z][a-z\d+.-]*:\/\/)[^\s@:/\\'"<>()[\]]+:\S*@(?=(?:\[[^\]\s]+\]|(?!sha(?:256|384|512):)[^\s@:/\\]+):)/giu;
+
+const stripSeparatorToken = (token: string): string => {
+  const rest = token.slice(2);
+  const authority = rest.split(/[/\\?#]/u, 1)[0] ?? "";
+  // A password holding `/` ends the authority early, so a `:` before a later `@` marks userinfo too.
+  const colon = rest.indexOf(":");
+  const at = authority.includes("@")
+    ? authority.lastIndexOf("@")
+    : colon >= 0 && rest.lastIndexOf("@") > colon
+      ? rest.lastIndexOf("@")
+      : -1;
+  const stripped = `${token.slice(0, 2)}${rest.slice(at + 1)}`;
+  return token.startsWith("//") ? stripped.replace(/[?#][^\s'")\]>]*/u, "") : stripped;
+};
+
+const stripUrlSpans = (source: string): string =>
   source.replace(URL_SPAN, (raw, offset: number, full: string) => {
     const opener = offset > 0 ? full[offset - 1] : undefined;
     const closer = opener === undefined ? undefined : CLOSING_WRAPPER[opener];
@@ -123,8 +145,14 @@ export const displaySource = (source: string): string =>
     return `${stripUrlCredentials(candidate)}${suffix}`;
   });
 
+export const displaySource = (source: string): string =>
+  stripUrlSpans(source).replace(SEPARATOR_TOKEN, stripSeparatorToken).replace(SCP_USERINFO, "");
+
 const GIT_AUTH_SIGNATURE =
   /Authentication failed|could not read (?:Username|Password)|Permission denied \(publickey|terminal prompts disabled|HTTP Basic: Access denied|returned error: (?:401|403)\b/iu;
+// Network conditions a later attempt can outlive; anything else from host Git is not retried.
+const GIT_TRANSIENT_SIGNATURE =
+  /Connection timed out|Operation timed out|Connection refused|Network is unreachable|No route to host|Connection reset by peer|Temporary failure in name resolution|Could not resolve host/iu;
 
 const causeKind = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null && "kind" in cause && typeof cause.kind === "string"
@@ -144,6 +172,7 @@ export const acquisitionError = (
       remediation: displaySource(cause.remediation),
       ...(cause.expected === undefined ? {} : { expected: displaySource(cause.expected) }),
       ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
+      ...(cause.transient === undefined ? {} : { transient: cause.transient }),
       ...(cause.phase === undefined ? {} : { phase: cause.phase }),
     });
   const message =
@@ -169,12 +198,14 @@ export const acquisitionError = (
     phase = transportKind === "download-failed" ? "download" : "metadata";
   } else if (kind === "fetch-failed" && GIT_AUTH_SIGNATURE.test(message.replace(URL_SPAN, "")))
     mappedKind = "auth";
+  const transient = mappedKind === "fetch-failed" && GIT_TRANSIENT_SIGNATURE.test(message);
 
   return new SourceAcquisitionError({
     kind: mappedKind,
     source: displaySource(source),
     message: strippedMessage,
     remediation: displaySource(remediation),
+    ...(transient ? { transient: true } : {}),
     ...(phase === undefined ? {} : { phase }),
   });
 };

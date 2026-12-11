@@ -19,5 +19,5 @@ export const source = {
       },
     },
   },
-  postInit: [{ type: "message", text: "Run 'lando start' inside the new app directory to bring Joomla up." }],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring Joomla up." }],
 } as const satisfies RecipeSource;

@@ -287,7 +287,13 @@ Masking has limits. An ordinary build arg such as `NODE_MAJOR: "22"` is public a
 
 A step whose inputs changed runs again too. Editing a `build.app` entry changes that step's build key. Changing the entry back runs the step once more: only a step's most recent run in its container counts, so an older result is never revived. For an image, the inputs are the Dockerfile and build context contents, the build args, the service's build steps, and the base image digest Lando resolved.
 
-A step that already succeeded with the same inputs doesn't run again while its work is still there. For an image step, that means the built image still exists. For a `build.app` step, it means the service still has the container the step ran in. Start reports such a step as cached, and `lando logs --build` still prints the output of the run that produced it. A second `lando start` of a running app whose one `build.app` step already succeeded reports:
+A step that already succeeded with the same inputs doesn't run again while its work is still there. For an image step, that means the built image still exists. For a `build.app` step, it means the service still has the container the step ran in. Start counts such a step as cached, and `lando logs --build` still prints the output of the run that produced it.
+
+When every step of a build is cached, `lando start` leaves that build out of its progress. A cached step is named only when another step of the same build ran. To see every step, pass `--renderer=plain`. This is the build of a running app whose one `build.app` step already succeeded:
+
+```sh
+lando start --renderer=plain
+```
 
 ```text
 ▼ Building app dependencies (1 step)

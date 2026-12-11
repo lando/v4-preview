@@ -1,5 +1,11 @@
 import { sha256Hex } from "@lando/sdk/digest";
-import type { CommandSpec, EnvironmentValue, LandofileShape } from "@lando/sdk/schema";
+import type { CommandSpec, EnvironmentValue, LandofileShape, ScheduleJob } from "@lando/sdk/schema";
+
+export const SCHEDULE_FEATURE_ID = "schedule.compile" as const;
+
+export type ScheduleOverlap = NonNullable<ScheduleJob["overlap"]>;
+
+export const scheduleOverlap = (job: Pick<ScheduleJob, "overlap">): ScheduleOverlap => job.overlap ?? "skip";
 
 export const SCHEDULE_SIDECAR_SUFFIX = "-schedule" as const;
 
@@ -11,6 +17,7 @@ export interface ResolvedScheduleJob {
   readonly every: string;
   readonly run: CommandSpec;
   readonly user?: string;
+  readonly overlap: ScheduleOverlap;
   readonly timezone: string;
   /** Service that runs the job: the name `lando logs --service` and `lando exec` take. */
   readonly sidecar: string;
@@ -28,8 +35,8 @@ export interface ScheduleSidecarGroup<Job extends ScheduleJobIdentity = Schedule
 
 /**
  * The zone name a service's `TZ` selects. POSIX lets one leading `:` mean
- * "load this zone from the database"; the scheduler strips it, so listing, the
- * crontab, and the build-time zone check must read the same zone.
+ * "load this zone from the database"; Lando strips it, so listing, the
+ * scheduler, and the planning-time zone check read the same zone.
  */
 export const scheduleTimezone = (
   environment: Readonly<Record<string, EnvironmentValue>> | undefined,
@@ -38,6 +45,23 @@ export const scheduleTimezone = (
   if (typeof value !== "string") return "UTC";
   const zone = value.startsWith(":") ? value.slice(1) : value;
   return zone.length === 0 ? "UTC" : zone;
+};
+
+const ZONE_NAME = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/u;
+
+/**
+ * Whether `zone` is an IANA zone name spelled exactly as the zone database
+ * spells it. The scheduler loads zones by exact name, while the host's zone
+ * lookup ignores case and also accepts POSIX rules, so both are refused here.
+ */
+export const isScheduleZoneName = (zone: string): boolean => {
+  if (!ZONE_NAME.test(zone)) return false;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone === zone;
+  } catch (cause) {
+    if (cause instanceof RangeError) return false;
+    throw cause;
+  }
 };
 
 export const jobsFromLandofile = (landofile: LandofileShape): ReadonlyArray<ResolvedScheduleJob> => {
@@ -51,6 +75,7 @@ export const jobsFromLandofile = (landofile: LandofileShape): ReadonlyArray<Reso
         every: job.every,
         run: job.run,
         ...(job.user === undefined ? {} : { user: job.user }),
+        overlap: scheduleOverlap(job),
         timezone,
         sidecar: scheduleSidecarGroupName(service, job.user),
       });

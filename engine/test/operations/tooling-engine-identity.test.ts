@@ -13,11 +13,13 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   ToolingEngine,
-  type ToolingInvocation,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { executeToolingInvocations } from "../../src/operations/tooling-compile.ts";
+import {
+  type CompiledToolingInvocation,
+  executeToolingInvocations,
+} from "../../src/operations/tooling-compile.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
@@ -59,10 +61,11 @@ const engine = (host: string): EngineIdentity => ({
   endpoint: `unix:///${host}/podman.sock`,
 });
 
-const invocation: ToolingInvocation = {
+const invocation: CompiledToolingInvocation = {
   tool: "check",
   service: ServiceName.make("web"),
   commands: [["true"]],
+  whenStopped: "start",
 };
 
 const run = (input: {

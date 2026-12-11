@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { globalAppRootPath } from "@lando/paths";
 import type { PluginDoctorCheckContribution, PluginDoctorReport } from "@lando/sdk/plugins";
+import type { HostPlatform } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import { watcherDiagnosticFile } from "./proxy-paths.ts";
@@ -27,7 +28,7 @@ const readStoredRecord = (paths: ProxyPaths): Effect.Effect<WatcherDiagnosticRec
     Effect.catch(() => Effect.succeed(undefined)),
   );
 
-const watcherReport = (record: WatcherDiagnosticRecord): PluginDoctorReport =>
+const watcherReport = (record: WatcherDiagnosticRecord, platform: HostPlatform): PluginDoctorReport =>
   ({
     name: "router-file-watcher",
     status: "fail",
@@ -44,7 +45,7 @@ const watcherReport = (record: WatcherDiagnosticRecord): PluginDoctorReport =>
       detail: Bun.stripANSI(record.detail),
       observation: LAST_OBSERVATION,
     },
-    solutions: [...watcherRemediations(record.failureClass, record.watcherHost)],
+    solutions: [...watcherRemediations(record.failureClass, record.watcherHost, platform)],
   }) satisfies PluginDoctorReport;
 
 export const makeRouterFileWatcherCheck = (
@@ -59,7 +60,7 @@ export const makeRouterFileWatcherCheck = (
     };
     const record = yield* readRecord ? readRecord(input) : readStoredRecord(paths);
     if (record === undefined) return [];
-    return [watcherReport(record)];
+    return [watcherReport(record, input.platform)];
   }),
 });
 

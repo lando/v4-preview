@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { followLogsApp, logsApp, renderLogsAppResult } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
@@ -35,25 +35,20 @@ import {
 } from "@lando/engine/services/build-artifact-results";
 import { BuildOwner } from "@lando/engine/services/build-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream, Struct } from "effect";
+import { Cause, DateTime, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
 import { logsSpec } from "../../src/cli/command-specs/app/logs.ts";
+import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps/scratch/logs.ts";
 import { globalLogsSpec } from "../../src/cli/command-specs/meta/global/logs.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   ...Struct.omit(TestRuntimeProvider.capabilities, [
@@ -129,22 +124,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeLogsLayer = (
   overrides: {
@@ -153,6 +134,7 @@ const makeLogsLayer = (
     readonly serviceLogs?: boolean;
     readonly serviceLogSources?: boolean;
     readonly defaultProviderServiceLogs?: boolean;
+    readonly providerValues?: readonly string[];
     readonly logs?: (target: LogTarget, options: LogOptions) => Stream.Stream<LogChunk, never>;
   } = {},
 ) => {
@@ -206,7 +188,8 @@ const makeLogsLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    readAppEnvironment: () =>
+      Effect.succeed((overrides.providerValues ?? []).map((value) => Redacted.make(value))),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -257,8 +240,13 @@ const makeLogsLayer = (
       makeTestRuntimeProviderRegistry({
         appliedPlansFor: () => Effect.succeed(overrides.applied ? [currentPlan] : []),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(defaultProviderCapabilities),
-        select: () => Effect.succeed(provider),
+        // The host provider, selected with no target, can differ from the plan's provider.
+        select: (target) => {
+          const registered = outputRegisteredTestProvider(provider, effectivePlan);
+          return Effect.succeed(
+            target === undefined ? { ...registered, capabilities: defaultProviderCapabilities } : registered,
+          );
+        },
       }),
     ),
   );
@@ -343,7 +331,7 @@ describe("lando logs", () => {
     const harness = makeLogsLayer();
     await Effect.runPromise(
       logsAppForTarget(
-        { follow: true, service: "web" },
+        { follow: true, services: [ServiceName.make("web")] },
         { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
       ).pipe(Effect.provide(harness.layer)),
     );
@@ -356,7 +344,7 @@ describe("lando logs", () => {
   test("filters by --service when set", async () => {
     const harness = makeLogsLayer();
     const result = await Effect.runPromise(
-      logsApp({ service: "database" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("database")] }).pipe(Effect.provide(harness.layer)),
     );
 
     expect(harness.logCalls.map((call) => String(call.target.service))).toEqual(["database"]);
@@ -386,7 +374,9 @@ describe("lando logs", () => {
     };
     const harness = makeLogsLayer({ appPlan: planWithSources });
 
-    await Effect.runPromise(logsApp({ service: "web" }).pipe(Effect.provide(harness.layer)));
+    await Effect.runPromise(
+      logsApp({ services: [ServiceName.make("web")] }).pipe(Effect.provide(harness.layer)),
+    );
 
     expect(harness.logCalls[0]?.options.sources).toEqual(webLogSources);
   });
@@ -411,7 +401,9 @@ describe("lando logs", () => {
     };
     const harness = makeLogsLayer({ appPlan: planWithSources, serviceLogSources: false });
 
-    await Effect.runPromise(logsApp({ service: "web" }).pipe(Effect.provide(harness.layer)));
+    await Effect.runPromise(
+      logsApp({ services: [ServiceName.make("web")] }).pipe(Effect.provide(harness.layer)),
+    );
 
     expect(harness.logCalls[0]?.options.sources).toEqual([redirectSource]);
   });
@@ -419,7 +411,9 @@ describe("lando logs", () => {
   test("passes an empty log source list when a fresh plan has no resolved sources", async () => {
     const harness = makeLogsLayer();
 
-    await Effect.runPromise(logsApp({ service: "web" }).pipe(Effect.provide(harness.layer)));
+    await Effect.runPromise(
+      logsApp({ services: [ServiceName.make("web")] }).pipe(Effect.provide(harness.layer)),
+    );
 
     expect(harness.logCalls[0]?.options.sources).toEqual([]);
   });
@@ -448,7 +442,9 @@ describe("lando logs", () => {
     const harness = makeLogsLayer({ appPlan: withWebSources([appFile, other]) });
 
     await Effect.runPromise(
-      logsApp({ service: "web", source: "app-file" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("web")], source: "app-file" }).pipe(
+        Effect.provide(harness.layer),
+      ),
     );
 
     expect(harness.logCalls[0]?.options.sources).toEqual([appFile]);
@@ -465,7 +461,7 @@ describe("lando logs", () => {
     const harness = makeLogsLayer({ appPlan: withWebSources([appFile]) });
 
     await Effect.runPromise(
-      logsApp({ service: "web", source: "console" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("web")], source: "console" }).pipe(Effect.provide(harness.layer)),
     );
 
     expect(harness.logCalls[0]?.options.sources).toEqual([]);
@@ -508,7 +504,7 @@ describe("lando logs", () => {
     const harness = makeLogsLayer({ appPlan: withWebSources([access]) });
 
     const result = await Effect.runPromise(
-      logsApp({ service: "web", source: "access" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("web")], source: "access" }).pipe(Effect.provide(harness.layer)),
     );
 
     expect(harness.logCalls[0]?.options.sources).toEqual([access]);
@@ -526,7 +522,9 @@ describe("lando logs", () => {
     const harness = makeLogsLayer({ appPlan: withWebSources([appFile]), serviceLogSources: false });
 
     const exit = await Effect.runPromiseExit(
-      logsApp({ service: "web", source: "app-file" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("web")], source: "app-file" }).pipe(
+        Effect.provide(harness.layer),
+      ),
     );
 
     expect(harness.logCalls).toEqual([]);
@@ -553,7 +551,7 @@ describe("lando logs", () => {
     const harness = makeLogsLayer({ appPlan: withWebSources([appFile]) });
 
     const exit = await Effect.runPromiseExit(
-      logsApp({ service: "web", source: "nope" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("web")], source: "nope" }).pipe(Effect.provide(harness.layer)),
     );
 
     expect(harness.logCalls).toEqual([]);
@@ -585,7 +583,7 @@ describe("lando logs", () => {
   });
 
   test("reports empty build history without prescribing a forced rebuild", () => {
-    const rendered = renderLogsAppResult({ app: "test-logs", lines: [] }, true);
+    const rendered = renderLogsAppResult({ app: "test-logs", lines: [] }, { buildOutput: true });
 
     expect(rendered).toContain("test-logs");
     expect(rendered).toContain("no recorded build output");
@@ -613,17 +611,20 @@ describe("lando logs", () => {
         ]),
     });
     const io = createBufferedRendererIO({ isTTY: false });
-    await runWithRendererHandling(followLogsApp({ follow: true, service: "web", source: "app-file" }), {
-      runtime: harness.layer,
-      rendererMode: "json",
-      resultFormat: "json",
-      command: "app:logs",
-      resultSchema: LogsAppResult,
-      streaming: StreamFrame,
-      streamingMode: "live",
-      io,
-      formatError: ({ error }) => String(error),
-    });
+    await runWithRendererHandling(
+      followLogsApp({ follow: true, services: [ServiceName.make("web")], source: "app-file" }),
+      {
+        runtime: harness.layer,
+        rendererMode: "json",
+        resultFormat: "json",
+        command: "app:logs",
+        resultSchema: LogsAppResult,
+        streaming: StreamFrame,
+        streamingMode: "live",
+        io,
+        formatError: ({ error }) => String(error),
+      },
+    );
 
     const frames = io.stdoutLines().map((line) => JSON.parse(line) as { _tag: string; source?: string });
     const sourced = frames.find((frame) => frame._tag === "stdout" && frame.source === "app-file");
@@ -821,6 +822,52 @@ describe("lando logs", () => {
     expect(released).toBe(true);
   });
 
+  test("Ctrl+C on a CLI log follower cancels the command rather than returning a result", async () => {
+    // Given a CLI follow whose run input and command boundary share one SIGINT signal, as the CLI wires them.
+    let released = false;
+    const controller = new AbortController();
+    let ticks = 0;
+    const infinite = (target: LogTarget): Stream.Stream<LogChunk, never> =>
+      Stream.fromEffectRepeat(
+        Effect.sync(() => {
+          ticks += 1;
+          if (ticks === 3) controller.abort("SIGINT");
+          return { service: target.service, stream: "stdout" as const, line: "tick" };
+        }),
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            released = true;
+          }),
+        ),
+      );
+    const harness = makeLogsLayer({ serviceLogs: true, logs: infinite });
+    const io = createBufferedRendererIO({ isTTY: false });
+    const codes: number[] = [];
+    // When SIGINT arrives while the follow runs.
+    await runWithRendererHandling(followLogsApp({ follow: true, signal: controller.signal }), {
+      runtime: harness.layer,
+      signal: controller.signal,
+      rendererMode: "json",
+      resultFormat: "json",
+      command: "app:logs",
+      resultSchema: LogsAppResult,
+      streaming: StreamFrame,
+      streamingMode: "live",
+      io,
+      setExitCode: (code) => codes.push(code),
+      formatError: ({ error }) => String(error),
+    });
+    // Then the command ends as interrupted with exit 130 and the provider stream is released.
+    const terminal = Schema.decodeUnknownSync(StreamFrame)(JSON.parse(io.stdoutLines().at(-1) ?? "null"));
+    expect(terminal).toMatchObject({
+      _tag: "result",
+      envelope: { ok: false, error: { _tag: "CommandInterruptedError", signal: "SIGINT" } },
+    });
+    expect(codes).toEqual([130]);
+    expect(released).toBe(true);
+  });
+
   test("followLogsApp without options.signal stays cancellable via Effect interruption with Scope cleanup", async () => {
     let released = false;
     const infinite = (target: LogTarget): Stream.Stream<LogChunk, never> =>
@@ -895,7 +942,7 @@ describe("lando logs", () => {
   test("fails with available service list when --service does not match the plan", async () => {
     const harness = makeLogsLayer();
     const exit = await Effect.runPromiseExit(
-      logsApp({ service: "nope" }).pipe(Effect.provide(harness.layer)),
+      logsApp({ services: [ServiceName.make("nope")] }).pipe(Effect.provide(harness.layer)),
     );
 
     expect(harness.logCalls).toEqual([]);
@@ -989,12 +1036,13 @@ describe("lando logs", () => {
     }
   });
 
-  test.each(["follow", "since", "source"] as const)(
+  test.each(["follow", "since", "source", "timestamps"] as const)(
     "source CLI rejects --build with --%s as a usage error",
     async (flag) => {
       await withTempCwd(async (dir) => {
         await writeFile(join(dir, ".lando.yml"), "name: test-logs-build\nservices: {}\n");
-        const value = flag === "follow" ? [] : [flag === "since" ? "15m" : "console"];
+        const value =
+          flag === "follow" || flag === "timestamps" ? [] : [flag === "since" ? "15m" : "console"];
         const result = await runCli(["logs", "--build", `--${flag}`, ...value], dir);
 
         expect(result.exitCode).toBe(2);
@@ -1025,6 +1073,227 @@ describe("lando logs", () => {
       expect(result.stderr).not.toContain("NotImplementedError");
       expect(result.stderr).toContain("since");
     });
+  });
+
+  const cache: ServicePlan = { ...database, name: ServiceName.make("cache") };
+  const threeServicePlan: AppPlan = {
+    ...plan,
+    services: { [web.name]: web, [database.name]: database, [cache.name]: cache },
+  };
+
+  /** Runs the logs spec through the CLI boundary and returns the IO it wrote to. */
+  const runLogsSpec = async (
+    harness: ReturnType<typeof makeLogsLayer>,
+    flags: Readonly<Record<string, unknown>>,
+    format: "text" | "json" | "yaml" = "text",
+  ) => {
+    const io = createBufferedRendererIO({ isTTY: false });
+    const input = { flags };
+    await runWithRendererHandling(logsSpec.run(input), {
+      // Match native dispatch: LandoCommandSpec erases the command's service requirement to unknown.
+      runtime: harness.layer as Layer.Layer<unknown>,
+      rendererMode: format === "json" ? "json" : "plain",
+      resultFormat: format,
+      command: logsSpec.id,
+      resultSchema: LogsAppResult,
+      streaming: StreamFrame,
+      ...(flags.follow === true ? { streamingMode: "live" as const } : {}),
+      ...(logsSpec.streamFrames === undefined ? {} : { streamFrames: logsSpec.streamFrames }),
+      render: (result, context) => logsSpec.render?.(result, input, context),
+      formatError: ({ error }) => String(error),
+      io,
+    });
+    return io;
+  };
+
+  const outputLines = (io: Awaited<ReturnType<typeof runLogsSpec>>): ReadonlyArray<string> =>
+    [...io.stdoutLines(), ...io.stderrLines()].filter((line) => line.length > 0);
+
+  const modes = [
+    ["a collected read", {}],
+    ["a follow", { follow: true }],
+  ] as const;
+
+  test.each(modes)("%s shows only the services a repeated --service names", async (_label, mode) => {
+    // Given an app with three services.
+    const harness = makeLogsLayer({ appPlan: threeServicePlan });
+
+    // When two are named, out of plan order and one of them twice.
+    const io = await runLogsSpec(harness, { ...mode, service: ["cache", "web", "cache"] });
+
+    // Then each named service is read once, in plan order, and the third is left out.
+    expect(harness.logCalls.map((call) => String(call.target.service))).toEqual(["web", "cache"]);
+    expect([...outputLines(io)].sort()).toEqual([
+      "cache stderr: cache warn",
+      "cache stdout: cache line 1",
+      "web stderr: web warn",
+      "web stdout: web line 1",
+    ]);
+  });
+
+  test("names the first unknown service among several and reads none of them", async () => {
+    const harness = makeLogsLayer({ appPlan: threeServicePlan });
+    const exit = await Effect.runPromiseExit(
+      logsApp({ services: ["web", "nope", "also-missing"].map((name) => ServiceName.make(name)) }).pipe(
+        Effect.provide(harness.layer),
+      ),
+    );
+
+    expect(harness.logCalls).toEqual([]);
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) return;
+    expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+      value: {
+        _tag: "ToolingExecError",
+        message: "logs: service nope is not in the app plan (available: cache, database, web).",
+      },
+    });
+  });
+
+  test("rejects an empty service name instead of reading every service", async () => {
+    const harness = makeLogsLayer();
+    const exit = await Effect.runPromiseExit(
+      logsApp({ services: [ServiceName.make("")] }).pipe(Effect.provide(harness.layer)),
+    );
+
+    expect(harness.logCalls).toEqual([]);
+    expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  const listeningAt = "2026-05-15T09:30:00.123Z";
+  const stampedLogs = (target: LogTarget): Stream.Stream<LogChunk, never> =>
+    Stream.fromIterable([
+      {
+        service: target.service,
+        stream: "stdout" as const,
+        line: "listening",
+        timestamp: new Date(listeningAt),
+      },
+      { service: target.service, stream: "stdout" as const, line: "no clock" },
+    ]);
+
+  test.each(modes)("%s shows each line's timestamp only with --timestamps", async (_label, mode) => {
+    // Given a service whose first line carries a timestamp and whose second does not.
+    const flags = { ...mode, service: ["web"] };
+
+    // When the logs are read with and without --timestamps.
+    const stamped = await runLogsSpec(makeLogsLayer({ logs: stampedLogs }), { ...flags, timestamps: true });
+    const plain = await runLogsSpec(makeLogsLayer({ logs: stampedLogs }), flags);
+
+    // Then the timestamp sits between the label and the line, and a line without one is unchanged.
+    expect(outputLines(stamped)).toEqual([`web stdout: ${listeningAt} listening`, "web stdout: no clock"]);
+    expect(outputLines(plain)).toEqual(["web stdout: listening", "web stdout: no clock"]);
+  });
+
+  test.each([
+    ["a collected JSON read", {}, "json"],
+    ["a JSON follow", { follow: true }, "json"],
+    ["a collected YAML read", {}, "yaml"],
+  ] as const)("%s is unchanged by --timestamps", async (_label, mode, format) => {
+    const flags = { ...mode, service: ["web"] };
+
+    const stamped = await runLogsSpec(
+      makeLogsLayer({ logs: stampedLogs }),
+      { ...flags, timestamps: true },
+      format,
+    );
+    const plain = await runLogsSpec(makeLogsLayer({ logs: stampedLogs }), flags, format);
+
+    expect(stamped.stdout()).toContain("listening");
+    expect(stamped.stdout()).toBe(plain.stdout());
+  });
+
+  test.each(modes)(
+    "%s gives a masked multi-line secret its first line's timestamp and leaves later lines theirs",
+    async (_label, mode) => {
+      // Given a quoted password written across three lines, each a second apart, then one more line.
+      const lines = ['password="first', "canary-spanning-log-secret", 'last"', "after"];
+      const at = (second: number) => `2026-05-15T09:30:0${second}.000Z`;
+      const harness = makeLogsLayer({
+        logs: (target) =>
+          Stream.fromIterable(
+            lines.map((line, index) => ({
+              service: target.service,
+              stream: "stdout" as const,
+              line,
+              timestamp: new Date(at(index)),
+            })),
+          ),
+      });
+
+      // When the logs are read with timestamps.
+      const io = await runLogsSpec(harness, { ...mode, service: ["web"], timestamps: true });
+
+      // Then the masked value stands in for its three lines at the first one's time.
+      expect(outputLines(io)).toEqual([
+        `web stdout: ${at(0)} password=[redacted]`,
+        `web stdout: ${at(3)} after`,
+      ]);
+    },
+  );
+
+  test.each([
+    ...modes.map(([label, mode]) => [label, mode, "text"] as const),
+    ["a collected JSON read", {}, "json"] as const,
+  ])(
+    "%s preserves timestamps after registered multiline values merge records",
+    async (_label, mode, format) => {
+      const lines = ["alpha123", "beta123 gamma123", "not-delta", "after"];
+      const at = (second: number) => `2026-05-15T09:30:0${second}.000Z`;
+      const harness = makeLogsLayer({
+        providerValues: ["alpha123\nbeta123", "gamma123\ndelta123"],
+        logs: (target) =>
+          Stream.fromIterable(
+            lines.map((line, index) => ({
+              service: target.service,
+              stream: "stdout" as const,
+              line,
+              timestamp: new Date(at(index)),
+            })),
+          ),
+      });
+      const io = await runLogsSpec(harness, { ...mode, service: ["web"], timestamps: true }, format);
+      if (format === "json") {
+        const terminal = Schema.decodeUnknownSync(StreamFrame)(JSON.parse(io.stdoutLines().at(-1) ?? "null"));
+        if (terminal._tag !== "result") throw new Error("expected terminal result frame");
+        const result = Schema.decodeUnknownSync(LogsAppResult)(terminal.envelope.result);
+        expect(result.lines).toEqual([
+          { service: "web", stream: "stdout", line: "[redacted] gamma123", timestamp: Date.parse(at(0)) },
+          { service: "web", stream: "stdout", line: "not-delta", timestamp: Date.parse(at(2)) },
+          { service: "web", stream: "stdout", line: "after", timestamp: Date.parse(at(3)) },
+        ]);
+        return;
+      }
+      expect(outputLines(io)).toEqual([
+        `web stdout: ${at(0)} [redacted] gamma123`,
+        `web stdout: ${at(2)} not-delta`,
+        `web stdout: ${at(3)} after`,
+      ]);
+    },
+  );
+
+  test.each([
+    ["global", globalLogsSpec],
+    ["scratch", appsScratchLogsSpec],
+  ] as const)("%s logs render an empty result as no log lines", (_label, spec) => {
+    expect(spec.render?.({ app: "demo", lines: [] }, { flags: {} })).toBe("demo (no log lines)");
+  });
+
+  test.each([
+    ["global", globalLogsSpec],
+    ["scratch", appsScratchLogsSpec],
+  ] as const)("%s logs render timestamps only with --timestamps", (_label, spec) => {
+    const result = {
+      app: "demo",
+      lines: [
+        { service: "web", stream: "stdout" as const, line: "listening", timestamp: Date.parse(listeningAt) },
+      ],
+    };
+
+    expect(spec.render?.(result, { flags: { timestamps: true } })).toBe(
+      `web stdout: ${listeningAt} listening`,
+    );
+    expect(spec.render?.(result, { flags: {} })).toBe("web stdout: listening");
   });
 });
 

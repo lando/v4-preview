@@ -86,3 +86,53 @@ test("rejects an absent root materialized through a different physical parent", 
   await symlink(second, alias);
   expect((await Effect.runPromise(Effect.result(prepared.verify)))._tag).toBe("Failure");
 });
+
+const BOM = "\ufeff";
+const bomLayouts = [
+  ["root layer", { ".lando.yml": "name: global\n" }, ".lando.yml"],
+  [
+    "local include",
+    {
+      ".lando.yml": "includes: [fragment.yml]\n",
+      "fragment.yml": "services:\n  custom:\n    type: compose\n    image: custom:v1\n",
+    },
+    "fragment.yml",
+  ],
+  [
+    "tooling include",
+    {
+      ".lando.yml": "toolingIncludes:\n  ns:\n    file: ./tasks.yml\n",
+      "tasks.yml": "tooling:\n  task: echo hi\n",
+    },
+    "tasks.yml",
+  ],
+] as const;
+const writeLayout = async (files: Readonly<Record<string, string>>, bomFile: string, withBom: boolean) => {
+  for (const [file, content] of Object.entries(files))
+    await writeFile(join(directory, file), file === bomFile && withBom ? `${BOM}${content}` : content);
+};
+
+test.each(bomLayouts)("prepares and verifies an unchanged BOM-prefixed %s", async (_name, files, bomFile) => {
+  await writeLayout(files, bomFile, true);
+  const prepared = await prepare(directory);
+  expect((await Effect.runPromise(Effect.result(prepared.verify)))._tag).toBe("Success");
+});
+
+test.each(
+  bomLayouts.flatMap(([name, files, bomFile]) =>
+    [true, false].map(
+      (before) =>
+        [
+          `${before ? "removing a BOM from" : "adding a BOM to"} the ${name}`,
+          files,
+          bomFile,
+          before,
+        ] as const,
+    ),
+  ),
+)("rejects %s after preparation", async (_name, files, bomFile, before) => {
+  await writeLayout(files, bomFile, before);
+  const prepared = await prepare(directory);
+  await writeLayout(files, bomFile, !before);
+  expect((await Effect.runPromise(Effect.result(prepared.verify)))._tag).toBe("Failure");
+});

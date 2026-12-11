@@ -9,7 +9,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { DateTime, Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
 import {
   HOST_PROXY_CONTRACT_LABEL,
@@ -17,8 +17,7 @@ import {
   containerIntegrationLabels,
   hostProxyContractDigest,
 } from "../src/labels.ts";
-import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
+import { commonContainerLabels, containerCreateBodyFragment } from "../src/service-create-request.ts";
 
 const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "agent-labels", runtime: 4 as const };
 const service: ServicePlan = {
@@ -61,17 +60,15 @@ const cases = [
 ] as const;
 
 test.each([...cases])(
-  "stamps $label from exact injection evidence in both create paths",
+  "stamps $label from exact injection evidence on the create request",
   ({ label, environment }) => {
     // Given
     const selected = { ...service, environment, extensions: { compose: { labels: { [label]: "forged" } } } };
     const applied = { ...plan, services: { [selected.name]: selected } };
     // When
-    const body = containerCreateBodyFragment(applied, selected);
-    const compose = renderCompose(applied, { providerId: "podman", remediation: "Retry.", env: {} });
+    const body = Result.getOrThrow(containerCreateBodyFragment(applied, selected));
     // Then
     expect(body).toMatchObject({ Labels: { [label]: "true" } });
-    expect(compose).toContain(`${label}: "true"`);
   },
 );
 
@@ -96,7 +93,7 @@ for (const { label, environment } of cases) {
         extensions: { compose: { labels: { [label]: "true", keep: "user" } } },
       };
       // When
-      const labels = commonContainerLabels(plan, selected, { [label]: "true" });
+      const labels = Result.getOrThrow(commonContainerLabels(plan, selected, { [label]: "true" }));
       // Then
       expect(labels[label]).toBeUndefined();
       expect(labels.keep).toBe("user");
@@ -106,18 +103,18 @@ for (const { label, environment } of cases) {
 
 test.each([...cases])("ignores $label session metadata in normalized fingerprints", ({ label }) => {
   // Given
-  const baseline = createConfigFingerprint(plan, service, {});
+  const baseline = Result.getOrThrow(createConfigFingerprint(plan, service, {}));
   // When
-  const marked = createConfigFingerprint(plan, service, { [label]: "true" });
+  const marked = Result.getOrThrow(createConfigFingerprint(plan, service, { [label]: "true" }));
   // Then
   expect(marked).toBe(baseline);
 });
 
 test.each([...cases])("keeps $label activation out of normalized create identity", ({ environment }) => {
   // Given
-  const baseline = commonContainerLabels(plan, service)[CREATE_CONFIG_LABEL];
+  const baseline = Result.getOrThrow(commonContainerLabels(plan, service))[CREATE_CONFIG_LABEL];
   // When
-  const labels = commonContainerLabels(plan, { ...service, environment });
+  const labels = Result.getOrThrow(commonContainerLabels(plan, { ...service, environment }));
   // Then
   expect(labels[CREATE_CONFIG_LABEL]).toBe(baseline);
 });
@@ -125,7 +122,8 @@ test.each([...cases])("keeps $label activation out of normalized create identity
 const gpgSocket = "/run/lando/gpg-agent/S.gpg-agent";
 const gpgKeyring = "/run/lando/gpg-agent-keys";
 const gpgTargets = ["/run/lando/gpg-agent", gpgKeyring] as const;
-const fingerprint = (selected: ServicePlan) => commonContainerLabels(plan, selected)[CREATE_CONFIG_LABEL];
+const fingerprint = (selected: ServicePlan) =>
+  Result.getOrThrow(commonContainerLabels(plan, selected))[CREATE_CONFIG_LABEL];
 
 for (const keyring of [undefined, "/user/keyring"]) {
   const environment = {
@@ -234,13 +232,11 @@ test("stamps host-proxy contract label only from a trusted transport extension d
   };
   const applied = { ...plan, services: { [selected.name]: selected } };
   // When
-  const body = containerCreateBodyFragment(applied, selected);
-  const compose = renderCompose(applied, { providerId: "podman", remediation: "Retry.", env: {} });
-  const labels = commonContainerLabels(plan, selected);
-  // Then both provider paths emit the trusted digest and reject the authored spoof.
+  const body = Result.getOrThrow(containerCreateBodyFragment(applied, selected));
+  const labels = Result.getOrThrow(commonContainerLabels(plan, selected));
+  // Then
   expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBe(digest);
   expect(body).toMatchObject({ Labels: { [HOST_PROXY_CONTRACT_LABEL]: digest } });
-  expect(compose).toContain(`${HOST_PROXY_CONTRACT_LABEL}: "${digest}"`);
 });
 
 const hostProxyEnvironments: readonly ServicePlan["environment"][] = [
@@ -262,7 +258,9 @@ test.each(hostProxyEnvironments)(
       extensions: { compose: { labels: { [HOST_PROXY_CONTRACT_LABEL]: "spoofed", keep: "user" } } },
     };
     // When
-    const labels = commonContainerLabels(plan, selected, { [HOST_PROXY_CONTRACT_LABEL]: "caller-spoof" });
+    const labels = Result.getOrThrow(
+      commonContainerLabels(plan, selected, { [HOST_PROXY_CONTRACT_LABEL]: "caller-spoof" }),
+    );
     // Then neither env nor authored labels can emit the session marker.
     expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBeUndefined();
     expect(labels.keep).toBe("user");
@@ -306,11 +304,13 @@ test("accepts a 16-char lowercase hex contractDigest from the transport extensio
 
 test("ignores host-proxy session metadata in normalized fingerprints", () => {
   // Given
-  const baseline = createConfigFingerprint(plan, service, {});
+  const baseline = Result.getOrThrow(createConfigFingerprint(plan, service, {}));
   // When a session marker appears only as a label argument
-  const marked = createConfigFingerprint(plan, service, {
-    [HOST_PROXY_CONTRACT_LABEL]: contractDigestOf("s"),
-  });
+  const marked = Result.getOrThrow(
+    createConfigFingerprint(plan, service, {
+      [HOST_PROXY_CONTRACT_LABEL]: contractDigestOf("s"),
+    }),
+  );
   // Then the create identity is unchanged
   expect(marked).toBe(baseline);
 });

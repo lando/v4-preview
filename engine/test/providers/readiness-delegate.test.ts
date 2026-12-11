@@ -79,6 +79,41 @@ test.each(["host", "service"] as const)(
   },
 );
 
+test("apply delegates an attempt for a dependency outside the apply with a plan that names it", async () => {
+  // Given: the apply names only web; db is in the completion plan alone.
+  const db = ServiceName.make("db");
+  const full = planWith({ web: [], db: [] }, { db: { readiness: probe } });
+  const dbPlan = full.services[db];
+  const webPlan = full.services[web];
+  if (dbPlan === undefined || webPlan === undefined) throw new TypeError("Expected services");
+  const selected = { ...full, services: { [web]: webPlan } };
+  const seen: unknown[] = [];
+  const runtime: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    apply: (_plan, options) => {
+      const delegate = options.executeReadinessAttempt;
+      return delegate === undefined
+        ? Effect.die("Missing attempt delegate")
+        : delegate(db, probe).pipe(Effect.as({ changed: false }));
+    },
+    exec: (target) =>
+      Effect.sync(() => {
+        seen.push({ service: target.service, planned: target.plan?.services[target.service] });
+        return { exitCode: 0, stdout: "", stderr: "" };
+      }),
+  };
+  // When
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const registry = yield* RuntimeProviderRegistry;
+      const provider = yield* registry.select(selected);
+      yield* provider.apply(selected, { reconcile: false, completionPlan: full });
+    }).pipe(Effect.scoped, Effect.provide(registryLayer(runtime))),
+  );
+  // Then
+  expect(seen).toEqual([{ service: db, planned: dbPlan }]);
+});
+
 test("missing host runners fail before invoking provider apply", async () => {
   // Given
   const plan = planWith({ web: [] }, { web: { readiness: { ...probe, executionTarget: "host" } } });

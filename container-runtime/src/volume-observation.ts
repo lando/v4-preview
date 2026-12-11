@@ -107,7 +107,7 @@ export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
       ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
     });
   },
-  (effect, provider, ref, options = undefined) =>
+  (effect, provider, ref, options?) =>
     Effect.catchTag(effect, "SchemaError", (cause) =>
       Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
     ).pipe(

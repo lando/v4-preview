@@ -2,7 +2,7 @@ import { ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
-import { missingApi, missingService } from "../engine-errors.ts";
+import { missingApi, missingRequest, missingService } from "../engine-errors.ts";
 import { type ExecSupervisionOptions, supervisedExecStream } from "../exec-supervision.ts";
 import {
   CRUN_EXEC_DENIED,
@@ -13,13 +13,14 @@ import {
 import {
   type ExecOptions as TransportOptions,
   isPodmanAttachCopyError,
-  prepareExecCommand,
   execStream as transportExecStream,
 } from "./exec-transport.ts";
 
 export interface ExecOptions extends TransportOptions, ExecSupervisionOptions {
   /** The engine is known to fail execs with crun's oom_score_adj denial (`LANDO_CRUN_EXEC_DENIED`). */
   readonly crunExecDenied?: boolean;
+  /** An internal probe or control command: dispatch straight to the transport, never supervised. */
+  readonly raw?: boolean;
 }
 
 // Podman's exit status when the OCI runtime could not start the exec'd command.
@@ -71,7 +72,22 @@ export const execStream = (
     if (plan.services[target.service] === undefined)
       return Stream.fail(missingService(options.ctx, target, "exec"));
     if (options.api === undefined) return Stream.fail(missingApi(options.ctx, "exec"));
-    if (command.tty === true || command.raw === true || options.raw === true)
+    // Every user command runs under the in-container supervisor so a host interruption can stop and
+    // join it. Only Lando's own probes and control execs go straight to the runtime.
+    if (command.raw === true || options.raw === true) {
+      // The transport has no engine-terminal mode: an internal command that asks for one would run
+      // without its terminal and silently change behaviour.
+      if (command.tty === true)
+        return Stream.fail(
+          missingRequest(
+            options.ctx,
+            "exec",
+            "A raw exec command cannot request an engine terminal; only supervised user commands carry terminal intent.",
+          ),
+        );
+      // A target pin binds dispatch to that native container: address the exec by id, so a container
+      // recreated since activation cannot receive the command and a missing one fails as absent
+      // instead of falling back to the service name.
       return withCrunExecDenial(
         target,
         options,
@@ -80,15 +96,8 @@ export const execStream = (
           ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
         }),
       );
-    return withCrunExecDenial(
-      target,
-      options,
-      supervisedExecStream(plan, target, command, {
-        ...options,
-        prepareCommand: (containerId) =>
-          prepareExecCommand(plan, target, command, { ...options, containerId }),
-      }),
-    );
+    }
+    return withCrunExecDenial(target, options, supervisedExecStream(plan, target, command, options));
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));
 
 export const exec = Effect.fn("RuntimeProvider.exec")(function* (

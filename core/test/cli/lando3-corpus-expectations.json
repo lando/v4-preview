@@ -217,12 +217,6 @@
         {
           "sourceId": "core/examples/build/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "appserver", "build"],
-          "message": "Lando artifact/app hooks cannot share a build block with Compose build intent."
-        },
-        {
-          "sourceId": "core/examples/build/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "appserver", "build", 1],
           "message": "Build and run hooks must be plain command strings; tagged references are not read."
         }
@@ -449,41 +443,25 @@
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "buildx", "image", "ssh"],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "buildkit", "image", "ssh"],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "Lando 4 image builds cannot use your SSH agent or keys, so RUN --mount=type=ssh fails."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 11],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
+          "message": "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 12],
-          "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "core/examples/lando-v4",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "core/examples/lando-v4/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "web-1", "build"],
-          "message": "Lando artifact/app hooks cannot share a build block with Compose build intent."
+          "message": "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts."
         }
       ]
     },
@@ -611,7 +589,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -685,7 +663,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -725,13 +703,13 @@
           "sourceId": "core/examples/storage/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "db", "storage", 3, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         },
         {
           "sourceId": "core/examples/storage/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "alpine", "persistent-storage", 2, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         }
       ]
     },
@@ -747,7 +725,7 @@
           "sourceId": "core/examples/storage/app2/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "alpine", "storage", 0, "scope"],
-          "message": "Lando 4 does not support global data storage"
+          "message": "Lando 4 does not share a data store across apps."
         }
       ]
     },

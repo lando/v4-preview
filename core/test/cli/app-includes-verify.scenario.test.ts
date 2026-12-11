@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { IncludeVerifyReport } from "@lando/core/cli/operations";
 
 import { AppIncludesVerifyResultSchema, renderIncludesVerifyResult } from "@lando/core/cli/operations";
@@ -11,15 +11,7 @@ import { appIncludesVerifySpec } from "../../src/cli/command-specs/app/includes/
 import { appIncludesVerify } from "../../src/cli/commands/app-includes-verify.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
   const envelope = JSON.parse(stdout) as { readonly ok?: boolean; readonly result?: unknown };
@@ -150,20 +142,8 @@ test("verifies locked sources from both base and canonical include trees", async
   });
 });
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const restoreExitCode = <T>(run: () => T): T => {
   const previous = process.exitCode;

@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { landofileRuntimeInputs } from "../../src/composition.ts";
@@ -51,7 +50,7 @@ test.each([
           ports: { ...landofileRuntimeInputs().ports, resolveUserIncludesDir: () => includesRoot },
           stateStore,
         });
-        return yield* (yield* AppPlanner).plan(landofile, TestRuntimeProvider.capabilities);
+        return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
       }).pipe(Effect.provide(layer)),
     );
     const steps = appSteps(plan);

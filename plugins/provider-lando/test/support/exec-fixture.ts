@@ -4,7 +4,6 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import {
   AbsolutePath,
   AppId,
@@ -100,9 +99,6 @@ export const makeFakeApi = (
         if (request.method === "GET" && request.path === "/exec/exec-1/json") {
           return { status: 200, body: JSON.stringify({ ExitCode: exitCode }) };
         }
-        if (request.method === "POST" && request.path.startsWith("/exec/exec-1/resize?")) {
-          return { status: 200, body: "" };
-        }
         if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
           return { status: 200, body: "[]" };
         }
@@ -118,7 +114,6 @@ export const makeFakeApi = (
       }),
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

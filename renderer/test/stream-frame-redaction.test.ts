@@ -278,6 +278,75 @@ describe("time-bounded followed-log holds", () => {
     expect(io.stderr()).toBe("app stderr [logs]: password=[redacted]\n");
   });
 
+  const at = (second: number) => `2026-05-15T09:30:0${second}.250Z`;
+  const stamped = (chunk: string, second: number) =>
+    ({ kind: "record", _tag: "stdout", chunk, service: "app", timestamp: Date.parse(at(second)) }) as const;
+
+  test("text prints a record's timestamp between its label and the line", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When one record carries a timestamp and the next does not.
+    await runTimed(
+      "text",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped("ready", 0));
+        yield* sink.emit({ kind: "record", _tag: "stdout", chunk: "bare", service: "app" });
+      }),
+    );
+    // Then
+    expect(io.stdout()).toBe(`app stdout: ${at(0)} ready\napp stdout: bare\n`);
+  });
+
+  test("JSON frames never carry a record's timestamp", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "json",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped("ready", 0));
+      }),
+    );
+    // Then
+    expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+      { _tag: "stdout", chunk: "ready\n", service: "app" },
+    ]);
+  });
+
+  test("a masked value takes its first record's timestamp and later lines keep their own", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When a quoted value stays open past the deadline, then closes two records later.
+    await runTimed(
+      "text",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped('password="first', 0));
+        yield* TestClock.adjust(500);
+        expect(io.stdout()).toBe(`app stdout: ${at(0)} password=[redacted]\n`);
+        yield* sink.emit(stamped("still inside the value", 1));
+        yield* sink.emit(stamped('last"', 2));
+        yield* sink.emit(stamped("after", 3));
+      }),
+    );
+    // Then the records the value absorbed print nothing and give up their timestamps.
+    expect(io.stdout()).toBe(`app stdout: ${at(0)} password=[redacted]\napp stdout: ${at(3)} after\n`);
+  });
+
+  test("a line whose timestamp is no valid instant prints without one", () => {
+    expect(RendererOutput.labeledOutputLine({ _tag: "stderr", service: "app" }, "ready", Number.NaN)).toBe(
+      "app stderr: ready",
+    );
+  });
+
   test("holds a split quoted JSON record until the deadline and emits one masked frame", async () => {
     // Given
     const io = createBufferedRendererIO();
@@ -387,6 +456,101 @@ describe("time-bounded followed-log holds", () => {
     );
     // Then the expired prefix is committed masked as one line.
     expect(io.stderr()).toBe("app stderr [logs]: before [redacted]\n");
+  });
+
+  test("keeps source timestamps after a multiline value merges delayed records", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["alpha123\nbeta123", "gamma123\ndelta123"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        for (const [index, chunk] of ["alpha123", "beta123 gamma123", "not-delta", "after"].entries()) {
+          yield* sink.emit({
+            kind: "record",
+            _tag: "stdout",
+            service: "app",
+            chunk,
+            timestamp: index * 1000,
+          });
+        }
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: 1970-01-01T00:00:00.000Z [redacted] gamma123\n" +
+        "app stdout: 1970-01-01T00:00:02.000Z not-delta\n" +
+        "app stdout: 1970-01-01T00:00:03.000Z after\n",
+    );
+  });
+
+  test("does not borrow a timestamp from an absorbed record when the first has none", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ kind: "record", _tag: "stdout", service: "app", chunk: "before left" });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "right after",
+          timestamp: 1000,
+        });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "later",
+          timestamp: 2000,
+        });
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: before [redacted] after\napp stdout: 1970-01-01T00:00:02.000Z later\n",
+    );
+  });
+
+  test("keeps timestamps through a registered value's expiry and continuation", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "before left",
+          timestamp: 0,
+        });
+        yield* TestClock.adjust(500);
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "right after",
+          timestamp: 1000,
+        });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "later",
+          timestamp: 2000,
+        });
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: 1970-01-01T00:00:00.000Z before [redacted]\n" +
+        "app stdout: 1970-01-01T00:00:01.000Z  after\n" +
+        "app stdout: 1970-01-01T00:00:02.000Z later\n",
+    );
   });
 
   test("finish flushes a held record and later clock advances write nothing", async () => {

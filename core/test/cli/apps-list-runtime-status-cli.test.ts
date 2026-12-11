@@ -58,7 +58,7 @@ const respondMockEngine = (
     return;
   }
   response.setHeader("content-type", "application/json");
-  if (url?.startsWith("/volumes") === true) {
+  if (url !== undefined && /^(?:\/v[\d.]+)?\/volumes(?:\?|$)/u.test(url)) {
     response.end(JSON.stringify({ Volumes: [] }));
     return;
   }

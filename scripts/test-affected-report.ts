@@ -1,5 +1,24 @@
 import type { AffectedGuideRunPlan, PlannedGuideVariant } from "./guides/affected-guide-run.ts";
+import type { AffectedGuidesSelection } from "./guides/affected-guides.ts";
 import type { Selection } from "./test-affected-selection.ts";
+
+export const formatSourceOwnershipReport = (selection: AffectedGuidesSelection): string => {
+  const prefix = "[test-affected] source ownership (advisory)";
+  if (selection.diagnostics.length > 0) return `${prefix}: unavailable (see home-guide diagnostics)`;
+  const paths = selection.sourceOwnership;
+  const mapped = paths.filter(({ owners }) => owners.length > 0).length;
+  return [
+    `${prefix}: mapped=${mapped} unmapped=${paths.length - mapped}`,
+    ...paths.map(
+      ({ path, owners }) =>
+        `  ${path} -> ${
+          owners.length === 0
+            ? "no explicit home-guide source owner"
+            : owners.map(({ feature, guide }) => `${feature}: ${guide}`).join("; ")
+        }`,
+    ),
+  ].join("\n");
+};
 
 const variantSuffix = (variant: PlannedGuideVariant): string => {
   switch (variant.state) {
@@ -31,6 +50,18 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
   }
 };
 
+const SCHEMA_CONTRACT_DIRECTORIES = [
+  "sdk/src/schema/",
+  "sdk/compatibility-exceptions/",
+  "scripts/schema-compatibility/",
+] as const;
+
+/** A schema change selects most of the suite; name the preset that batches the schema proofs. */
+export const schemaContractsHint = (changed: readonly string[]): string | undefined =>
+  changed.some((path) => SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)))
+    ? "schema changed; run bun run codegen, then bun run test:selection schema-contracts, and bun run check:schema-compatibility."
+    : undefined;
+
 /** Prints the unit selection, guide-selected paths excluded from the unmatched list. */
 export const printUnitSelection = (input: {
   readonly result: Selection;
@@ -46,7 +77,14 @@ export const printUnitSelection = (input: {
     `[test-affected] changed=${result.changed.length} eligible=${result.eligibleCount} selected=${result.selected.length}`,
   );
   console.log("[test-affected] coverage is static/heuristic and partial; CI runs full selected shards.");
+  const schemaHint = schemaContractsHint(result.changed);
+  if (schemaHint !== undefined) console.log(`[test-affected] ${schemaHint}`);
   if (result.broadReason) console.log(`[test-affected] broad selection: ${result.broadReason}`);
+  else
+    for (const [manifest, fields] of result.manifestFields)
+      console.log(
+        `[test-affected] ${manifest}: changed ${fields.join(", ") || "formatting only"}; selected only tests that read it or import a changed export`,
+      );
   for (const test of result.selected) {
     const label = result.fixtureTests.includes(test) ? " (fixture reference heuristic)" : "";
     const prior = result.priorTests.includes(test) ? " (includes base edge)" : "";

@@ -59,7 +59,7 @@ export const renderInitReview = (input: {
       "",
       "Scaffold withheld; existing files stay unchanged",
       ...review.skippedScaffold.map((path) => `  ${redact(path)}`),
-      "  Only the Landofile will be created; executable post-init actions are withheld.",
+      "  Only the Landofile will be created.",
     );
   }
   lines.push(
@@ -79,8 +79,6 @@ export const renderInitReview = (input: {
   if (routes.status === "candidate" && routes.unresolved > 0)
     lines.push(`  ${routes.unresolved} additional route declaration(s) remain unresolved.`);
   if (routes.truncated) lines.push("  Preview limit reached; additional declarations are not shown.");
-  const executable = review.actions.filter(({ type, authorized }) => type !== "message" && authorized).length;
-  if (executable > 0) lines.push("", `After writing: ${executable} authorized post-init action(s).`);
   if (review.diagnostics.length > 0) {
     const width = resolveSummaryWidth(input.columns);
     lines.push("", "Preparation notes");

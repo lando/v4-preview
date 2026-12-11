@@ -2,19 +2,30 @@ import { describe, expect, test } from "bun:test";
 
 import {
   ContainerPlanError,
-  commonContainerLabels,
-  containerCreateBodyFragment,
-  containerHostConfigFragment,
-  containerPortBindings,
-  envArrayFromRecord,
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
   mergeAppliedPlan,
   mountSuffix,
   serviceContainerName,
 } from "@lando/container-runtime/plan";
-import { AbsolutePath, type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  HealthcheckInput,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
+import {
+  commonContainerLabels,
+  containerCreateBodyFragment,
+  containerHostConfigFragment,
+  containerPortBindings,
+  envArrayFromRecord,
+} from "../src/service-create-request.ts";
+import { loweringFailure } from "./support/lowering.ts";
 
 const plan = {
   valueModel: 1,
@@ -81,7 +92,7 @@ describe("container plan helpers", () => {
       ],
     };
     // When
-    const host = containerHostConfigFragment(plan, mounted);
+    const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     // Then
     expect(host.Binds).toEqual(["lando-ssh-agent:/run/lando/ssh-agent:ro"]);
   });
@@ -122,13 +133,15 @@ describe("container plan helpers", () => {
         extensions: { compose: { configs: [{ source: "config", target: "/etc/config:v1" }] } },
       };
       // When
-      const host = containerHostConfigFragment(
-        {
-          ...plan,
-          root: AbsolutePath.make("/host"),
-          extensions: { compose: { configs: { config: { file: "config" } } } },
-        },
-        withColons,
+      const host = Result.getOrThrow(
+        containerHostConfigFragment(
+          {
+            ...plan,
+            root: AbsolutePath.make("/host"),
+            extensions: { compose: { configs: { config: { file: "config" } } } },
+          },
+          withColons,
+        ),
       );
       // Then
       expect(host.Mounts).toEqual([
@@ -159,11 +172,35 @@ describe("container plan helpers", () => {
     },
   );
 
+  test("binds the sync volume of the service that owns an accelerated mount's session", () => {
+    // Given
+    const job: ServicePlan = {
+      ...service,
+      name: ServiceName.make("web-prepare"),
+      mounts: [
+        {
+          type: "bind",
+          source: "/host/app",
+          target: PortablePath.make("/app"),
+          readOnly: false,
+          realization: "accelerated",
+          role: "app",
+          mountKey: "app-mount",
+          syncOwner: "web",
+        },
+      ],
+    };
+    // When
+    const host = Result.getOrThrow(containerHostConfigFragment(plan, job));
+    // Then
+    expect(host.Binds).toEqual(["myapp-web-app-mount:/app"]);
+  });
+
   test("omits ExtraHosts when host aliases are empty", () => {
     // Given
     const withoutAliases = { ...service, hostAliases: [] };
     // When
-    const hostConfig = containerHostConfigFragment(plan, withoutAliases);
+    const hostConfig = Result.getOrThrow(containerHostConfigFragment(plan, withoutAliases));
     // Then
     expect(hostConfig).not.toHaveProperty("ExtraHosts");
   });
@@ -184,7 +221,7 @@ describe("container plan helpers", () => {
     // Given
     const withAliases = { ...service, hostAliases: aliases };
     // When
-    const hostConfig = containerHostConfigFragment(plan, withAliases);
+    const hostConfig = Result.getOrThrow(containerHostConfigFragment(plan, withAliases));
     // Then
     expect(hostConfig.ExtraHosts).toEqual(expected);
   });
@@ -236,7 +273,9 @@ describe("container plan helpers", () => {
       },
     };
 
-    expect(commonContainerLabels(plan, serviceWithLabels, { "dev.lando.scratch": "TRUE" })).toEqual({
+    expect(
+      Result.getOrThrow(commonContainerLabels(plan, serviceWithLabels, { "dev.lando.scratch": "TRUE" })),
+    ).toEqual({
       "example.com/role": "web",
       "dev.lando.app": "app-id",
       "dev.lando.service": "web",
@@ -244,7 +283,7 @@ describe("container plan helpers", () => {
       [CREATE_CONFIG_LABEL]: expect.stringMatching(/^v4:[a-f0-9]{64}$/u),
     });
 
-    expect(containerHostConfigFragment(plan, service)).toEqual({
+    expect(Result.getOrThrow(containerHostConfigFragment(plan, service))).toEqual({
       PortBindings: { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: "38080" }] },
       Binds: ["/host/app:/app:ro", "/host/cache:/cache", "lando-cache-npm:/home/node/.npm"],
     });
@@ -265,7 +304,9 @@ describe("container plan helpers", () => {
         publication: { bindAddress: "127.0.0.1", hostPort: 30_000 },
       },
     ];
-    expect(containerHostConfigFragment(plan, unpinned, { endpoints: localCopy })).toMatchObject({
+    expect(
+      Result.getOrThrow(containerHostConfigFragment(plan, unpinned, { endpoints: localCopy })),
+    ).toMatchObject({
       PortBindings: { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: "30000" }] },
     });
     expect(unpinned.endpoints[0]).toEqual({
@@ -315,7 +356,7 @@ describe("container plan helpers", () => {
       ],
     };
 
-    const hostConfig = containerHostConfigFragment(plan, serviceWithMountOptions);
+    const hostConfig = Result.getOrThrow(containerHostConfigFragment(plan, serviceWithMountOptions));
 
     expect(hostConfig).toEqual({
       PortBindings: { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: "38080" }] },
@@ -355,7 +396,10 @@ describe("container plan helpers", () => {
       ],
     };
 
-    expect(() => containerHostConfigFragment(plan, serviceWithOverlap)).toThrow(ContainerPlanError);
+    expect(loweringFailure(containerHostConfigFragment(plan, serviceWithOverlap))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "mounts",
+    });
   });
 
   test.each([
@@ -379,7 +423,7 @@ describe("container plan helpers", () => {
         },
       ],
     };
-    const host = containerHostConfigFragment(plan, mounted);
+    const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     expect(host.Tmpfs).toEqual({ [target]: expected });
     expect(host).not.toHaveProperty("Mounts");
     expect(host).not.toHaveProperty("Binds");
@@ -399,7 +443,7 @@ describe("container plan helpers", () => {
         },
       ],
     };
-    const host = containerHostConfigFragment(plan, mounted);
+    const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     expect(host.Binds).toEqual(["vendor:/app/vendor", "/host/sdk:/app/vendor/acme/sdk"]);
   });
 
@@ -416,7 +460,7 @@ describe("container plan helpers", () => {
         { type: "tmpfs", target: PortablePath.make("/ordinary"), readOnly: false, options: "size=32m" },
       ],
     };
-    expect(containerHostConfigFragment(plan, mounted).Tmpfs).toEqual({
+    expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run:app": "ro,size=67108864,mode=1770",
       "/ordinary": "size=32m",
     });
@@ -430,7 +474,7 @@ describe("container plan helpers", () => {
         { type: "tmpfs", target: PortablePath.make("/tmp"), readOnly: false, options: "size=64m,mode=1777" },
       ],
     };
-    expect(containerHostConfigFragment(plan, mounted).Tmpfs).toEqual({
+    expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run": "",
       "/tmp": "size=64m,mode=1777",
     });
@@ -448,7 +492,7 @@ describe("container plan helpers", () => {
         },
       ],
     };
-    expect(containerHostConfigFragment(plan, mounted).Tmpfs).toEqual({
+    expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run/app": "ro,size=67108864,mode=1770",
     });
   });
@@ -461,7 +505,10 @@ describe("container plan helpers", () => {
         { type: "tmpfs", target: PortablePath.make("/tmp"), readOnly: false, options: "mode=1777" },
       ],
     };
-    expect(() => containerHostConfigFragment(plan, mounted)).toThrow(ContainerPlanError);
+    expect(loweringFailure(containerHostConfigFragment(plan, mounted))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "mounts",
+    });
   });
 
   test("rejects a Compose config grant at a planned mount target", () => {
@@ -484,7 +531,10 @@ describe("container plan helpers", () => {
       root: AbsolutePath.make("/srv/app"),
       extensions: { compose: { configs: { appini: { file: "app.ini" } } } },
     };
-    expect(() => containerHostConfigFragment(withConfig, mounted)).toThrow(ContainerPlanError);
+    expect(loweringFailure(containerHostConfigFragment(withConfig, mounted))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "mounts",
+    });
   });
 
   test("rejects acceleration without a planner mount identity", () => {
@@ -500,16 +550,21 @@ describe("container plan helpers", () => {
         },
       ],
     };
-    expect(() => containerHostConfigFragment(plan, mounted)).toThrow(ContainerPlanError);
+    expect(loweringFailure(containerHostConfigFragment(plan, mounted))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "mounts",
+    });
   });
 
   test("builds common create body fields from a ref artifact", () => {
     expect(
-      containerCreateBodyFragment(plan, service, {
-        labels: commonContainerLabels(plan, service),
-        hostConfig: containerHostConfigFragment(plan, service),
-        networkingConfig: { EndpointsConfig: { "lando-myapp": {} } },
-      }),
+      Result.getOrThrow(
+        containerCreateBodyFragment(plan, service, {
+          labels: Result.getOrThrow(commonContainerLabels(plan, service)),
+          hostConfig: Result.getOrThrow(containerHostConfigFragment(plan, service)),
+          networkingConfig: { EndpointsConfig: { "lando-myapp": {} } },
+        }),
+      ),
     ).toEqual({
       Image: "nginx:latest",
       Hostname: "lando-myapp--web",
@@ -539,6 +594,15 @@ describe("container plan helpers", () => {
     });
   });
 
+  test.each([
+    ["no artifact", undefined],
+    ["an unbuilt build spec", { kind: "build", context: "/host/app" }],
+  ] as const)("refuses to create a container from %s", (_label, artifact) => {
+    const { artifact: _built, ...rest } = service;
+    const unbuilt = (artifact === undefined ? rest : { ...rest, artifact }) as ServicePlan;
+    expect(() => containerCreateBodyFragment(plan, unbuilt)).toThrow(ContainerPlanError);
+  });
+
   test("applies extension start_interval as native StartInterval nanoseconds", () => {
     // Given a planned healthcheck with compose start_interval from Lando startIntervalSeconds.
     const withStartInterval = {
@@ -546,10 +610,94 @@ describe("container plan helpers", () => {
       extensions: { compose: { healthcheck: { start_interval: "2s" } } },
     };
     // When
-    const body = containerCreateBodyFragment(plan, withStartInterval);
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan, withStartInterval));
     // Then
     expect(body.Healthcheck).toMatchObject({
       StartInterval: 2_000_000_000,
+    });
+  });
+
+  test("sends authored Compose healthcheck durations as the integer nanoseconds the Engine API takes (#3040)", () => {
+    // Given Compose durations whose seconds are not exact binary fractions.
+    const authored = Schema.decodeUnknownSync(HealthcheckInput)({
+      test: ["CMD", "true"],
+      interval: "67ms",
+      timeout: "1001ms",
+      start_period: "1.001s",
+    });
+    if (authored === false) throw new TypeError("Expected an enabled healthcheck");
+    const timed = {
+      ...service,
+      healthcheck: {
+        kind: "command",
+        command: ["true"],
+        intervalSeconds: authored.intervalSeconds ?? 10,
+        timeoutSeconds: authored.timeoutSeconds ?? 5,
+        retries: 3,
+        startPeriodSeconds: authored.startPeriodSeconds,
+      },
+      extensions: { compose: { healthcheck: { start_interval: "1001ms" } } },
+    } as ServicePlan;
+    // When
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan, timed));
+    // Then
+    expect(body.Healthcheck).toEqual({
+      Test: ["CMD", "true"],
+      Interval: 67_000_000,
+      Timeout: 1_001_000_000,
+      Retries: 3,
+      StartPeriod: 1_001_000_000,
+      StartInterval: 1_001_000_000,
+    });
+  });
+
+  test("keeps omitted, explicit-zero, and disabled healthcheck timing distinct", () => {
+    // Given
+    const timing = { kind: "command", command: ["true"], timeoutSeconds: 1, retries: 0 } as const;
+    const omitted = { ...service, healthcheck: { ...timing, intervalSeconds: 0 } };
+    const explicitZero = {
+      ...service,
+      healthcheck: { ...timing, intervalSeconds: 0, startPeriodSeconds: 0 },
+    };
+    const disabled = {
+      ...service,
+      healthcheck: { ...timing, kind: "none", intervalSeconds: 0 },
+    } as ServicePlan;
+    // When / Then
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, omitted)).Healthcheck).not.toHaveProperty(
+      "StartPeriod",
+    );
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, omitted)).Healthcheck).not.toHaveProperty(
+      "StartInterval",
+    );
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, explicitZero)).Healthcheck).toMatchObject({
+      Interval: 0,
+      StartPeriod: 0,
+    });
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, disabled)).Healthcheck).toEqual({
+      Test: ["NONE"],
+    });
+  });
+
+  test.each([
+    { case: "a 500us interval", healthcheck: { intervalSeconds: 0.0005 } },
+    { case: "a 1ns start period", healthcheck: { startPeriodSeconds: 1e-9 } },
+    { case: "a timeout that rounds to 0ns", healthcheck: { timeoutSeconds: 1e-10 } },
+    { case: "an interval past the safe nanosecond range", healthcheck: { intervalSeconds: 1e8 } },
+    { case: "a numeric 100ns start interval", startInterval: 1e-7 },
+    { case: "an unparseable start interval", startInterval: "soon" },
+  ])("refuses $case instead of sending 0, a float, or nothing", ({ healthcheck, startInterval }) => {
+    // Given
+    const refused = {
+      ...service,
+      healthcheck: { ...service.healthcheck, ...healthcheck },
+      extensions:
+        startInterval === undefined ? {} : { compose: { healthcheck: { start_interval: startInterval } } },
+    } as ServicePlan;
+    // When / Then
+    expect(loweringFailure(containerCreateBodyFragment(plan, refused))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "healthcheck",
     });
   });
 
@@ -558,17 +706,19 @@ describe("container plan helpers", () => {
     const selected = { ...service, name: ServiceName.make(name) };
     const containerName = serviceContainerName(plan, name);
     // When
-    const body = containerCreateBodyFragment(plan, selected, { name: containerName });
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan, selected, { name: containerName }));
     // Then
     expect(body).toMatchObject({ name: containerName, Hostname: containerName });
   });
 
   test("passes the planned runtime user through to the create body", () => {
-    expect(containerCreateBodyFragment(plan, { ...service, user: "root" })).toMatchObject({
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, { ...service, user: "root" }))).toMatchObject({
       User: "root",
     });
-    expect(containerCreateBodyFragment(plan, { ...service, user: "" })).not.toHaveProperty("User");
-    expect(containerCreateBodyFragment(plan, service)).not.toHaveProperty("User");
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, { ...service, user: "" }))).not.toHaveProperty(
+      "User",
+    );
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, service))).not.toHaveProperty("User");
   });
 
   test("uses a transient environment override without changing the service plan", () => {
@@ -576,9 +726,11 @@ describe("container plan helpers", () => {
     const plannedEnvironment = service.environment;
 
     // When
-    const body = containerCreateBodyFragment(plan, service, {
-      environment: { TOKEN: "resolved-canary" },
-    });
+    const body = Result.getOrThrow(
+      containerCreateBodyFragment(plan, service, {
+        environment: { TOKEN: "resolved-canary" },
+      }),
+    );
 
     // Then
     expect(body.Env).toEqual(["TOKEN=resolved-canary"]);
@@ -594,7 +746,7 @@ describe("container plan helpers", () => {
       },
     };
 
-    expect(containerCreateBodyFragment(plan, serviceWithLabels)).toMatchObject({
+    expect(Result.getOrThrow(containerCreateBodyFragment(plan, serviceWithLabels))).toMatchObject({
       Labels: {
         "example.com/role": "web",
         "dev.lando.app": "app-id",

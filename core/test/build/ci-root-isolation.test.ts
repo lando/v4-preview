@@ -1,15 +1,11 @@
 import { expect, test } from "bun:test";
+import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 
 import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { renderNightlyWorkflow } from "../../../scripts/build-nightly-workflow.ts";
 import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
 
-const rootKeys = [
-  "LANDO_USER_CONF_ROOT",
-  "LANDO_USER_DATA_ROOT",
-  "LANDO_USER_CACHE_ROOT",
-  "LANDO_SYSTEM_PLUGIN_ROOT",
-] as const;
+const rootKeys = Object.values(ROOT_ENV_VARIABLES);
 
 test.each([
   {

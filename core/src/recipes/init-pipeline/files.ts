@@ -61,38 +61,13 @@ export type RecipeAuxiliaryContentSource = (file: RecipeFile) => Promise<string 
 
 type RecipeAuxiliarySourceOpener = (path: string, flags: number) => Promise<FileHandle>;
 
-/**
- * Renders a `template: true` auxiliary asset.
- *
- * Auxiliary scaffolds interpolate exactly one value site, the app name, and
- * they are user-owned files rather than Landofiles: an app named `${PORT}` must
- * not turn a shell snippet in a scaffold into a substitution. So this stays a
- * literal token replacement rather than an expression evaluation.
- */
-export const renderAuxiliaryScaffold = (content: string | Uint8Array, appName: string): string => {
-  const text =
-    typeof content === "string"
-      ? content
-      : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
-  return text.replaceAll("{{ app.name }}", () => appName);
-};
-
-/**
- * Resolves the exact bytes an auxiliary entry should write, rendered when the
- * entry declares itself a template.
- */
 export const readAuxiliaryScaffoldContent = async (options: {
   readonly file: RecipeFile;
-  readonly appName: string;
   readonly contentSource?: RecipeAuxiliaryContentSource | undefined;
   readonly openSource?: RecipeAuxiliarySourceOpener | undefined;
   readonly sourceRoot?: string | undefined;
 }): Promise<string | Uint8Array> => {
-  if (options.file.when !== undefined || options.file.engine !== undefined) {
-    throw new RangeError("Auxiliary when and engine fields are not supported by recipe init.");
-  }
-  const supplied = await options.contentSource?.(options.file);
-  let content = supplied;
+  let content = await options.contentSource?.(options.file);
   if (content === undefined) {
     if (options.sourceRoot === undefined) {
       throw new RangeError("Auxiliary source requires a recipe root or content source.");
@@ -148,6 +123,5 @@ export const readAuxiliaryScaffoldContent = async (options: {
       await handle.close();
     }
   }
-  if (options.file.template !== true) return content;
-  return renderAuxiliaryScaffold(content, options.appName);
+  return content;
 };

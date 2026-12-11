@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { BuildOrchestrator, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
+import { removeAppBuildOutput } from "../../src/services/build-transcript-cleanup.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeLayer, planWith, withTempRoots } from "./build-app-runner-test-support.ts";
@@ -171,34 +172,95 @@ test("two concurrent same-key refreshes retain the sibling claim after one compl
   });
 });
 
-test("another app reuses the same image while keeping separate owner results", async () => {
+test("another app with different container settings reuses the same image while keeping separate owner results", async () => {
   await withTempRoots(async () => {
     const store = makeTestStateStore();
     const base = makeTestRuntimeProvider();
     let calls = 0;
+    let sweeps = 0;
+    const removed: string[] = [];
+    const built: string[] = [];
     const provider = {
       ...base,
       buildArtifact: (spec: Parameters<typeof base.buildArtifact>[0]) =>
         Effect.sync(() => {
           calls += 1;
+          built.push(spec.ref);
         }).pipe(Effect.andThen(base.buildArtifact(spec))),
+      listArtifacts: () =>
+        Effect.sync(() => {
+          sweeps += 1;
+          return built.map((ref) => ({ id: `id-${ref}`, refs: [ref] }));
+        }),
+      removeArtifact: (spec: Parameters<typeof base.removeArtifact>[0]) =>
+        Effect.sync(() => {
+          removed.push(spec.ref);
+          return { kind: "removed" as const };
+        }),
     };
-    const other = { ...plan, id: AppId.make("other-app"), root: AbsolutePath.make("/tmp/other-app") };
-    await Effect.runPromise(
+    // Given a second app whose service differs only in what the container is created with.
+    const web = plan.services[ServiceName.make("web")];
+    if (web === undefined) throw new TypeError("web service is missing");
+    const first = {
+      ...plan,
+      services: { [web.name]: { ...web, environment: { ALLOWED_HOSTS: "web.first.lndo.site" } } },
+    };
+    const other = {
+      ...plan,
+      id: AppId.make("other-app"),
+      root: AbsolutePath.make("/tmp/other-app"),
+      services: {
+        [web.name]: {
+          ...web,
+          environment: { ALLOWED_HOSTS: "web.other.lndo.site" },
+          command: ["serve", "--port", "3000"],
+          workingDirectory: PortablePath.make("/srv"),
+          mounts: [
+            {
+              type: "bind" as const,
+              source: AbsolutePath.make("/tmp/other-app"),
+              target: PortablePath.make("/srv"),
+              readOnly: false,
+              realization: "passthrough" as const,
+            },
+          ],
+        },
+      },
+    };
+
+    // When both apps build, then the first app is destroyed with its records purged.
+    const result = await Effect.runPromise(
       Effect.gen(function* () {
         const build = yield* BuildOrchestrator;
-        yield* build.build(plan);
-        yield* build.build(other);
+        const firstBuilt = yield* build.build(first);
+        const otherBuilt = yield* build.build(other);
+        const purged = yield* removeAppBuildOutput(BuildOwner.fromPlan(first), String(base.id), undefined, {
+          images: "remove",
+        });
+        return { firstBuilt, otherBuilt, purged };
       }).pipe(Effect.provide(makeLayer(provider, store.layer))),
     );
     const index = await Effect.runPromise(
       (await Effect.runPromise(openArtifactBuildResults(store.service))).get,
     );
+
+    // Then one image serves both apps and each keeps its own container settings.
     expect(calls).toBe(1);
-    expect(index?.results.map((result) => result.owner)).toEqual([
-      BuildOwner.fromPlan(plan).key,
-      BuildOwner.fromPlan(other).key,
-    ]);
+    expect(sweeps).toBe(2);
+    const firstService = result.firstBuilt.services[web.name];
+    const otherService = result.otherBuilt.services[web.name];
+    expect(otherService?.artifact).toEqual(firstService?.artifact);
+    expect(firstService).toMatchObject({ environment: { ALLOWED_HOSTS: "web.first.lndo.site" } });
+    expect(otherService).toMatchObject({
+      environment: { ALLOWED_HOSTS: "web.other.lndo.site" },
+      command: ["serve", "--port", "3000"],
+      workingDirectory: "/srv",
+      mounts: [{ type: "bind", target: "/srv" }],
+    });
+    // And purging the first owner keeps the image its sibling still names.
+    expect(removed).toEqual([]);
+    expect(result.purged).toMatchObject({ removed: 0, released: 0 });
+    expect(index?.results.map((entry) => entry.owner)).toEqual([BuildOwner.fromPlan(other).key]);
   });
 });
 

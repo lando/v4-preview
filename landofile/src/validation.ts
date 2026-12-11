@@ -7,13 +7,12 @@ import {
   LandofileShape,
   type ValidationIssue,
   type ValidationIssuePath,
-  formatValidationIssueLine,
-  formatValidationIssuePath,
   schemaIssueLeaves,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import type { LandofileProvenance } from "./provenance.ts";
+import type { LandofileProvenance, SourceDocument } from "./provenance.ts";
+import { issueCoordinates } from "./source-coordinates.ts";
 import { landofileIssuesFromSchema, valueAtPath } from "./validation-suggestions.ts";
 import { isValidSemverRange } from "./version-constraint.ts";
 
@@ -69,17 +68,6 @@ const displayPath = (file: string, appRoot: string): string => {
   return escapeHumanPath(shown);
 };
 
-const oneLine = (issue: ValidationIssue, appRoot: string): string => {
-  const source = issue.source;
-  if (source === undefined || !("file" in source) || isAuthoredSource(issue)) {
-    return formatValidationIssueLine(issue);
-  }
-  const file = displayPath(source.file, appRoot);
-  const location = formatValidationIssuePath(source.path);
-  const detail = formatValidationIssueLine({ ...issue, message: issue.message.replace(/\.$/u, "") });
-  return `${detail} (${file}${location.length === 0 ? "" : `: ${location}`})`;
-};
-
 const defaultHeadline = (issues: ReadonlyArray<ValidationIssue>, appRoot: string): string => {
   if (issues.every(isAuthoredSource)) return "Landofile has invalid values";
 
@@ -103,25 +91,21 @@ export const landofileValidationError = (
     readonly remediation?: string;
     /** Canonical app root for human project-file paths. Defaults to dirname(file). */
     readonly appRoot?: string;
-    /** Optional `file:line` prefix for an issue whose source carries a line. */
-    readonly location?: (issue: ValidationIssue) => string | undefined;
+    readonly documents?: readonly SourceDocument[];
   },
 ): LandofileValidationError => {
   const appRoot = framing?.appRoot ?? dirname(file);
   const headline = framing?.headline ?? defaultHeadline(issues, appRoot);
   const remediation = framing?.remediation ?? "Fix each listed value.";
-  const lines = issues
-    .map((issue) => {
-      const location = framing?.location?.(issue);
-      const detail = oneLine(issue, appRoot).replace(/\.$/, "");
-      return location === undefined ? detail : `${location}: ${detail}`;
-    })
-    .join("; ");
+  const documents = framing?.documents;
   return new LandofileValidationError({
     file: primaryIssueFile(issues, file),
-    issues,
+    issues:
+      documents === undefined
+        ? issues
+        : issues.map((issue) => ({ ...issue, ...issueCoordinates(issue.source, documents) })),
     remediation,
-    message: `${headline}: ${lines}${/[.?!]$/.test(lines) ? "" : "."}`,
+    message: `${headline} (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
   });
 };
 
@@ -163,7 +147,11 @@ export const validationErrorFromCause = (
     ...(hasValues ? ["Fix each listed value."] : []),
     ...(compose.length === 0 ? [] : [COMPOSE_REMEDIATION]),
   ].join(" ");
-  return landofileValidationError(file, issues, { headline, remediation });
+  return landofileValidationError(file, issues, {
+    headline,
+    remediation,
+    ...(provenance && { documents: provenance.documents }),
+  });
 };
 
 export const validateLandofile = (

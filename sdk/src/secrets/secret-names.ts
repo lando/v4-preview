@@ -14,7 +14,7 @@ const KEY_QUALIFIERS = new Set([
   "master",
 ]);
 
-// API key admits separators in text grammars and broad field-name masking.
+// The transcript space-delimited grammar also admits separated API keys.
 export const SECRET_WORD_SOURCE = STRONG_WORDS.map((word) => (word === "apikey" ? "api[_-]?key" : word)).join(
   "|",
 );
@@ -27,16 +27,44 @@ export const SECRET_ASSIGNMENT_LEFT_BOUNDARY_SOURCE = "(?<![?&A-Za-z0-9_.-])";
  * accept it only as the complete name.
  */
 const SECRET_WHOLE_NAME_SOURCE = "auth(?:token|orization)?";
+const CASE_BOUNDARY_SOURCE = "(?:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))";
+const SEGMENT_START_SOURCE = `(?:^|(?<=[._-])|${CASE_BOUNDARY_SOURCE})`;
+const SEGMENT_SEPARATOR_SOURCE = `[._-]+|${CASE_BOUNDARY_SOURCE}`;
+const SEGMENT_SEPARATOR = new RegExp(SEGMENT_SEPARATOR_SOURCE, "u");
+
+// Fold letters without making the case boundaries case-insensitive. Kelvin
+// sign lowercases to k, but does not participate in ASCII case boundaries.
+const wholeSegmentSource = (word: string): string =>
+  [...word]
+    .map((letter) => (letter === "k" ? "[kKK]" : `[${letter}${letter.toUpperCase()}]`))
+    .join(`(?!${CASE_BOUNDARY_SOURCE})`);
+
+const PLURAL_SOURCE = `(?:(?!${CASE_BOUNDARY_SOURCE})[sS])?`;
+const KEY_SEGMENT_SOURCE = `${wholeSegmentSource("key")}${PLURAL_SOURCE}`;
+const AUTH_KEY = "authkey";
+
 /**
- * A qualified `key` at the end of a name (`private_key`, `accessKey`), so every
- * name the structural recognizer accepts is a field name too. It must end the
- * name: `private_key_id` and `key_file` name a key rather than hold one.
+ * Two whole segments at the end of the name (`private_key`, `accessKey`).
+ * `oauth_key` and `accesskey` have no qualifier segment; `private_key_id`
+ * names a key rather than holding one.
  */
-const QUALIFIED_KEY_SOURCE = `(?:${[...KEY_QUALIFIERS].join("|")})[._-]*keys?[._-]*$`;
+const QUALIFIED_KEY_SOURCE = [
+  SEGMENT_START_SOURCE,
+  `(?:${[...KEY_QUALIFIERS].map(wholeSegmentSource).join("|")})`,
+  `(?:${SEGMENT_SEPARATOR_SOURCE})`,
+  `${KEY_SEGMENT_SOURCE}[._-]*$`,
+].join("");
+
+// These are credential terms independently of the trailing qualified-key rule.
+// Unlike accesskey (an HTML attribute), their joined spellings hold credentials.
+const JOINED_KEY_TERMS = [AUTH_KEY, "privatekey", "signingkey", "encryptionkey", "masterkey"] as const;
+const JOINED_KEY_SOURCE = `${SEGMENT_START_SOURCE}(?i:${JOINED_KEY_TERMS.join("|")})(?i:s)?[._-]*$`;
+// The historical `api_key`/`api-key` spelling allows any suffix, but not a glued qualifier.
+const API_KEY_SOURCE = `${SEGMENT_START_SOURCE}${wholeSegmentSource("api")}[_-](?i:key)`;
 
 export const SECRET_FIELD_PATTERN = new RegExp(
-  `(?:${SECRET_WORD_SOURCE})|${QUALIFIED_KEY_SOURCE}|^(?:${SECRET_WHOLE_NAME_SOURCE})$`,
-  "iu",
+  `(?i:${STRONG_WORDS.join("|")})|^(?i:${SECRET_WHOLE_NAME_SOURCE})$|${QUALIFIED_KEY_SOURCE}|${JOINED_KEY_SOURCE}|${API_KEY_SOURCE}`,
+  "u",
 );
 
 /** Every character an assignment name may contain. */
@@ -56,15 +84,15 @@ export const SECRET_ASSIGNMENT_NAME_SOURCE = `(?=[${NAME_CHAR_SOURCE}]*(?:${SECR
 // Whole segments only. Guessing suffixes (PGPASSWORD, MYSQL_PWD) collects host defaults such as GitHub's
 // Windows-image PGPASSWORD=root, which then masks "root" in every line of output.
 const STRONG_SEGMENTS = new Set(
-  [...STRONG_WORDS, "authkey", "authtoken"].flatMap((word) => [word, `${word}s`]),
+  [...STRONG_WORDS, AUTH_KEY, "authtoken"].flatMap((word) => [word, `${word}s`]),
 );
-const segments = (name: string): readonly string[] =>
+const ENV_SEGMENTS = new Set([...STRONG_SEGMENTS, ...WEAK_WORDS]);
+/** Lowercase name segments split at `._-`, camelCase, and acronym boundaries (`NEXT_PUBLIC_API_TOKEN`, `kcBootstrapAdmin`). */
+export const nameSegments = (name: string): readonly string[] =>
   name
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
-    .toLowerCase()
-    .split(/[._-]+/u)
-    .filter((segment) => segment.length > 0);
+    .split(SEGMENT_SEPARATOR)
+    .filter((segment) => segment.length > 0)
+    .map((segment) => segment.toLowerCase());
 
 /**
  * Broad substring matching plus a qualified trailing `key`: a false positive
@@ -79,18 +107,19 @@ export const isSecretFieldName = (name: string): boolean => SECRET_FIELD_PATTERN
  * stays readable.
  */
 export const isSignedQueryName = (name: string): boolean =>
-  isSecretFieldName(name) || segments(name).some((segment) => segment === "sig" || segment === "signature");
+  isSecretFieldName(name) ||
+  nameSegments(name).some((segment) => segment === "sig" || segment === "signature");
 
 /** Precise env/label discovery: a strong or weak whole segment, or a whole-name alias. */
 export const isSecretEnvName = (name: string): boolean =>
   ENV_ALIASES.has(name.toLowerCase()) ||
-  [...name.toLowerCase().split(/[._-]+/u), ...segments(name)].some(
-    (segment) => STRONG_SEGMENTS.has(segment) || WEAK_WORDS.has(segment),
+  [...name.toLowerCase().split(/[._-]+/u), ...nameSegments(name)].some((segment) =>
+    ENV_SEGMENTS.has(segment),
   );
 
 /** Structural discovery requires a sensitive last segment; a bare `key` counts only when qualified. */
 export const isSecretStructuralName = (name: string): boolean => {
-  const parts = segments(name);
+  const parts = nameSegments(name);
   const last = parts.at(-1);
   if (last === undefined) return false;
   if (STRONG_SEGMENTS.has(last)) return true;

@@ -12,15 +12,14 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import {
   AGENT_SESSION_LABEL,
   HOST_PROXY_CONTRACT_LABEL,
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
 } from "../src/labels.ts";
-import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
+import { commonContainerLabels, containerCreateBodyFragment } from "../src/service-create-request.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
@@ -56,7 +55,7 @@ const plan: AppPlan = {
   extensions: {},
 };
 const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
-  commonContainerLabels(app, value)[CREATE_CONFIG_LABEL];
+  Result.getOrThrow(commonContainerLabels(app, value))[CREATE_CONFIG_LABEL];
 
 test("a service without dotenv keeps its create fingerprint", () => {
   // Given the fixture service from before the optional dotenv field existed.
@@ -103,7 +102,7 @@ test("HTTP readiness URL and native TCP port participate in container identity",
   );
 });
 
-test("direct create and Compose emit native HTTP healthcheck argv and timing", () => {
+test("direct create emits native HTTP healthcheck argv and timing", () => {
   const healthcheck = {
     kind: "http",
     url: "http://localhost:8080/ready?token=$token",
@@ -123,29 +122,13 @@ test("direct create and Compose emit native HTTP healthcheck argv and timing", (
     "--timeout",
     "0.75",
   ];
-  expect(containerCreateBodyFragment(input, desired)).toMatchObject({
+  expect(Result.getOrThrow(containerCreateBodyFragment(input, desired))).toMatchObject({
     Healthcheck: {
       Test: argv,
       Interval: 2_000_000_000,
       Timeout: 750_000_000,
       Retries: 3,
       StartPeriod: 5_000_000_000,
-    },
-  });
-  const compose: unknown = Bun.YAML.parse(
-    renderCompose(input, { providerId: "lando", remediation: "Retry.", env: {} }),
-  );
-  expect(compose).toMatchObject({
-    services: {
-      web: {
-        healthcheck: {
-          test: argv.map((arg) => arg.replaceAll("$", "$$")),
-          interval: "2000000000ns",
-          timeout: "750000000ns",
-          retries: 3,
-          start_period: "5000000000ns",
-        },
-      },
     },
   });
 });
@@ -598,7 +581,7 @@ describe("desired immutable create config", () => {
         extensions: trustedHostProxyExtension("session-2"),
       }),
     );
-    expect(commonContainerLabels(plan, overlay)[HOST_PROXY_CONTRACT_LABEL]).toBe(
+    expect(Result.getOrThrow(commonContainerLabels(plan, overlay))[HOST_PROXY_CONTRACT_LABEL]).toBe(
       hostProxyContractDigestOf("session-1"),
     );
     expect(actual).not.toBe(
@@ -650,7 +633,7 @@ describe("desired immutable create config", () => {
       mounts: legacy.mounts.map((mount) => ({ ...mount, source: "/session/legacy-2" })),
     });
     // Then env alone never stamps a session label or excludes host-proxy binds from the digest.
-    expect(commonContainerLabels(plan, legacy)[HOST_PROXY_CONTRACT_LABEL]).toBeUndefined();
+    expect(Result.getOrThrow(commonContainerLabels(plan, legacy))[HOST_PROXY_CONTRACT_LABEL]).toBeUndefined();
     expect(withBinds).not.toBe(bare);
     expect(rotated).not.toBe(withBinds);
     // And a forged session label still cannot unlock bind exclusion without the trusted extension.
@@ -724,19 +707,18 @@ describe("desired immutable create config", () => {
     // Given spoofed self-label input and per-apply agent-session metadata.
     const spoofed = { ...service, extensions: { compose: { labels: { [CREATE_CONFIG_LABEL]: "spoofed" } } } };
     // When final create labels are built.
-    const labels = commonContainerLabels(plan, spoofed, { [AGENT_SESSION_LABEL]: "session-1" });
+    const labels = Result.getOrThrow(
+      commonContainerLabels(plan, spoofed, { [AGENT_SESSION_LABEL]: "session-1" }),
+    );
     // Then the self-label is computed last and never hashes itself or a session id.
     expect(labels[CREATE_CONFIG_LABEL]).toBe(fingerprint(service));
     expect(labels[AGENT_SESSION_LABEL]).toBe("session-1");
   });
 
-  test("emits the identical fingerprint through Compose and direct create", () => {
-    // Given one desired service consumed by both provider paths.
-    const body = containerCreateBodyFragment(plan, service);
-    // When Compose emits that same plan.
-    const content = renderCompose(plan, { providerId: "podman", remediation: "Retry.", env: {} });
-    // Then both actual output surfaces carry the same opaque label.
+  test("emits the fingerprint label on the direct create request", () => {
+    // Given / When
+    const body = Result.getOrThrow(containerCreateBodyFragment(plan, service));
+    // Then
     expect(body).toMatchObject({ Labels: { [CREATE_CONFIG_LABEL]: fingerprint(service) } });
-    expect(content).toContain(`dev.lando.create-config: "${fingerprint(service)}"`);
   });
 });

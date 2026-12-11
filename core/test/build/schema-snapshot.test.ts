@@ -310,7 +310,10 @@ describe("schema snapshot", () => {
 
     const primitivePage = pages.find((entry) => entry.id === "AppId");
     expect(primitivePage?.content).toContain("---\ntitle: App Id");
-    expect(primitivePage?.content).toContain("Public Lando schema contract for App Id.");
+    const primitiveDescription =
+      "Branded application identifier used to refer to an application in plans and state records.";
+    expect(primitivePage?.content).toContain(`description: ${primitiveDescription}\n---`);
+    expect(primitivePage?.content).toContain(`# App Id\n\n${primitiveDescription}`);
 
     const enumPage = pages.find((entry) => entry.id === "BootstrapLevel");
     expect(enumPage?.content).toContain("| Type | Default | Accepted values | Examples |");
@@ -474,7 +477,7 @@ describe("schema snapshot", () => {
     );
 
     expect(rendered).toContain(
-      "| `value` | Yes | `boolean`, `string`, `object` | Published union value. | — | `false`, `ready`, `done` | — | — |",
+      "| `value` | Yes | `boolean`, `string`, `object` | Published union value. | — | — | — | — |",
     );
   });
 

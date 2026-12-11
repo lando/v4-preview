@@ -7,9 +7,10 @@ import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { MessageWarnEvent } from "@lando/sdk/events";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { EventService, StreamFrameSink } from "@lando/sdk/services";
-import { DateTime, Deferred, Effect, Fiber, Layer, Schema } from "effect";
+import { CommandStop, EventService, StreamFrameSink } from "@lando/sdk/services";
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { pluginFixtureGraph } from "./plugin-fixture";
 
@@ -21,6 +22,7 @@ const fixture = (spec: ExecutableCommandSpec, options: Parameters<typeof pluginF
         serviceLayer.pipe(
           Layer.provide(
             Layer.succeed(McpRuntimeConfig, {
+              builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
               cwd: process.cwd(),
               env: { ...process.env },
               commandEntries: registry.commandEntries,
@@ -237,6 +239,41 @@ test("cancelling a plugin call interrupts its retained-runtime work and finalize
       }),
     ),
   );
+});
+
+test("a plugin command that runs until stopped returns its result when the client closes stdin", async () => {
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Given: a plugin command whose only end is a stop request.
+        const entered = yield* Deferred.make<void>();
+        const spec: ExecutableCommandSpec = {
+          ...base,
+          run: () =>
+            Effect.gen(function* () {
+              const stop = yield* CommandStop;
+              yield* Deferred.succeed(entered, undefined);
+              yield* stop.requested;
+              return { stopped: true };
+            }),
+        };
+        return yield* Effect.gen(function* () {
+          const service = yield* McpService;
+          const client = yield* startStdioClient(service.serve({ transport: "stdio", allow: [spec.id] }));
+          const call = yield* client.sendRequest("tools/call", { name: spec.id });
+          yield* Deferred.await(entered);
+          // When: the client closes stdin while the call runs.
+          yield* client.close;
+          return { response: yield* call.response, exit: yield* Fiber.await(client.fiber) };
+        }).pipe(Effect.provide(fixture(spec)));
+      }),
+    ),
+  );
+  // Then: the call returns its normal result and the session ends cleanly.
+  expect(observed.response).toMatchObject({
+    result: { isError: false, structuredContent: { ok: true, result: { stopped: true } } },
+  });
+  expect(observed.exit).toEqual(Exit.void);
 });
 
 test("a plugin command's coded warning reaches that call's warnings", async () => {

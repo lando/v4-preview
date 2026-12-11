@@ -1,7 +1,7 @@
 import { type StructuralRedactionNode, redactStableString } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
 import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
-import { isSecretFieldName, redactSecretField } from "@lando/sdk/secrets";
+import { inlineMountContentMask, isSecretFieldName, redactSecretField } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 
 import { isRuntimeProxy } from "./runtime-proxy";
@@ -210,7 +210,13 @@ class BoundedJsonWriter {
         const child = scope?.child(key, value);
         const projectedKey = scope?.keyIsDeclared(key, value) ? key : this.#projectString(key);
         const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
-        const decision = secretField ? this.#secretDecision(fieldValue, child) : undefined;
+        const inlineMask = inlineMountContentMask(value, key);
+        const decision: SecretFieldRedaction | undefined =
+          inlineMask !== undefined
+            ? { kind: "replace", text: inlineMask }
+            : secretField
+              ? this.#secretDecision(fieldValue, child)
+              : undefined;
         // `JSON.stringify` never emits a key whose value it omits, and the rule
         // keeps `undefined` under a secret key.
         const omitted =

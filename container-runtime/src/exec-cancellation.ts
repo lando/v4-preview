@@ -1,15 +1,15 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AppPlan } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
-import { Duration, Effect, Exit, Schema } from "effect";
+import { Duration, Effect, Exit, Schema, type Scope } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { supervisionFailure } from "./exec-launch.ts";
 import { exec as transportExec } from "./podman/exec-transport.ts";
 
-const ExecState = Schema.Struct({ Running: Schema.Boolean });
-
-export const cancelWedgedExec = Effect.fnUntraced(function* (session: {
+/** The exec supervision owns while it runs and after its caller stopped reading. */
+export interface SupervisedExec {
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
   readonly plan: AppPlan;
@@ -18,72 +18,167 @@ export const cancelWedgedExec = Effect.fnUntraced(function* (session: {
   readonly helper: string;
   readonly nonce: string;
   readonly signal: AbortSignal | undefined;
+}
+
+/** A cancellation target: the exec to stop, and what the attach observed about its start. */
+export interface SupervisedExecCancel extends SupervisedExec {
   readonly execId: string;
-}) {
-  const unavailable = (cause?: unknown) =>
-    new ProviderUnavailableError({
-      providerId: session.ctx.providerId,
-      operation: "exec",
-      message: "Could not cancel and observe the container exec after its control channel stalled.",
-      remediation: "Check the provider connection and service processes before retrying.",
-      ...(cause === undefined ? {} : { cause }),
+  /** The engine accepted the exec start (its response head) before the attach settled. */
+  readonly startAccepted: boolean;
+}
+
+/** A fiber interruption with no signal of its own cancels as SIGTERM. */
+const execCancelSignal = (signal: AbortSignal | undefined): "INT" | "TERM" =>
+  signal?.aborted === true && signal.reason === "SIGINT" ? "INT" : "TERM";
+
+// Engines always send `Running`; an entry without it is a finished exec, as the transport reads it.
+// `Pid` is what tells an exec that exited from one that never started (a not-yet-started exec also
+// reports `Running: false, ExitCode: 0`).
+const ExecState = Schema.Struct({
+  Running: Schema.optionalKey(Schema.Boolean),
+  Pid: Schema.optionalKey(Schema.Number),
+  ExitCode: Schema.optionalKey(Schema.Number),
+});
+
+interface ExecObservation {
+  readonly running: boolean;
+  readonly pid: number | undefined;
+  readonly exitCode: number | undefined;
+}
+
+const unavailable = (exec: SupervisedExec, cause?: unknown) =>
+  new ProviderUnavailableError({
+    providerId: exec.ctx.providerId,
+    operation: "exec",
+    message: "Could not cancel and observe the container exec after its control channel stalled.",
+    remediation: "Check the provider connection and service processes before retrying.",
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+const inspectExec = (exec: SupervisedExec, execId: string): Effect.Effect<ExecObservation, ProviderError> => {
+  const request = exec.api.request;
+  if (request === undefined) return Effect.fail(unavailable(exec));
+  return Effect.gen(function* () {
+    const response = yield* request({
+      method: "GET",
+      path: `/exec/${encodeURIComponent(execId)}/json`,
     });
-  const result = yield* transportExec(
-    session.plan,
-    session.target,
+    if (response.status < 200 || response.status >= 300) return yield* Effect.fail(unavailable(exec));
+    const state = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecState))(response.body).pipe(
+      mapFailures((cause) => unavailable(exec, cause)),
+    );
+    return {
+      running: state.Running === true,
+      pid:
+        typeof state.Pid === "number" && Number.isInteger(state.Pid) && state.Pid > 0 ? state.Pid : undefined,
+      exitCode:
+        typeof state.ExitCode === "number" &&
+        Number.isInteger(state.ExitCode) &&
+        state.ExitCode >= 0 &&
+        state.ExitCode <= 255
+          ? state.ExitCode
+          : undefined,
+    };
+  });
+};
+
+/**
+ * The nonce-addressed control exec. `false` means no supervisor answered (exit 3).
+ */
+const signalSupervisor = (exec: SupervisedExec): Effect.Effect<boolean, ProviderError, Scope.Scope> =>
+  transportExec(
+    exec.plan,
+    exec.target,
     {
-      command: [
-        session.helper,
-        "exec-signal",
-        "--nonce",
-        session.nonce,
-        session.signal?.reason === "SIGINT" ? "INT" : "TERM",
-      ],
+      command: [exec.helper, "exec-signal", "--nonce", exec.nonce, execCancelSignal(exec.signal)],
       raw: true,
     },
-    { api: session.api, ctx: session.ctx, raw: true, containerId: session.containerId },
+    { api: exec.api, ctx: exec.ctx, containerId: exec.containerId },
+  ).pipe(
+    Effect.flatMap((result) =>
+      result.exitCode === 0 || result.exitCode === 3
+        ? Effect.succeed(result.exitCode === 0)
+        : Effect.fail(unavailable(exec, { exitCode: result.exitCode })),
+    ),
   );
-  if (result.exitCode !== 0 && result.exitCode !== 3) return yield* Effect.fail(unavailable());
-  const request = session.api.request;
-  if (request === undefined) return yield* Effect.fail(unavailable());
-  let observed: Exit.Exit<boolean, ProviderError> = Exit.succeed(true);
-  yield* runProbe(
+
+/**
+ * Poll the exec until it stops. An accepted start must also show that the payload ran (a pid or a
+ * signal exit): `Running: false` alone describes an exec the engine has not spawned yet.
+ */
+const awaitExecStopped = (
+  exec: SupervisedExec,
+  execId: string,
+  policy: { readonly maxAttempts: number; readonly delay: Duration.Duration },
+): Effect.Effect<void, ProviderError> => {
+  let observed: Exit.Exit<ExecObservation, ProviderError> = Exit.succeed({
+    running: true,
+    pid: undefined,
+    exitCode: undefined,
+  });
+  const stopped = (state: ExecObservation): boolean =>
+    !state.running && (state.pid !== undefined || (state.exitCode ?? 0) > 0);
+  return runProbe(
     {
       id: "exec-disconnect-join",
-      policy: { maxAttempts: 11, delay: Duration.millis(100) },
+      policy,
       classify: {
-        success: () => (Exit.isFailure(observed) || !observed.value ? "green" : "yellow"),
+        success: () => (Exit.isFailure(observed) || stopped(observed.value) ? "green" : "yellow"),
         failure: () => "red",
       },
     },
-    Effect.gen(function* () {
-      const response = yield* request({
-        method: "GET",
-        path: `/exec/${encodeURIComponent(session.execId)}/json`,
-      });
-      if (response.status < 200 || response.status >= 300) return yield* Effect.fail(unavailable());
-      const state = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecState))(response.body).pipe(
-        mapFailures(unavailable),
-      );
-      return state.Running;
-    }).pipe(
-      Effect.exit,
-      Effect.tap((exit) =>
+    inspectExec(exec, execId).pipe(
+      Effect.tap((state) =>
         Effect.sync(() => {
-          observed = exit;
+          observed = Exit.succeed(state);
+        }),
+      ),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          observed = Exit.fail(error);
         }),
       ),
     ),
-  ).pipe(mapFailures(unavailable));
-  if (Exit.isFailure(observed)) return yield* Effect.failCause(observed.cause);
-  if (observed.value)
-    return yield* Effect.fail(
-      new ServiceExecError({
-        providerId: session.ctx.providerId,
-        operation: "exec",
-        service: session.target.service,
-        message: "Container command supervision failed (cleanup-unconfirmed).",
-        remediation: "Check the service container and provider connection, then retry.",
-      }),
-    );
-});
+  ).pipe(
+    mapFailures((cause) => unavailable(exec, cause)),
+    Effect.andThen(
+      Effect.suspend(() =>
+        Exit.isFailure(observed)
+          ? Effect.failCause(observed.cause)
+          : stopped(observed.value)
+            ? Effect.void
+            : Effect.fail(supervisionFailure(exec, "cleanup-unconfirmed")),
+      ),
+    ),
+  );
+};
+
+const JOIN = { maxAttempts: 11, delay: Duration.millis(100) } as const;
+const CANCEL_BUDGET = Duration.millis(1500);
+
+/**
+ * The out-of-band cancellation fallback, identical for terminal and piped payloads.
+ *
+ * The SIGNAL frame could not be written or the payload did not join, so the attach was disconnected
+ * and has settled. When the engine never accepted the start, nothing launched and the aborted
+ * request was this exec's only start attempt: one inspection proves it, because such an exec reports
+ * `Running: false` with no `Pid`. Otherwise one control exec signals the supervisor by nonce and the
+ * inspection confirms the payload stopped.
+ */
+export const cancelWedgedExec = (
+  session: SupervisedExecCancel,
+): Effect.Effect<void, ProviderError, Scope.Scope> => {
+  const { execId } = session;
+  return Effect.gen(function* () {
+    if (!session.startAccepted) {
+      const state = yield* inspectExec(session, execId);
+      if (!state.running && state.pid === undefined) return;
+    }
+    yield* signalSupervisor(session);
+    yield* awaitExecStopped(session, execId, JOIN);
+  }).pipe(
+    Effect.interruptible,
+    Effect.timeout(CANCEL_BUDGET),
+    Effect.catchTag("TimeoutError", (cause) => Effect.fail(unavailable(session, cause))),
+  );
+};

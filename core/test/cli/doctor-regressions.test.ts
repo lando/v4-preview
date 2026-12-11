@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
 import { GlobalConfigSnapshot, GlobalConfigSources } from "@lando/engine/services/config";
-import { makeLandoPaths } from "@lando/paths";
+import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig, ProviderId, StreamFrame } from "@lando/sdk/schema";
@@ -25,7 +25,6 @@ import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 const registryFor = (provider: typeof TestRuntimeProvider) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 
@@ -43,17 +42,17 @@ describe("doctor regressions", () => {
         userCacheRoot: join(root, "cache"),
         env: {},
       });
+      const inputs = { env: {}, sources: { user: false, env: false }, rootOverrides: { userDataRoot: root } };
       const snapshot = GlobalConfigSnapshot.of({
         config,
-        inputs: { env: {}, sources: { user: false, env: false }, rootOverrides: { userDataRoot: root } },
+        inputs,
+        coldConfig: acquireColdConfig(inputs).coldConfig,
         paths,
         warnings: [],
         takeWarnings: Effect.succeed([]),
       });
       const sources = GlobalConfigSources.of({
-        env: {},
-        sources: { user: false, env: false },
-        rootOverrides: { userDataRoot: root },
+        ...inputs,
         snapshot,
       });
       const runtimeLayer = Layer.mergeAll(
@@ -123,13 +122,63 @@ describe("doctor regressions", () => {
         event: "doctor.check",
         payload: {
           status: "fail",
-          details: { _tag: "ConfigError", message: expect.stringContaining("hostEvents") },
+          details: {
+            _tag: "ConfigError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({ path: ["hostEvents", "pre-start", 0] }),
+            ]),
+          },
         },
       });
       expect(frames.at(-1)?._tag).toBe("result");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("doctor renders structured config issues without rescanning their composed paths", async () => {
+    const secret = "doctor-issue-secret-canary";
+    const report = makeDoctorReport({
+      checks: [
+        {
+          section: "global-config",
+          name: "global-config",
+          status: "fail",
+          severity: "error",
+          context: { message: "Invalid config file (1 issue)." },
+          solutions: [],
+          details: {
+            _tag: "ConfigError",
+            message: "Invalid config file (1 issue).",
+            remediation: "Fix the issue.",
+            issues: [
+              {
+                path: ["serviceDefaults", "labels", "API_TOKEN"],
+                message: `Expected string, not ${secret}.`,
+              },
+            ],
+          },
+        },
+      ],
+      skipped: [],
+    });
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed(report), {
+      runtime: Layer.succeed(RedactionService, RedactionService.of(makeRedactionService())),
+      rendererMode: "plain",
+      resultFormat: "text",
+      command: "meta:doctor",
+      resultSchema: DoctorReportSchema,
+      extraRedactionTokens: [secret],
+      io,
+      render: (value, ctx) => metaDoctorSpec.render?.(value, {}, ctx),
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+    expect(
+      io.stdout().split("serviceDefaults.labels.API_TOKEN: Expected string, not [redacted]."),
+    ).toHaveLength(2);
+    expect(io.stdout()).not.toContain(secret);
   });
 
   test("text footer, ndjson summary, and completion agree for deprecation and app-config findings", () => {

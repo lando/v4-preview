@@ -12,8 +12,8 @@ import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, GlobalAppService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { GlobalAppService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
@@ -71,9 +71,7 @@ test("the generated global Landofile preserves the real router services' route o
         join(root, "global"),
         () =>
           Effect.runPromise(
-            Effect.flatMap(AppPlanner, (planner) =>
-              planner.plan(compiled, TestRuntimeProvider.capabilities),
-            ).pipe(
+            planWithCapabilities(compiled, TestRuntimeProvider.capabilities).pipe(
               Effect.provide(
                 AppPlannerLayer.layer.pipe(
                   Layer.provide(

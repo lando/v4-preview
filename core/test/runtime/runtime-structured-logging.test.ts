@@ -95,6 +95,7 @@ describe("makeLandoRuntime structured logging", () => {
       `,
       ],
       cwd: resolve(import.meta.dirname, "../../.."),
+      env: { ...process.env },
       stdout: "pipe",
       stderr: "pipe",
     });

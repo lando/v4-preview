@@ -87,7 +87,7 @@ const invocation = async () => {
 const dispatch = async (spec: ExecutableCommandSpec, format: ResultFormat, context: CliInvocationContext) => {
   setActiveResultFormat(format);
   setActiveRendererMode("plain");
-  const catalog = createPluginCommandCatalog(undefined, () => Effect.succeed(graphFor(spec)), context);
+  const catalog = createPluginCommandCatalog({ acquireGraph: () => Effect.succeed(graphFor(spec)), context });
   const row = await catalog.resolve(spec.id);
   if (row === undefined || "unavailable" in row || row.spec === undefined)
     throw new Error(`No loaded plugin row for ${spec.id}.`);
@@ -114,7 +114,10 @@ describe("plugin command live streaming", () => {
     const { io, context } = await invocation();
     const spec = liveSpec();
     setActiveResultFormat("json");
-    const catalog = createPluginCommandCatalog(undefined, () => Effect.succeed(graphFor(spec)), context);
+    const catalog = createPluginCommandCatalog({
+      acquireGraph: () => Effect.succeed(graphFor(spec)),
+      context,
+    });
 
     // When
     expect(await tryPluginCommandHelp(spec.id, catalog)).toBe(true);

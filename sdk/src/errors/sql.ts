@@ -6,6 +6,21 @@ import { VolumeInitializationPhase } from "../schema/volume-initialization.ts";
 export const SqlCredentialMember = Schema.Literals(["user", "password", "database", "rootPassword"]);
 export type SqlCredentialMember = typeof SqlCredentialMember.Type;
 
+/**
+ * What a credential failure says about its cause. `transient`: the database did not answer or was
+ * still starting, so a later read can succeed. `credential-reference`: a `creds` value did not
+ * resolve or resolved to an unusable value. `credential-config`: a `creds` member is missing or
+ * names something the database cannot represent. `volume-lock`: the database volume's lock could
+ * not be taken. Absent: the database's own answer to an administrator or credential check.
+ */
+export const SqlCredentialFailureKind = Schema.Literals([
+  "transient",
+  "credential-reference",
+  "credential-config",
+  "volume-lock",
+]);
+export type SqlCredentialFailureKind = typeof SqlCredentialFailureKind.Type;
+
 export class SqlCredentialTargetError extends Schema.TaggedError<SqlCredentialTargetError>()(
   "SqlCredentialTargetError",
   {
@@ -44,6 +59,12 @@ export class SqlCredentialApplyError extends Schema.TaggedError<SqlCredentialApp
       Schema.Boolean.annotate({
         description:
           "Whether a transient preflight failure can be retried without replaying database writes.",
+      }),
+    ),
+    kind: Schema.optionalKey(
+      SqlCredentialFailureKind.annotate({
+        description:
+          "What the failure says about its cause, recorded in every phase; absent for the database's own answer to an administrator or credential check.",
       }),
     ),
     completed: Schema.Array(SqlCredentialMember),

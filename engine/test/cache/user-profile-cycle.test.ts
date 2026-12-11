@@ -7,8 +7,8 @@ import { deserialize } from "node:v8";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, CacheService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { CacheService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES } from "../../src/cache/app-plan.ts";
@@ -76,8 +76,7 @@ test("recomputes profile identities through edit, deletion, and byte-identical r
     Effect.runPromise(
       Effect.gen(function* () {
         const landofile = yield* load();
-        const planner = yield* AppPlanner;
-        return { landofile, plan: yield* planner.plan(landofile, TestRuntimeProvider.capabilities) };
+        return { landofile, plan: yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities) };
       }).pipe(Effect.provide(plannerLayer)),
     );
   const commands = () => Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: appRoot, cacheRoot }));

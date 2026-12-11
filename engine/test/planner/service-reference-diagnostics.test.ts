@@ -18,6 +18,7 @@ const referenceFailure = async (services: LandofileShape["services"]) => {
         configService: undefined,
         fileSystem: undefined,
         pathsService: undefined,
+        placement: () => Effect.succeed(undefined),
       }).pipe(Effect.result);
     }).pipe(Effect.provide(registry)),
   );

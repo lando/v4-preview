@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 
-import { MANAGED_SCOPE_ENV_BIN } from "@lando/container-runtime/podman/managed-invocation";
+import { MANAGED_SCOPE_SH_BIN } from "@lando/container-runtime/podman/managed-invocation";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 
 /**
@@ -69,7 +69,7 @@ const hasRequiredControllers = (controllers: string | undefined): boolean => {
 
 /**
  * Whether the next managed service launch can run in a delegated `systemd-run --user --scope`.
- * A handful of stat/reads: a host `systemd-run` and `env`, the user manager's private socket,
+ * A handful of stat/reads: a host `systemd-run` and `/bin/sh`, the user manager's private socket,
  * the unified cgroup v2 hierarchy, and memory, pids and cpu on `user@<uid>.service`.
  */
 export const delegatedLaunchEligibility = (
@@ -78,7 +78,7 @@ export const delegatedLaunchEligibility = (
 ): DelegatedLaunchEligibility => {
   if (hostPlatformFamily(platform) !== "linux") return { eligible: false, reason: "unsupported-platform" };
   const systemdRun = HOST_SYSTEMD_RUN.find((path) => host.isExecutable(path));
-  if (systemdRun === undefined || !host.isExecutable(MANAGED_SCOPE_ENV_BIN))
+  if (systemdRun === undefined || !host.isExecutable(MANAGED_SCOPE_SH_BIN))
     return { eligible: false, reason: "missing-launcher" };
   const uid = host.uid();
   const userRuntimeDir = uid === undefined ? undefined : `/run/user/${uid}`;
@@ -121,7 +121,7 @@ export const delegatedScopeRemediation = (reason: DelegatedScopeIneligibility): 
     case "unsupported-platform":
       return "The lando provider applies deploy.resources only on Linux for now.";
     case "missing-launcher":
-      return `Lando starts its runtime with the host's systemd-run and /usr/bin/env so containers get their own cgroups; install systemd and coreutils, ${restart}`;
+      return `Lando starts its runtime with the host's systemd-run and /bin/sh so containers get their own cgroups; install systemd and a POSIX shell at /bin/sh, ${restart}`;
     case "no-user-manager":
       return `Lando starts its runtime in a systemd user scope so containers get their own cgroups, and no systemd user manager runs for your user. Rerun \`lando setup\` in a terminal and approve enabling lingering (or rerun it with \`--enable-linger\`), or run \`loginctl enable-linger $USER\` yourself, ${restart}`;
     case "cgroup-v1":

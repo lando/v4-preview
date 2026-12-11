@@ -10,8 +10,8 @@ import {
   ServiceName,
   landoServiceHomeStoreName as homeStoreName,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
@@ -49,9 +49,9 @@ const planEffect = (appRoot: string, landofile: LandofileShape, providerCapabili
       ),
     ),
   );
-  return Effect.flatMap(AppPlanner, (service) =>
-    service.plan(literalTestLandofile(landofile, appRoot), providerCapabilities),
-  ).pipe(Effect.provide(planner));
+  return planWithCapabilities(literalTestLandofile(landofile, appRoot), providerCapabilities).pipe(
+    Effect.provide(planner),
+  );
 };
 
 const withAppRoot = async <T>(run: (appRoot: string) => Promise<T>): Promise<T> => {
@@ -202,8 +202,9 @@ describe("AppPlanner home persistence and host reachability", () => {
         }),
       ).pipe(Layer.provide(PluginRegistryLayer.layer));
       const result = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(literalTestLandofile(landofile({ web: { type: "node:22" } }), appRoot), capabilities),
+        planWithCapabilities(
+          literalTestLandofile(landofile({ web: { type: "node:22" } }), appRoot),
+          capabilities,
         ).pipe(
           Effect.provide(
             AppPlannerLayer.layer.pipe(
@@ -363,6 +364,11 @@ describe("AppPlanner home persistence and host reachability", () => {
           target: PortablePath.make(home.target),
           readOnly: false,
         },
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
       ]);
       expect(next.stores).toEqual([{ name: home.store, scope: "service", kind: "data" }]);
     });

@@ -7,13 +7,16 @@ import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando
 import { makeStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { ConfigError } from "@lando/sdk/errors";
 import { CliCommandRunEvent } from "@lando/sdk/events";
+import { describeFailure } from "@lando/sdk/renderer";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService, PluginRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Stdio } from "effect";
 import { runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { versionSpec as typedVersionSpec } from "../../src/cli/command-specs/meta/version.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { serviceLayer as mcpServiceLayer } from "../../src/mcp-command-executor.ts";
@@ -281,7 +284,10 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
+          expect(describeFailure(taggedErrorJson(failure.value)).issueLines.join("\n")).toContain(
+            "install and enable the plugin",
+          );
         }
       }
     }
@@ -324,7 +330,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -430,7 +436,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -524,7 +530,7 @@ describe("subscriber runtime integration", () => {
         if (value instanceof ConfigError) {
           expect(value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(value.message).toContain("install and enable the plugin");
+          expect(value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -561,7 +567,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -651,6 +657,7 @@ describe("subscriber runtime integration", () => {
           const events = yield* EventService;
           const redaction = yield* RedactionService;
           const config: McpRuntimeConfigShape = McpRuntimeConfig.of({
+            builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
             env: {},
             cwd: "/",
             commandEntries: [{ kind: "command", spec: versionSpec }],

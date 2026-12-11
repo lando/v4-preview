@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
 
@@ -81,7 +83,7 @@ describe("Landofile validation issues", () => {
     expect(error.message).not.toContain("..");
   });
 
-  test("joins issue sentences without doubled periods or question-period endings", () => {
+  test("summarizes issues in the headline and keeps their messages and suggestions structured", () => {
     // Given
     const issues = [
       { path: ["a"], message: "Bad value." },
@@ -90,11 +92,12 @@ describe("Landofile validation issues", () => {
     // When
     const result = landofileValidationError("/app/.lando.yml", issues);
     // Then
-    expect(result.message).toBe(
-      'Landofile has invalid values: a: Bad value; imgae: Unknown key. Did you mean "image"?',
-    );
-    expect(result.message).not.toContain("?.");
-    expect(result.message).not.toContain("..");
+    expect(result.message).toBe("Landofile has invalid values (2 issues).");
+    expect(result.issues).toEqual(issues);
+    expect(describeFailure(taggedErrorJson(result)).issueLines).toEqual([
+      "a: Bad value.",
+      'imgae: Unknown key. Did you mean "image"?',
+    ]);
   });
   test("reports three independent problems with paths and an image suggestion", async () => {
     const appRoot = await mkdtemp(join(tmpdir(), "lando-validation-issues-"));
@@ -133,6 +136,32 @@ describe("Landofile validation issues", () => {
     } finally {
       await rm(appRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe("bind addresses are whole IP addresses located at the Landofile field (#3041)", () => {
+  test.each([
+    {
+      field: "services.web.ports[0].host_ip",
+      web: { image: "nginx", ports: [{ target: 80, host_ip: "::1]/a/[" }] },
+    },
+    {
+      field: "services.web.endpoints[0].publication.bindAddress",
+      web: {
+        image: "nginx",
+        endpoints: [
+          { kind: "published", protocol: "http", port: 80, publication: { bindAddress: "::1]#[" } },
+        ],
+      },
+    },
+  ])("refuses non-address text at $field", async ({ field, web }) => {
+    // Given / When
+    const error = await Effect.runPromise(
+      validateLandofile("/app/.lando.yml", { services: { web } }).pipe(Effect.flip),
+    );
+    // Then
+    if (error._tag !== "LandofileValidationError") throw new Error("expected LandofileValidationError");
+    expect(error.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(field);
   });
 });
 
@@ -197,9 +226,8 @@ describe("validation error summaries name the source that failed", () => {
         "packageManager names bun, which Lando cannot provision.",
       ),
     ]);
-    expect(error.message).toBe(
-      "package.json has invalid values: services.web: packageManager names bun, which Lando cannot provision (package.json: packageManager).",
-    );
+    expect(error.message).toBe("package.json has invalid values (1 issue).");
+    expect(error.issues[0]?.message).toContain("packageManager names bun");
     expect(error.file).toBe("/app/package.json");
     expect(error.issues[0]?.source).toEqual({
       layer: "project-file",
@@ -291,7 +319,7 @@ describe("project-file human paths use app root and escape controls", () => {
     );
     // Then
     expect(error.message).toContain("pack\\u000aage.json has invalid values");
-    expect(error.message).toContain("(pack\\u000aage.json: packageManager)");
+    expect(error.issues[0]?.source?.path).toEqual(["packageManager"]);
     expect(error.message).not.toContain(`pack${String.fromCharCode(10)}age`);
     expect(error.file).toBe(rawFile);
     expect(error.issues[0]?.source).toMatchObject({ layer: "project-file", file: rawFile });

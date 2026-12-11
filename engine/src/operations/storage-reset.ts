@@ -4,7 +4,9 @@ import { plannedStoreVolumeMatcher } from "@lando/container-runtime/planned-volu
 import type { NoProviderInstalledError, ServiceStorageResetError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type DataStorePlan,
   LANDO_DATA_ROOT_LABEL,
+  type VolumeIdentity,
   type VolumeRef,
   planAppIdentity,
   planDataId,
@@ -51,56 +53,54 @@ const proofRefusal = (plan: AppPlan, entry: SelectedStore, detail: string): Serv
   });
 };
 
-const proveVolume = Effect.fnUntraced(function* (input: {
+/** What a fresh observation proves about one store's volume, without a command-specific refusal. */
+export type VolumeProof =
+  | { readonly kind: "absent" }
+  | {
+      readonly kind: "present";
+      /** Carries the generation that may be deleted. */
+      readonly identity: VolumeIdentity;
+      readonly labels: Readonly<Record<string, string>>;
+    }
+  | { readonly kind: "unproven"; readonly detail: string };
+
+export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlan;
-  readonly entry: SelectedStore;
+  readonly store: DataStorePlan;
   readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
-  readonly admitted?: StorageResetProof;
-}) {
-  const { plan, entry } = input;
-  const ref: VolumeRef = { app: planDataId(plan), store: entry.store.name, scope: entry.store.scope };
-  const binding = yield* coordinatedVolume(plan, entry.store.name);
+}): Effect.fn.Return<VolumeProof, ProviderError> {
+  const { plan, store } = input;
+  const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
+  const binding = yield* coordinatedVolume(plan, store.name);
   if (binding === undefined)
     return yield* coordinationFailure(
       input.provider.id,
-      `Volume ${entry.store.name} is not bound to the current volume coordination.`,
+      `Volume ${store.name} is not bound to the current volume coordination.`,
     );
   // Observe again under the coordination: admission may have proved this store before hooks and
   // builds ran, and the deletion must act on the generation that exists when it is decided.
   const locator = yield* input.provider.locateVolume(ref);
   if (!sameVolumeLocation(binding, locator))
-    return yield* proofRefusal(plan, entry, "its native name or physical coordination key changed");
-  if (locator.presence === "absent")
-    return { store: entry.store.name, ref, previous: { kind: "absent" } } satisfies ProvenVolume;
-  if (locator.presence !== "present")
-    return yield* proofRefusal(plan, entry, "its presence was not established");
+    return { kind: "unproven", detail: "its native name or physical coordination key changed" };
+  if (locator.presence === "absent") return { kind: "absent" };
+  if (locator.presence !== "present") return { kind: "unproven", detail: "its presence was not established" };
   const identity = locator.identity;
   if (identity === undefined || identity.origin !== "created")
-    return yield* proofRefusal(plan, entry, "it is not a volume this Lando created");
+    return { kind: "unproven", detail: "it is not a volume this Lando created" };
   if (!sameVolumeLocation(locator, identity))
-    return yield* proofRefusal(plan, entry, "its identity does not match its physical location");
+    return { kind: "unproven", detail: "its identity does not match its physical location" };
   if (identity.ownerRoot !== planAppIdentity(plan).appRoot)
-    return yield* proofRefusal(plan, entry, "it belongs to another app's data root");
-  if (locator.labels?.[VOLUME_INSTANCE_LABEL] !== identity.generation)
-    return yield* proofRefusal(plan, entry, "its instance label does not match its generation");
-  const prior = input.admitted?.find(({ store }) => store === entry.store.name);
-  if (
-    prior !== undefined &&
-    (prior.previous.kind !== "present" || prior.previous.generation !== identity.generation)
-  )
-    return yield* proofRefusal(plan, entry, "its generation changed after admission");
-  const receipts = yield* planAdoptionReceipts(plan, entry.store, locator, input.provider.id);
-  if (!plannedStoreVolumeMatcher(plan, entry.store, receipts)(locator.nativeName, locator.labels ?? {}))
-    return yield* proofRefusal(
-      plan,
-      entry,
-      "its labels do not prove this app, owner, and store for this provider",
-    );
-  return {
-    store: entry.store.name,
-    ref,
-    previous: { kind: "present", generation: identity.generation },
-  } satisfies ProvenVolume;
+    return { kind: "unproven", detail: "it belongs to another app's data root" };
+  const labels = locator.labels ?? {};
+  if (labels[VOLUME_INSTANCE_LABEL] !== identity.generation)
+    return { kind: "unproven", detail: "its instance label does not match its generation" };
+  const receipts = yield* planAdoptionReceipts(plan, store, locator, input.provider.id);
+  if (!plannedStoreVolumeMatcher(plan, store, receipts)(locator.nativeName, labels))
+    return {
+      kind: "unproven",
+      detail: "its labels do not prove this app, owner, and store for this provider",
+    };
+  return { kind: "present", identity, labels };
 });
 
 /**
@@ -119,15 +119,25 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
   ProviderError | NoProviderInstalledError | ServiceStorageResetError
 > {
   const proof: Array<ProvenVolume> = [];
-  for (const entry of input.selection.reset)
-    proof.push(
-      yield* proveVolume({
-        plan: input.plan,
-        entry,
-        provider: input.provider,
-        ...(input.admitted === undefined ? {} : { admitted: input.admitted }),
-      }),
-    );
+  for (const entry of input.selection.reset) {
+    const { plan, provider } = input;
+    const { store } = entry;
+    const checked = yield* proveOwnedVolume({ plan, store, provider });
+    if (checked.kind === "unproven") return yield* proofRefusal(plan, entry, checked.detail);
+    const prior = input.admitted?.find((admitted) => admitted.store === store.name);
+    if (
+      checked.kind === "present" &&
+      prior !== undefined &&
+      (prior.previous.kind !== "present" || prior.previous.generation !== checked.identity.generation)
+    )
+      return yield* proofRefusal(plan, entry, "its generation changed after admission");
+    proof.push({
+      store: store.name,
+      ref: { app: planDataId(plan), store: store.name, scope: store.scope },
+      previous:
+        checked.kind === "present" ? { kind: "present", generation: checked.identity.generation } : checked,
+    });
+  }
   const stores = input.selection.reset.map((entry) => entry.store.name);
   const observed = yield* input.provider.list({ app: input.plan.id, includeUnplanned: true });
   const candidates = ownedContainers(input.plan, observed);

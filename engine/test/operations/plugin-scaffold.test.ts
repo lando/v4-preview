@@ -56,6 +56,27 @@ describe("plugin scaffold", () => {
     }
   });
 
+  test("writes a portable YAML description that matches the package manifest", async () => {
+    const description = "a\u007f\u0085\u2028b";
+    const destination = await mkdtemp(join(tmpdir(), "lando-portable-plugin-"));
+    try {
+      await materializePluginScaffold({
+        name: "@lando/test-scaffold",
+        destination,
+        template: "bare",
+        cspace: "test",
+        description,
+      });
+      const manifest = await Bun.file(join(destination, "plugin.yaml")).text();
+      const pkg = await Bun.file(join(destination, "package.json")).json();
+      expect(pkg.landoPlugin.description).toBe(description);
+      expect(manifest).not.toMatch(/[\u007f\u0085\u2028]/u);
+      expect(Bun.YAML.parse(manifest)).toHaveProperty("description", description);
+    } finally {
+      await rm(destination, { recursive: true, force: true });
+    }
+  });
+
   for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
     test(`generates a compiling Effect4 plugin with passing tests for ${template}`, async () => {
       // Given: an external project with explicit local declaration dependencies, not ancestor workspace resolution.

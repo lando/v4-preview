@@ -1,6 +1,5 @@
 import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import { Predicate, Result } from "effect";
-import { type UnsupportedEdit, unsupported } from "./yaml-locate";
 
 export const authoredTreesEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
@@ -23,17 +22,16 @@ export const authoredTreesEqual = (left: unknown, right: unknown): boolean => {
   );
 };
 
+/** Full re-emission, only when nothing authored would be lost: a blank file or one already in canonical form. */
 export const canonicalRewrite = (
   source: string,
   original: Record<string, unknown>,
   next: unknown,
-): Result.Result<string, UnsupportedEdit> => {
+): string | undefined => {
   const before = emitLandofileYamlEither(original);
   const blank = source.trim() === "";
-  if (!blank && (Result.isFailure(before) || before.success !== source))
-    return unsupported("The original document is not canonical; a rewrite would lose authored formatting.");
-  if (!Predicate.isObject(next) || Array.isArray(next))
-    return unsupported("The document root must remain a mapping.");
+  if (!blank && (Result.isFailure(before) || before.success !== source)) return undefined;
+  if (!Predicate.isObject(next) || Array.isArray(next)) return undefined;
   const emitted = emitLandofileYamlEither(next);
-  return Result.isFailure(emitted) ? unsupported(emitted.failure.message) : Result.succeed(emitted.success);
+  return Result.isFailure(emitted) ? undefined : emitted.success;
 };

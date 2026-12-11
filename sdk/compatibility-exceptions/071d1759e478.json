@@ -1,0 +1,389 @@
+{
+  "justification": "Adds the optional ephemeral boolean to cmd, defer, and for-cmd event steps (authored EventStep and the compiled EventStepPlan step). Every existing step still decodes and means the same: omitted keeps exec in the running service. The anyOf change is that new optional member field in each step variant; additionalProperties changes are the same record of event-step lists. The compiled events plan is not part of the applied plan record, so no persisted store changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:3352371d33e2fbfcb346d474448ed0be104f9be3fef0914befe7a9385610273f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:6d698f81898f23aa2b2e632ad70edff841eb0be449dd557a9df7138a1235b840",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.additionalProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:aca51cae3baafddbde70c2d15a697cc90d7d738dd3f0a59170498143b7e154b1",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-stop.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:af090ac2d54db5786bd4881b51f93a52fe10ea3f199d8f26c08df0f1c03a57a9",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.events.anyOf"
+        },
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.events.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:b22e2f48ce99f4e15a2dc096f6edfec14d0ec6525fe46ece17664f3fc08affc3",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:d2779b560f44d721d3368e6dc98c78dda2c1f7ab65eed20ccc63144a42e2840c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:d93bac3ab46714834a7be6c1e24a7247a6d072ff91d8d2156b0d1272af7ff88f",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:faf4b4a9ce8240501d6a4804a8740a808e80c2a3420a3c77f973210b111ae68f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.events.anyOf"
+        }
+      ]
+    }
+  ]
+}

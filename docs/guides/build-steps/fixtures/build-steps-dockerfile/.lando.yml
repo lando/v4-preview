@@ -1,0 +1,13 @@
+name: build-steps-dockerfile
+primary: app
+services:
+  app:
+    type: compose
+    command: sleep infinity
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.dev
+      artifact:
+        - cp /opt/dockerfile-marker /opt/artifact-marker
+      app:
+        - cat /opt/artifact-marker /app/seed.txt > /tmp/app-step-output

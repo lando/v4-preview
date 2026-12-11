@@ -176,7 +176,6 @@ const harnessAt = (
             unreadable: [],
           })),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (target) => {
           const id = typeof target === "string" ? target : target?.provider;
           selected.push(id);

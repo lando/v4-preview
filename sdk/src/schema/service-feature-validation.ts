@@ -3,7 +3,7 @@ import { Schema } from "effect";
 // ==== Effective service feature validation claims
 export const ServiceFeatureValidationResult = Schema.Struct({
   handledServiceFields: Schema.Array(
-    Schema.Literals(["webroot", "consolePort", "uploadDirs", "bucket", "creds"]),
+    Schema.Literals(["webroot", "consolePort", "uploadDirs", "bucket", "creds", "ini"]),
   ).annotate({
     description: "Effective service fields this feature validates and actually represents in its intent.",
   }),

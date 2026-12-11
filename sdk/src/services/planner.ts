@@ -15,14 +15,13 @@ import type {
   RouteInputError,
   RouteProviderMismatchError,
 } from "../errors/index.ts";
+import type { AppPlan, AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "../schema/index.ts";
 import type {
-  AppPlan,
-  AppRef,
-  CurrentExecutableAppPlan,
-  LoadScopedLandofile,
-  ProviderCapabilities,
-} from "../schema/index.ts";
-import type { ProviderError, ProviderSelectionError } from "./provider.ts";
+  ProviderError,
+  ProviderPlacement,
+  ProviderSelectionError,
+  RuntimeProviderRegistry,
+} from "./provider.ts";
 
 export type AppPlannerError =
   | AppDataIdentityError
@@ -55,14 +54,61 @@ export interface BuildAppOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Where planning reads the capabilities of the plan's provider, the Landofile's `provider` or else
+ * the host provider.
+ *
+ * - `live`: the selected provider's own capabilities. Activation plans this way.
+ * - `available`: live when the provider answers, else its offline declaration. A capability the
+ *   declaration refuses while the provider is unreachable fails with that unavailability.
+ * - `declared-first`: the offline declaration, asking the provider only when the declaration refuses
+ *   a capability or is missing. When the provider cannot answer, the declared refusal stands.
+ * - `placed`: capabilities the caller already holds for a provider it selected. Planning fails with
+ *   `ProviderConfigError` when the plan's provider is a different one.
+ */
+export type PlanCapabilitySource =
+  | "live"
+  | "available"
+  | "declared-first"
+  | { readonly placed: ProviderPlacement };
+
+/**
+ * What the caller does with the plan.
+ *
+ * - `create`: the caller may create the plan's containers, so every provider capability the create
+ *   request needs is validated and its refusal fails planning.
+ * - `existing`: the caller acts on containers the app already has, such as `exec`, tooling, or a
+ *   command that reads them. Planning derives the same fields and skips the refusals that only
+ *   describe what the provider would have to create.
+ *
+ * A refusal a plan field depends on, such as a service type that resolves only with a capability,
+ * a project-user mapping, or data-tree ownership, fails planning for either purpose. A plan made
+ * for `existing` is never an activation target: start, restart, and rebuild plan `create`, and
+ * activation replans a target built from a plan it did not make for creation.
+ */
+export type AppPlanPurpose = "create" | "existing";
+
+export interface AppPlanOptions {
+  readonly kind?: AppRef["kind"];
+  readonly dataName?: string;
+  readonly readOnly?: boolean;
+  /** Defaults to `available`. */
+  readonly capabilities?: PlanCapabilitySource;
+  /** Defaults to `create`. */
+  readonly purpose?: AppPlanPurpose;
+}
+
 export class AppPlanner extends Context.Service<
   AppPlanner,
   {
     readonly plan: (
       landofile: LoadScopedLandofile,
-      providerCapabilities: ProviderCapabilities,
-      options?: { readonly kind?: AppRef["kind"]; readonly dataName?: string },
-    ) => Effect.Effect<CurrentExecutableAppPlan, AppPlannerError>;
+      options?: AppPlanOptions,
+    ) => Effect.Effect<
+      CurrentExecutableAppPlan,
+      AppPlannerError | ProviderSelectionError,
+      RuntimeProviderRegistry
+    >;
   }
 >()("@lando/core/AppPlanner") {}
 

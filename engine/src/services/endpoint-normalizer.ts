@@ -5,12 +5,25 @@ import {
   type EndpointPlan,
   PortablePath,
   type ServiceConfig,
+  canonicalBindAddress,
   endpointInvariantIssues,
   logicalEndpointIdentity,
   validationIssue,
 } from "@lando/sdk/schema";
 import { endpointScanPolicies } from "./endpoint-scan.ts";
 import { routeEndpointDeclarations } from "./route-endpoint-declarations.ts";
+
+/** Plans store one spelling per address, so equivalent IPv6 declarations dedupe and compare equal. */
+const withCanonicalBindAddress = (endpoint: EndpointPlan): EndpointPlan =>
+  endpoint.kind === "published" && endpoint.publication.bindAddress !== undefined
+    ? {
+        ...endpoint,
+        publication: {
+          ...endpoint.publication,
+          bindAddress: canonicalBindAddress(endpoint.publication.bindAddress),
+        },
+      }
+    : endpoint;
 
 /** Replay original declarations, never a previous normalization's synthesized facets. */
 export const normalizeEndpointFacts = (
@@ -96,7 +109,7 @@ export const normalizeEndpointFacts = (
   }
 
   const seen = new Set<string>();
-  const unique = endpoints.filter((endpoint) => {
+  const unique = endpoints.map(withCanonicalBindAddress).filter((endpoint) => {
     const key = canonicalJson(endpoint);
     if (seen.has(key)) return false;
     seen.add(key);

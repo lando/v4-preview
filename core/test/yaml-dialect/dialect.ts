@@ -1,5 +1,3 @@
-import type { Reader } from "./readers.ts";
-
 /**
  * Every place an accepting Lando reader is known to read the same text differently from
  * Bun.YAML. Each entry is a recorded gap, not an endorsement; turning one into a located
@@ -11,9 +9,7 @@ export const YAML_DIFFERENCES = {
   colonComment: "`key:#comment` is an empty Lando value; YAML 1.2 reads `key:#comment` as one plain scalar.",
   unicodeSpace:
     "Lando trims and separates on Unicode spaces such as NBSP; YAML 1.2 separates only on space and tab.",
-  scopedKey: "The Landofile reads an unquoted `@scope/name` key; YAML 1.2 reserves a leading @.",
-  jsonSurrogate:
-    "config.yml decodes a [ or { value as JSON, which accepts an unpaired \\uD800 escape that YAML 1.2 rejects.",
+  scopedKey: "Lando reads an unquoted `@scope/name` key; YAML 1.2 reserves a leading @.",
   bunSignedRadix:
     "Bun.YAML reads -0x1F and +0o17 as numbers; the YAML 1.2 core schema signs only decimals, so Lando's text matches the spec.",
 } as const;
@@ -50,65 +46,5 @@ export const DIFFERENCE_APPLIES: Readonly<
   colonComment: (_context, spelling) => spelling.includes(":#"),
   unicodeSpace: (_context, spelling) => /[^\S \t\r\n]/.test(spelling),
   scopedKey: (context, spelling) => context === "mapping key" && spelling.startsWith("@"),
-  jsonSurrogate: (_context, spelling) => /\\u[dD][89a-fA-F]/.test(spelling),
   bunSignedRadix: (_context, spelling) => someNode(spelling, (node) => /^[-+]0[ox]/.test(node)),
 };
-
-/** The key of a `key: value` entry: the whole spelling for a mapping key, a leading entry in a sequence item. */
-const entryKey = (context: ScalarContext, spelling: string): string | undefined => {
-  if (context === "mapping key") return spelling;
-  if (context !== "sequence item") return undefined;
-  return /^((?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|\S+?)):(?:[ \t]|$)/.exec(spelling)?.[1];
-};
-
-const keyOutside = (context: ScalarContext, spelling: string, grammar: RegExp): boolean => {
-  const key = entryKey(context, spelling);
-  return key !== undefined && !grammar.test(key);
-};
-
-/**
- * Reader-specific grammar. A reader a restriction covers may reject the spelling while the
- * others accept it, so it leaves the cross-reader agreement check; anything it does accept
- * is still compared with Bun.YAML.
- */
-export const RESTRICTIONS: ReadonlyArray<{
-  readonly readers: ReadonlyArray<Reader>;
-  readonly reason: string;
-  readonly applies: (context: ScalarContext, spelling: string) => boolean;
-}> = [
-  {
-    readers: ["config"],
-    reason: "config.yml reads a value that starts with [ or { as JSON, not as a YAML flow collection.",
-    applies: (context, spelling) => context === "flow item" || /[[{]/.test(spelling),
-  },
-  {
-    readers: ["config", "recipe"],
-    reason: "Only the Landofile reads block scalars.",
-    applies: (_context, spelling) => /^[ \t]*[|>]/.test(spelling) || /:[ \t]+[|>]/.test(spelling),
-  },
-  {
-    readers: ["config", "recipe"],
-    reason: "Only the Landofile reads YAML anchors and aliases.",
-    applies: (_context, spelling) => spelling.includes("&"),
-  },
-  {
-    readers: ["config"],
-    reason: "config.yml keys are quoted or spelled with letters, digits, _, ., /, and -.",
-    applies: (context, spelling) => keyOutside(context, spelling, /^(?:[\w./-]+|["'].*)$/),
-  },
-  {
-    readers: ["recipe"],
-    reason: "recipe.yml keys are bare identifiers: letters, digits, _, and -.",
-    applies: (context, spelling) => keyOutside(context, spelling, /^[\w-]+$/),
-  },
-  {
-    readers: ["recipe"],
-    reason: "recipe.yml has no flow mappings, not even {}.",
-    applies: (_context, spelling) => spelling.includes("{"),
-  },
-  {
-    readers: ["landofile", "recipe"],
-    reason: "The Landofile and recipe.yml refuse every tab character, even inside quotes.",
-    applies: (_context, spelling) => spelling.includes("\t"),
-  },
-];

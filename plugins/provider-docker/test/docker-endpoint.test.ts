@@ -1,16 +1,53 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { inspect } from "node:util";
+import {
+  DOCKER_TLS_FIXTURES,
+  type FakeTlsEngine,
+  startFakeTlsEngine,
+  writeDockerTlsFiles,
+} from "@lando/container-runtime/testing/docker-tls-engine";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
-import { Cause, Effect, Exit, Option, Result } from "effect";
+import { Cause, Effect, Exit, Option, Redacted, Result } from "effect";
 
-import { makeRuntimeProvider, plugin, resolveDockerHost } from "../src/index.ts";
+import {
+  type DockerEndpoint,
+  makeDockerApiClient,
+  makeRuntimeProvider,
+  plugin,
+  resolveDockerHost,
+} from "../src/index.ts";
 import { dockerConfig, removeDockerConfigs, tempDir } from "./support/docker-config.ts";
 
 afterEach(removeDockerConfigs);
 
 const COLIMA = "unix:///Users/alice/.colima/default/docker.sock";
+
+const PLAIN = { kind: "plain" } as const;
+
+// A recognisable private-key body that is not a key.
+const MALFORMED_KEY_BODY = "U0VDUkVULUtFWS1CWVRFUy1NVVNULU5PVC1MRUFL";
+const MALFORMED_KEY = `-----BEGIN PRIVATE KEY-----\n${MALFORMED_KEY_BODY}\n-----END PRIVATE KEY-----\n`;
+const MALFORMED_CERTIFICATE =
+  "-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n";
+const PEM_BODY = (pem: string): string => pem.split("\n")[2] ?? pem;
+
+/** Every outward form a failure takes: text, JSON output, machine error, and a traced cause. */
+const renderings = (error: unknown): ReadonlyArray<string> => [
+  String(error),
+  JSON.stringify(error),
+  inspect(error, { depth: 10 }),
+  JSON.stringify(taggedErrorJson(error)),
+  Cause.pretty(Cause.fail(error)),
+];
+
+const materialOf = (endpoint: DockerEndpoint) => {
+  if (endpoint.transport.kind !== "tls") throw new Error(`expected a TLS endpoint, got ${endpoint.host}`);
+  return endpoint.transport.material;
+};
 
 const resolved = (options: Parameters<typeof resolveDockerHost>[0]) => {
   const result = resolveDockerHost(options);
@@ -38,6 +75,7 @@ describe("Docker endpoint precedence", () => {
       expect(resolved({ platform, dockerHost: "tcp://127.0.0.1:2375", env })).toEqual({
         host: "tcp://127.0.0.1:2375",
         source: { kind: "option" },
+        transport: PLAIN,
       });
     }
   });
@@ -51,10 +89,12 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "win32", env })).toEqual({
       host: "npipe://./pipe/win-test",
       source: { kind: "LANDO_TEST_WINDOWS_DOCKER_SOCKET" },
+      transport: PLAIN,
     });
     const generic = {
       host: "tcp://generic.example:2375",
       source: { kind: "LANDO_TEST_DOCKER_SOCKET" },
+      transport: PLAIN,
     } as const;
     expect(resolved({ platform: "linux", env })).toEqual(generic);
     const { LANDO_TEST_WINDOWS_DOCKER_SOCKET: _windows, ...withoutWindowsSocket } = env;
@@ -72,6 +112,7 @@ describe("Docker endpoint precedence", () => {
       expect(resolved({ platform, env })).toEqual({
         host: "tcp://env.example:2375",
         source: { kind: "DOCKER_HOST" },
+        transport: PLAIN,
       });
     }
   });
@@ -81,6 +122,7 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_HOST: "" } })).toEqual({
       host: COLIMA,
       source: { kind: "context", name: "colima" },
+      transport: PLAIN,
     });
   });
 
@@ -95,6 +137,7 @@ describe("Docker endpoint precedence", () => {
     ).toEqual({
       host: `unix://${home}/.docker/desktop/docker.sock`,
       source: { kind: "LANDO_DOCKER_DESKTOP" },
+      transport: PLAIN,
     });
   });
 
@@ -104,11 +147,13 @@ describe("Docker endpoint precedence", () => {
       expect(resolved({ platform, env: { DOCKER_CONFIG: empty } })).toEqual({
         host: "unix:///var/run/docker.sock",
         source: { kind: "default" },
+        transport: PLAIN,
       });
     }
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: empty } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
+      transport: PLAIN,
     });
   });
 });
@@ -121,6 +166,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "unix:///Users/alice/.orbstack/run/docker.sock",
       source: { kind: "context", name: "orbstack" },
+      transport: PLAIN,
     });
   });
 
@@ -131,7 +177,7 @@ describe("Docker CLI context", () => {
       .current("orbstack");
     expect(
       resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "colima" } }),
-    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" } });
+    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" }, transport: PLAIN });
   });
 
   test("finds the config under HOME on Unix and USERPROFILE on Windows", () => {
@@ -150,10 +196,11 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
+      transport: PLAIN,
     });
     expect(
       resolved({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "default" } }),
-    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" } });
+    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" }, transport: PLAIN });
   });
 
   test("an unreadable config.json selects no context, as in the Docker CLI", () => {
@@ -171,6 +218,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/dockerDesktopLinuxEngine",
       source: { kind: "context", name: "desktop-linux" },
+      transport: PLAIN,
     });
   });
 
@@ -206,36 +254,90 @@ describe("Docker CLI context", () => {
   });
 });
 
-describe("unsupported Docker contexts fail closed", () => {
-  test("a TCP context with stored TLS files", () => {
+describe("Docker contexts with TLS", () => {
+  test.each(["tcp://remote.example:2376", "https://remote.example:2376"])(
+    "a %s context with ca.pem, cert.pem, and key.pem resolves with them",
+    (host) => {
+      const config = dockerConfig().context("remote", { Host: host, SkipTLSVerify: false }).current("remote");
+      writeDockerTlsFiles(config.tlsDir("remote"));
+      const endpoint = resolved({ platform: "linux", env: { DOCKER_CONFIG: config.dir } });
+      expect(endpoint).toMatchObject({ host, source: { kind: "context", name: "remote" } });
+      const material = materialOf(endpoint);
+      expect(material).toMatchObject({
+        directory: config.tlsDir("remote"),
+        ca: DOCKER_TLS_FIXTURES.engineCa,
+        cert: DOCKER_TLS_FIXTURES.clientCertificate,
+      });
+      expect(Redacted.value(material.key)).toBe(DOCKER_TLS_FIXTURES.clientKey);
+    },
+  );
+
+  test("a context missing one of its TLS files names it", () => {
     const config = dockerConfig()
-      .context("remote", { Host: "tcp://remote.example:2376", SkipTLSVerify: false }, [
+      .context("remote", { Host: "tcp://remote.example:2376" }, ["ca.pem", "cert.pem"])
+      .current("remote");
+    const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir } });
+    expect(error).toMatchObject({ source: { kind: "context", name: "remote" }, reason: "tls-files" });
+    expect(error.message).toContain(`${join(config.tlsDir("remote"), "key.pem")} does not exist`);
+    expect(error.remediation).toContain("docker context update remote");
+  });
+
+  test("an https context without TLS files cannot present a client certificate", () => {
+    const config = dockerConfig().context("secure", { Host: "https://remote.example:2376" });
+    const error = rejected({
+      platform: "linux",
+      env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "secure" },
+    });
+    expect(error).toMatchObject({ source: { kind: "context", name: "secure" }, reason: "tls-files" });
+    expect(error.message).toContain("ca.pem");
+  });
+
+  test("a TLS store that cannot be inspected fails instead of falling back to plain TCP", () => {
+    const config = dockerConfig().context("remote", { Host: "tcp://remote.example:2376" }).current("remote");
+    // A file where the store's directory belongs: the store exists but cannot be listed.
+    const store = dirname(config.tlsDir("remote"));
+    mkdirSync(dirname(store), { recursive: true });
+    writeFileSync(store, "");
+    const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir } });
+    expect(error).toMatchObject({ source: { kind: "context", name: "remote" }, reason: "tls-files" });
+    expect(error.message).toContain("cannot be inspected (ENOTDIR)");
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "an unreadable TLS store fails instead of falling back to plain TCP",
+    () => {
+      const config = dockerConfig()
+        .context("remote", { Host: "tcp://remote.example:2376" })
+        .current("remote");
+      writeDockerTlsFiles(config.tlsDir("remote"));
+      chmodSync(config.tlsDir("remote"), 0o000);
+      try {
+        const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir } });
+        expect(error).toMatchObject({ reason: "tls-files" });
+        expect(error.message).toContain("cannot be inspected (EACCES)");
+      } finally {
+        chmodSync(config.tlsDir("remote"), 0o700);
+      }
+    },
+  );
+
+  test("a context that skips TLS verification is refused, with or without TLS files", () => {
+    const config = dockerConfig()
+      .context("insecure", { Host: "tcp://127.0.0.1:2376", SkipTLSVerify: true })
+      .context("insecure-files", { Host: "tcp://127.0.0.1:2376", SkipTLSVerify: true }, [
         "ca.pem",
         "cert.pem",
         "key.pem",
-      ])
-      .current("remote");
-    const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir } });
-    expect(error._tag).toBe("UnsupportedDockerEndpointError");
-    expect(error).toMatchObject({ source: { kind: "context", name: "remote" }, reason: "tls" });
-    expect(error.message).toContain('"remote"');
-    expect(error.remediation).toContain("docker context use");
+      ]);
+    for (const name of ["insecure", "insecure-files"]) {
+      const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: name } });
+      expect(error).toMatchObject({ source: { kind: "context", name }, reason: "skip-tls-verify" });
+      expect(error.remediation).toContain("skip-tls-verify=false");
+    }
   });
+});
 
-  test("an https context", () => {
-    const config = dockerConfig().context("secure", { Host: "https://remote.example:2376" });
-    expect(
-      rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "secure" } }),
-    ).toMatchObject({ source: { kind: "context", name: "secure" }, reason: "tls" });
-  });
-
-  test("a TCP context that skips TLS verification still uses TLS", () => {
-    const config = dockerConfig().context("insecure", { Host: "tcp://127.0.0.1:2376", SkipTLSVerify: true });
-    expect(
-      rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "insecure" } }),
-    ).toMatchObject({ source: { kind: "context", name: "insecure" }, reason: "tls" });
-  });
-
+describe("unsupported Docker contexts fail closed", () => {
   test("an ssh context names its scheme", () => {
     const config = dockerConfig().context("jump", { Host: "ssh://alice@build.example" });
     const error = rejected({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "jump" } });
@@ -264,14 +366,108 @@ describe("unsupported Docker contexts fail closed", () => {
 });
 
 describe("DOCKER_HOST and TLS", () => {
-  test.each([{ DOCKER_TLS_VERIFY: "1" }, { DOCKER_TLS: "1" }])(
-    "a TCP DOCKER_HOST that asks for TLS with %o fails closed",
-    (tls) => {
-      const error = rejected({ platform: "linux", env: { DOCKER_HOST: "tcp://127.0.0.1:2376", ...tls } });
-      expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "tls" });
-      expect(error.remediation).toContain("DOCKER_TLS_VERIFY");
+  const TCP = "tcp://remote.example:2376";
+
+  test("DOCKER_TLS_VERIFY reads ca.pem, cert.pem, and key.pem from DOCKER_CERT_PATH", () => {
+    const certs = writeDockerTlsFiles(tempDir());
+    const endpoint = resolved({
+      platform: "linux",
+      env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs, DOCKER_CONFIG: tempDir() },
+    });
+    expect(endpoint).toMatchObject({ host: TCP, source: { kind: "DOCKER_HOST" } });
+    expect(materialOf(endpoint)).toMatchObject({
+      directory: certs,
+      ca: DOCKER_TLS_FIXTURES.engineCa,
+      cert: DOCKER_TLS_FIXTURES.clientCertificate,
+    });
+  });
+
+  test("without DOCKER_CERT_PATH the files come from the Docker config directory", () => {
+    const config = writeDockerTlsFiles(tempDir());
+    const home = tempDir();
+    writeDockerTlsFiles(join(home, ".docker"));
+    const directory = (env: Record<string, string>) =>
+      materialOf(resolved({ platform: "linux", env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1", ...env } }))
+        .directory;
+    expect(directory({ DOCKER_CONFIG: config, HOME: home })).toBe(config);
+    expect(directory({ HOME: home })).toBe(join(home, ".docker"));
+  });
+
+  test.each(["0", " "])(
+    "DOCKER_TLS_VERIFY=%j still verifies: any nonempty value, as in the Docker CLI",
+    (value) => {
+      const certs = writeDockerTlsFiles(tempDir());
+      const endpoint = resolved({
+        platform: "linux",
+        env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: value, DOCKER_CERT_PATH: certs },
+      });
+      expect(materialOf(endpoint).directory).toBe(certs);
     },
   );
+
+  test.each(["1", " "])(
+    "DOCKER_TLS=%j without DOCKER_TLS_VERIFY skips verification and is refused",
+    (value) => {
+      const error = rejected({ platform: "linux", env: { DOCKER_HOST: TCP, DOCKER_TLS: value } });
+      expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "skip-tls-verify" });
+      expect(error.remediation).toContain("DOCKER_TLS_VERIFY=1");
+      expect(error.remediation).not.toContain("plain TCP");
+    },
+  );
+
+  test("empty TLS variables are unset, so the endpoint is plain TCP", () => {
+    expect(
+      resolved({ platform: "linux", env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "", DOCKER_TLS: "" } })
+        .transport,
+    ).toEqual(PLAIN);
+  });
+
+  test("a missing or unreadable file is named before any connection", () => {
+    const missing = writeDockerTlsFiles(tempDir(), {
+      "ca.pem": DOCKER_TLS_FIXTURES.engineCa,
+      "cert.pem": DOCKER_TLS_FIXTURES.clientCertificate,
+    });
+    const unreadable = writeDockerTlsFiles(tempDir());
+    rmSync(join(unreadable, "key.pem"));
+    mkdirSync(join(unreadable, "key.pem"));
+    const failure = (certs: string) =>
+      rejected({
+        platform: "linux",
+        env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs },
+      });
+    expect(failure(missing)).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "tls-files" });
+    expect(failure(missing).message).toContain(`${join(missing, "key.pem")} does not exist`);
+    expect(failure(unreadable).message).toContain(`${join(unreadable, "key.pem")} cannot be read`);
+    expect(failure(missing).remediation).toContain("DOCKER_CERT_PATH");
+  });
+
+  test.each([
+    { file: "ca.pem", contents: "", problem: "ca.pem is empty" },
+    { file: "ca.pem", contents: MALFORMED_CERTIFICATE, problem: "ca.pem is not a valid PEM certificate" },
+    { file: "cert.pem", contents: MALFORMED_CERTIFICATE, problem: "cert.pem is not a valid PEM certificate" },
+    { file: "key.pem", contents: MALFORMED_KEY, problem: "key.pem is not a valid PEM private key" },
+    { file: "key.pem", contents: DOCKER_TLS_FIXTURES.engineKey, problem: "are not a matching pair" },
+  ])("$problem: refused before any connection, without echoing a key", ({ file, contents, problem }) => {
+    const certs = writeDockerTlsFiles(tempDir());
+    writeFileSync(join(certs, file), contents);
+    const error = rejected({
+      platform: "linux",
+      env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs },
+    });
+    expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "tls-files" });
+    expect(error.message).toContain(problem);
+    for (const rendered of renderings(error)) {
+      expect(rendered).not.toContain(MALFORMED_KEY_BODY);
+      expect(rendered).not.toContain(PEM_BODY(DOCKER_TLS_FIXTURES.clientKey));
+      expect(rendered).not.toContain(PEM_BODY(DOCKER_TLS_FIXTURES.engineKey));
+    }
+  });
+
+  test("with no DOCKER_CERT_PATH and no home directory there is nowhere to read the files", () => {
+    expect(rejected({ platform: "linux", env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1" } }).reason).toBe(
+      "tls-files",
+    );
+  });
 
   test("TLS variables do not apply to a socket DOCKER_HOST, as in the Docker CLI", () => {
     expect(
@@ -279,37 +475,82 @@ describe("DOCKER_HOST and TLS", () => {
         platform: "linux",
         env: { DOCKER_HOST: "unix:///tmp/docker.sock", DOCKER_TLS_VERIFY: "1" },
       }),
-    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" } });
+    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" }, transport: PLAIN });
+  });
+
+  test("the resolved endpoint never renders the client key", () => {
+    const certs = writeDockerTlsFiles(tempDir());
+    const endpoint = resolved({
+      platform: "linux",
+      env: { DOCKER_HOST: TCP, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs },
+    });
+    const keyLine = DOCKER_TLS_FIXTURES.clientKey.split("\n")[2] ?? "";
+    for (const rendered of [
+      String(materialOf(endpoint).key),
+      JSON.stringify(endpoint),
+      inspect(endpoint, { depth: 10 }),
+    ]) {
+      expect(rendered).not.toContain(keyLine);
+    }
   });
 });
 
-describe("an unsupported endpoint stops the provider before it talks to an engine", () => {
-  const tlsContext = () =>
+const expectUnavailable = (exit: Exit.Exit<unknown, unknown>, details: Record<string, string>) => {
+  if (!Exit.isFailure(exit)) throw new Error("expected a failure");
+  const error = Cause.findErrorOption(exit.cause);
+  if (Option.isNone(error)) throw new Error(`expected a typed failure, got ${Cause.pretty(exit.cause)}`);
+  expect(error.value).toBeInstanceOf(ProviderUnavailableError);
+  expect(error.value).toMatchObject({ providerId: "docker", details });
+};
+
+const purgeHook = () => {
+  const purge = plugin.runtimeProviders?.get(ProviderId.make("docker"))?.purge;
+  if (purge === undefined) throw new Error("docker provider has no purge hook");
+  return (env: Record<string, string>) =>
+    purge({ platform: "linux", env, dataRoot: tempDir(), buildStore: tempDir() });
+};
+
+/** A plain TCP port that records what each client sends first. */
+const recordingListener = () => {
+  const firstBytes: number[] = [];
+  const listener = Bun.listen<{ seen: boolean }>({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(socket) {
+        socket.data = { seen: false };
+      },
+      data(socket, chunk) {
+        if (socket.data.seen) return;
+        socket.data.seen = true;
+        firstBytes.push(chunk[0] ?? -1);
+        socket.end();
+      },
+    },
+  });
+  return { listener, firstBytes };
+};
+
+// The first byte of a TLS handshake record; a plaintext HTTP request starts with a method letter.
+const TLS_HANDSHAKE = 0x16;
+
+describe("an unusable endpoint stops the provider before it talks to an engine", () => {
+  const skipVerifyContext = () =>
     dockerConfig()
-      .context("remote", { Host: "tcp://remote.example:2376" }, ["ca.pem", "cert.pem", "key.pem"])
+      .context("remote", { Host: "tcp://remote.example:2376", SkipTLSVerify: true })
       .current("remote");
 
-  const expectUnavailable = (exit: Exit.Exit<unknown, unknown>) => {
-    if (!Exit.isFailure(exit)) throw new Error("expected a failure");
-    const error = Cause.findErrorOption(exit.cause);
-    if (Option.isNone(error)) throw new Error(`expected a typed failure, got ${Cause.pretty(exit.cause)}`);
-    expect(error.value).toBeInstanceOf(ProviderUnavailableError);
-    expect(error.value).toMatchObject({
-      providerId: "docker",
-      details: { source: "context", contextName: "remote", reason: "tls" },
-    });
-  };
-
   test("provider construction", async () => {
-    const config = tlsContext();
+    const config = skipVerifyContext();
     expectUnavailable(
       await Effect.runPromiseExit(
         makeRuntimeProvider({ platform: "linux", env: { DOCKER_CONFIG: config.dir } }),
       ),
+      { source: "context", contextName: "remote", reason: "skip-tls-verify" },
     );
   });
 
-  test("a TLS DOCKER_HOST never receives a plaintext request", async () => {
+  test("a TLS DOCKER_HOST with a missing key opens no connection", async () => {
     let connections = 0;
     const listener = Bun.listen({
       hostname: "127.0.0.1",
@@ -321,18 +562,19 @@ describe("an unsupported endpoint stops the provider before it talks to an engin
         data() {},
       },
     });
+    const certs = writeDockerTlsFiles(tempDir(), { "ca.pem": DOCKER_TLS_FIXTURES.engineCa });
+    const env = {
+      DOCKER_HOST: `tcp://127.0.0.1:${listener.port}`,
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: certs,
+    };
     try {
-      const exit = await Effect.runPromiseExit(
-        makeRuntimeProvider({
-          platform: "linux",
-          env: { DOCKER_HOST: `tcp://127.0.0.1:${listener.port}`, DOCKER_TLS_VERIFY: "1" },
-        }),
-      );
-      const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
-      expect(Option.getOrUndefined(error)).toMatchObject({
-        _tag: "ProviderUnavailableError",
-        details: { source: "DOCKER_HOST", reason: "tls" },
+      expectUnavailable(await Effect.runPromiseExit(makeRuntimeProvider({ platform: "linux", env })), {
+        source: "DOCKER_HOST",
+        reason: "tls-files",
       });
+      const preflight = await Effect.runPromise(purgeHook()(env));
+      expect(preflight).toMatchObject({ kind: "skipped", endpoint: "DOCKER_HOST" });
       expect(connections).toBe(0);
     } finally {
       listener.stop(true);
@@ -340,21 +582,103 @@ describe("an unsupported endpoint stops the provider before it talks to an engin
   });
 
   test("data-root purge skips the engine instead of sweeping the default socket", async () => {
-    const config = tlsContext();
-    const purge = plugin.runtimeProviders?.get(ProviderId.make("docker"))?.purge;
-    if (purge === undefined) throw new Error("docker provider has no purge hook");
-    const preflight = await Effect.runPromise(
-      purge({
-        platform: "linux",
-        env: { DOCKER_CONFIG: config.dir },
-        dataRoot: tempDir(),
-        buildStore: tempDir(),
-      }),
-    );
+    const config = skipVerifyContext();
+    const preflight = await Effect.runPromise(purgeHook()({ DOCKER_CONFIG: config.dir }));
     expect(preflight).toEqual({
       kind: "skipped",
       endpoint: 'Docker context "remote"',
-      reason: 'Docker context "remote" connects over TLS, which the docker provider does not support.',
+      reason:
+        'Docker context "remote" skips verifying the engine\'s TLS certificate, and the docker provider always verifies it.',
     });
+  });
+});
+
+describe("a TLS endpoint reaches the engine only over TLS", () => {
+  const engines: FakeTlsEngine[] = [];
+  afterEach(async () => {
+    await Promise.all(engines.splice(0).map((engine) => engine.close()));
+  });
+  const engine = async () => {
+    const started = await startFakeTlsEngine();
+    engines.push(started);
+    return started;
+  };
+
+  test("provider construction presents the client certificate from DOCKER_CERT_PATH", async () => {
+    const fake = await engine();
+    const env = {
+      DOCKER_HOST: fake.host,
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: writeDockerTlsFiles(tempDir()),
+    };
+    const exit = await Effect.runPromiseExit(makeRuntimeProvider({ platform: "linux", env }));
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(fake.clientNames).toContain("lando-test-client");
+    expect(fake.requests.some((line) => line.includes("/info"))).toBe(true);
+  });
+
+  test("provider construction presents the client certificate from a Docker context", async () => {
+    const fake = await engine();
+    const config = dockerConfig().context("remote-tls", { Host: fake.host }).current("remote-tls");
+    writeDockerTlsFiles(config.tlsDir("remote-tls"));
+    const exit = await Effect.runPromiseExit(
+      makeRuntimeProvider({ platform: "linux", env: { DOCKER_CONFIG: config.dir } }),
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(fake.clientNames).toContain("lando-test-client");
+  });
+
+  test("the purge preflight presents the client certificate", async () => {
+    const fake = await engine();
+    const env = {
+      DOCKER_HOST: fake.host,
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: writeDockerTlsFiles(tempDir()),
+    };
+    await Effect.runPromiseExit(purgeHook()(env));
+    expect(fake.requests.some((line) => line.includes("/_ping"))).toBe(true);
+    expect(fake.clientNames).toContain("lando-test-client");
+  });
+
+  test("an injected client factory receives the endpoint's TLS material", async () => {
+    const seen: DockerEndpoint[] = [];
+    const env = {
+      DOCKER_HOST: "tcp://127.0.0.1:2376",
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: writeDockerTlsFiles(tempDir()),
+    };
+    await Effect.runPromise(
+      makeRuntimeProvider({
+        platform: "linux",
+        env,
+        dockerApiFactory: (endpoint) => {
+          seen.push(endpoint);
+          return { info: Effect.succeed({}) };
+        },
+      }),
+    );
+    expect(seen.map((endpoint) => materialOf(endpoint).directory)).toEqual([env.DOCKER_CERT_PATH]);
+  });
+
+  test("no construction site sends plaintext to a TLS port", async () => {
+    const { listener, firstBytes } = recordingListener();
+    const host = `tcp://127.0.0.1:${listener.port}`;
+    const env = {
+      DOCKER_HOST: host,
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: writeDockerTlsFiles(tempDir()),
+    };
+    try {
+      await Effect.runPromiseExit(makeRuntimeProvider({ platform: "linux", env }));
+      await Effect.runPromiseExit(purgeHook()(env));
+      const tls = resolveDockerHost({ platform: "linux", env });
+      if (Result.isFailure(tls)) throw new Error(tls.failure.message);
+      const request = makeDockerApiClient(tls.success).request;
+      if (request !== undefined) await Effect.runPromiseExit(request({ method: "GET", path: "/info" }));
+      expect(firstBytes.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(firstBytes)).toEqual(new Set([TLS_HANDSHAKE]));
+    } finally {
+      listener.stop(true);
+    }
   });
 });

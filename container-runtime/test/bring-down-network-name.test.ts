@@ -161,6 +161,11 @@ test("Podman bring-down removes the private network named in the realized plan",
   expect(requests).toEqual([
     "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dsite%22%5D%7D",
     "GET /networks/lando-vm-aabbccddeeff-112233445566",
+    // The global router still attached to the app network would block its removal.
+    `GET /containers/json?${new URLSearchParams({
+      all: "true",
+      filters: JSON.stringify({ label: ["dev.lando.app=global"], network: ["observed-private-network"] }),
+    })}`,
     "DELETE /networks/observed-private-network",
   ]);
 });

@@ -56,6 +56,50 @@ Resolved is the default. It shows the canonical configuration after expression m
       <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --format=json`} expect={{ stdout: { regex: "x\\.dotted" } }} />
     </Step>
   </Scenario>
+  <Scenario id="portable-yaml" render={false} reason="Compare machine YAML with JSON and re-read the emitted Landofile">
+    <Step name="round-trip-yaml">
+      <Run runtime="library" displayCode="lando app:config --source merged --format=yaml" code={`const { parse } = yield* Effect.promise(() => import("yaml"));
+const file = context.testDir + "/.lando.yml";
+const slash = String.fromCharCode(92);
+const label = "word" + String.fromCharCode(0xa0) + "#42";
+const longKey = "A".repeat(1025);
+yield* Effect.promise(() => Bun.write(file, [
+  "name: portable-yaml",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    environment:",
+  '      FLAG: "off"',
+  '      MOTTO: "first' + slash + 'u2028second' + slash + 'u007f"',
+  "      LABEL: " + label,
+  "      " + longKey + ": value",
+  "",
+].join(String.fromCharCode(10))));
+const args = ["app:config", "--source", "merged"];
+const json = yield* context.runCli([...args, "--format=json"]);
+const yaml = yield* context.runCli([...args, "--format=yaml"]);
+expect(json.exitCode).toBe(0);
+expect(yaml.exitCode).toBe(0);
+const envelope = JSON.parse(json.stdout);
+expect(parse(yaml.stdout, { version: "1.1" })).toEqual(envelope);
+expect(yaml.stdout.includes(String.fromCharCode(0x7f))).toBe(false);
+expect(envelope.result.landofile.services.web.environment.LABEL).toBe(label);
+expect(envelope.result.landofile.services.web.environment[longKey]).toBe("value");
+const resolved = yield* context.runCli(["app:config", "--format=yaml"]);
+expect(resolved.exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(file, resolved.stdout));
+const reread = yield* context.runCli([...args, "--format=json"]);
+expect(reread.exitCode).toBe(0);
+expect(JSON.parse(reread.stdout).result.landofile).toEqual(envelope.result.landofile);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="secret-named-issue-warning" render={false} reason="Keep pre-existing validation issues readable in text and machine warnings">
+    <Step name="repair-another-key">
+      <UseFixture name="secret-named-issue" />
+      <Verify command="lando app:config set services.web.image busybox --renderer=plain" expect={{ stderr: { regex: "services\\.web\\.environment\\.API_TOKEN: For environment key" } }} />
+      <Verify command="lando app:config set services.web.image alpine --format=json" expect={{ stdout: { regex: "\"issues\":\\s*\\[\\{[^}]*\"path\":\\s*\\[\"services\",\"web\",\"environment\",\"API_TOKEN\"\\][^}]*\"message\":\\s*\"For environment key" } }} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
@@ -69,6 +113,8 @@ lando app:config get 'services.web.environment["x.dotted"]' --format=json
 Selectors use one grammar for get, set, unset, describe, and `--path`. Bare keys still work, including `tooling.2fa.cmd` and `tooling.ns:task`. Use JSON-quoted brackets for a literal key containing a dot or opening bracket, such as `environment["x.dotted"]`. You can paste a path that lint or `describe` prints into these commands. Wrap the whole selector in shell single quotes when it contains brackets or spaces.
 
 `[0]` is an array index. `["0"]` is the string key `"0"`. They name different locations.
+
+`[field=value]` picks the one list entry whose `field` is that text, such as `services.web.schedule[name=report]`; see [Select an entry by a field](./your-landofile.mdx#select-an-entry-by-a-field). Raw resolves it inside each layer on its own, so a name repeated within one layer fails with `reason: ambiguous-selector` even when the merged list holds it once.
 
 Raw applies the selector independently to every layer. A layer that doesn't contain the path stays in the array without `document`. Raw get returns that array if any layer matches; if none match, `value` is absent. Merged and resolved return the selected `value`. Null is a value, not a missing path. An unindexed array stays an array. Missing human output is empty.
 
@@ -95,10 +141,13 @@ lando app:config validate --format=json
 
 `set` and `unset` reject a write with `LandofileWriteValidationError` only if
 it introduces a problem or leaves the written key or a descendant invalid.
+The error headline gives the issue count, with details under `issues:` in
+text output or `error.issues` in JSON.
 Problems already present elsewhere, identified by the same path and message,
 don't block the write. The command reports the remaining issues and their fixes
 once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in the
-JSON envelope. Comments stay in the file. Inferred values use the first
+JSON envelope, with the individual paths, messages and suggestions in its
+`issues` array. Comments stay in the file. Inferred values use the first
 interpretation that meets this rule. `edit` still validates the whole edited
 configuration before saving. Add `--dry-run` to any of the three to run that
 validation without writing; a change the file already holds reports

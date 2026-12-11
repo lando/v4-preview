@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { landofileRuntimeInputs } from "../../src/composition.ts";
@@ -49,9 +48,7 @@ test("plans user profile build context and env_file from the consuming app root"
 
     // When: the real planner consumes the merged fragment.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(landofile, { ...TestRuntimeProvider.capabilities, artifactBuild: true }),
-      ).pipe(
+      planWithCapabilities(landofile, { ...TestRuntimeProvider.capabilities, artifactBuild: true }).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
             Layer.provide(

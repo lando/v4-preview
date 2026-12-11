@@ -9,7 +9,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && sudo --version | grep -q '^Sudo version '
 
-COPY --from=docker.io/oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=docker.io/oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa /usr/local/bin/bun /usr/local/bin/bun
 
 # A password and the distro's `%sudo ALL=(ALL:ALL) ALL` rule: every sudo run authenticates.
 RUN useradd --create-home --shell /bin/bash --groups sudo landotest \

@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains LANDO_ROUTER_APP_NETWORK_FAILED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an app start, stop, or router restart whose router could not join or leave the app's private network emits the new one, so agents can read that notice from the result envelope.",
+  "changes": [
+    {
+      "fingerprint": "sha256:841a7d6a4d565c0505f34fe77b0988ca465ae663d88ba35f4e850003763916e1",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { FRAMING_CASES } from "./fixtures/framing-cases";
 import { sourceCommand, startPipe } from "./fixtures/real-pipe-client";
-import { abandonment, runFramingCase, successfulCall } from "./fixtures/real-pipe-scenarios";
+import {
+  immediateEof,
+  inFlightAtShutdown,
+  runFramingCase,
+  successfulCall,
+} from "./fixtures/real-pipe-scenarios";
 
 test.each(FRAMING_CASES.filter((row) => row.pipe !== undefined))(
   "real stdio framing: $id",
@@ -29,12 +34,16 @@ test("real stdio preserves the exact successful payload before EOF", async () =>
   ]);
 }, 20_000);
 
+test("real stdio answers a conversation written and closed at once", async () => {
+  await immediateEof(sourceCommand, import.meta.dir);
+}, 20_000);
+
 for (const kind of ["tool", "resource"] as const) {
   for (const shutdown of ["EOF", "SIGTERM", "cancel"] as const) {
     test.skipIf(process.platform === "win32" && shutdown === "SIGTERM")(
-      `real stdio ${kind} abandonment on ${shutdown} finalizes without a response`,
+      `real stdio ${kind} in flight on ${shutdown} ${shutdown === "EOF" ? "is answered once" : "finalizes without a response"}`,
       async () => {
-        await abandonment(sourceCommand, import.meta.dir, { kind, shutdown });
+        await inFlightAtShutdown(sourceCommand, import.meta.dir, { kind, shutdown });
       },
       20_000,
     );

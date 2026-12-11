@@ -148,16 +148,16 @@ export const commandErrorMessage = (
   failure: import("@lando/sdk/command-result").ProjectedFailure,
   commandId: string = activeCommandId(),
   redactor?: import("@lando/sdk/secrets").Redactor,
-  sourceEnv?: Readonly<Record<string, string | undefined>>,
+  invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
   usage = false,
 ): string => {
-  const context: BugReportContext = { commandId };
+  const context: BugReportContext = { commandId, coldConfig: invocation?.coldConfig };
   return formatBugReport({
     ...failure,
     context,
     rendererMode: activeRendererMode(),
     ...(redactor === undefined ? {} : { redactor }),
-    ...(sourceEnv === undefined ? {} : { sourceEnv }),
+    ...(invocation === undefined ? {} : { sourceEnv: invocation.env }),
     ...(usage ? { usage } : {}),
   });
 };

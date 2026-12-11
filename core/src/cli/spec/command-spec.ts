@@ -46,7 +46,6 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   readonly mcpAllowed?: boolean;
   /** True only for commands safe to forward from inside a container via the in-container `lando` shim. */
   readonly hostProxyAllowed?: boolean;
-  readonly recipePostInitAllowed?: boolean;
   /** Explicit online acquisition permits the Downloader to retry transient GET failures. */
   readonly onlineAcquisition?: true;
   readonly topLevelAlias?: LandoTopLevelAlias;
@@ -88,6 +87,13 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
     bivarianceHack(result: A, input: unknown): CommandCompletion;
   }["bivarianceHack"];
   readonly suppressDeprecationDiagnostics?: (input: unknown) => boolean;
+  /**
+   * The command runs the user's own process in the foreground, so a host SIGINT
+   * that interrupted it was the user's deliberate Ctrl+C: human output prints
+   * only a fresh line instead of the interruption report. Exit status, machine
+   * output, events, warnings, and cleanup failures keep the ordinary report.
+   */
+  readonly quietInterruption?: true | ((input: unknown) => boolean);
   readonly validateInput?: (input: unknown) => CommandInputValidationError | undefined;
   /**
    * Declares that this command's own `render` produces a genuine product

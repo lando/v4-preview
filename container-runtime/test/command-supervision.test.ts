@@ -5,18 +5,27 @@ import {
   type ServicePlan,
   ServicePlan as ServicePlanSchema,
 } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import {
   COMMAND_SUPERVISION_EXTENSION_KEY,
   commandSupervisionMode,
   commandSupervisionStop,
   commandSupervisionStopIssue,
+  materializeServiceProcess,
   sameServiceCommand,
-  serviceProcessLowering,
+  serviceProcessIntent,
   serviceSupervisionIdentity,
 } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
-import { ContainerPlanError } from "../src/container-plan-error.ts";
+import { loweringFailure } from "./support/lowering.ts";
+
+const serviceProcessLowering = (
+  service: ServicePlan,
+  imageEntrypoint: ReadonlyArray<string> | null | undefined,
+) =>
+  Result.map(serviceProcessIntent(service, "prepared"), (intent) =>
+    materializeServiceProcess(intent, imageEntrypoint),
+  );
 
 const helperBind = {
   type: "bind" as const,
@@ -66,32 +75,34 @@ describe("command supervision reader", () => {
 
   test("never wraps without the helper bind, or without the marker", () => {
     const unbound = service({ mounts: [], command: "node server.mjs" });
-    expect(serviceProcessLowering(unbound, ["docker-entrypoint.sh"])).toEqual({
+    expect(Result.getOrThrow(serviceProcessLowering(unbound, ["docker-entrypoint.sh"]))).toEqual({
       entrypoint: undefined,
       cmd: ["sh", "-c", "node server.mjs"],
     });
     // A bind alone is not a decision.
     const unmarked = service({ extensions: {}, mounts: [helperBind], command: "node server.mjs" });
-    expect(serviceProcessLowering(unmarked, undefined)).toEqual({
+    expect(Result.getOrThrow(serviceProcessLowering(unmarked, undefined))).toEqual({
       entrypoint: undefined,
       cmd: ["sh", "-c", "node server.mjs"],
     });
-    expect(serviceSupervisionIdentity(unmarked)).toBeUndefined();
+    expect(Result.getOrThrow(serviceSupervisionIdentity(unmarked))).toBeUndefined();
   });
 });
 
 describe("service process lowering", () => {
   test("wraps a string command and appends the image entrypoint to the helper argv", () => {
-    const lowering = serviceProcessLowering(service({ command: "node server.mjs" }), [
-      "docker-entrypoint.sh",
-    ]);
+    const lowering = Result.getOrThrow(
+      serviceProcessLowering(service({ command: "node server.mjs" }), ["docker-entrypoint.sh"]),
+    );
     expect(lowering.entrypoint).toEqual(wrapper(15, 10, "docker-entrypoint.sh"));
     expect(lowering.cmd).toEqual(["sh", "-c", "node server.mjs"]);
     expect(lowering.stop).toEqual({ signal: { number: 15, name: "SIGTERM" }, timeoutSeconds: 10 });
   });
 
   test("wraps an argv command without prefixing the logical command", () => {
-    const lowering = serviceProcessLowering(service({ command: ["npm", "run", "start"] }), undefined);
+    const lowering = Result.getOrThrow(
+      serviceProcessLowering(service({ command: ["npm", "run", "start"] }), undefined),
+    );
     expect(lowering.cmd).toEqual(["npm", "run", "start"]);
     expect(lowering.entrypoint).toEqual(wrapper(15, 10));
   });
@@ -101,9 +112,11 @@ describe("service process lowering", () => {
     ["single string", "/bin/tool", ["/bin/tool"]],
     ["empty", [], []],
   ] as const)("appends an authored %s entrypoint and ignores the image's", (_label, authored, expected) => {
-    const lowering = serviceProcessLowering(service({ command: "node server.mjs", entrypoint: authored }), [
-      "image-entrypoint",
-    ]);
+    const lowering = Result.getOrThrow(
+      serviceProcessLowering(service({ command: "node server.mjs", entrypoint: authored }), [
+        "image-entrypoint",
+      ]),
+    );
     expect(lowering.entrypoint).toEqual(wrapper(15, 10, ...expected));
   });
 
@@ -112,25 +125,31 @@ describe("service process lowering", () => {
     ["null", null],
     ["empty", []],
   ] as const)("leaves no inherited argv when the image entrypoint is %s", (_label, imageEntrypoint) => {
-    expect(serviceProcessLowering(service({ command: "true" }), imageEntrypoint).entrypoint).toEqual(
-      wrapper(15, 10),
-    );
+    expect(
+      Result.getOrThrow(serviceProcessLowering(service({ command: "true" }), imageEntrypoint)).entrypoint,
+    ).toEqual(wrapper(15, 10));
   });
 
   test("canonicalizes authored stop knobs for the helper and the engine", () => {
-    const lowering = serviceProcessLowering(
-      service({
-        command: "true",
-        extensions: {
-          [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run",
-          compose: { stop_signal: "TERM", stop_grace_period: 30.9 },
-        },
-      }),
-      undefined,
+    const lowering = Result.getOrThrow(
+      serviceProcessLowering(
+        service({
+          command: "true",
+          extensions: {
+            [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run",
+            compose: { stop_signal: "TERM", stop_grace_period: 30.9 },
+          },
+        }),
+        undefined,
+      ),
     );
     expect(lowering.entrypoint).toEqual(wrapper(15, 30));
     expect(lowering.stop).toEqual({ signal: { number: 15, name: "SIGTERM" }, timeoutSeconds: 30 });
-    expect(commandSupervisionStop(service({ extensions: { compose: { stop_grace_period: 0.4 } } }))).toEqual({
+    expect(
+      Result.getOrThrow(
+        commandSupervisionStop(service({ extensions: { compose: { stop_grace_period: 0.4 } } })),
+      ),
+    ).toEqual({
       signal: { number: 15, name: "SIGTERM" },
       timeoutSeconds: 0,
     });
@@ -141,17 +160,23 @@ describe("service process lowering", () => {
       command: "true",
       extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal: "BANANA" } },
     });
-    expect(() => serviceProcessLowering(invalid, undefined)).toThrow(ContainerPlanError);
-    expect(() => serviceSupervisionIdentity(invalid)).toThrow(/stop signal/u);
+    expect(loweringFailure(serviceProcessLowering(invalid, undefined))).toMatchObject({
+      _tag: "ServiceLoweringError",
+      fragment: "supervision",
+      field: "stop_signal",
+    });
+    expect(loweringFailure(serviceSupervisionIdentity(invalid)).message).toMatch(/stop signal/u);
     // An unsupervised service keeps the passthrough it has today.
     expect(
-      serviceProcessLowering(
-        service({
-          command: "true",
-          extensions: { compose: { stop_signal: "BANANA" } },
-          mounts: [],
-        }),
-        undefined,
+      Result.getOrThrow(
+        serviceProcessLowering(
+          service({
+            command: "true",
+            extensions: { compose: { stop_signal: "BANANA" } },
+            mounts: [],
+          }),
+          undefined,
+        ),
       ).stop,
     ).toBeUndefined();
   });
@@ -160,8 +185,10 @@ describe("service process lowering", () => {
 describe("supervised stop settings in a supplied plan", () => {
   test("an invalid unrelated knob does not replace an authored stop signal with the default", () => {
     expect(
-      commandSupervisionStop(
-        service({ extensions: { compose: { stop_signal: "SIGUSR1", privileged: "sometimes" } } }),
+      Result.getOrThrow(
+        commandSupervisionStop(
+          service({ extensions: { compose: { stop_signal: "SIGUSR1", privileged: "sometimes" } } }),
+        ),
       ),
     ).toEqual({ signal: { number: 10, name: "SIGUSR1" }, timeoutSeconds: 10 });
   });
@@ -177,7 +204,7 @@ describe("supervised stop settings in a supplied plan", () => {
 
 describe("supervision identity", () => {
   test("pins the mode and the stop contract", () => {
-    expect(serviceSupervisionIdentity(service({ command: "true" }))).toEqual({
+    expect(Result.getOrThrow(serviceSupervisionIdentity(service({ command: "true" })))).toEqual({
       mode: "service-run",
       stopSignal: "SIGTERM",
       stopTimeout: 10,
@@ -186,11 +213,13 @@ describe("supervision identity", () => {
 
   test("canonicalizes equivalent signal spellings to one identity", () => {
     const withSignal = (stop_signal: string) =>
-      serviceSupervisionIdentity(
-        service({
-          command: "true",
-          extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal } },
-        }),
+      Result.getOrThrow(
+        serviceSupervisionIdentity(
+          service({
+            command: "true",
+            extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal } },
+          }),
+        ),
       );
     expect(withSignal("TERM")).toEqual(withSignal("SIGTERM"));
     expect(withSignal("SIGUSR1")).not.toEqual(withSignal("SIGTERM"));

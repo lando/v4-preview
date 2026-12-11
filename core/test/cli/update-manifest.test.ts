@@ -628,7 +628,7 @@ describe("update signed manifest", () => {
   test("malformed global config prevents selecting the default replay state path", async () => {
     const root = await makeTempRoot("lando-manifest-invalid-config-");
     const path = join(root, "config.yml");
-    await writeFile(path, "notes: |\n  not a root\n");
+    await writeFile(path, "notes:\n\tinvalid: not a root\n");
     const previousConf = process.env.LANDO_USER_CONF_ROOT;
     const previousData = process.env.LANDO_USER_DATA_ROOT;
     process.env.LANDO_USER_CONF_ROOT = root;

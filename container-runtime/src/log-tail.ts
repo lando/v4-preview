@@ -35,6 +35,15 @@ export const SERVICE_LOG_TAIL_REPORT: LogTailBudget = { maxEntries: 50, maxChars
 /** The tail quoted in a restart notice. */
 export const SERVICE_LOG_TAIL_NOTICE: LogTailBudget = { maxEntries: 5, maxChars: 600, maxLineChars: 240 };
 
+/** ENOSPC alone can mean storage exhaustion; require a watch-specific signal on the same line. */
+export const indicatesWatchLimitExhaustion = (lines: readonly string[]): boolean =>
+  lines.some(
+    (line) =>
+      /system limit for number of file watchers reached/iu.test(line) ||
+      (/\binotify(?:\b|_)/iu.test(line) &&
+        /\b(?:ENOSPC|errno[:=\s]+28|no space left on device)\b/iu.test(line)),
+  );
+
 const MAX_CUT_BACKOFFS = 8;
 const CUT_DELIMITERS = new Set([" ", "\t", ",", ";", "{", "[", "(", "&", "?"].map((c) => c.charCodeAt(0)));
 

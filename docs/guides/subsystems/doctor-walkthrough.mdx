@@ -20,7 +20,7 @@ Doctor checks the provider setup persisted, or the one `LANDO_PROVIDER` names fo
 
 ## Read the report
 
-Doctor runs one section at a time under the same live task list `lando start` paints, with one row per section: `provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, and `debugger-host`. `--app` adds `app-listeners`, `database-credentials`, `app-version-constraints`, and `app-config` rows, and `--deprecations` adds a `deprecations` row. A row closes with `✓` for a clean section, `!` when it passed with warnings, and `✗` when a check failed or doctor could not run the section. A section where doctor inspected nothing closes as skipped.
+Doctor runs one section at a time under the same live task list `lando start` paints, with one row per section: `provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, and `debugger-host`. `--app` adds `app-listeners`, `database-credentials`, `unused-volumes`, `app-version-constraints`, and `app-config` rows, and `--deprecations` adds a `deprecations` row. A row closes with `✓` for a clean section, `!` when it passed with warnings, and `✗` when a check failed or doctor could not run the section. A section where doctor inspected nothing closes as skipped.
 
 The text report names the selected provider once, at the top. Below that it shows non-passing checks grouped by section, skipped entries with their reasons, and every `doctor-self` entry. A `doctor-self` entry means doctor could not finish one of its own checks; it carries the probe, the reason, and the message. Deprecation findings stay visible when requested. Passing checks, including a valid global config, stay out of the default report, whether you read it in a terminal or pipe it to a file.
 
@@ -44,7 +44,7 @@ To run specific sections, repeat `--section`:
 lando doctor --section mcp --section filesystem-watch --format=json
 ```
 
-Sections run in report order. Selecting `app-config`, `app-listeners`,
+Sections run in report order. Selecting `app-config`, `app-listeners`, `database-credentials`, `unused-volumes`,
 `app-version-constraints`, or `deprecations` enables it without `--app` or
 `--deprecations`. Unselected sections have no progress row, finding, or skipped
 entry. Doctor always checks global config and includes it in structured output.
@@ -136,7 +136,7 @@ yet. Selection and loading errors appear as their own findings.
 | provider-advisory | The selected provider found a known problem with its engine. The subject is the warning code, and the context names the versions or settings it found. Follow the listed fix. `lando start`, `lando restart`, and `lando rebuild` print the same warning once and keep going, and their `--format=json` result lists it under `warnings` with the same code. For `LANDO_CRUN_EXEC_DENIED`, see [Fix commands that fail with crun 1.31](../setup/provider-podman-linux.mdx#fix-commands-that-fail-with-crun-131). |
 | runtime-service | Idle passes. Descendants of Lando's verified service process belong to it, including its rootless child. Only positively identified unowned processes receive termination advice. |
 | host-proxy-transport | Reachability is skipped on an idle runtime. The separate `host-proxy-privacy` check still reports host run-directory privacy; its pass does not claim reachability. Run `lando start` from the app if the worker isn't running or if its own run or container directory grants extra read or traverse access. If doctor reports an unexpected socket path or a problem with ownership or symlinks, inspect the path and follow the finding's advice before starting the app. |
-| provider-bootstrap | Global config passed, but doctor could not build the provider runtime. It appears as a `doctor-self` entry in the `provider` section with probe `provider-bootstrap`; read its failure and suggested repair. Doctor marks the `provider`, `certificate-authority`, `missing-app-roots`, and `orphaned-volume-snapshots` sections as `SKIPPED`, along with the `router`, `ssh`, `healthcheck`, and `scanner` checks in `subsystems`, plus requested `app-listeners`, `database-credentials`, `app-config`, and `deprecations`. It does not invent router, SSH, or certificate warnings or suggest `--fix` for checks it never ran. Host DNS (`host-dns`), filesystem watches, network trust, MCP, global-app files, accelerated-start journals, state compatibility, legacy snapshot catalogs, and requested app version constraints still get checked. Doctor exits `1`; repair the bootstrap failure, then rerun it. |
+| provider-bootstrap | Global config passed, but doctor could not build the provider runtime. It appears as a `doctor-self` entry in the `provider` section with probe `provider-bootstrap`; read its failure and suggested repair. Doctor marks the `provider`, `certificate-authority`, `missing-app-roots`, and `orphaned-volume-snapshots` sections as `SKIPPED`, along with the `router`, `ssh`, `healthcheck`, and `scanner` checks in `subsystems`, plus requested `app-listeners`, `database-credentials`, `unused-volumes`, `app-config`, and `deprecations`. It does not invent router, SSH, or certificate warnings or suggest `--fix` for checks it never ran. Host DNS (`host-dns`), filesystem watches, network trust, MCP, global-app files, accelerated-start journals, state compatibility, legacy snapshot catalogs, and requested app version constraints still get checked. Doctor exits `1`; repair the bootstrap failure, then rerun it. |
 | host-dns | Host DNS did not resolve the probe hostname to loopback. Check connectivity and DNS-rebinding protection on your resolver, or add a local DNS rule for your configured domain. `lando setup` and `doctor --fix` do not write host DNS. See [Check host DNS](./host-dns.mdx). |
 | proxy | Run `lando setup`, then start an app so Traefik can route. You do not start Traefik by hand. When the finding says a router is not installed or not selected, set `defaultRouterService` in `config.yml` to an installed router id or remove the setting; `doctor --fix` leaves that one to you. Until you do, `lando start`, `lando restart`, and `lando rebuild` on an app with routes stop with the same reason before changing anything, so a running app stays up. Apps without routes, `lando info`, `lando logs`, `lando exec`, `lando stop`, and `lando destroy` keep working. |
 | legacy-route-files | Lando removes recognized generated files automatically on the next routed app start; run `lando setup` to clean them up now. The check reports generated and unrecognized counts with bounded evidence lists. Review and manually delete only unrecognized files you no longer need (on Windows, then run `lando global:restart`), then republish needed routes with each owning app's start command. See [Read the legacy route files check](../global/doctor-walkthrough.mdx#read-the-legacy-route-files-check). |
@@ -250,6 +250,50 @@ expect(report.result.skipped).toContainEqual({
   section: "app-listeners",
   reason: "No applied plan was found for the current app; no listeners were observed.",
 });`} />
+    </Step>
+  </Scenario>
+  <Scenario id="unused-volumes" render={false} reason="Report an unused volume left by a removed service without pruning it">
+    <Step name="report-unused-volumes">
+      <UseFixture name="unstarted-app" />
+      <Run runtime="library" displayCode="lando doctor --app --section unused-volumes --format=json" code={`const entries = (run: { readonly stdout: string }) => {
+  const { checks, skipped } = JSON.parse(run.stdout).result;
+  return {
+    checks: checks.filter((check: { readonly section: string }) => check.section === "unused-volumes"),
+    skipped: skipped.filter((skip: { readonly section: string }) => skip.section === "unused-volumes"),
+  };
+};
+const doctor = (...flags: string[]) =>
+  context.runCli(["doctor", "--app", "--section", "unused-volumes", ...flags, "--format=json"]);
+const clean = yield* doctor();
+expect(clean.exitCode).toBe(0);
+expect(entries(clean)).toEqual({
+  checks: [expect.objectContaining({ name: "unused-volumes", status: "pass", subject: "doctor-unstarted" })],
+  skipped: [],
+});
+const file = join(context.testDir, "unstarted-app", ".lando.yml");
+const original = yield* Effect.promise(() => Bun.file(file).text());
+yield* Effect.promise(() => Bun.write(file, original + "  cache:\n    type: redis\n"));
+expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(file, original));
+expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
+const unused = yield* doctor("--fix");
+expect(unused.exitCode).toBe(0);
+const [finding] = entries(unused).checks;
+expect(finding).toMatchObject({
+  status: "warn",
+  subject: "doctor-unstarted",
+  solutions: [{ kind: "manual", command: "lando storage:prune" }],
+});
+expect([...finding.context.volumes].sort()).toEqual([
+  expect.stringMatching(/--cache--home--/u),
+  expect.stringMatching(/--cache--redis-data$/u),
+]);
+const listed = JSON.parse((yield* context.runCli("lando storage:list --format=json")).stdout).result;
+expect(listed.unused.volumes.map(({ store }: { readonly store: string }) => store)).toEqual(finding.context.volumes);
+const withoutApp = yield* context.runCli(["doctor", "--format=json"]);
+expect(entries(withoutApp)).toEqual({ checks: [], skipped: [] });
+expect((yield* context.runCli("lando storage:prune --yes --format=json")).exitCode).toBe(0);
+expect(entries(yield* doctor()).checks).toEqual([expect.objectContaining({ status: "pass" })]);`} />
     </Step>
   </Scenario>
 </Guide>
@@ -379,6 +423,8 @@ On Windows, `stage: delivery` with `ETIMEDOUT` means the watcher opened but the 
 
 For Linux watch-resource failures, close unnecessary watchers first: extra editors, file-sync daemons, test runners in watch mode. Then rerun doctor. Address storage or permission failures on the reported filesystem instead. If a limit itself is the problem, raising it is an administrator change on the affected host or VM. `lando doctor --fix` never writes sysctl config, raises limits, or kills processes.
 
+When a service fails startup readiness and its logs indicate inotify watch-limit exhaustion, Lando points you to `lando doctor --section filesystem-watch`.
+
 The router has its own, separate watcher record. That one reports what the Traefik container observed on the provider runtime host, and a clean `filesystem-watch` result does not clear it. See [Read the router file-watcher check](../global/doctor-walkthrough.mdx#read-the-router-file-watcher-check).
 
 ## Check the current app
@@ -449,6 +495,14 @@ Doctor uses the applied plan and checks each running database service with a bou
 
 The finding's `subject` is `<app>/<service>:<login>`. Its context names the family, login, and any changed `creds` members compared as descriptors. Passwords never appear in the finding or its remediation. `--fix` does nothing destructive for this section. Use `--app` or `--section database-credentials` to run it. JSON findings appear in `result.checks` with `section: database-credentials`; unverified logins and stopped services appear in `result.skipped` with `check: database-credentials:<service>` or `database-credentials:<service>:<login>`.
 
+### Check for unused volumes
+
+```sh
+lando doctor --app --section unused-volumes
+```
+
+Doctor reads the same volume inventory as [`lando storage:list`](../cli/storage.mdx) and warns when this app owns a volume that no service in the Landofile mounts, for example after you remove or comment out a service. The `unused-volumes` finding lists each volume's name in `context.volumes`. Doctor never deletes them, even with `--fix`: review them with `lando storage:list`, then run `lando storage:prune`. Prune asks before deleting anything. It also removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds. The check passes only after doctor reads a complete inventory. When the runtime is idle or unavailable, or the inventory is incomplete, the section appears in `result.skipped` with the reason instead. Doctor doesn't start the runtime for this check.
+
 ## Machine-readable output
 
 ```sh
@@ -472,7 +526,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'

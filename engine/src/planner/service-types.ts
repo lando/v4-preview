@@ -243,6 +243,8 @@ export type PlannedServiceDraft = {
   readonly extraArgsProcess?: Pick<ServicePlan, "command" | "entrypoint">;
   readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
   readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
+  /** Authored `build.prepare` steps, run by a generated job before the service starts. */
+  readonly buildPrepare?: ReadonlyArray<Exclude<import("@lando/sdk/schema").BuildScriptStep, string>>;
   /**
    * Environment variable names a service feature left for the planner to fill
    * from this service's own primary concrete route hostname.

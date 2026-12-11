@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AbsolutePath, type ContainerHelperTarget, PortablePath } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type ContainerHelperTarget,
+  PortablePath,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { Effect, Result, Schema, Stream } from "effect";
 import { engineInfoArchitecture, hostProxyContainerTargets } from "../../src/capabilities.ts";
 import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
 import {
@@ -48,14 +54,14 @@ export const fixtureHelperCommandMounts = CONTAINER_HELPER_COMMANDS.map((name) =
 export const fixtureHelperProfileStubBind = `${containerHelperProfileStubPath(artifact)}:${CONTAINER_HELPER_PROFILE_TARGET}:ro`;
 
 /** Labels of a container created with the fixture helper, lowered by the provider's own mount preparation. */
-export const fixtureContainerLabels: typeof commonContainerLabels = (plan, service) => {
+export const fixtureContainerLabels = (plan: AppPlan, service: ServicePlan): Record<string, string> => {
   const prepared = Effect.runSync(
     prepareContainerHelperMounts(
       { ...plan, services: { [service.name]: service } },
       { ...fixtureHelperOptions, ctx: { providerId: "podman", remediation: "Retry.", env: {} } },
     ),
   );
-  return commonContainerLabels(plan, prepared.services[service.name] ?? service);
+  return Result.getOrThrow(commonContainerLabels(plan, prepared.services[service.name] ?? service));
 };
 
 export const fixtureHelperOptionsFor = (api: EngineHttpApi | undefined) => {
@@ -121,15 +127,21 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
     request: (input: EngineHttpRequest) =>
       Effect.gen(function* () {
         const body = Schema.decodeUnknownOption(ExecBody)(input.body);
+        // The helper's nonce-addressed control exec always finds the supervisor in these fixtures.
+        if (body._tag === "Some" && body.value.Cmd[1] === "exec-signal")
+          return { status: 200, body: JSON.stringify({ Id: "control" }) };
+        if (input.method === "GET" && input.path === "/exec/control/json")
+          return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 0 }) };
         if (body._tag === "Some" && body.value.Cmd[1] === "exec-run") {
           const match = /^\/containers\/([^/]+)\/exec$/.exec(input.path);
           const id = decodeURIComponent(match?.[1] ?? "");
+          const command = body.value.Cmd.slice(body.value.Cmd.indexOf("--", 4) + 1);
           const response = yield* request({
             ...input,
             path: `/containers/${encodeURIComponent(names.get(id) ?? id)}/exec`,
             body: {
               ...(typeof input.body === "object" && input.body !== null ? input.body : {}),
-              Cmd: body.value.Cmd.slice(body.value.Cmd.indexOf("--", 4) + 1),
+              Cmd: command,
             },
           });
           const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(Container))(response.body);
@@ -161,6 +173,11 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
       }),
     stream: (input: EngineHttpRequest) => {
       const id = /^\/exec\/([^/]+)\/start$/.exec(input.path)?.[1];
+      // The control exec is the helper's own client: no fixture workload sees its pty.
+      if (id !== undefined && decodeURIComponent(id) === "control") {
+        input.onResponseHead?.();
+        return Stream.empty;
+      }
       if (id === undefined || !mains.has(decodeURIComponent(id)) || input.stdin === undefined)
         return stream(input);
       const control = input.stdin;
@@ -170,6 +187,9 @@ export const installSupervisedExecFixture = (api: EngineHttpApi): void => {
             switch (frame[0]) {
               case 0:
                 yield frame.subarray(5);
+                break;
+              // A terminal resize has no workload-visible stdin: the real helper applies it to its pty.
+              case 3:
                 break;
               case 1:
               case 2:
