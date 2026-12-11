@@ -20,7 +20,8 @@ import {
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Context, Effect, Option, Result } from "effect";
-import { assertLandoVersionConstraint, assertUserAppIdNotReserved } from "../landofile/app-resolution.ts";
+import { assertUserAppIdNotReserved } from "../landofile/app-resolution.ts";
+import { assertLandoVersionConstraint } from "../landofile/version-constraint.ts";
 import type { PluginContributionGraphShape } from "../plugins/contribution-graph.ts";
 import {
   ScratchForkSource,

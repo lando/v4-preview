@@ -429,7 +429,7 @@ function activate<A, E, R, TE, TR>(
  * fails placement, which owns `AppPlacementError` and its remediation.
  */
 const requireDesiredTarget = (target: ResolvedAppTarget) =>
-  target.phase === "applied" ? reloadAppliedTargetAsDesired(target, "live") : Effect.succeed(target);
+  target.phase === "applied" ? reloadAppliedTargetAsDesired(target, { capabilities: "live", purpose: "create" }) : Effect.succeed(target);
 
 /** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
 export const withAppActivation = <A, E, R>(

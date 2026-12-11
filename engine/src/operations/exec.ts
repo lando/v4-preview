@@ -22,7 +22,7 @@ import { Effect, type Option, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
-import { type ResolvedAppTarget, loadUserLandofileAt, planDesiredApp } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
@@ -184,7 +184,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
     plan = appTarget.plan;
     landofile = appTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, appTarget.root));
   } else {
-    ({ plan, landofile } = yield* planDesiredApp);
+    ({ plan, landofile } = yield* planExistingApp);
   }
 
   const split =

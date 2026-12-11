@@ -34,7 +34,7 @@ export interface ProviderAlternative {
 }
 
 /** The selected provider plus every installed provider's offline capability declaration. */
-interface CapabilityContext {
+export interface CapabilityContext {
   readonly provider: ProviderId;
   readonly capabilities: ProviderCapabilities;
   readonly alternatives: ReadonlyArray<ProviderAlternative>;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -45,6 +45,27 @@ const failureMessage = <A, E>(exit: Exit.Exit<A, E>): string => {
 };
 
 const root = AbsolutePath.make("/tmp/applied-state-evidence");
+
+test("ancestor lookup resolves a real dot-prefixed child of an applied app", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-ancestor-dot-child-"));
+  try {
+    const canonical = AbsolutePath.make(await realpath(dir));
+    const child = AbsolutePath.make(join(canonical, "..workspace"));
+    await mkdir(child);
+    const plan = {
+      ...planFor("docker"),
+      root: canonical,
+      identity: { appRoot: canonical, ownerKey: appIdentityKey("owner", canonical) },
+    };
+    const providers = [provider("docker", { appliedPlans: Effect.succeed([plan]) })];
+    expect(await Effect.runPromise(resolveAppliedPlanEvidence(child, providers))).toEqual(plan);
+    expect(
+      await Effect.runPromise(resolveAppliedPlanEvidence(child, providers, undefined, "exact")),
+    ).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("per-app inventory damage does not poison readable plans or an unrelated cwd", async () => {
   const plan = planFor("docker");
