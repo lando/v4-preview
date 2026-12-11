@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoRuntime } from "@lando/core";
 import { AbsolutePath } from "@lando/core/schema";
-import { ConfigService, PathsService, RuntimeCwd } from "@lando/core/services";
+import { ConfigService, HostEnvironment, PathsService, RuntimeCwd } from "@lando/core/services";
 import { Effect } from "effect";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
@@ -155,4 +155,24 @@ test("captures a relative embedding cwd against the invocation directory without
     ),
   );
   expect(cwd).toBe(join(base, "nested"));
+});
+
+test("embedding runtime retains the same host environment used to bind its invocation paths", async () => {
+  const invocation = processInvocationContext();
+  const env = { ...invocation.env, LANDO_PATH_PROBE: "invocation" };
+  const captured = await Effect.runPromise(
+    HostEnvironment.pipe(
+      Effect.provide(makeLandoRuntime({ bootstrap: "minimal" })),
+      Effect.provideService(CliInvocation, { ...invocation, env }),
+    ),
+  );
+  expect(captured?.LANDO_PATH_PROBE).toBe("invocation");
+  const override = await Effect.runPromise(
+    HostEnvironment.pipe(
+      Effect.provide(makeLandoRuntime({ bootstrap: "minimal" })),
+      Effect.provideService(CliInvocation, { ...invocation, env }),
+      Effect.provideService(HostEnvironment, { LANDO_PATH_PROBE: "explicit" }),
+    ),
+  );
+  expect(override?.LANDO_PATH_PROBE).toBe("explicit");
 });

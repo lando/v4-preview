@@ -152,6 +152,7 @@ export const TEST_SELECTIONS = [
       "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
+      "paths/test/host-directory.test.ts",
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",

@@ -108,7 +108,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `ContainerHelperAssets` | Resolves the static in-container helper executable for a Linux target (§17.3), extracting it under `PathsService` roots; host/test-overridable, never plugin-contributed |
 | `PathsService` | Authoritative Lando roots and derived paths (§7.5.1) |
 | `RuntimeCwd` | Absolute directory of the current Effect-backed command or embedding invocation; supplied at all runtime tiers and overridden for nested MCP calls and event steps (§8.3) |
-| `HostEnvironment` | Invocation-scoped process environment map (`@lando/sdk/services`, defaulting when unset); governs runtime provider construction, `ContainerHelperAssets`, and the built-in `env` `SecretStore` (§5.3, §16.5) |
+| `HostEnvironment` | Invocation-scoped process environment map (`@lando/sdk/services`); runtime captures the invocation environment unless supplied explicitly, and MCP calls carry the session environment; governs runtime provider construction, `ContainerHelperAssets`, and the built-in `env` `SecretStore` (§5.3, §16.5) |
 | `Logger` | Structured Effect logging |
 | `Renderer` | User-facing output strategy (§8.9) |
 | `InteractionService` | Typed prompt and answer-source resolution (§8.10) |
