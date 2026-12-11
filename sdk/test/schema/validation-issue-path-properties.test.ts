@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import { formatValidationIssuePath, parseConfigSelector, parseValidationIssuePath } from "@lando/sdk/schema";
-import { Arbitrary, Effect, Schema } from "effect";
+import {
+  type ConfigSelectorSegment,
+  formatValidationIssuePath,
+  parseConfigSelector,
+  parseValidationIssuePath,
+} from "@lando/sdk/schema";
+import { Arbitrary, Schema } from "effect";
+import { checkProperty } from "../../../test/property.ts";
 
 const fragment = Arbitrary.schema(
   Schema.Literals([
@@ -63,64 +69,67 @@ const bareValue = string.pipe(
   Arbitrary.map((value) => value.replaceAll("]", "").replaceAll('"', "").trim() || "a"),
 );
 const plainIdentifier = /^[A-Za-z_][A-Za-z0-9_-]*$/u;
+const expectedSegment = (part: string | number): ConfigSelectorSegment =>
+  typeof part === "number"
+    ? { _tag: "Index", index: part }
+    : { _tag: "Key", key: part, bare: plainIdentifier.test(part) };
 
-test("formatValidationIssuePath round-trips every generated path through parseValidationIssuePath and parseConfigSelector", async () => {
-  const result = await Effect.runPromise(
-    Arbitrary.checkEffect(
-      Arbitrary.array(segment, { maxLength: 8 }),
-      (path) =>
-        Effect.try({
-          try: () => {
-            const formatted = formatValidationIssuePath(path);
-            const parsed = parseValidationIssuePath(formatted);
-            if (parsed === undefined) throw new Error(`Unparseable path ${JSON.stringify(formatted)}`);
-            expect(parsed, formatted).toStrictEqual(path);
-            expect(formatValidationIssuePath(parsed)).toBe(formatted);
+test("formatValidationIssuePath round-trips every generated path through parseValidationIssuePath and parseConfigSelector", () =>
+  checkProperty(Arbitrary.array(segment, { maxLength: 8 }), { seed: 2603, runs: 3000 }, (path) => {
+    const formatted = formatValidationIssuePath(path);
+    const parsed = parseValidationIssuePath(formatted);
+    if (parsed === undefined) throw new Error(`Unparseable path ${JSON.stringify(formatted)}`);
+    expect(parsed, formatted).toStrictEqual(path);
+    expect(formatValidationIssuePath(parsed)).toBe(formatted);
 
-            const written = parseConfigSelector(formatted);
-            expect(written).toStrictEqual(
-              path.map((part) =>
-                typeof part === "number"
-                  ? { _tag: "Index", index: part }
-                  : { _tag: "Key", key: part, bare: plainIdentifier.test(part) },
-              ),
-            );
-            return true;
-          },
-          catch: (error) => (error instanceof Error ? error.message : String(error)),
-        }),
-      { seed: 2603, runs: 3000, concurrency: 1 },
-    ),
-  );
-  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
-  expect(result).toMatchObject({ runs: 3000, discards: 0 });
-});
+    expect(parseConfigSelector(formatted), formatted).toStrictEqual(path.map(expectedSegment));
+  }));
 
-test("parseConfigSelector round-trips generated [field=value] entry selectors and parseValidationIssuePath rejects them", async () => {
-  const result = await Effect.runPromise(
-    Arbitrary.checkEffect(
-      Arbitrary.all([string, string, bareField, bareValue]),
-      ([field, value, plainField, plainValue]) =>
-        Effect.try({
-          try: () => {
-            const cases = [
-              [`[${JSON.stringify(field)}=${JSON.stringify(value)}]`, field, value],
-              [`[${plainField}=${JSON.stringify(value)}]`, plainField, value],
-              [`[${plainField}=${plainValue}]`, plainField, plainValue],
-            ] as const;
-            for (const [selector, expectedField, expectedValue] of cases) {
-              expect(parseConfigSelector(selector), selector).toStrictEqual([
-                { _tag: "Match", field: expectedField, value: expectedValue },
-              ]);
-              expect(parseValidationIssuePath(selector), selector).toBeUndefined();
-            }
-            return true;
-          },
-          catch: (error) => (error instanceof Error ? error.message : String(error)),
-        }),
-      { seed: 2605, runs: 3000, concurrency: 1 },
-    ),
-  );
-  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
-  expect(result).toMatchObject({ runs: 3000, discards: 0 });
-});
+test("parseConfigSelector round-trips generated [field=value] entry selectors and parseValidationIssuePath rejects them", () =>
+  checkProperty(
+    Arbitrary.all([string, string, bareField, bareValue]),
+    { seed: 2605, runs: 3000 },
+    ([field, value, plainField, plainValue]) => {
+      const cases = [
+        [`[${JSON.stringify(field)}=${JSON.stringify(value)}]`, field, value],
+        [`[${plainField}=${JSON.stringify(value)}]`, plainField, value],
+        [`[${plainField}=${plainValue}]`, plainField, plainValue],
+      ] as const;
+      for (const [selector, expectedField, expectedValue] of cases) {
+        expect(parseConfigSelector(selector), selector).toStrictEqual([
+          { _tag: "Match", field: expectedField, value: expectedValue },
+        ]);
+        expect(parseValidationIssuePath(selector), selector).toBeUndefined();
+      }
+    },
+  ));
+
+test("composes generated matches with literal brackets and indices without accepting malformed boundaries", () =>
+  checkProperty(
+    Arbitrary.all([Arbitrary.array(segment, { minLength: 1, maxLength: 5 }), string, string, bareField]),
+    { seed: 2608, runs: 128 },
+    ([prefix, field, value, tail]) => {
+      const key = `${field}=[${value}]`;
+      const index = prefix.length;
+      const match = `[${JSON.stringify(field)}=${JSON.stringify(value)}]`;
+      const suffix = `[${JSON.stringify(key)}][${index}]${match}.${tail}`;
+      const start = formatValidationIssuePath(prefix);
+      const selector = `${start}${suffix}`;
+      expect(parseConfigSelector(selector), selector).toStrictEqual([
+        ...prefix.map(expectedSegment),
+        { _tag: "Key", key, bare: false },
+        { _tag: "Index", index },
+        { _tag: "Match", field, value },
+        { _tag: "Key", key: tail, bare: true },
+      ]);
+      expect(parseValidationIssuePath(selector), selector).toBeUndefined();
+      for (const malformed of [
+        `${start}.${suffix}`,
+        `${start}${match.slice(0, -1)}`,
+        `${start}${match}${tail}`,
+        `${start}["\\q"=${JSON.stringify(value)}]`,
+      ]) {
+        expect(parseConfigSelector(malformed), malformed).toBeUndefined();
+      }
+    },
+  ));
