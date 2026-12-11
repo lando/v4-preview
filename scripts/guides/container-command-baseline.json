@@ -9,7 +9,6 @@
     "lando exec -- echo hello world",
     "lando exec --cwd /srv/app -- pwd",
     "lando exec --user www-data -- whoami",
-    "lando exec -i -- cat",
     "lando exec -s db -- psql",
     "lando exec appserver -- echo hello world",
     "lando exec appserver -- tar -c -I zstd -f - -C /app/web/sites/default/files .",

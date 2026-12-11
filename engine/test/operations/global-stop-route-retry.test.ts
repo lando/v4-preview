@@ -3,9 +3,21 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type AppliedAppPlan,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import { globalStop } from "../../src/operations/global-lifecycle.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
@@ -15,24 +27,28 @@ test("selected global stop retries failed route cleanup after its container was 
   // Given applied routes and containers, with the first route publication failing after removal.
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-stop-route-retry-"));
   try {
-    const base = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
+    const base = appliedPlanRecord(globalPlanAt(AbsolutePath.make(join(dataRoot, "global"))));
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
-    const plan: AppPlan = {
+    const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...base,
       services: {
         ...base.services,
-        [ServiceName.make("sibling")]: { ...service, name: ServiceName.make("sibling") },
+        [ServiceName.make("sibling")]: makeServicePlanFixture({
+          ...service,
+          name: ServiceName.make("sibling"),
+        }),
       },
       routes: ["ssh-agent", "sibling"].map((name) => ({
         hostname: `${name}.lndo.site`,
-        priority: 1,
+        priority: 2,
         scheme: "http",
         service: ServiceName.make(name),
         endpoint: 80,
         backend: { service: ServiceName.make(name), protocol: "http", port: 80 },
       })),
-    };
+      primaryService: base.primaryService,
+    });
     const containers = new Map<string, ServiceRuntimeInfo>(
       ["ssh-agent", "sibling"].map((name) => [
         name,
@@ -51,7 +67,7 @@ test("selected global stop retries failed route cleanup after its container was 
     const provider = {
       ...TestRuntimeProvider,
       id: "lando",
-      appliedPlans: Effect.succeed([plan]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(plan)]),
       list: () => Effect.sync(() => Array.from(containers.values())),
       bringDownObserved: (observation: ServiceRuntimeInfo) =>
         Effect.sync(() => {
@@ -85,13 +101,13 @@ test("selected global stop retries failed route cleanup after its container was 
           return { app: plan.id, appliedRoutes: routes, authorities: [] };
         }),
     };
-    const harness = await globalTeardownHarness(dataRoot, { plan });
+    const harness = await globalTeardownHarness(dataRoot, { plan: appliedPlanRecord(plan) });
     const stop = globalStop({ services: ["ssh-agent"] }).pipe(
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          appliedPlansFor: () => Effect.succeed([plan]),
-          readAppliedPlanStrict: () => Effect.succeed(plan),
+          appliedPlansFor: () => Effect.succeed([appliedPlanRecord(plan)]),
+          readAppliedPlanStrict: () => Effect.succeed(appliedPlanRecord(plan)),
           list: Effect.succeed([plan.provider]),
           select: () => Effect.succeed(provider),
         }),
@@ -121,25 +137,29 @@ test("selected global stop without a selectable router stops the service and war
   // Given: a routed global app and a router that cannot be selected.
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-stop-unavailable-router-"));
   try {
-    const base = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
+    const base = appliedPlanRecord(globalPlanAt(AbsolutePath.make(join(dataRoot, "global"))));
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
     const names = ["ssh-agent", "sibling"];
-    const plan: AppPlan = {
+    const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...base,
       services: {
         ...base.services,
-        [ServiceName.make("sibling")]: { ...service, name: ServiceName.make("sibling") },
+        [ServiceName.make("sibling")]: makeServicePlanFixture({
+          ...service,
+          name: ServiceName.make("sibling"),
+        }),
       },
       routes: names.map((name) => ({
         hostname: `${name}.lndo.site`,
-        priority: 1,
+        priority: 2,
         scheme: "http",
         service: ServiceName.make(name),
         endpoint: 80,
         backend: { service: ServiceName.make(name), protocol: "http", port: 80 },
       })),
-    };
+      primaryService: base.primaryService,
+    });
     const services: ServiceRuntimeInfo[] = names.map((name) => ({
       app: plan.id,
       appRoot: plan.root,
@@ -149,7 +169,7 @@ test("selected global stop without a selectable router stops the service and war
       status: "running",
       publications: { status: "unknown" },
     }));
-    const harness = await globalTeardownHarness(dataRoot, { plan, services });
+    const harness = await globalTeardownHarness(dataRoot, { plan: appliedPlanRecord(plan), services });
     const reason = new ProxyError({
       message: "Router service missing is not installed.",
       proxyId: "missing",

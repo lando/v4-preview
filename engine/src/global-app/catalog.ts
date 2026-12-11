@@ -2,12 +2,7 @@ import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { withAppRootProvenance } from "@lando/landofile/provenance";
 import type { LandofileFinalizeOverrides } from "@lando/landofile/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import {
-  GlobalAppError,
-  GlobalServiceCapabilityError,
-  GlobalServiceCollisionError,
-  type StateStoreError,
-} from "@lando/sdk/errors";
+import { GlobalAppError, GlobalServiceCapabilityError, GlobalServiceCollisionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -25,9 +20,7 @@ import {
   GlobalAppService,
   PathsService,
   PluginRegistry,
-  StateStore,
 } from "@lando/sdk/services";
-import { storeErrorRemediation } from "@lando/state-store";
 import { Cause, Context, Effect, Option, Result, Schema } from "effect";
 
 import { ExcludedGlobalPrimaryTargets } from "../planner/primary-service.ts";
@@ -40,49 +33,33 @@ import {
   defaultGlobalServiceModuleLoader,
 } from "../services/bundled-global-service-loader.ts";
 import { acquireLandofileReplacement, loadLandofileLayers } from "../services/landofile-live.ts";
-import { resolveGlobalPlacement, selectGlobalCreateProvider, withGlobalMutation } from "./placement.ts";
+import {
+  GLOBAL_POLICY_VERSION,
+  GlobalPolicy,
+  emptyGlobalPolicy,
+  globalPolicyBucket,
+  policyError,
+  resolveGlobalPlacement,
+  selectGlobalCreateProvider,
+  withGlobalMutation,
+} from "./placement.ts";
 import { renderGlobalDist } from "./service.ts";
 
 export {
+  GLOBAL_POLICY_VERSION,
+  GlobalPolicy,
   type GlobalServiceModuleLoader,
   type PendingGlobalServiceContribution,
   defaultGlobalServiceModuleLoader,
+  emptyGlobalPolicy,
+  globalPolicyBucket,
 };
 
-const ContributionPolicy = Schema.Struct({
-  defaultEnabled: Schema.Boolean,
-  enabled: Schema.optionalKey(Schema.Boolean),
-});
-const PluginPolicy = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean),
-  contributions: Schema.Record(Schema.String, ContributionPolicy),
-});
-export const GlobalPolicy = Schema.Struct({
-  revision: Schema.Number.check(
-    Schema.isInt(),
-    Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  ),
-  plugins: Schema.Record(Schema.String, PluginPolicy),
-});
-export type GlobalPolicy = typeof GlobalPolicy.Type;
 export interface GlobalPolicyChange {
   readonly selectors: ReadonlyArray<string>;
   readonly all?: boolean;
   readonly enabled: boolean;
 }
-export const GLOBAL_POLICY_VERSION = 1;
-export const emptyGlobalPolicy = (): GlobalPolicy => ({ revision: 0, plugins: {} });
-
-const policyError = (cause: StateStoreError) =>
-  new GlobalAppError({
-    operation: "policy",
-    message: "Unable to read or update global service policy.",
-    remediation: storeErrorRemediation(
-      cause,
-      `Repair the policy document or permissions at ${cause.path ?? "global.config.yml"}, then retry.`,
-    ),
-    cause,
-  });
 
 const selectionError = (message: string) =>
   new GlobalAppError({
@@ -91,27 +68,6 @@ const selectionError = (message: string) =>
     remediation:
       "Run `lando global:list` and select an exact contribution id or plugin package, or use --all.",
   });
-
-export const globalPolicyBucket = Effect.fn("GlobalApp.policyBucket")(function* () {
-  return yield* (yield* StateStore)
-    .open({
-      root: "userConf",
-      key: "global.config.yml",
-      schema: GlobalPolicy,
-      version: GLOBAL_POLICY_VERSION,
-      codec: {
-        encode: (policy) => Bun.YAML.stringify(policy),
-        decode: (raw) =>
-          Schema.decodeUnknownSync(GlobalPolicy, { onExcessProperty: "error" })(
-            Bun.YAML.parse(new TextDecoder().decode(raw)),
-          ),
-      },
-      lock: "advisory",
-      onCorrupt: "fail",
-      default: emptyGlobalPolicy(),
-    })
-    .pipe(mapFailures(policyError));
-});
 
 export const readGlobalPolicy = Effect.fn("GlobalApp.readPolicy")(function* () {
   const bucket = yield* globalPolicyBucket();

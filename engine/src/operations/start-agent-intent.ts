@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { AppPlan, GlobalConfig, LandofileShape, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, GlobalConfig, LandofileShape, ServicePlan } from "@lando/sdk/schema";
 import { ConfigService, LandofileService } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -14,8 +14,8 @@ interface StartAgentIntentConfig<Extension, Intent, Error> {
     readonly remediation: string;
     readonly cause: unknown;
   }) => Error;
-  readonly eligibleServices: (plan: AppPlan) => readonly ServicePlan[];
-  readonly planExtension: (plan: AppPlan) => Extension | undefined;
+  readonly eligibleServices: (plan: AppPlanBase) => readonly ServicePlan[];
+  readonly planExtension: (plan: AppPlanBase) => Extension | undefined;
   readonly fallbackLandofile: (extension: Extension) => AgentLandofile;
   readonly resolveIntent: (input: {
     readonly landofile: AgentLandofile;

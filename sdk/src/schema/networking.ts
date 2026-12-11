@@ -436,6 +436,10 @@ export const ProviderCapabilities = Schema.Struct({
   buildSsh: Schema.Boolean,
   multiServiceApply: Schema.Boolean,
   serviceExec: Schema.Boolean,
+  ephemeralServiceRun: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether the provider runs a command in a temporary container created from a planned service (`runEphemeralService`); omission means unsupported.",
+  }),
   serviceInit: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether native service init is supported; omission means unsupported.",
   }),
@@ -454,6 +458,10 @@ export const ProviderCapabilities = Schema.Struct({
   authoredNetworks: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether the provider realizes authored network attachments and aliases; omission means unsupported.",
+  }),
+  appNetworkAttach: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether the provider can join a running service to another app's private network with DNS aliases, and leave it again, without recreating either; omission means unsupported.",
   }),
   persistentStorage: Schema.Boolean,
   bindMounts: Schema.Boolean,

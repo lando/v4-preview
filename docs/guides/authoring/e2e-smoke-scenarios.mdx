@@ -158,10 +158,14 @@ An e2e scenario is `test.skip` unless three things are set: `LANDO_GUIDE_E2E=1`,
 `LANDO_SCENARIO_E2E_BINARY` pointing at a compiled binary, and a live provider
 socket (either the managed one from `lando setup` or `LANDO_TEST_PODMAN_SOCKET`).
 
-Tag the scenario `@smoke` when it should gate every pull request. The Linux x64
-guide-scenario job runs only `@smoke` e2e scenarios. Untagged e2e scenarios
-run in the nightly workflow, so a scenario that takes minutes or pulls large
-images belongs there.
+Tag the scenario `@smoke` when it should gate every pull request. On pull
+requests and merge-queue runs, the Linux x64 guide e2e job runs all `@smoke`
+e2e scenarios plus Linux-eligible untagged e2e scenarios from guides affected
+by the change whose authored timeout is 10 minutes or less and that need no
+nightly-only host setup. When more than 6 eligible untagged scenarios are
+affected, CI skips all extra scenarios with a notice and runs `@smoke` only.
+Nightly runs every e2e scenario regardless of tags, timeout, or changes, so a
+scenario that does not need to block unrelated pull requests stays untagged.
 
 Run one locally against a binary you built:
 

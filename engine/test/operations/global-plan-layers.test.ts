@@ -12,8 +12,12 @@ import {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import {
   type GlobalPolicy,
   type LoadGlobalPlanResult,
@@ -105,24 +109,14 @@ const withGlobalFiles = async <A>(
             const cwd = yield* discoveryCwd();
             expect(cwd).toBe(root);
             expect(landofile.document).toMatchObject({ name: "global", provider: "lando" });
-            return {
-              valueModel: 1 as const,
+            return makeExecutableAppPlanFixture({
               id: AppId.make("global"),
               name: landofile.document.name ?? "global",
               slug: "global",
               root: AbsolutePath.make(cwd),
               provider: landofile.document.provider ?? ProviderId.make("docker"),
               services: {},
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
-              metadata: {
-                resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00Z"),
-                source: "test",
-                runtime: 4,
-              },
-            };
+            });
           }),
       }),
     ),

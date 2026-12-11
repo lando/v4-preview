@@ -1,5 +1,7 @@
 import { ToolingInputError } from "@lando/sdk/errors";
 import type {
+  NormalizedToolingArg,
+  NormalizedToolingFlag,
   ToolingInputDeclaration,
   ToolingInputRevision,
   ToolingInputValues,
@@ -103,17 +105,20 @@ const readRawInput = (
   });
 };
 
-export const bindToolingInput = (
+interface SuppliedToolingInput {
+  readonly flags: Readonly<Record<string, unknown>>;
+  readonly args: Readonly<Record<string, unknown>>;
+}
+
+/** What the invocation itself supplies by declared name, before answers and defaults. */
+const readSuppliedInput = (
   subject: ToolingInputSubject,
   declaration: ToolingInputDeclaration,
   invocation: ToolingInvocationInput,
-): Result.Result<ToolingInputValues, ToolingInputError> => {
+): Result.Result<SuppliedToolingInput, ToolingInputError> => {
   const fail = (message: string, field?: string) => Result.fail(toolingInputError(subject, message, field));
   const declared = declaration.flags.length + declaration.args.length > 0;
-  let supplied: {
-    readonly flags: Readonly<Record<string, unknown>>;
-    readonly args: Readonly<Record<string, unknown>>;
-  };
+  let supplied: SuppliedToolingInput;
   switch (invocation._tag) {
     case "RawArgv": {
       if (!declared) {
@@ -146,10 +151,24 @@ export const bindToolingInput = (
     return fail("Unknown named tooling flag.");
   if (Object.keys(supplied.args).some((key) => !declaration.args.some((arg) => arg.name === key)))
     return fail("Unknown named tooling argument.");
+  return Result.succeed(supplied);
+};
+
+const NO_ANSWERS: ToolingInputValues = { flags: {}, args: {} };
+
+const bindSuppliedInput = (
+  subject: ToolingInputSubject,
+  declaration: ToolingInputDeclaration,
+  supplied: SuppliedToolingInput,
+  answers: ToolingInputValues,
+): Result.Result<ToolingInputValues, ToolingInputError> => {
+  const fail = (message: string, field?: string) => Result.fail(toolingInputError(subject, message, field));
   const flags = new Map<string, string | boolean>();
   const args = new Map<string, string>();
   for (const flag of declaration.flags) {
-    const value = Object.hasOwn(supplied.flags, flag.name) ? supplied.flags[flag.name] : flag.default;
+    const value = Object.hasOwn(supplied.flags, flag.name)
+      ? supplied.flags[flag.name]
+      : (ownValue(answers.flags, flag.name) ?? flag.default);
     if (value === undefined) {
       if (Object.hasOwn(supplied.flags, flag.name))
         return fail(`Invalid type for flag ${flag.name}.`, flag.name);
@@ -165,7 +184,9 @@ export const bindToolingInput = (
     flags.set(flag.name, value);
   }
   for (const arg of declaration.args) {
-    const value = Object.hasOwn(supplied.args, arg.name) ? supplied.args[arg.name] : arg.default;
+    const value = Object.hasOwn(supplied.args, arg.name)
+      ? supplied.args[arg.name]
+      : (ownValue(answers.args, arg.name) ?? arg.default);
     if (value === undefined) {
       if (Object.hasOwn(supplied.args, arg.name))
         return fail(`Invalid type for argument ${arg.name}.`, arg.name);
@@ -178,6 +199,71 @@ export const bindToolingInput = (
     args.set(arg.name, value);
   }
   return Result.succeed({ flags: Object.fromEntries(flags), args: Object.fromEntries(args) });
+};
+
+/**
+ * Binds what the invocation supplies, then `answers` an interactive caller collected for inputs
+ * it left out, then declared defaults. Answers pass the same type and choice checks as supplied
+ * values and never replace one.
+ */
+export const bindToolingInput = (
+  subject: ToolingInputSubject,
+  declaration: ToolingInputDeclaration,
+  invocation: ToolingInvocationInput,
+  answers: ToolingInputValues = NO_ANSWERS,
+): Result.Result<ToolingInputValues, ToolingInputError> => {
+  const supplied = readSuppliedInput(subject, declaration, invocation);
+  return Result.isFailure(supplied)
+    ? Result.fail(supplied.failure)
+    : bindSuppliedInput(subject, declaration, supplied.success, answers);
+};
+
+type Asking<Input extends { readonly prompt?: unknown }> = Input & {
+  readonly prompt: NonNullable<Input["prompt"]>;
+};
+const asks = <Input extends { readonly prompt?: unknown }>(input: Input): input is Asking<Input> =>
+  input.prompt !== undefined;
+
+/** Declared inputs that ask for their value and that an invocation left out. */
+export interface UnansweredToolingInput {
+  readonly flags: ReadonlyArray<Asking<NormalizedToolingFlag>>;
+  readonly args: ReadonlyArray<Asking<NormalizedToolingArg>>;
+}
+
+/**
+ * The inputs an interactive caller may ask for: those that declare `prompt` and that the
+ * invocation does not supply. What the invocation does supply is refused here first, so no
+ * question is asked for a call that cannot run.
+ */
+export const unansweredToolingInput = (
+  subject: ToolingInputSubject,
+  declaration: ToolingInputDeclaration,
+  invocation: ToolingInvocationInput,
+): Result.Result<UnansweredToolingInput, ToolingInputError> => {
+  const read = readSuppliedInput(subject, declaration, invocation);
+  if (Result.isFailure(read)) return Result.fail(read.failure);
+  const supplied = read.success;
+  const flags = declaration.flags.filter(asks).filter((flag) => !Object.hasOwn(supplied.flags, flag.name));
+  const args = declaration.args.filter(asks).filter((arg) => !Object.hasOwn(supplied.args, arg.name));
+  if (flags.length + args.length === 0) return Result.succeed({ flags, args });
+  const asked = {
+    flags: new Set(flags.map(({ name }) => name)),
+    args: new Set(args.map(({ name }) => name)),
+  };
+  // An input about to be asked for is not missing yet.
+  const checked = bindSuppliedInput(
+    subject,
+    {
+      ...declaration,
+      flags: declaration.flags.map((flag) =>
+        asked.flags.has(flag.name) ? { ...flag, required: false } : flag,
+      ),
+      args: declaration.args.map((arg) => (asked.args.has(arg.name) ? { ...arg, required: false } : arg)),
+    },
+    supplied,
+    NO_ANSWERS,
+  );
+  return Result.isFailure(checked) ? Result.fail(checked.failure) : Result.succeed({ flags, args });
 };
 
 export const lowerToolingInput = (

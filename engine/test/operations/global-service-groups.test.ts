@@ -9,6 +9,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
@@ -16,6 +18,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   type ApplyOptions,
@@ -25,7 +28,7 @@ import {
   PathsService,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
@@ -91,42 +94,35 @@ const applyGlobalServiceGroups = <E, R>(
     }),
   ).pipe(Effect.provide(leaseLayer));
 
-const globalPlan: AppPlan = {
+const globalPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
   name: "global",
   slug: "global",
   root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: { resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 
-const service = (name: string, dependencies: ReadonlyArray<string> = []): ServicePlan => ({
-  type: "test",
-  provider: globalPlan.provider,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  hostAliases: [],
-  metadata: globalPlan.metadata,
-  extensions: {},
-  name: ServiceName.make(name),
-  artifact: { kind: "ref", ref: `unbuilt:${name}` },
-  dependsOn: dependencies.map((name) => ({
-    service: ServiceName.make(name),
-    condition: "service_started",
-    required: true,
-  })),
-});
-const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  ...globalPlan,
-  services: Object.fromEntries(services.map((service) => [service.name, service])),
-});
+const service = (name: string, dependencies: ReadonlyArray<string> = []): ServicePlan =>
+  makeServicePlanFixture({
+    type: "test",
+    provider: globalPlan.provider,
+    metadata: globalPlan.metadata,
+    name: ServiceName.make(name),
+    artifact: { kind: "ref", ref: `unbuilt:${name}` },
+    dependsOn: dependencies.map((name) => ({
+      service: ServiceName.make(name),
+      condition: "service_started",
+      required: true,
+    })),
+  });
+const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeAppPlanFixture({
+    ...globalPlan,
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+    primaryService: globalPlan.primaryService,
+  });
 const build = (plan: AppPlan) =>
   Effect.succeed({
     ...plan,
@@ -197,7 +193,7 @@ const failure = (name: string, remediation?: string) =>
       remediation ??
       `Inspect \`lando logs -s ${name}\`, fix the service configuration or image, and start the app again.`,
   });
-const refs = (plan: AppPlan) => Object.values(plan.services).map((service) => service.artifact);
+const refs = (plan: AppPlanBase) => Object.values(plan.services).map((service) => service.artifact);
 
 describe("global service groups", () => {
   test("a failed group retains its created containers and leaves successful groups running", async () => {
@@ -283,11 +279,12 @@ describe("global service groups", () => {
 
   test("reports each start warning once before fanning out, even when every build fails", async () => {
     // Given two independent groups that each run a low-port listener as a named user.
-    const lowPort = (name: string): ServicePlan => ({
-      ...service(name),
-      user: "nobody",
-      endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
-    });
+    const lowPort = (name: string): ServicePlan =>
+      makeServicePlanFixture({
+        ...service(name),
+        user: "nobody",
+        endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+      });
     const plan = planWith([lowPort("first"), lowPort("second")]);
     const warnings = makeCommandWarnings();
     // When both builds fail.
@@ -435,14 +432,14 @@ describe("global service groups", () => {
     // Given a loaded unbuilt plan and an existing built record.
     const selected = service("mailpit");
     const plan = planWith([selected, service("traefik")]);
-    let recorded = await Effect.runPromise(build(plan));
+    let recorded = appliedPlanRecord(await Effect.runPromise(build(plan)));
     const optionsSeen: ApplyOptions[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (plan, options) =>
         Effect.sync(() => {
           optionsSeen.push(options);
-          const incoming = options.recordedPlan ?? plan;
+          const incoming = options.recordedPlan ?? appliedPlanRecord(plan);
           recorded = { ...incoming, services: { ...recorded.services, ...incoming.services } };
           return { changed: true };
         }),
@@ -478,12 +475,12 @@ describe("global service groups", () => {
   test("reconcile applies cumulative built plans when each apply replaces the record", async () => {
     // Given independent services whose recorded plan is replaced on each apply.
     const plan = planWith([service("mailpit"), service("traefik")]);
-    const records: AppPlan[] = [];
+    const records: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (plan, options) =>
         Effect.sync(() => {
-          records.push(options.recordedPlan ?? plan);
+          records.push(options.recordedPlan ?? appliedPlanRecord(plan));
           return { changed: true };
         }),
     };
@@ -535,7 +532,7 @@ describe("global service groups", () => {
     ]);
     const built: AppPlan[] = [];
     const applied: AppPlan[] = [];
-    const recorded: AppPlan[] = [];
+    const recorded: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (group, options) =>
@@ -563,7 +560,7 @@ describe("global service groups", () => {
       ),
     );
     // Then only the provider receives the resolved address.
-    const alias = (value: AppPlan) => value.services[ServiceName.make("debuggable")]?.hostAliases[0]?.ip;
+    const alias = (value: AppPlanBase) => value.services[ServiceName.make("debuggable")]?.hostAliases[0]?.ip;
     expect(outcome.failures).toEqual([]);
     expect(applied.map(alias)).toEqual(["192.0.2.40"]);
     expect(built.map(alias)).toEqual([HOST_GATEWAY_TARGET]);

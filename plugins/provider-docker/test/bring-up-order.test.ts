@@ -3,6 +3,7 @@ import { fixtureContainerLabels as commonContainerLabels } from "@lando/containe
 import type { DockerApiClient, DockerHttpResponse } from "@lando/provider-docker";
 import type { ServicePlan } from "@lando/sdk/schema";
 import { AbsolutePath, AppId, type AppPlan, ContainerUser, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Schema, Stream } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -20,21 +21,22 @@ const service = (
     readonly dependsOn: ServicePlan["dependsOn"];
     readonly healthcheck?: ServicePlan["healthcheck"];
   },
-): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "alpine:3.22" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: options.dependsOn,
-  ...(options.healthcheck === undefined ? {} : { healthcheck: options.healthcheck }),
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "alpine:3.22" },
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: options.dependsOn,
+    ...(options.healthcheck === undefined ? {} : { healthcheck: options.healthcheck }),
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const healthyDb = service("db", {
   dependsOn: [],
@@ -47,21 +49,18 @@ const healthyDb = service("db", {
   },
 });
 
-const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "Bring Up Order App",
-  slug: "bring-up-order-app",
-  root: AbsolutePath.make("/tmp/bring-up-order-app"),
-  provider: providerId,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  networking: { perAppBridge: { name: "lando-bring-up-order-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    name: "Bring Up Order App",
+    slug: "bring-up-order-app",
+    root: AbsolutePath.make("/tmp/bring-up-order-app"),
+    provider: providerId,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: undefined,
+    networking: { perAppBridge: { name: "lando-bring-up-order-app", driver: "bridge" } },
+    metadata,
+  });
 
 const CreateBodyLabels = Schema.Struct({
   Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -214,10 +213,10 @@ const applyFailure = async (plan: AppPlan, api: DockerApiClient) => {
 
 describe("provider-docker bringUp dependency order", () => {
   test("failed healthy dependency uses the shared listener collector", async () => {
-    const db = {
+    const db = makeServicePlanFixture({
       ...healthyDb,
       endpoints: [{ kind: "internal", protocol: "tcp", port: 6380, primary: true }],
-    } satisfies ServicePlan;
+    });
     const plan = planWith([
       db,
       service("web", { dependsOn: [{ service: db.name, condition: "service_healthy", required: true }] }),

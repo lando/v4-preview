@@ -1,7 +1,7 @@
 import { dataVersionRemediation } from "@lando/container-runtime/data-version-diagnostic";
 import { ServiceDataVersionError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ServiceDataVersionFinding,
   type ServiceName,
   type ServicePlan,
@@ -18,7 +18,7 @@ export const restoreCommand = (id: SnapshotId, service: ServiceName) =>
   `lando db:restore ${id} --service ${service}`;
 
 const upgradeRestoreRemediation = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServiceName;
   readonly store: string;
   readonly label: string;
@@ -53,8 +53,8 @@ const upgradeRestoreRemediation = Effect.fnUntraced(function* (input: {
 });
 
 export const refuseDataVersion = Effect.fnUntraced(function* (input: {
-  readonly desired: AppPlan;
-  readonly appliedPlan: AppPlan;
+  readonly desired: AppPlanBase;
+  readonly appliedPlan: AppPlanBase;
   readonly service: ServicePlan;
   readonly mount: VolumeMountPlan;
   readonly label: string;

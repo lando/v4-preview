@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
-import { AbsolutePath, AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { LandoEvent as PublishedEvent } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 
 import { makeBuildTaskProgress } from "../../src/services/build-task-progress.ts";
@@ -22,58 +23,16 @@ const collectPublisher = () => {
 const byTag = <T extends LandoEvent["_tag"]>(events: ReadonlyArray<LandoEvent>, tag: T) =>
   events.filter((event): event is Extract<LandoEvent, { readonly _tag: T }> => event._tag === tag);
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "artifact-app",
+const plan = makeAppPlanFixture({
+  id: AppId.make("artifact-app"),
   name: "Artifact App",
   slug: "artifact-app",
-  root: "/tmp/artifact-app",
-  provider: "test",
+  root: AbsolutePath.make("/tmp/artifact-app"),
   services: {
-    web: {
-      name: "web",
-      type: "node",
-      provider: "test",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: "2026-07-17T00:00:00.000Z", source: "build-task-progress.test", runtime: 4 },
-      extensions: {},
-    },
-    db: {
-      name: "db",
-      type: "postgres",
-      provider: "test",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: "2026-07-17T00:00:00.000Z", source: "build-task-progress.test", runtime: 4 },
-      extensions: {},
-    },
-    cache: {
-      name: "cache",
-      type: "redis",
-      provider: "test",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: "2026-07-17T00:00:00.000Z", source: "build-task-progress.test", runtime: 4 },
-      extensions: {},
-    },
+    [ServiceName.make("web")]: makeServicePlanFixture({ type: "node" }),
+    [ServiceName.make("db")]: makeServicePlanFixture({ name: ServiceName.make("db"), type: "postgres" }),
+    [ServiceName.make("cache")]: makeServicePlanFixture({ name: ServiceName.make("cache"), type: "redis" }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: "2026-07-17T00:00:00.000Z", source: "build-task-progress.test", runtime: 4 },
-  extensions: {},
 });
 
 const requireService = (name: string): ServicePlan => {

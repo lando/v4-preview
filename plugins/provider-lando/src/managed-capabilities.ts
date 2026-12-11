@@ -6,7 +6,7 @@ import type { ResolvedProviderOperation } from "@lando/container-runtime/runtime
 import type { ProviderCapabilityError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EngineIdentity,
   type HostPlatform,
   type ProviderCapabilities,
@@ -69,11 +69,11 @@ export interface ManagedRuntimeEnsure {
     prepareNativeInit?: boolean,
   ) => Effect.Effect<void, ProviderUnavailableError>;
   readonly ensureEffect: Effect.Effect<void, ProviderUnavailableError>;
-  readonly preparePlan: (plan: AppPlan) => Effect.Effect<void, ProviderUnavailableError>;
+  readonly preparePlan: (plan: AppPlanBase) => Effect.Effect<void, ProviderUnavailableError>;
   readonly beforeOperation: (
     operation: ResolvedProviderOperation,
-    plan?: AppPlan,
-    service?: keyof AppPlan["services"],
+    plan?: AppPlanBase,
+    service?: keyof AppPlanBase["services"],
   ) => Effect.Effect<void, ProviderUnavailableError>;
   readonly ensureBefore: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -185,7 +185,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
       : Effect.void;
 
   const ensureEffect = ensureEffectFor();
-  const preparePlan = (plan: AppPlan) =>
+  const preparePlan = (plan: AppPlanBase) =>
     ensureEffectFor(
       undefined,
       undefined,
@@ -193,8 +193,8 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     );
   const beforeOperation = (
     operation: ResolvedProviderOperation,
-    plan?: AppPlan,
-    service?: keyof AppPlan["services"],
+    plan?: AppPlanBase,
+    service?: keyof AppPlanBase["services"],
   ): Effect.Effect<void, ProviderUnavailableError> => {
     switch (operation) {
       case "restart":

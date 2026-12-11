@@ -7,8 +7,7 @@ import {
   ProviderId,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import type { AdoptionReceipt } from "../src/data-root-ownership.ts";
 import {
   AGENT_SESSION_LABEL,
@@ -24,7 +23,7 @@ import { volumeCreationLabels } from "../src/volume-creation.ts";
 const appRoot = AbsolutePath.make("/srv/apps/proof");
 const dataRoot = AbsolutePath.make("/srv/data");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("proof"),
   name: "proof",
   slug: "proof",
@@ -32,12 +31,7 @@ const plan: AppPlan = {
   provider: ProviderId.make("lando"),
   identity: { appRoot, dataRoot, ownerKey: appIdentityKey("owner", appRoot) },
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 
 const store = { name: "proof_data", scope: "app", kind: "data" } as const;
 const labels = volumeCreationLabels(plan, store);
@@ -57,11 +51,12 @@ const adoptionReceipt: AdoptionReceipt = {
 };
 
 const otherRoot = AbsolutePath.make("/srv/apps/other");
-const otherIdentityPlan: AppPlan = {
+const otherIdentityPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   root: otherRoot,
   identity: { appRoot: otherRoot, dataRoot, ownerKey: appIdentityKey("owner", otherRoot) },
-};
+  primaryService: plan.primaryService,
+});
 
 const deviationCases: ReadonlyArray<{
   readonly name: string;

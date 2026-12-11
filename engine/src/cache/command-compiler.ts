@@ -14,7 +14,7 @@ import {
 } from "@lando/landofile/tooling-normalize";
 import { getLandofileValueSource } from "@lando/landofile/validation";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
-import type { AppPlan, LandofileShape, ValidationIssue } from "@lando/sdk/schema";
+import type { AppPlanBase, LandofileShape, ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type EffectiveTooling, launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
@@ -29,7 +29,7 @@ interface ToolingCommandSources {
   readonly internalToolingTasks?: readonly string[] | undefined;
   readonly effectiveTooling?: EffectiveTooling | undefined;
   readonly toolingSource?: (name: string) => ToolingNormalizationSource;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }
 
 export const compileToolingCommands = (

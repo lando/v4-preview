@@ -13,6 +13,7 @@ import {
   buildPodmanServiceArgs,
   podmanServiceLogPath,
 } from "../src/podman-service-runner.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const userService = "/user.slice/user-1000.slice/user@1000.service";
 const scopeCgroup = `${userService}/app.slice/run-p9999-i1.scope`;
@@ -27,7 +28,7 @@ const host = (input: { readonly eligible: boolean; readonly placement: string })
   };
   return {
     uid: () => 1000,
-    isExecutable: (path) => input.eligible && ["/usr/bin/systemd-run", "/usr/bin/env"].includes(path),
+    isExecutable: (path) => input.eligible && ["/usr/bin/systemd-run", "/bin/sh"].includes(path),
     exists: (path) => path in files,
     readText: (path) => files[path],
     ownerUid: (path) => (path === `/sys/fs/cgroup${input.placement}` && path.includes("user@") ? 1000 : 0),
@@ -64,6 +65,7 @@ const withRuntime = async (
 ): Promise<void> => {
   const dir = await mkdtemp(join(tmpdir(), "lando-delegated-launch-"));
   try {
+    await installLinuxRuntimeFixture(join(dir, "bin"));
     await run(paths(dir), dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -268,5 +270,32 @@ describe("ensureRuntime delegated scope launch", () => {
         stderr: expect.stringContaining("Failed to connect to user scope bus"),
       });
     });
+  });
+
+  test("delegated launch succeeds when the runtime data root and podmanBin contain '='", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-delegated-eq-"));
+    try {
+      const dataDir = join(root, "data=root=with=equals");
+      await installLinuxRuntimeFixture(join(dataDir, "bin"));
+      const p = paths(dataDir);
+      const recorded: Recorded = { scopes: [], terminated: [] };
+
+      await Effect.runPromise(
+        ensureRuntime({
+          ...p,
+          platform: "linux",
+          serviceRunner: runner(recorded),
+          podmanApi: api([]),
+          delegatedScope: host({ eligible: true, placement: scopeCgroup }),
+        }),
+      );
+
+      expect(recorded.scopes).toEqual([
+        { systemdRun: "/usr/bin/systemd-run", userRuntimeDir: "/run/user/1000" },
+      ]);
+      expect(await launchRecord(p)).toMatchObject({ pid: 9999, containerCgroups: "delegated" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

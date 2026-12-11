@@ -2,20 +2,33 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+  type VolumeCreationFact,
+  appIdentityKey,
+} from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Deferred, Effect, Stream } from "effect";
+import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
 import { buildProviderCapabilities } from "../src/capabilities.ts";
 import {
   type ContainerProviderAssemblyOptions,
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "../src/container-provider.ts";
-import { libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
+import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { noPlanErrorFactory } from "../src/provider-assembly.ts";
+import { fixtureHelperOptions } from "./support/exec-supervision.ts";
+import { FakeEngine } from "./support/fake-engine.ts";
 
 const providerId = ProviderId.make("test-provider");
 const ctx: ProviderErrorContext = {
@@ -91,6 +104,7 @@ const assemble = (
   api: EngineHttpApi | undefined,
   overrides: Partial<Pick<ContainerProviderAssemblyOptions, "lifecycle" | "serviceOverrides">> & {
     readonly events?: unknown[];
+    readonly containerHelper?: true;
   } = {},
 ) => {
   const events = overrides.events ?? [];
@@ -100,7 +114,15 @@ const assemble = (
     platform: "linux",
     ctx,
     ...(api === undefined ? {} : { api }),
-    capabilities: baseCapabilities,
+    ...(overrides.containerHelper === undefined
+      ? { capabilities: baseCapabilities }
+      : {
+          capabilities: {
+            ...baseCapabilities,
+            hostProxy: { containerTargets: [fixtureHelperOptions.helperTarget] },
+          },
+          resolveContainerHelper: fixtureHelperOptions.resolveContainerHelper,
+        }),
     dialect: {
       pull: libpodPullDialect,
       wait: libpodWaitDialect,
@@ -537,6 +559,118 @@ describe("assembleContainerRuntimeProvider", () => {
       ),
     );
     expect([...chunks]).toHaveLength(1);
+  });
+
+  test("runs a service step in a removed one-off copy of the service, without its process, ports, or network", async () => {
+    // Given: a stopped service with storage, a project bind, a published port, and a healthcheck.
+    const base = makePlan("one-off", "web");
+    const web = base.services[ServiceName.make("web")];
+    if (web === undefined) throw new Error("fixture service missing");
+    const service: ServicePlan = makeServicePlanFixture({
+      ...web,
+      command: ["nginx", "-g", "daemon off;"],
+      environment: { FROM_SERVICE: "yes" },
+      mounts: [
+        { type: "volume", store: "one-off_data", target: PortablePath.make("/data"), readOnly: false },
+        {
+          type: "bind",
+          source: "/tmp/one-off/src",
+          target: PortablePath.make("/app"),
+          readOnly: false,
+          realization: "passthrough",
+        },
+      ],
+      endpoints: [{ kind: "published", port: 80, protocol: "http", publication: { hostPort: 8080 } }],
+      healthcheck: {
+        kind: "command",
+        command: ["true"],
+        intervalSeconds: 5,
+        timeoutSeconds: 2,
+        retries: 3,
+      },
+    });
+    const plan: AppliedAppPlan = {
+      ...base,
+      valueModel: 1,
+      identity: {
+        appRoot: base.root,
+        ownerKey: appIdentityKey("owner", base.root),
+        dataRoot: AbsolutePath.make("/tmp/one-off-data"),
+      },
+      stores: [{ name: "one-off_data", scope: "app", kind: "data" }],
+      services: { [web.name]: service },
+    };
+    const engine = new FakeEngine({ exitCode: 3, stdout: new TextEncoder().encode("installed") });
+    // The fake engine speaks the Docker image API; answer the libpod presence check here.
+    const assembled = assemble(
+      {
+        stream: (request) => engine.stream(request).pipe(Stream.orDie),
+        request: (request) =>
+          request.path.startsWith("/libpod/images/")
+            ? Effect.succeed({ status: 200, body: JSON.stringify({ Id: "sha256:image" }) })
+            : engine.request(request).pipe(Effect.orDie),
+      },
+      { containerHelper: true },
+    );
+    const run = assembled.operations.runEphemeralService;
+    const facts: VolumeCreationFact[] = [];
+
+    // When
+    const chunks = await Effect.runPromise(
+      Effect.scoped(
+        Stream.runCollect(
+          run(
+            {
+              app: plan.id,
+              service: web.name,
+              plan,
+              onVolumeCreated: (fact) =>
+                Effect.sync(() => {
+                  facts.push(fact);
+                }),
+            },
+            { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP: "1" } },
+          ),
+        ),
+      ),
+    );
+
+    // Then: the step's output and exit code come back, and the container is gone.
+    expect([...chunks]).toEqual([
+      { kind: "stdout", chunk: new TextEncoder().encode("installed") },
+      { exitCode: 3 },
+    ]);
+    expect(engine.containers.list({}).body).toBe("[]");
+    expect(engine.assets.volumes.has("one-off_data")).toBe(true);
+    expect(facts).toMatchObject([{ nativeName: "one-off_data", ownerRoot: "/tmp/one-off" }]);
+    const created = engine.httpRequests.find((request) => request.path.startsWith("/containers/create"));
+    const body = Schema.decodeUnknownSync(
+      Schema.Struct({
+        Entrypoint: Schema.Array(Schema.String),
+        Cmd: Schema.Array(Schema.String),
+        WorkingDir: Schema.String,
+        Env: Schema.Array(Schema.String),
+        Labels: Schema.Record(Schema.String, Schema.String),
+        HostConfig: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+    )(created?.body);
+    expect(body).toMatchObject({
+      Entrypoint: [],
+      Cmd: ["sh", "-c", "composer install"],
+      WorkingDir: "/app",
+      Labels: { "dev.lando.role": "data-helper", "dev.lando.app": "one-off" },
+    });
+    expect([...body.Env].sort()).toEqual(["FROM_SERVICE=yes", "STEP=1"]);
+    expect(body.HostConfig).toMatchObject({
+      Binds: expect.arrayContaining(["one-off_data:/data", "/tmp/one-off/src:/app"]),
+    });
+    expect(body.HostConfig.LogConfig).toEqual(libpodLifecycleDialect.defaultLogConfig);
+    expect(Object.keys(body.HostConfig)).not.toContain("PortBindings");
+    expect(Object.keys(body.HostConfig)).not.toContain("RestartPolicy");
+    expect(Object.keys(created?.body ?? {})).not.toContain("Healthcheck");
+    expect(Object.keys(created?.body ?? {})).not.toContain("NetworkingConfig");
+    expect(Object.keys(created?.body ?? {})).not.toContain("ExposedPorts");
+    expect(body.Labels["dev.lando.service"]).toBeUndefined();
   });
 });
 

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { authoringKitNpmPackages } from "./authoring-kit-components.ts";
 import { CI_PLATFORMS } from "./ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
 import {
@@ -54,6 +55,11 @@ export const generateCompiledBinaryNotices = async (
       throw new CompiledBinaryLicenseError("Bun did not return a build metafile.");
     for (const packageRoot of await discoverBundledPackageRoots(output.metafile, process.cwd()))
       roots.add(packageRoot);
+    // The embedded archive is invisible to the bundler metafile. Use its physical
+    // package inventory, including vendored packages, just as the SBOM does.
+    for (const pkg of await authoringKitNpmPackages(platform.id)) {
+      roots.add(pkg.root);
+    }
   }
   const packages = await Promise.all([...roots].map(readPackageLicense));
   packages.sort((a, b) =>

@@ -1,5 +1,5 @@
 import type { FileSyncStartError, GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { ApplyResult, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -26,7 +26,7 @@ interface ApplyAndObserveInput<A extends ApplyResult, E, R, EBefore, RBefore> {
   /** Runs after GPG-home preparation and before any service is inspected (worker retirement). */
   readonly beforeInspect?: Effect.Effect<void, EBefore, RBefore>;
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<{ readonly name: ServiceName }>;
 }
 

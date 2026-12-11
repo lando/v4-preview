@@ -9,7 +9,7 @@ import { EventCommandExecutor } from "@lando/engine/services/event-command-execu
 import { ServiceNotReadyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { FileSyncEngine, ServiceReadiness, ToolingEngine } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
@@ -121,22 +121,13 @@ describe("bootstrap plugin services", () => {
     // Given: a plan whose post-stop event writes a host marker.
     const root = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-event-")));
     const marker = join(root, "hook-ran");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("scratch-event"),
       name: "scratch-event",
       slug: "scratch-event",
       root: AbsolutePath.make(root),
       provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-        source: "scratch-bootstrap-services-test",
-        runtime: 4,
-      },
-      extensions: {},
       events: {
         "post-stop": [
           {
@@ -147,7 +138,7 @@ describe("bootstrap plugin services", () => {
           },
         ],
       },
-    };
+    });
 
     try {
       // When: the scratch tier runs the same event poweroff runs after a user-app stop.

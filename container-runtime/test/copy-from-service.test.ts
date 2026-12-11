@@ -1,24 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
-import { AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
-import { Effect, Exit, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Stream } from "effect";
 import { serviceContainerName } from "../src/container-name.ts";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "../src/tar.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "fixture",
+const plan = makeAppPlanFixture({
+  id: AppId.make("fixture"),
   name: "fixture",
   slug: "fixture",
-  root: "/fixture",
-  provider: "test",
+  root: AbsolutePath.make("/fixture"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/fixture/.lando.yml", runtime: 4 },
 });
 const target = { app: plan.id, service: ServiceName.make("database"), plan };
 const payload = Uint8Array.of(0x00, 0xff, 0x01, 0x00, 0x2f);

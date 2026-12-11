@@ -14,6 +14,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   ContainerBringDownReceipt,
   DestroyAppOutcome,
@@ -69,6 +70,7 @@ import {
   withdrawGlobalRoutes,
 } from "../global-app/routing.ts";
 import { makeGlobalAppServiceForRoot } from "../global-app/service.ts";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
@@ -127,7 +129,7 @@ const now = () => DateTime.nowUnsafe();
 
 export { availableServiceList as availableGlobalServiceList };
 
-export const globalAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
+export const globalAppRef = (plan: Pick<AppPlanBase, "id" | "root">): AppRef => ({
   kind: "global",
   id: plan.id,
   root: plan.root,
@@ -202,7 +204,7 @@ export const selectGlobalServices = <
   return Effect.succeed(available.filter((s) => selected.has(String(s.name))));
 };
 
-const stripExcludedRoutes = (plan: AppPlan, excluded: ReadonlySet<string> | undefined): AppPlan => {
+const stripExcludedRoutes = (plan: AppPlanBase, excluded: ReadonlySet<string> | undefined): AppPlanBase => {
   if (excluded === undefined || excluded.size === 0) return plan;
   if (!plan.routes.some((r) => excluded.has(String(r.service)))) return plan;
   const indexMap = new Map<number, number>();
@@ -239,11 +241,11 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   apply: {
     readonly provider: PreparedRuntimeProvider;
     readonly services: ReadonlyArray<ServicePlan>;
-    readonly replacement?: AppPlan;
+    readonly replacement?: AppPlanBase;
     readonly options: Pick<ApplyOptions, "complete" | "reconcile" | "signal">;
-    readonly recordedPlan?: AppPlan;
-    readonly previousPlan?: AppPlan;
-    readonly volumeBaseline?: AppPlan;
+    readonly recordedPlan?: AppPlanBase;
+    readonly previousPlan?: AppPlanBase;
+    readonly volumeBaseline?: AppPlanBase;
     readonly disabledIds?: ReadonlySet<string>;
     readonly shrinkRecord?: boolean;
     readonly bindings?: ReadonlyArray<readonly [string, string]>;
@@ -260,7 +262,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   yield* publishStartWarnings(selectedPlan);
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const preparedOverlays = apply.preparedOverlays ?? (yield* prepareDebuggerOverlay(selectedPlan));
-  let recordedPlan = apply.recordedPlan ?? plan;
+  let recordedPlan: AppPlanBase = apply.recordedPlan ?? plan;
   const changes = new Map<string, ServiceContainerChange>();
   const credentialUnready = new Set<ServiceName>();
   const credentials: NonNullable<
@@ -551,12 +553,12 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
               timestamp: now(),
             }),
           ),
-        post: ({ builtPlan, result }) =>
+        post: ({ result }) =>
           events.publish(
             PostGlobalRebuildEvent.make({
               scope: "global",
-              app: globalAppRef(builtPlan),
-              plan: builtPlan,
+              app: globalAppRef(loaded.plan),
+              plan: loaded.plan,
               services: result.servicesRebuilt.map((s) => s.name),
               timestamp: now(),
             }),
@@ -930,7 +932,12 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
   if (ev.kind === "absent") return stopReceipt([]);
   if (options.intent !== "destroy" && (yield* resolved.provider.getStatus).state === "idle") {
     if (ev.kind !== "applied") return stopReceipt([]);
-    const target = { plan: ev.plan, root: resolved.paths.root, app: globalTeardownAppRef(resolved) };
+    const target: ResolvedAppTarget = {
+      phase: "applied",
+      plan: ev.plan,
+      root: resolved.paths.root,
+      app: globalTeardownAppRef(resolved),
+    };
     yield* stopIdleApp(target, yield* preflightStopApp(target, "idle"));
     const routes =
       options.intent === "stop" ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(ev.plan))).kind : undefined;

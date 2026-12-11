@@ -3,7 +3,6 @@ runtime: 4
 services:
   appserver:
     type: php:8.3
-    framework: backdrop
     webroot: .
     composer: "2"
     allowOverride: true

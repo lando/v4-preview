@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, type EndpointPlan, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { runPostStartScan, startupScanUrls } from "../../../src/operations/post-start-scan.ts";
 import { makeUrlScanner } from "../../../src/subsystems/scanner/live.ts";
@@ -11,18 +12,19 @@ const endpoints: readonly EndpointPlan[] = [
   { kind: "internal", protocol: "http", port: 9000, scan: { path: "/minio/health/live", okCodes: [418] } },
   { kind: "internal", protocol: "http", port: 9001, scan: { path: "/", okCodes: [] } },
 ];
-const planned: AppPlan = {
+const planned: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       ...web,
       name: service,
       type: "minio",
       endpoints,
       scanner: { enabled: true, path: "/fallback", okCodes: [403], retries: 0, timeoutMs: 1000 },
-    },
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 const connections = [9000, 9001].map((port) => ({
   ...publishedEndpoint(service, "http", port + 10000),
   endpoint: { port, transport: "tcp" as const, names: [], primary: false },
@@ -77,17 +79,18 @@ test("endpoint defaults never enable a plan-disabled service", async () => {
   // Given
   const http = requestSequence([httpStatus(200)]);
   const scanner = makeUrlScanner({ http: http.http });
-  const disabled: AppPlan = {
+  const disabled: AppPlan = makeAppPlanFixture({
     ...planned,
     services: {
-      [service]: {
+      [service]: makeServicePlanFixture({
         ...web,
         name: service,
         endpoints,
         scanner: { enabled: false, path: "/", okCodes: [], retries: 0, timeoutMs: 1000 },
-      },
+      }),
     },
-  };
+    primaryService: planned.primaryService,
+  });
   // When
   const result = await drive(scanner.scan(plan.id, { plan: disabled, urls: urlsOf(connections) }));
   const startup = startupScanUrls(disabled, [{ name: service, state: "running", connections, routes: [] }]);
@@ -161,18 +164,19 @@ test("historical plans without endpoint scan metadata use service fallback witho
   // Given
   const http = requestSequence([httpStatus(403)]);
   const scanner = makeUrlScanner({ http: http.http });
-  const historical: AppPlan = {
+  const historical: AppPlan = makeAppPlanFixture({
     ...planned,
     services: {
-      [service]: {
+      [service]: makeServicePlanFixture({
         ...web,
         name: service,
         type: "minio",
         scanner: { enabled: true, path: "/legacy", okCodes: [403], retries: 0, timeoutMs: 1000 },
         endpoints: endpoints.map(({ scan: _scan, ...endpoint }) => endpoint),
-      },
+      }),
     },
-  };
+    primaryService: planned.primaryService,
+  });
   // When
   const urls = startupScanUrls(historical, [{ name: service, state: "running", connections, routes: [] }]);
   const result = await drive(scanner.scan(plan.id, { plan: historical, urls }));

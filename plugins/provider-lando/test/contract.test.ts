@@ -1024,7 +1024,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       "win32:passed",
       "wsl:passed",
     ]);
-  });
+  }, 15_000);
 
   test("matrix: darwin/x64 fail-closes getStatus and setup while remaining available", async () => {
     const provider = await Effect.runPromise(

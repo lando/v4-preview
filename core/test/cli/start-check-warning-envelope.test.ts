@@ -7,29 +7,23 @@ import {
   AppId,
   type AppPlan,
   CommandResultEnvelope,
-  ProviderId,
   ServiceName,
   StartAppResult,
 } from "@lando/sdk/schema";
 import { EventService, type UrlScannerShape } from "@lando/sdk/services";
-import { DateTime, Effect, Schema } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const service = ServiceName.make("web");
 const url = "http://localhost:8080/";
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("check-envelope"),
   name: "check-envelope",
   slug: "check-envelope",
   root: AbsolutePath.make("/fixture"),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-};
+});
 
 const runEnvelope = async (
   scanner: UrlScannerShape,

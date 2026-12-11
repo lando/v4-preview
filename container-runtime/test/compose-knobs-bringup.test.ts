@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { CONTAINER_HELPER_COMMANDS } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
@@ -19,13 +20,8 @@ const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("compose-knob-bringup");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "container-runtime/compose-knobs-bringup.test.ts",
-  runtime: 4 as const,
-};
 
-const baseService: ServicePlan = {
+const baseService: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
@@ -57,37 +53,27 @@ const baseService: ServicePlan = {
       publication: { bindAddress: "127.0.0.1", hostPort: 18080 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const planWithCompose = (
   compose?: Record<string, unknown>,
   hostAliases: ServicePlan["hostAliases"] = [],
 ): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     ...baseService,
     hostAliases,
     extensions: compose === undefined ? {} : { compose },
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Compose Knob Bringup",
     slug: "compose-knob-bringup",
     root: AbsolutePath.make("/tmp/lando-compose-knob-bringup"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "compose-knob-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const makeFakeApi = () => {
@@ -147,7 +133,7 @@ const field = (value: unknown, key: string): unknown =>
 const hostConfig = (request: EngineHttpRequest | undefined): unknown => field(request?.body, "HostConfig");
 
 const BASELINE_CREATE_BODY_JSON =
-  '{"name":"lando-compose-knob-bringup--web","Image":"nginx:1.27-alpine","Hostname":"lando-compose-knob-bringup--web","Env":["APP_ENV=test"],"ExposedPorts":{"8080/tcp":{}},"Labels":{"dev.lando.app":"compose-knob-bringup","dev.lando.app-root":"/tmp/lando-compose-knob-bringup","dev.lando.service":"web","dev.lando.create-config":"v3:757a3980dbf3238decc59e55a30c10294773d4e432d40a99d2c1334235c6f65a"},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]},"Binds":["/tmp/lando-compose-knob-bind:/workspace"],"Mounts":[{"Type":"bind","Source":"/tmp/lando-compose-knob-config","Target":"/etc/config","ReadOnly":true,"BindOptions":{"CreateMountpoint":false}}]},"NetworkingConfig":{"EndpointsConfig":{"compose-knob-network":{"Aliases":["web","web.compose-knob-bringup.internal"]}}}}';
+  '{"name":"lando-compose-knob-bringup--web","Image":"nginx:1.27-alpine","Hostname":"lando-compose-knob-bringup--web","Env":["APP_ENV=test"],"ExposedPorts":{"8080/tcp":{}},"Labels":{"dev.lando.app":"compose-knob-bringup","dev.lando.app-root":"/tmp/lando-compose-knob-bringup","dev.lando.service":"web","dev.lando.create-config":"v3:757a3980dbf3238decc59e55a30c10294773d4e432d40a99d2c1334235c6f65a"},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]},"Binds":["/tmp/lando-compose-knob-bind:/workspace"],"Mounts":[{"Type":"bind","Source":"/tmp/lando-compose-knob-config","Target":"/etc/config","ReadOnly":true,"BindOptions":{"CreateMountpoint":false}}],"LogConfig":{"Type":"k8s-file","Config":{"max-size":"30m"}}},"NetworkingConfig":{"EndpointsConfig":{"compose-knob-network":{"Aliases":["web","web.compose-knob-bringup.internal"]}}}}';
 
 describe("Podman Compose knob bring-up realization", () => {
   test.each(["/workspace:v1", "/workspace", "/etc/config"])(
@@ -156,7 +142,7 @@ describe("Podman Compose knob bring-up realization", () => {
       const fake = makeFakeApi();
       const plan = planWithCompose();
       const target = PortablePath.make(path);
-      const service: ServicePlan = {
+      const service: ServicePlan = makeServicePlanFixture({
         ...baseService,
         mounts: [
           {
@@ -169,7 +155,7 @@ describe("Podman Compose knob bring-up realization", () => {
           },
           { type: "tmpfs", target, readOnly: false, options: "size=64m" },
         ],
-      };
+      });
       const exit = await Effect.runPromiseExit(
         bringUp({ ...plan, services: { [service.name]: service } }, { api: fake.api, ctx }),
       );

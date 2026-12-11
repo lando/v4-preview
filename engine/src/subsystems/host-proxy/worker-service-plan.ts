@@ -1,4 +1,4 @@
-import { type AppPlan, type ServicePlan, serviceAppMount } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServicePlan, serviceAppMount } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import { scratchProjectRoot } from "../../scratch-app/identity.ts";
 
@@ -14,10 +14,10 @@ export const serviceHasHostProxyFeature = (service: ServicePlan): boolean => {
   return Array.isArray(featureIds) && featureIds.includes(HOST_PROXY_FEATURE_ID);
 };
 
-export const hostProxyEligibleServices = (plan: AppPlan) =>
+export const hostProxyEligibleServices = (plan: AppPlanBase) =>
   Object.values(plan.services).filter(serviceHasHostProxyFeature);
 
-export const hostProxyMountInfoFromPlan = (plan: AppPlan): HostProxyMountInfo => {
+export const hostProxyMountInfoFromPlan = (plan: AppPlanBase): HostProxyMountInfo => {
   for (const service of hostProxyEligibleServices(plan)) {
     const appMount = serviceAppMount(service);
     if (appMount !== undefined)

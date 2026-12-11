@@ -18,56 +18,36 @@ import {
   AppId,
   type AppPlan,
   type HostPlatform,
-  type PlanMetadata,
   ProviderId,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Schema, Stream } from "effect";
 import { makeProviderLayer } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("desktop-app");
 const serviceName = ServiceName.make("web");
 
-const metadata: PlanMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-27T00:00:00Z"),
-  source: "provider-podman desktop integration",
-  runtime: 4,
-};
-
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Desktop App",
   slug: "desktop-app",
   root: AbsolutePath.make("/tmp/lando-provider-podman-desktop"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const FRAMED_LOG = (channel: 1 | 2, text: string): Uint8Array => {
   const payload = new TextEncoder().encode(text);

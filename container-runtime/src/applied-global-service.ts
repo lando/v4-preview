@@ -1,11 +1,17 @@
 import { sameRealpath } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AbsolutePath, AppId, type AppPlan, type ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import {
+  type AbsolutePath,
+  AppId,
+  type AppPlanBase,
+  type ServiceName,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { ownsServiceContainer } from "./native-ownership.ts";
 
-export const ownsAppliedGlobalService = (plan: AppPlan, row: ServiceRuntimeInfo): boolean =>
+export const ownsAppliedGlobalService = (plan: AppPlanBase, row: ServiceRuntimeInfo): boolean =>
   row.app === plan.id &&
   row.appRoot === planAppIdentity(plan).appRoot &&
   row.providerId === plan.provider &&
@@ -30,7 +36,7 @@ export const resolveAppliedGlobalPlan = Effect.fn("GlobalApp.resolveExactApplied
 /** Observe a service of the plan matched by resolveAppliedGlobalPlan. */
 export const observeAppliedGlobalService = Effect.fn("GlobalApp.observeAppliedService")(function* (
   registry: RuntimeProviderRegistry["Service"],
-  plan: AppPlan | undefined,
+  plan: AppPlanBase | undefined,
   service: ServiceName,
 ) {
   if (plan === undefined || !Object.hasOwn(plan.services, service)) return undefined;

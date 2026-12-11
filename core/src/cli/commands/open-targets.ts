@@ -1,6 +1,6 @@
 import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
 import { activeHostHttpAddresses } from "@lando/engine/operations/service-connections";
-import type { AppPlan, EndpointPlan, EndpointRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, EndpointPlan, EndpointRef, StartedService } from "@lando/sdk/schema";
 import { routeListenerPreference, selectHttpEndpoint } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -51,7 +51,7 @@ const preferHttps = (targets: readonly SelectedOpenTarget[]): readonly SelectedO
 };
 
 export const resolveOpenTargets = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   selection: OpenTargetSelection,
   rows: readonly StartedService[],
 ): readonly SelectedOpenTarget[] => {

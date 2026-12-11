@@ -16,10 +16,12 @@ import {
   MountPlan,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
@@ -136,6 +138,10 @@ describe("applied plan state layouts", () => {
     const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
     expect(migrateAppliedPlan(encoded, 17)).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(encoded));
   });
+  test("reads a v19 plan, from before bind sync owners, unchanged", () => {
+    const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
+    expect(migrateAppliedPlan(encoded, 19)).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(encoded));
+  });
   test.each([
     { version: 12, part: {}, fact: "the URL" },
     { version: 13, part: { member: "origin" }, fact: "the origin" },
@@ -158,7 +164,7 @@ describe("applied plan state layouts", () => {
   test("v10 historical events cannot block recovery of the realized plan", () => {
     const plan = legacyPlan();
     const raw = {
-      ...Schema.encodeSync(AppPlan)(plan),
+      ...Schema.encodeSync(AppliedAppPlan)(plan),
       events: {
         "pre-stop": [
           { step: { cmd: "true", env: { "": "old" } }, source: "project", sourceIndex: 0, status: "active" },
@@ -190,7 +196,7 @@ describe("applied plan state layouts", () => {
       async (init) => {
         // Given
         const plan = { ...legacyPlan(), services: { [currentService.name]: currentService } };
-        const encoded = Schema.encodeSync(AppPlan)(plan);
+        const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
         const legacy = {
           ...encoded,
           services: {
@@ -610,30 +616,27 @@ describe("applied plan v1 -> v2 mount migration", () => {
 });
 
 describe("applied plan records", () => {
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("hooked"),
     name: "hooked",
     slug: "hooked",
     root: AbsolutePath.make("/tmp/hooked"),
     provider: ProviderId.make("lando"),
     services: {
-      [service.name]: {
+      [service.name]: makeServicePlanFixture({
         ...currentService,
         name: service.name,
         serviceTypeId: "derived-web",
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
     events: { "pre-stop": [{ step: "echo bye", source: "project", sourceIndex: 0, status: "active" }] },
     metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"), source: ".lando.yml", runtime: 4 },
-    extensions: {},
-  };
-  const { events: _events, ...record } = plan;
+    primaryService: undefined,
+  });
+  const record = appliedPlanRecord(plan);
 
   test.each(["per-app", "record"] as const)("reads legitimate v11 %s writer bytes", (layout) => {
-    const historicalWriterValue = Schema.encodeSync(AppPlan)(record);
+    const historicalWriterValue = Schema.encodeSync(AppliedAppPlan)(record);
     const bytes = JSON.stringify(
       layout === "per-app" ? historicalWriterValue : { [plan.id]: historicalWriterValue },
     );
@@ -642,13 +645,13 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(19);
+    expect(APPLIED_STATE_VERSION).toBe(20);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
 
   test.each(["per-app", "record"] as const)("migrates v13 %s without a data version contract", (layout) => {
-    const encoded = Schema.encodeSync(AppPlan)(record);
+    const encoded = Schema.encodeSync(AppliedAppPlan)(record);
     const migrated =
       layout === "per-app"
         ? migrateAppliedPlan(encoded, 13)
@@ -695,7 +698,7 @@ describe("applied plan records", () => {
           Effect.provideService(AppPlanSanitizer, {
             sanitizeForPersistence: (input) => {
               const { eventSites: _sites, ...extensions } = input.extensions;
-              return { ...input, extensions };
+              return { ...appliedPlanRecord(input), extensions };
             },
           }),
         ),
@@ -734,7 +737,7 @@ describe("applied plan records", () => {
           ? makeAppliedPlanStore({ providerId: "lando", layout: "per-app" })
           : makeAppliedPlanStore({ providerId: "lando", layout: "record" });
       await Effect.runPromise(store.persistAppliedPlan(writingStateStore(written), annotated));
-      const { events: _events, ...expected } = annotated;
+      const expected = appliedPlanRecord(annotated);
       expect(written).toEqual([layout === "per-app" ? expected : { [plan.id]: expected }]);
     },
   );

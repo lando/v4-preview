@@ -10,7 +10,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Context, Deferred, Effect, Exit, Fiber } from "effect";
 import { buildServiceStartGraph } from "../src/service-start-schedule.ts";
 import {
   SERVICE_STOP_CONCURRENCY,
@@ -19,29 +20,17 @@ import {
 } from "../src/service-stop-schedule.ts";
 
 const provider = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "service-stop-schedule.test",
-  runtime: 4 as const,
-};
 
 const service = (name: string, dependsOn: readonly DependencyPlan[] = []): readonly [string, ServicePlan] => {
   const serviceName = ServiceName.make(name);
   return [
     name,
-    {
+    makeServicePlanFixture({
       name: serviceName,
       type: "test",
       provider,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
       dependsOn,
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   ];
 };
 
@@ -51,19 +40,15 @@ const dependency = (
   required = true,
 ): DependencyPlan => ({ service: ServiceName.make(name), condition, required });
 
-const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan => ({
-  id: AppId.make("stop-schedule"),
-  name: "Stop schedule",
-  slug: "stop-schedule",
-  root: AbsolutePath.make("/tmp/stop-schedule"),
-  provider,
-  services: Object.fromEntries(services),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("stop-schedule"),
+    name: "Stop schedule",
+    slug: "stop-schedule",
+    root: AbsolutePath.make("/tmp/stop-schedule"),
+    provider,
+    services: Object.fromEntries(services),
+  });
 
 const serviceFailure = (message: string) =>
   new ProviderUnavailableError({
@@ -192,10 +177,12 @@ describe("recorded dependency evidence", () => {
 
   test("a record for another app is ignored", () => {
     const plan = planOf([service("db"), service("web")]);
-    const recorded: AppPlan = {
-      ...planOf([service("db"), service("web", [dependency("db")])]),
+    const base = planOf([service("db"), service("web", [dependency("db")])]);
+    const recorded: AppPlan = makeAppPlanFixture({
+      ...base,
       id: AppId.make("another-app"),
-    };
+      primaryService: base.primaryService,
+    });
 
     const graph = buildServiceStopGraph(plan, recorded);
 

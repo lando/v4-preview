@@ -39,6 +39,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/services/build-key.ts"],
   },
   {
+    feature: "build-prepare-job",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/planner/build-prepare.ts"],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
@@ -89,6 +94,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],
   },
   {
+    feature: "cli-shellenv",
+    guide: "docs/guides/install/path-and-setup.mdx",
+    sources: ["core/src/cli/command-specs/meta/shellenv.ts", "core/src/cli/commands/shellenv.ts"],
+  },
+  {
     feature: "cli-sources-gc",
     guide: "docs/guides/cli/sources-gc.mdx",
     sources: ["core/src/cli/command-specs/meta/sources/gc.ts"],
@@ -121,6 +131,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "plugins/sql/src/command-input.ts",
+      "plugins/sql/src/command-paths.ts",
+      "plugins/sql/src/command-runtime.ts",
+      "plugins/sql/src/command-types.ts",
+      "plugins/sql/src/execute.ts",
+      "plugins/sql/src/seed-source.ts",
+      "plugins/sql/src/seed.ts",
+      "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
       "plugins/sql/src/commands/prune.ts",
@@ -178,6 +196,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "ephemeral-event-steps",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: ["engine/src/operations/event-ephemeral-step.ts"],
   },
   {
     feature: "expressions",
@@ -386,6 +409,39 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/meta/plugin/add.ts", "core/src/cli/commands/plugin-add-trust.ts"],
   },
   {
+    feature: "plugin-authoring",
+    guide: "docs/guides/plugins/authoring-new-plugin.mdx",
+    sources: [
+      "core/src/cli/commands/plugin-build-package.ts",
+      "core/src/cli/commands/plugin-build.ts",
+      "core/src/cli/commands/plugin-new-publish.ts",
+      "core/src/cli/commands/plugin-new-scaffold.ts",
+      "core/src/cli/commands/plugin-new.ts",
+      "core/src/cli/commands/plugin-publish.ts",
+      "core/src/cli/commands/plugin-test.ts",
+      "core/src/plugins/authoring-kit/catalog.ts",
+      "core/src/plugins/authoring-kit/closure.ts",
+      "core/src/plugins/authoring-kit/dependencies.ts",
+      "core/src/plugins/authoring-kit/descriptor.ts",
+      "core/src/plugins/authoring-kit/exclusive.ts",
+      "core/src/plugins/authoring-kit/index.ts",
+      "core/src/plugins/authoring-kit/inspect.ts",
+      "core/src/plugins/authoring-kit/install.ts",
+      "core/src/plugins/authoring-kit/manifest.ts",
+      "core/src/plugins/authoring-kit/plan-source.ts",
+      "core/src/plugins/authoring-kit/plan.ts",
+      "core/src/plugins/authoring-kit/prepare.ts",
+      "core/src/plugins/authoring-kit/project.ts",
+      "core/src/plugins/authoring-kit/sdk-package.ts",
+      "core/src/plugins/authoring-kit/sdk-receipt.ts",
+      "core/src/plugins/authoring-kit/sdk-tree.ts",
+      "core/src/plugins/authoring-kit/shim.ts",
+      "core/src/plugins/authoring-kit/source.ts",
+      "core/src/plugins/authoring-kit/tarball.ts",
+      "engine/src/operations/plugin-scaffold.ts",
+    ],
+  },
+  {
     feature: "post-start-url-scan",
     guide: "docs/guides/services/router-and-scanner.mdx",
     sources: [
@@ -522,6 +578,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/apps/scratch/run.ts"],
   },
   {
+    feature: "sdk-app-feature-contract",
+    guide: "docs/guides/library/testing-runtime.mdx",
+    sources: ["sdk/src/test/app-feature-contract.ts", "sdk/src/test/app-feature-harness.ts"],
+  },
+  {
+    feature: "sdk-plan-fixtures",
+    guide: "docs/guides/library/testing-runtime.mdx",
+    sources: ["sdk/src/test/plan-fixtures.ts"],
+  },
+  {
     feature: "secret-literal-lint",
     guide: "docs/guides/config/secret-stores.mdx",
     sources: ["landofile/src/lint-secret-literals.ts"],
@@ -535,6 +601,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-apache",
     guide: "docs/guides/services/apache.mdx",
     sources: ["plugins/service-lando/src/services/apache.ts"],
+  },
+  {
+    feature: "service-ca-trust",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["plugins/service-lando/src/features/security.ts"],
   },
   {
     feature: "service-compose",
@@ -770,6 +841,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/storage-reset-selection.ts",
       "core/src/cli/command-specs/app/storage/reset.ts",
     ],
+  },
+  {
+    feature: "task-events",
+    guide: "docs/guides/events/task-events.mdx",
+    sources: ["engine/src/operations/tooling-bracket.ts"],
   },
   {
     feature: "unindexed-alias-routing",

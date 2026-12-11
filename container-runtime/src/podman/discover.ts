@@ -19,11 +19,12 @@ const Containers = Schema.Array(
   }),
 );
 
-/** One engine container list call filtered by `label` entries, decoded. */
+/** One engine container list call filtered by `label` entries, and by one network when given, decoded. */
 export const listLabeledContainerRows = Effect.fn("RuntimeProvider.listLabeled")(function* (
   api: EngineHttpApi | undefined,
   ctx: ProviderErrorContext,
   label: ReadonlyArray<string>,
+  network?: string,
 ): Effect.fn.Return<typeof Containers.Type, ProviderInternalError | ProviderUnavailableError> {
   const request = api?.request;
   if (request === undefined) {
@@ -31,7 +32,8 @@ export const listLabeledContainerRows = Effect.fn("RuntimeProvider.listLabeled")
       missingApi(ctx, "list", `provider-${ctx.providerId} list requires an engine API client.`),
     );
   }
-  const query = new URLSearchParams({ all: "true", filters: JSON.stringify({ label }) });
+  const filters = network === undefined ? { label } : { label, network: [network] };
+  const query = new URLSearchParams({ all: "true", filters: JSON.stringify(filters) });
   const input = { method: "GET", path: `/containers/json?${query}` } as const;
 
   const response = yield* request(input).pipe(

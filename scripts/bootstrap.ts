@@ -2,8 +2,8 @@
 /**
  * `bun run bootstrap`: make a fresh checkout or worktree ready for typecheck, tests, and
  * `cd core && bun run build` with one command. It checks the running Bun against the pin in
- * `.bun-version` and the root `engines.bun` floor, installs dependencies, runs codegen, builds the
- * SDK, then restores the container helper from the per-user cache keyed by its source digest
+ * `.bun-version` and the root `engines.bun` floor, installs dependencies, runs codegen (including
+ * the SDK declarations), then restores the container helper from the per-user cache keyed by its source digest
  * (`scripts/container-helper-cache.ts`). A cache miss does not start the multi-minute provider
  * build unless `--build-helper` asks for it; the report names that command instead.
  *
@@ -79,7 +79,6 @@ const run = async (id: string, argv: ReadonlyArray<string>): Promise<{ exitCode:
 const steps: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["install", ["install"]],
   ["codegen", ["run", "codegen"]],
-  ["sdk build", ["run", "--filter=@lando/sdk", "build"]],
 ];
 
 /** Compares the running Bun with the pin and the floor without spawning anything. */

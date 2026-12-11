@@ -1,17 +1,45 @@
 import { expect, test } from "bun:test";
 import { ProxyApplyError, ProxySetupError } from "@lando/sdk/errors";
-import { type AppPlan, FileSyncSessionRef, ServiceName } from "@lando/sdk/schema";
-import { BuildOrchestrator, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import {
+  type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  type FileSyncSessionInfo,
+  FileSyncSessionRef,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { BuildOrchestrator, GlobalAppService, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  TestFileSyncEngine,
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
+import { DateTime, Effect, Layer } from "effect";
 import { prepareRouteUrlBindings } from "../../src/lifecycle/route-url-bindings.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
 import { provideFileSyncEngine } from "../file-sync-engine.ts";
-import { acceleratedPlan } from "../operations/accelerated-start-recovery-support.ts";
+import { acceleratedPlan, session } from "../operations/accelerated-start-recovery-support.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 import { publicUrlRouter, urlReadingPlan } from "./route-url-fixture.ts";
 
 const policies = ["user-start", "selected", "ensure-global", "scratch"] as const;
+
+/** The global app, placing `app` on the router's provider. */
+const routerRuntime = (app: AppPlan) =>
+  Layer.succeed(
+    GlobalAppService,
+    GlobalAppService.of({
+      id: "global",
+      providerId: Effect.succeed(app.provider),
+      root: Effect.die("unused"),
+      paths: Effect.die("unused"),
+      ensureRoot: Effect.void,
+      ensureUserLandofile: Effect.die("unused"),
+      ensureRunning: () => Effect.die("unused"),
+      regenerateDist: () => Effect.die("unused"),
+    }),
+  );
 
 test("scratch with bound URLs fails with the router's own publication failure as its cause", async () => {
   const failure = new ProxyApplyError({
@@ -77,10 +105,10 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
     // Given recording services and a selected service with an unselected sibling.
     const calls: string[] = [];
     const consumer = ServiceName.make("consumer");
-    const selectedPlan: AppPlan = {
+    const selectedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           healthcheck: {
             kind: "command",
@@ -89,22 +117,24 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
             intervalSeconds: 0,
             timeoutSeconds: 1,
           },
-        },
+        }),
       },
-    };
-    const fullPlan: AppPlan = {
+      primaryService: plan.primaryService,
+    });
+    const fullPlan: AppPlan = makeAppPlanFixture({
       ...selectedPlan,
-      services: { ...selectedPlan.services, [consumer]: { ...web, name: consumer } },
+      services: { ...selectedPlan.services, [consumer]: makeServicePlanFixture({ ...web, name: consumer }) },
       routes: [
         {
           hostname: "web.test",
           scheme: "http",
           service: web.name,
-          priority: 1,
+          priority: 2,
           backend: { service: web.name, port: 3000, protocol: "http" },
         },
       ],
-    };
+      primaryService: selectedPlan.primaryService,
+    });
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       inspect: (target) =>
@@ -144,6 +174,10 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
           calls.push("routes");
           return { app: plan.id, appliedRoutes: [], authorities: [] };
         }),
+      reconcileAppNetworks: Effect.sync(() => {
+        calls.push("router-networks");
+        return { failed: [] };
+      }),
     };
     const events = { publish: () => Effect.void };
     const readiness = { provider, plan: fullPlan, services: [web.name] };
@@ -200,6 +234,7 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
     // When completion runs against the real readiness runner and file-sync owner.
     const rows = await Effect.runPromise(
       completion.pipe(
+        Effect.provide(routerRuntime(fullPlan)),
         provideFileSyncEngine({
           ...TestFileSyncEngine,
           id: "mutagen",
@@ -214,31 +249,33 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
       ),
     );
     // Then each policy has exactly its required ordering and one selected readiness probe.
+    const attached = "router-networks";
     const expected = {
-      "user-start": ["build", "route-setup", "routes", "readiness"],
-      "forced-user-start": ["forced-build", "route-setup", "routes", "readiness"],
-      selected: ["file-sync", "build", "route-setup", "routes", "readiness"],
-      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", "readiness"],
+      "user-start": ["build", "route-setup", "routes", attached, "readiness"],
+      "forced-user-start": ["forced-build", "route-setup", "routes", attached, "readiness"],
+      selected: ["file-sync", "build", "route-setup", "routes", attached, "readiness"],
+      "forced-selected": ["file-sync", "forced-build", "route-setup", "routes", attached, "readiness"],
       "ensure-global": ["readiness"],
-      scratch: ["route-setup", "routes", "readiness"],
+      scratch: ["route-setup", "routes", attached, "readiness"],
     };
     expect(calls).toEqual(expected[policy]);
     expect(rows.map((row) => [row.name, row.state])).toEqual([["web", "ready"]]);
   },
 );
 
-const routedPlan: AppPlan = {
+const routedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   routes: [
     {
       hostname: "web.test",
       scheme: "http",
       service: web.name,
-      priority: 1,
+      priority: 2,
       backend: { service: web.name, port: 3000, protocol: "http" },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 const proxyFailure = new ProxyApplyError({
   proxyId: "test",
   app: plan.id,
@@ -326,4 +363,124 @@ test("a route-free scratch never sets up or touches the router", async () => {
   // Then completion succeeds without any router call.
   expect(result._tag).toBe("Success");
   expect(calls).toEqual([]);
+});
+
+const preparedPlan = (stamped: boolean): AppPlan =>
+  makeAppPlanFixture({
+    ...acceleratedPlan,
+    services: Object.fromEntries(
+      Object.entries(acceleratedPlan.services).map(([name, service]) => [
+        name,
+        stamped
+          ? {
+              ...service,
+              extensions: {
+                ...service.extensions,
+                [BUILD_PREPARE_EXTENSION_KEY]: { job: `${name}-prepare`, digest: "d".repeat(64) },
+              },
+            }
+          : service,
+      ]),
+    ),
+    primaryService: acceleratedPlan.primaryService,
+  });
+
+const completePrepared = (
+  policy: "user-start" | "selected-start",
+  appPlan: AppPlan,
+  status: FileSyncSessionInfo["status"],
+  calls: string[],
+) => {
+  const builds = BuildOrchestrator.of({
+    build: (built) => Effect.succeed(built),
+    buildApp: () => Effect.sync(() => void calls.push("build")),
+  });
+  const router = { ...TestRouterService, applyRoutes: () => Effect.die("no routes") };
+  const events = { publish: () => Effect.void };
+  const provider: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    inspect: (target) =>
+      Effect.succeed({
+        app: appPlan.id,
+        service: target.service,
+        providerId: appPlan.provider,
+        status: "running",
+        publications: { status: "unknown" },
+      }),
+  };
+  const readiness = { provider, plan: appPlan, services: [web.name] };
+  const completion =
+    policy === "user-start"
+      ? completeStartup({ ...readiness, policy, builds, router, events })
+      : completeStartup({
+          ...readiness,
+          policy,
+          selectedPlan: appPlan,
+          routePlan: appPlan,
+          builds,
+          router,
+          events,
+        });
+  return Effect.runPromise(
+    completion.pipe(
+      Effect.result,
+      provideFileSyncEngine({
+        ...TestFileSyncEngine,
+        id: "mutagen",
+        isAvailable: Effect.succeed(true),
+        listSessions: (filter) =>
+          Effect.sync(() => {
+            calls.push(`list:${filter.service}/${filter.mountKey}`);
+            return [
+              {
+                ref: FileSyncSessionRef.make("live"),
+                app: session.app,
+                service: session.service,
+                mountKey: session.mountKey,
+                spec: session,
+                status,
+                lastUpdatedAt: DateTime.makeUnsafe(0),
+              },
+            ];
+          }),
+        flushSession: (ref) => Effect.sync(() => void calls.push(`flush:${ref}`)),
+      }),
+    ),
+  );
+};
+
+test.each(["user-start", "selected-start"] as const)(
+  "%s flushes the sync session a build.prepare job wrote through before it completes",
+  async (policy) => {
+    // Given an accelerated service whose build.prepare job ran during apply.
+    const calls: string[] = [];
+    // When completion runs.
+    const result = await completePrepared(policy, preparedPlan(true), "running", calls);
+    // Then the job's writes are flushed to the project before app steps and readiness.
+    expect(result._tag).toBe("Success");
+    expect(calls).toEqual(["list:web/app-mount", "flush:live", "build"]);
+  },
+);
+
+test.each(["user-start", "selected-start"] as const)(
+  "%s leaves the sync session of a service without build.prepare alone",
+  async (policy) => {
+    const calls: string[] = [];
+    const result = await completePrepared(policy, preparedPlan(false), "running", calls);
+    expect(result._tag).toBe("Success");
+    expect(calls).toEqual(["build"]);
+  },
+);
+
+test("start fails before app steps when the session a build.prepare job wrote through is not running", async () => {
+  // Given a prepared service whose session is paused.
+  const calls: string[] = [];
+  // When completion runs.
+  const result = await completePrepared("user-start", preparedPlan(true), "paused", calls);
+  // Then start fails with remediation and nothing is flushed or built.
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "FileSyncStartError", message: expect.stringContaining("stopped running during start") },
+  });
+  expect(calls).toEqual(["list:web/app-mount"]);
 });

@@ -3,7 +3,7 @@ import { AppliedStateVersionError, GlobalAppError, ToolingExecError } from "@lan
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type ProviderId,
   ServiceConnection,
   ServiceRoute,
@@ -425,7 +425,7 @@ const updateRoutesAfterDisable = (
 type GlobalConsumer = typeof GlobalConsumerSchema.Type;
 
 const planRequiredGlobalIds = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   selected: ReadonlySet<string>,
   defaultRouterId: string | undefined,
 ): { readonly globalServices: ReadonlyArray<string>; readonly routes: ReadonlyArray<string> } => {

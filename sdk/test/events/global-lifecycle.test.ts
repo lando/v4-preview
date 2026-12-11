@@ -51,6 +51,7 @@ const globalPlanFixture: typeof AppPlan.Encoded = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata: {
     resolvedAt: DateTime.formatIso(FIXED_RESOLVED_AT),
     source: "/home/user/.local/share/lando/global/.lando.dist.yml",

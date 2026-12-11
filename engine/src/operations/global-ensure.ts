@@ -11,6 +11,7 @@ import {
 import { PostGlobalStartEvent, PreGlobalStartEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   LANDO_DATA_ROOT_LABEL,
   type NetworkingPlan,
@@ -69,7 +70,7 @@ import { waitForServiceReadiness } from "./service-readiness.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 const now = () => DateTime.nowUnsafe();
-const globalAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
+const globalAppRef = (plan: Pick<AppPlanBase, "id" | "root">): AppRef => ({
   kind: "global",
   id: plan.id,
   root: plan.root,
@@ -99,7 +100,7 @@ export type EnsureGlobalServicesServices =
   | PluginRegistry
   | RuntimeProviderRegistry;
 
-export const requiredGlobalServicesForPlan = (plan: Pick<AppPlan, "requires">): ReadonlyArray<string> =>
+export const requiredGlobalServicesForPlan = (plan: Pick<AppPlanBase, "requires">): ReadonlyArray<string> =>
   plan.requires?.globalServices ?? [];
 
 export const includeAvailableDependencies = (
@@ -122,7 +123,7 @@ export const includeAvailableDependencies = (
 
 /** Validate applied placement/ownership and prepare the provider before mutating global services. */
 export const prepareGlobalApply = Effect.fn("GlobalApp.prepareApply")(function* (
-  desired: AppPlan,
+  desired: AppPlanBase,
   selectedProvider: RuntimeProviderShape,
 ) {
   yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(desired);
@@ -162,8 +163,8 @@ export const prepareGlobalApply = Effect.fn("GlobalApp.prepareApply")(function* 
 /** Retire an old slug realization before applying a replacement, keeping its data volumes intact. */
 export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(function* (
   provider: RuntimeProviderShape,
-  prior: AppPlan,
-  next: AppPlan,
+  prior: AppPlanBase,
+  next: AppPlanBase,
 ) {
   const nextStores = new Set(next.stores.map(({ name }) => name));
   const retained = prior.stores.filter(({ name, kind }) => kind === "data" && !nextStores.has(name));
@@ -282,7 +283,7 @@ export const capturePolicyRevisionGuard = Effect.fn("GlobalApp.capturePolicyRevi
   }).pipe(Effect.provideService(StateStore, stateStore));
 });
 
-const globalNetworkingSignature = (plan: AppPlan): string =>
+const globalNetworkingSignature = (plan: AppPlanBase): string =>
   JSON.stringify({
     bridge: plan.networking?.perAppBridge?.name,
     shared: plan.networking?.sharedNetworkMembership?.name,
@@ -302,8 +303,8 @@ const chainBindings = (ids: ReadonlyArray<string>): Array<readonly [string, stri
 };
 
 const changedNetworkBindings = (
-  prior: AppPlan,
-  desired: AppPlan,
+  prior: AppPlanBase,
+  desired: AppPlanBase,
   selected: ReadonlySet<string>,
 ): Array<readonly [string, string]> => {
   const bindings: Array<readonly [string, string]> = [];
@@ -361,9 +362,9 @@ const changedNetworkBindings = (
 export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSelectedSiblings")(
   function* (input: {
     readonly provider: RuntimeProviderShape;
-    readonly desired: AppPlan;
-    readonly prior: AppPlan | undefined;
-    readonly replacement: AppPlan | undefined;
+    readonly desired: AppPlanBase;
+    readonly prior: AppPlanBase | undefined;
+    readonly replacement: AppPlanBase | undefined;
     readonly selectedIds: ReadonlySet<string>;
     readonly disabledIds: ReadonlySet<string>;
     readonly closeSelection: (ids: Iterable<string>) => Set<string>;
@@ -496,7 +497,7 @@ export const removeIdleGlobalContainers = (
 /** Filter `disabledIds` to only services with no remaining container on `provider`, so failed cleanups stay recorded. */
 export const removableDisabledGlobalIds = Effect.fn("GlobalApp.removableDisabledIds")(function* (
   provider: RuntimeProviderShape,
-  prior: AppPlan | undefined,
+  prior: AppPlanBase | undefined,
   disabledIds: ReadonlySet<string>,
 ): Effect.fn.Return<ReadonlySet<string>> {
   if (prior === undefined || disabledIds.size === 0) return disabledIds;
@@ -514,8 +515,8 @@ export const removableDisabledGlobalIds = Effect.fn("GlobalApp.removableDisabled
 
 /** Merge newly built selected services into the prior applied plan, keeping sibling metadata & route indices valid. */
 export const mergeGlobalRecordedPlan = Effect.fn("GlobalApp.mergeRecordedPlan")(function* (
-  built: AppPlan,
-  prior: AppPlan | undefined,
+  built: AppPlanBase,
+  prior: AppPlanBase | undefined,
   disabledIds: ReadonlySet<string> = new Set(),
 ) {
   const selected = new Set(Object.keys(built.services));
@@ -553,7 +554,7 @@ export const mergeGlobalRecordedPlan = Effect.fn("GlobalApp.mergeRecordedPlan")(
       );
     }
   }
-  const services: AppPlan["services"] = {
+  const services: AppPlanBase["services"] = {
     ...Object.fromEntries(
       Object.entries(built.services).map(([id, s]) => [
         id,
@@ -585,7 +586,7 @@ export const mergeGlobalRecordedPlan = Effect.fn("GlobalApp.mergeRecordedPlan")(
     routes: accumulator.routes,
     stores: [...stores.values()],
     ...(networking === undefined ? {} : { networking }),
-  } satisfies AppPlan;
+  } satisfies AppPlanBase;
 });
 
 const missingServiceError = (
@@ -751,12 +752,12 @@ export type EnsureGlobalServicesError = Effect.Error<ReturnType<typeof ensureGlo
 
 export type GlobalConsumerAdmissionServices = EnsureGlobalServicesServices | RouterService;
 export interface GlobalConsumerAdmission {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly signal?: AbortSignal;
   readonly landofileRouter?: RouterConfig;
   readonly setupRouter?: boolean;
 }
-export const requiresGlobalConsumerAdmission = (plan: AppPlan): boolean =>
+export const requiresGlobalConsumerAdmission = (plan: AppPlanBase): boolean =>
   (plan.requires?.globalServices.length ?? 0) > 0 || (routerEnabled(plan) && plan.routes.length > 0);
 
 export interface ActiveGlobalConsumerAdmission {

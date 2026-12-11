@@ -82,7 +82,7 @@ From a terminal with nothing piped in, the tool gets your keyboard and a real te
 lando run --no-mount -- bash
 ```
 
-Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. Without a terminal, `SIGINT` or `SIGTERM` stops the tool inside the scratch along with everything it started, then Lando exits `130` or `143`.
+Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. When `lando run` itself gets `SIGINT` or `SIGTERM`, from a script or a CI step for example, Lando stops the tool inside the scratch along with everything it started, then exits `130` or `143`.
 
 With `--format=json`, `--format=yaml`, or `--renderer=json`, piped input still arrives but the keyboard does not, so a tool that waits for typed input reads end of input instead of hanging an agent.
 
@@ -101,7 +101,7 @@ That destroy keeps the newest image Lando built for each service for up to seven
 
 ## Exit codes
 
-The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`) with a `CommandInterruptedError`.
+The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`). Your own Ctrl+C prints nothing more. `SIGTERM` and `--format=json` report a `CommandInterruptedError`; see [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
 
 ```sh
 lando run -- sh -c 'exit 7'

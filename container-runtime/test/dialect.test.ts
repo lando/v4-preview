@@ -17,12 +17,14 @@ describe("container engine dialects", () => {
     expect(libpodLifecycleDialect).toEqual({
       engine: "libpod",
       wait: libpodWaitDialect,
+      defaultLogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
       sharedNetworkAttachment: "create-body",
       volumePrune: { enabled: true },
     });
     expect(dockerLifecycleDialect).toEqual({
       engine: "docker",
       wait: dockerWaitDialect,
+      defaultLogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
       sharedNetworkAttachment: "connect-after-create",
     });
   });

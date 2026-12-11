@@ -1,9 +1,15 @@
 import type { StartAppOptions } from "@lando/sdk/app";
 import type { ServiceStorageResetError } from "@lando/sdk/errors";
-import { type AppPlan, type PreparedFileSyncTarget, isDownRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type PreparedFileSyncTarget,
+  isDownRunStatus,
+} from "@lando/sdk/schema";
 import { BuildOrchestrator, EventService, RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
+import { withTargetPlan } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
@@ -28,6 +34,7 @@ import { markStartMutation } from "./start-incomplete-notice.ts";
 import { announceAppLaunch, preflightAppLaunch, publishAppLaunchComplete } from "./start-internal.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
+import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import { type ResetApplyOptions, withStorageResetExecution } from "./storage-reset-execution.ts";
 
 /**
@@ -44,7 +51,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
   const { selectedPlan, target, provider, overlays, appliedPlan, storageReset } = admitted;
   const serviceNames = Object.values(selectedPlan.services).map(({ name }) => name);
   const { plan, certificates } = yield* preflightAppLaunch(
-    { ...target, plan: selectedPlan },
+    withTargetPlan(target, selectedPlan),
     provider,
     serviceNames,
   );
@@ -54,15 +61,15 @@ const launchSelectedStart = Effect.fnUntraced(function* (
   const router = yield* RouterService;
   const landofileRouter = target.landofile?.document.router;
   yield* markStartMutation(target.plan);
-  return yield* withAcquiredStartOverlays({ ...target, plan }, overlays, {
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), overlays, {
     provider,
     workerPlan: target.plan,
     reusePolicy: "adopt",
     ...(managed === undefined ? {} : { managed }),
-    use: Effect.fnUntraced(function* (applyPlan, prepareGpgHome) {
+    use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       const builtPlan = yield* withBuildProvider(builds.build(applyPlan), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
-      const readinessPlan: AppPlan = {
+      const readinessPlan: AppPlanBase = {
         ...target.plan,
         services: { ...target.plan.services, ...runtimePlan.services },
       };
@@ -252,5 +259,8 @@ export function launchAdmittedSelectedStart(
   managed: StartManagedScope | undefined,
   execution?: SelectedStartExecution,
 ) {
-  return launchSelectedStart(admitted, options, managed, execution);
+  return withStepRelayHandoff(
+    admitted.target.app,
+    launchSelectedStart(admitted, options, managed, execution),
+  );
 }

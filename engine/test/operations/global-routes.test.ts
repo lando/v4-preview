@@ -9,7 +9,7 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { makeTestRouterService } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 
 import { publishGlobalRoutes } from "../../src/global-app/routing.ts";
@@ -17,7 +17,7 @@ import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { makeUnavailableRouter, noRouterInstalled } from "../../src/subsystems/proxy/api.ts";
 
 const mail = ServiceName.make("mailpit");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
   name: "global",
   slug: "global",
@@ -27,22 +27,19 @@ const plan: AppPlan = {
   routes: [
     {
       hostname: "mailpit.custom.test",
-      priority: 1,
+      priority: 2,
       scheme: "https",
       service: mail,
       endpoint: 8025,
       backend: { service: mail, protocol: "http", port: 8025 },
     },
   ],
-  stores: [],
-  fileSync: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-09-22T00:00:00Z"),
     source: "global-routes.test",
     runtime: 4,
   },
-  extensions: {},
-};
+});
 
 const makeRouter = () => ({
   ...makeTestRouterService(),
@@ -51,36 +48,30 @@ const makeRouter = () => ({
 });
 
 const sibling = ServiceName.make("sibling");
-const siblingPlan: AppPlan = {
+const siblingPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [sibling]: {
+    [sibling]: makeServicePlanFixture({
       name: sibling,
       type: "compose",
       provider: plan.provider,
       artifact: { kind: "ref", ref: "alpine" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
       metadata: plan.metadata,
-    },
+    }),
   },
   routes: [
     ...plan.routes,
     {
       hostname: "sibling.lndo.site",
-      priority: 1,
+      priority: 2,
       scheme: "https",
       service: sibling,
       endpoint: 8080,
       backend: { service: sibling, protocol: "http", port: 8080 },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 const observation = {
   app: plan.id,
   appRoot: plan.root,

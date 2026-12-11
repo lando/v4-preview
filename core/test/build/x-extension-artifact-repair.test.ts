@@ -13,6 +13,9 @@ import { type JsonSchema, isJsonObject, jsonEquals } from "../../../scripts/sche
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import sensitivityDelta from "./fixtures/x-extension-tooling-sensitivity.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   CLOSED_EXTENSION_JUSTIFICATION,
   CONFIG_COMMANDS,
@@ -41,6 +44,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
@@ -68,6 +72,7 @@ import { evolveHistoricalShorthand, shorthandDelta } from "./x-extension-shortha
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps, timestampsDelta } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -147,16 +152,20 @@ const beforeSchemaParity = (): JsonSchema =>
     ),
   );
 
-const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalWhenStopped(
-    evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+const beforeToolingPrompt = (): JsonSchema =>
+  evolveHistoricalBuildPrepare(
+    evolveHistoricalBuildSteps(
+      evolveHistoricalWhenStopped(
+        evolveHistoricalIni(
+          evolveHistoricalEnvironmentName(
+            evolveHistoricalScheduleOverlap(
+              evolveHistoricalPrimary(
+                evolveHistoricalMountCreateHostPath(
+                  evolveHistoricalPackageCache(
+                    evolveHistoricalDotenv(
+                      evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -164,6 +173,11 @@ const expectedLandofile = (): JsonSchema =>
         ),
       ),
     ),
+  );
+
+const expectedLandofile = (): JsonSchema =>
+  evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforeToolingPrompt(), "bare")),
   );
 
 describe("closed x-* extension artifact repair", () => {

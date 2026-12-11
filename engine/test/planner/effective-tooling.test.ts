@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { AbsolutePath, AppId, AppPlan, LandofileShape, PortablePath, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import {
   compileEffectiveEvents,
@@ -14,19 +15,15 @@ import { compileEffectiveTooling } from "../../src/planner/effective-tooling.ts"
 import { validEventNames } from "../../src/planner/event-names.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("same-app"),
-  name: "same-app",
-  slug: "same-app",
-  root: AbsolutePath.make("/tmp/same-app"),
-  provider: ProviderId.make("lando"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("same-app"),
+    name: "same-app",
+    slug: "same-app",
+    root: AbsolutePath.make("/tmp/same-app"),
+    provider: ProviderId.make("lando"),
+    services: {},
+  });
 
 describe("compileEffectiveTooling", () => {
   test.each([
@@ -345,7 +342,7 @@ describe("compileEffectiveEvents", () => {
     });
   });
 
-  test("events are a plan value: a spread keeps them and a plan built without them has none", () => {
+  test("events are a plan value: a spread keeps them and a plan declaring none runs no steps", () => {
     // Given
     const first = withProjectEvents(eventPlan(), { "pre-start": ["echo first"] });
 
@@ -355,7 +352,7 @@ describe("compileEffectiveEvents", () => {
 
     // Then
     expect(effectiveEventsForPlan(spread)?.["pre-start"]).toEqual(["echo first"]);
-    expect(effectiveEventsForPlan(second)).toBeUndefined();
+    expect(effectiveEventsForPlan(second)).toEqual({});
   });
 
   test("a plan without event steps runs without event runtime services", async () => {

@@ -36,7 +36,6 @@ export const source = {
   config: {
     services: {
       appserver: {
-        framework: "craft",
         allowOverride: true,
         uploadDirs: ["cpresources"],
         dotenv: { seed: ".env.example.dev", values: craftDotenvValues },

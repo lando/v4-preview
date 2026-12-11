@@ -1,20 +1,21 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 test("scoped rebuild passes resolved service secrets only through transient provider options", async () => {
-  const secretPlan: AppPlan = {
+  const secretPlan: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         environment: { PLAIN: "visible", TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" } },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   let applied: { readonly plan: AppPlan; readonly environment: unknown } | undefined;
   const harness = makeHarness({
     plannedApp: secretPlan,

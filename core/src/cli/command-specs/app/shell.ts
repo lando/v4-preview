@@ -28,6 +28,8 @@ export const appShellSpec: LandoCommandSpec<ShellAppResult> = {
       description: "Reject interactive shell startup (use app:exec for automation).",
     }),
   },
+  // A host shell finishes its own line; only a service shell runs the user's process.
+  quietInterruption: (input) => stringFlag(specFlagsOf(input), "service") !== undefined,
   run: (input) => {
     const flags = specFlagsOf(input);
     const service = stringFlag(flags, "service");

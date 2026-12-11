@@ -18,12 +18,12 @@ import {
 import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
 import {
-  AppPlan,
   CurrentExecutableAppPlan,
   type LandofileShape,
   type PluginManifest,
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
+
 import { CacheService, type FileSystem } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { Clock, Effect, Schema } from "effect";
@@ -35,10 +35,13 @@ import { canonicalCacheJson, compareFingerprintText } from "./canonical.ts";
 import { appPlanCachePath } from "./paths.ts";
 import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
 
+/** The schema this cache decodes; the compiled-decoder targets must include its AST. */
+export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
+
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 78n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 82n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -162,6 +165,43 @@ const compareManifests = (
 ): number =>
   compareFingerprintText(a.name, b.name) || compareFingerprintText(a.version, b.version) || a.api - b.api;
 
+/**
+ * The provider capabilities a plan DERIVES a field from.
+ *
+ * Every capability a planner reads lands in one of two places:
+ *
+ * - Derivation input: the read changes a plan field (a service's environment, aliases, log-source
+ *   availability, a project-user mapping, a generated job's Compose knobs, the host-proxy
+ *   extension). It belongs here, so a reader whose provider answers differently misses the cache
+ *   and plans again, instead of receiving a field its provider cannot realize.
+ * - Admission only: the read refuses a plan the provider cannot create. It stays out of the key,
+ *   because plan content does not depend on it, and `assertPlanCreateAdmission` re-runs it for
+ *   every plan, cached or fresh.
+ *
+ * Two reads are keyed elsewhere on purpose: a service type's capability-dependent resolution is
+ * already carried by the resolved service in `serviceInputs`, and the file-sync selection facts
+ * live in `fileSyncCacheInput` beside the selection they feed.
+ */
+const providerDerivationFacts = (capabilities: ProviderCapabilities, host: AppPlanCacheKeyInput["host"]) => {
+  const { composeKnobs, hostProxy } = capabilities;
+  return {
+    projectUserMapping: capabilities.projectUserMapping,
+    bindOwnership: capabilities.bindOwnership,
+    // A clone's stop signal and whether Compose config files are read both key off composeSpec.
+    composeSpec: capabilities.composeSpec,
+    serviceLogSources: capabilities.serviceLogSources,
+    hostReachability: capabilities.hostReachability,
+    sharedCrossAppNetwork: capabilities.sharedCrossAppNetwork,
+    hostProxy: hostProxy ?? null,
+    // Sorted so a declaration's order is not key material; `supported` alone is a derivation input
+    // (a generated job's restart knob and a clone's stop signal), while `withheld` is remediation.
+    composeKnobs: composeKnobs === undefined ? null : { supported: [...composeKnobs.supported].sort() },
+    ...(capabilities.projectUserMapping === "image-renumber" && host !== undefined
+      ? { hostUid: host.uid, hostGid: host.gid }
+      : {}),
+  };
+};
+
 export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
   const pluginImplementations = input.pluginImplementations ?? [];
   // Keep registry list order out of the cache key for equivalent manifests.
@@ -179,17 +219,10 @@ export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
       kind: input.kind ?? "user",
       hostProvider: input.hostProvider,
       landofile: input.landofile,
-      providerProjectUserFacts:
+      providerDerivationFacts:
         input.providerCapabilities === undefined
           ? null
-          : {
-              projectUserMapping: input.providerCapabilities.projectUserMapping,
-              bindOwnership: input.providerCapabilities.bindOwnership,
-              ...(input.providerCapabilities.projectUserMapping === "image-renumber" &&
-              input.host !== undefined
-                ? { hostUid: input.host.uid, hostGid: input.host.gid }
-                : {}),
-            },
+          : providerDerivationFacts(input.providerCapabilities, input.host),
       sourceFingerprint:
         input.sourceFingerprint === undefined
           ? null
@@ -306,7 +339,7 @@ export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
     if (!sameGitDirectories(current, check.directories)) return null;
   }
   return yield* Effect.try({
-    try: () => Schema.decodeUnknownSync(CurrentExecutableAppPlan)(payload.plan),
+    try: () => Schema.decodeUnknownSync(AppPlanCachePayloadPlan)(payload.plan),
     catch: (cause) =>
       new CacheError({
         message: `Cached app plan at ${path} failed schema decode.`,
@@ -323,7 +356,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
   readonly appName: string;
   readonly appRoot: string;
   readonly key: string;
-  readonly plan: AppPlan;
+  readonly plan: CurrentExecutableAppPlan;
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly now?: () => number;
   readonly shadowHostChecks?: readonly ShadowHostCheck[];
@@ -342,7 +375,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
       shadowHostChecks: input.shadowHostChecks ?? [],
       gitHostChecks: input.gitHostChecks ?? [],
       generatedAtMs,
-      plan: Schema.encodeSync(AppPlan)(input.plan),
+      plan: Schema.encodeSync(CurrentExecutableAppPlan)(input.plan),
     }),
   );
   return path;

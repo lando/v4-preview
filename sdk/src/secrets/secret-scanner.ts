@@ -21,6 +21,7 @@ import {
   replacePatternsBounded,
   replaceSpansBounded,
 } from "./bounded-redaction.ts";
+import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
 import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
@@ -156,10 +157,14 @@ const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
 };
 
 /** Mask every secret construct in complete text (`close` true) or in a prefix. */
-export const redactSecrets = (text: string, close: boolean): string => {
+export const redactSecrets = (text: string, close: boolean, onLineMerge?: LineMergeObserver): string => {
   const staged = redactUrlUserinfo(text);
   const scan = scanSecretText(staged);
-  return renderSecretSpans(staged, close ? finalSpans(staged, scan) : scan.spans);
+  const spans = close ? finalSpans(staged, scan) : scan.spans;
+  if (onLineMerge !== undefined) {
+    for (const span of [...spans].reverse()) observeLineMerge(staged, span, onLineMerge);
+  }
+  return renderSecretSpans(staged, spans);
 };
 
 /** Bounded complete-text masking: exact, or `undefined` when the budget is exceeded. */
@@ -175,13 +180,21 @@ export const findOpenSecretConstruct = (text: string): OpenSecretConstruct | und
   scanSecretText(text, false).open;
 
 /** Mask an unresolved construct in complete text from its value to the end. */
-export const maskOpenSecretConstruct = (text: string, construct: OpenSecretConstruct): string => {
+export const maskOpenSecretConstruct = (
+  text: string,
+  construct: OpenSecretConstruct,
+  onLineMerge?: LineMergeObserver,
+): string => {
   if (construct.maskReplacement !== undefined) {
     const start = construct.maskStart ?? construct.valueStart;
     const end = construct.maskEnd ?? text.length;
+    if (onLineMerge !== undefined)
+      observeLineMerge(text, { start, end, replacement: construct.maskReplacement }, onLineMerge);
     return `${text.slice(0, start)}${construct.maskReplacement}${text.slice(end)}`;
   }
   if (construct.quote === undefined) return text;
   const replacement = openConstructReplacement(text.slice(construct.valueStart), construct.keepsValueQuoting);
+  if (onLineMerge !== undefined)
+    observeLineMerge(text, { start: construct.valueStart, end: text.length, replacement }, onLineMerge);
   return `${text.slice(0, construct.valueStart)}${replacement}`;
 };

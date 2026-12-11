@@ -3,6 +3,7 @@ import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { bringUpRecreateReasons } from "@lando/container-runtime/podman/bring-up-recreate";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { byTag, web } from "./start-progress-topology-support.ts";
 import {
@@ -27,13 +28,17 @@ const approval = (preview: Awaited<ReturnType<ReturnType<typeof fixture>["previe
 test.each(["observed", "possible"] as const)(
   "an %s old mount on a prerequisite blocks reset until that holder is disclosed and approved",
   async (evidence) => {
-    const shared: AppPlan = {
+    const shared: AppPlan = makeAppPlanFixture({
       ...desired,
       services: {
         ...desired.services,
-        [queue]: { ...prerequisite, mounts: [...prerequisite.mounts, volumeMount(dbStore, "/old-db")] },
+        [queue]: makeServicePlanFixture({
+          ...prerequisite,
+          mounts: [...prerequisite.mounts, volumeMount(dbStore, "/old-db")],
+        }),
       },
-    };
+      primaryService: desired.primaryService,
+    });
     const provider = resetProvider();
     const app = fixture({
       prior: shared,
@@ -120,10 +125,14 @@ test("an unapproved container with unverified mounts appears during builds and b
 
 test("ordinary apply can replace a drifted prerequisite without approving or explicitly removing it", async () => {
   const provider = resetProvider();
-  const changed: AppPlan = {
+  const changed: AppPlan = makeAppPlanFixture({
     ...desired,
-    services: { ...desired.services, [queue]: { ...prerequisite, command: ["queue", "--new-mode"] } },
-  };
+    services: {
+      ...desired.services,
+      [queue]: makeServicePlanFixture({ ...prerequisite, command: ["queue", "--new-mode"] }),
+    },
+    primaryService: desired.primaryService,
+  });
   const applyPolicies: boolean[] = [];
   const app = fixture({
     provider,

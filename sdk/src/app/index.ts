@@ -100,6 +100,7 @@ import type {
   AppRef,
   AppRemoteEntry,
   AppRemoteMutationResult,
+  AppliedAppPlan,
   ConfigLintResult,
   DatasetKind,
   DestroyAppResult,
@@ -517,7 +518,11 @@ export type ToolingError =
   | ToolingExecError;
 
 export interface LogsAppOptions {
-  readonly service?: string;
+  /**
+   * Read only these planned services. Omitted or empty reads every service; an
+   * unknown or empty name fails before any logs are read.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
   readonly follow?: boolean;
   readonly tail?: number;
   readonly since?: string;
@@ -683,7 +688,12 @@ export interface App {
   readonly id: string;
   readonly ref: AppRef;
   readonly root: AbsolutePath;
-  readonly plan: Effect.Effect<AppPlan, AppResolveError>;
+  /**
+   * The plan this handle was resolved with: a desired plan when the app's Landofile was
+   * read, or the provider's applied record when only that state was available. Applied
+   * records never carry event steps, so lifecycle work that runs hooks needs a desired plan.
+   */
+  readonly plan: Effect.Effect<AppPlan | AppliedAppPlan, AppResolveError>;
   readonly start: (options?: StartAppOptions) => Effect.Effect<StartAppResult, StartAppError>;
   readonly stop: (options?: StopAppOptions) => Effect.Effect<StopAppResult, StopAppError>;
   readonly restart: (options?: RestartAppOptions) => Effect.Effect<RestartAppResult, RestartAppError>;

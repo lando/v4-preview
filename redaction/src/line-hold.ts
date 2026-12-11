@@ -65,6 +65,8 @@ export interface LineStreamTimeBound {
 }
 
 interface LineStreamPushOptions {
+  /** Opaque numeric source metadata for the framed line. */
+  readonly source?: number | undefined;
   /** True when the framer dropped bytes from this line, including any closer. */
   readonly truncated?: boolean;
   /**
@@ -116,6 +118,8 @@ export interface LineStreamRedactorOptions {
   readonly maxHeldLines?: number;
   readonly maxHeldBytes?: number;
   readonly timeBound?: LineStreamTimeBound;
+  /** Called once per released line with its first contributing source. */
+  readonly onReleaseSource?: (source: number | undefined) => void;
 }
 
 const encoder = new TextEncoder();
@@ -147,6 +151,8 @@ export const createLineStreamRedactor = (
   const timeBound = options.timeBound;
 
   let held: string[] = [];
+  let heldSources: Array<number | undefined> = [];
+  let redactedSources: Array<number | undefined> = [];
   let heldBytes = 0;
   let heldTruncated = false;
   // Quote character of the leftmost open construct; undefined for `Bearer` or YAML block.
@@ -159,15 +165,38 @@ export const createLineStreamRedactor = (
   // lines of this stream are inside it and stay suppressed until its closer.
   let suppression: SuppressionState | undefined;
 
-  const redactedBlock = (): string => redactor.redactPrefix(held.join("\n"));
+  const mergeSources = (line: number, absorbed: number): void => {
+    redactedSources.splice(line + 1, absorbed);
+  };
+
+  const redactedBlock = (): string => {
+    if (options.onReleaseSource === undefined) return redactor.redactPrefix(held.join("\n"));
+    if (held.length === 1) {
+      redactedSources = heldSources;
+      return redactor.redactPrefix(held.join("\n"));
+    }
+    redactedSources = [...heldSources];
+    return redactor.redactPrefix(held.join("\n"), mergeSources);
+  };
 
   const clear = (): void => {
     held = [];
+    heldSources = [];
+    redactedSources = [];
     heldBytes = 0;
     heldTruncated = false;
     heldQuote = undefined;
     heldYamlIndent = undefined;
     holdStart = undefined;
+  };
+
+  const releaseBlock = (output: string): readonly string[] => {
+    const released = output.split("\n");
+    if (options.onReleaseSource !== undefined) {
+      for (const [index] of released.entries()) options.onReleaseSource(redactedSources[index]);
+    }
+    clear();
+    return released;
   };
 
   const holdDeadline = (): number | undefined =>
@@ -181,21 +210,25 @@ export const createLineStreamRedactor = (
   };
 
   const failClosed = (output: string, open: OpenSecretConstruct): readonly string[] => {
-    const masked = maskOpenSecretConstruct(output, open);
+    const masked = maskOpenSecretConstruct(
+      output,
+      open,
+      options.onReleaseSource === undefined ? undefined : mergeSources,
+    );
     // A truncated frame may have dropped the closer, so the value's state is
     // already lost: keep suppressing until the bound, never trust a quote.
     const continuation = startSecretContinuation(output, open);
     if (continuation !== undefined) {
       suppression = { continuation, lines: 0, bytes: 0, desynchronized: heldTruncated };
     }
-    clear();
-    return masked.split("\n");
+    return releaseBlock(masked);
   };
 
   const pushLine = (line: string, pushOptions: LineStreamPushOptions): readonly string[] => {
     const separator = held.length === 0 ? 0 : 1;
     const bytes = encoder.encode(line).length;
     held.push(line);
+    if (options.onReleaseSource !== undefined) heldSources.push(pushOptions.source);
     heldBytes += bytes + separator;
     heldTruncated ||= pushOptions.truncated === true;
     const overBound = heldTruncated || held.length > maxHeldLines || heldBytes > maxHeldBytes;
@@ -205,8 +238,7 @@ export const createLineStreamRedactor = (
     const output = redactedBlock();
     const open = findOpenSecretConstruct(output);
     if (open === undefined) {
-      clear();
-      return output.split("\n");
+      return releaseBlock(output);
     }
     if (overBound) return failClosed(output, open);
     heldQuote = open.quote;
@@ -266,8 +298,7 @@ export const createLineStreamRedactor = (
     const output = redactedBlock();
     const open = findOpenSecretConstruct(output);
     if (open !== undefined) return failClosed(output, open);
-    clear();
-    return output.split("\n");
+    return releaseBlock(output);
   };
 
   const expire: LineStreamRedactor["expire"] = () => {

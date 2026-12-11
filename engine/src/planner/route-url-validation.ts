@@ -1,9 +1,9 @@
 import { ConfigExpressionError } from "@lando/sdk/errors";
-import { type AppPlan, routeUrlPartFact } from "@lando/sdk/schema";
+import { type AppPlanBase, routeUrlPartFact } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { primaryConcreteRoute } from "../operations/connection-url.ts";
 
-export const routeUrlConsumers = (plan: Pick<AppPlan, "services">) =>
+export const routeUrlConsumers = (plan: Pick<AppPlanBase, "services">) =>
   Object.values(plan.services).flatMap((consumer) =>
     Object.entries(consumer.environment).flatMap(([key, value]) =>
       typeof value !== "string" && value._tag === "RouteText"
@@ -17,7 +17,7 @@ export const routeUrlConsumers = (plan: Pick<AppPlan, "services">) =>
   );
 
 export const validateRouteUrls = Effect.fn("AppPlanner.validateRouteUrls")(function* (input: {
-  readonly plan: Pick<AppPlan, "services" | "routes">;
+  readonly plan: Pick<AppPlanBase, "services" | "routes">;
   readonly filePath: string;
   readonly enabled: boolean;
   readonly global: boolean;

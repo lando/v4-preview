@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { type AppPlan, type FileSyncSessionSpec, plannedFileSyncSessions } from "@lando/sdk/schema";
+import { type AppPlanBase, type FileSyncSessionSpec, plannedFileSyncSessions } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import {
@@ -29,7 +29,7 @@ export interface PreparedWindowsMutagenTargets {
 
 export interface PreparedWindowsMutagenAppClientOptions
   extends Omit<PreparedWindowsMutagenProcessClientOptions, "resolveTarget"> {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly preparedTargets: PreparedWindowsMutagenTargets;
 }
 

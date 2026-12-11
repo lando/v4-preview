@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { ServiceName, ServicePlan } from "@lando/sdk/schema";
+import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
-import { makeTestRouterService } from "@lando/sdk/test";
-import { Effect, Layer, Ref, Schema } from "effect";
+import { makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
+import { Effect, Layer, Ref } from "effect";
 
 import {
   type GlobalRouterStartupPlan,
@@ -13,19 +13,11 @@ import {
 } from "../../src/global-app/routing.ts";
 
 const routerServicePlan = (name: string): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlan)({
-    name,
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
     type: "lando",
-    provider: "lando",
+    provider: ProviderId.make("lando"),
     artifact: { kind: "ref", ref: "router-admission:test" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { resolvedAt: "2026-10-31T00:00:00Z", source: "test", runtime: 4 },
-    extensions: {},
   });
 
 const routerPlan = (name: string): GlobalRouterStartupPlan => ({

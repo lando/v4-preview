@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AppPlan, PluginManifest } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PluginManifest, ProviderId } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 
 import { deriveAppPlanCacheKey, readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
@@ -39,19 +40,13 @@ test("#2105 plan cache hits unchanged code and misses source edits or a same-ver
     await writeFile(join(root, "index.ts"), 'export { value } from "./implementation.ts";');
     await writeFile(join(root, "implementation.ts"), "export const value = 1;");
     const first = await keyFor(root);
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      valueModel: 1,
-      id: "cache-plugin",
+    const plan = makeExecutableAppPlanFixture({
+      id: AppId.make("cache-plugin"),
       name: "cache-plugin",
       slug: "cache-plugin",
-      root,
-      provider: "lando",
+      root: AbsolutePath.make(root),
+      provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: { resolvedAt: "2026-11-06T00:00:00Z", source: join(root, ".lando.yml"), runtime: 4 },
-      extensions: {},
     });
     const cacheRoot = join(root, ".cache");
     await Effect.runPromise(

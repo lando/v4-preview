@@ -6,14 +6,15 @@ import { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type InlineMountPlan,
   PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { containerMountIntent } from "../src/container-mounts.ts";
 import { createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
@@ -24,12 +25,6 @@ const ctx = { providerId: "podman", remediation: "Retry.", env: {} };
 const TARGET = PortablePath.make("/usr/local/etc/php/conf.d/zzz-landofile.ini");
 const CONTENT = "memory_limit = 1G\n";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-07T00:00:00Z"),
-  source: "inline-test",
-  runtime: 4 as const,
-};
-
 const inline = (content = CONTENT, mode = 0o444): InlineMountPlan => ({
   type: "inline",
   target: TARGET,
@@ -39,54 +34,43 @@ const inline = (content = CONTENT, mode = 0o444): InlineMountPlan => ({
   origin: "service",
 });
 
-const servicePlan = (name: string, mount: InlineMountPlan): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "php",
-  provider: ProviderId.make("podman"),
-  artifact: { kind: "ref", ref: "php:8.3-fpm" },
-  environment: {},
-  mounts: [mount],
-  endpoints: [],
-  hostAliases: [],
-  routes: [],
-  dependsOn: [],
-  extensions: {},
-  metadata,
-});
+const servicePlan = (name: string, mount: InlineMountPlan): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "php",
+    provider: ProviderId.make("podman"),
+    artifact: { kind: "ref", ref: "php:8.3-fpm" },
+    mounts: [mount],
+  });
 
-const appPlan = (root: string, ...services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("inline"),
-  name: "inline",
-  slug: "inline",
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make("podman"),
-  services: Object.fromEntries(services.map((service) => [service.name, service])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-});
+const appPlan = (root: string, ...services: ReadonlyArray<ServicePlan>): AppPlanBase =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("inline"),
+    name: "inline",
+    slug: "inline",
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make("podman"),
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+  });
 
 const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-inline-mount-"));
   const data = join(root, "data");
   const plan = (mount = inline()) => appPlan(root, servicePlan("web", mount));
-  const prepare = (input: AppPlan) => Effect.runPromise(preparePrivateFileMounts(input, ctx, data));
-  const service = (prepared: AppPlan, name = "web"): ServicePlan => {
+  const prepare = (input: AppPlanBase) => Effect.runPromise(preparePrivateFileMounts(input, ctx, data));
+  const service = (prepared: AppPlanBase, name = "web"): ServicePlan => {
     const value = prepared.services[ServiceName.make(name)];
     if (value === undefined) throw new TypeError(`Missing fixture service ${name}`);
     return value;
   };
-  const copy = (prepared: AppPlan, name = "web"): string => {
+  const copy = (prepared: AppPlanBase, name = "web"): string => {
     const mount = Result.getOrThrow(containerMountIntent(prepared, service(prepared, name))).mounts.find(
       (entry) => entry.Target === TARGET,
     );
     if (mount === undefined) throw new TypeError("Missing rendered inline mount");
     return mount.Source;
   };
-  const fingerprint = (input: AppPlan) =>
+  const fingerprint = (input: AppPlanBase) =>
     Result.getOrThrow(createConfigFingerprint(input, service(input), {}));
   return {
     root,

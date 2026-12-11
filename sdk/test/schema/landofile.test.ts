@@ -54,6 +54,40 @@ const minimalLandofileFixture: typeof LandofileShape.Encoded = {
 };
 
 describe("LandofileShape — schema gate", () => {
+  test.each(["nginx:latest", { source: "nginx:latest", tag: "web" }])(
+    "rejects service-level artifact %j at the authored boundary",
+    (artifact) => {
+      const result = Schema.decodeUnknownResult(LandofileShape)(
+        { name: "artifact-demo", services: { web: { type: "nginx", artifact } } },
+        { onExcessProperty: "error" },
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues).toContainEqual(
+          expect.objectContaining({
+            path: ["services", "web", "artifact"],
+            message: "Expected no excess property",
+          }),
+        );
+      }
+    },
+  );
+
+  test.each([
+    { image: "nginx:latest" },
+    { build: { context: ".", dockerfile: "Dockerfile" } },
+    { build: { dockerfile_inline: "FROM nginx" } },
+    { image: "nginx:latest", build: { artifact: ["echo built"] } },
+    { build: { context: ".", dockerfile: "Dockerfile", artifact: ["echo built"], prepare: ["echo prep"] } },
+  ])("accepts and round-trips image and build intent %j", (service) => {
+    const input = { name: "artifact-demo", services: { web: { type: "nginx", ...service } } };
+    const options = { onExcessProperty: "error" } as const;
+    const decoded = Schema.decodeUnknownSync(LandofileShape)(input, options);
+    const encoded = Schema.encodeSync(LandofileShape)(decoded, options);
+    expect(encoded.services?.web).toMatchObject(service);
+    expect(Schema.decodeUnknownSync(LandofileShape)(encoded, options)).toEqual(decoded);
+  });
+
   test("include checksum is rejected with the usual unknown-key issue", () => {
     // Given
     const input = { includes: [{ source: "github:acme/shared", path: "web.yml", checksum: "ignored" }] };

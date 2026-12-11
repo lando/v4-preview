@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { managedRuntimeDirForTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   type ColdConfigSnapshot,
@@ -35,7 +35,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configRootFailure } from "../config/roots.ts";
-import { defaultPosixShellProfilePath } from "../host/shell-profile";
+import { defaultShellProfilePath, inspectShellenvBlocks } from "../host/shell-profile";
 import { hostChangeStepRunner } from "../host-changes/apply.ts";
 import { privilegePurpose } from "../host-changes/plan.ts";
 import {
@@ -44,7 +44,7 @@ import {
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
 import { inspectOwnedExecutable } from "../install/owned-executable";
-import { decodeInstallRecord } from "../install/record";
+import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
 import {
   HostMaintenanceRegistry,
   type HostMaintenanceRegistryShape,
@@ -100,7 +100,6 @@ import {
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
-import { canonicalRoot, inspectShellenvBlocks } from "./uninstall-shell-entries";
 
 export { contributedStepId } from "./uninstall-contributions";
 export {
@@ -330,7 +329,7 @@ const uninstallShellProfiles = (options: LocatedUninstall): ReadonlyArray<string
     ...new Set([
       ...(normalizeHostPlatform() === "win32" && options.shellProfilePath === undefined
         ? []
-        : [options.shellProfilePath ?? defaultPosixShellProfilePath()]),
+        : [options.shellProfilePath ?? defaultShellProfilePath(process.env, options.exists ?? existsSync)]),
       ...(record !== undefined && Result.isSuccess(record)
         ? record.success.data.shellProfiles.map((profile) => profile.path)
         : []),
@@ -368,6 +367,21 @@ const defaultReadText = (path: string): string => readFileSync(path, "utf8");
 const defaultWriteText = (path: string, content: string): void => {
   writeFileSync(path, content, "utf8");
 };
+
+const canonicalRoot = (root: string): string => {
+  try {
+    return realpathSync(root);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return resolve(root);
+  }
+};
+
+/** Whether a shellenv block's data root is `userDataRoot`, through links. */
+const ownsShellenvRoot =
+  (userDataRoot: string) =>
+  (root: string): boolean =>
+    canonicalRoot(root) === canonicalRoot(userDataRoot);
 
 const tryReadText = (path: string, readText: (path: string) => string): string | undefined => {
   try {
@@ -493,7 +507,7 @@ const shellEntriesStep = (
     return {
       ...base,
       status: "skipped",
-      detail: "No POSIX shell profile with a Lando shellenv block is present.",
+      detail: "No shell profile with a Lando shellenv block is present.",
     };
   }
   const content = tryReadText(profilePath, readText);
@@ -501,22 +515,22 @@ const shellEntriesStep = (
     return {
       ...base,
       status: "manual",
-      detail: "Could not read the POSIX shell profile; not rewriting it.",
+      detail: "Could not read the shell profile; not rewriting it.",
     };
   }
-  const blocks = inspectShellenvBlocks(content, ownership.userDataRoot);
+  const blocks = inspectShellenvBlocks(content, ownsShellenvRoot(ownership.userDataRoot));
   if (!blocks.found) {
     return {
       ...base,
       status: "skipped",
-      detail: "No delimited Lando shellenv block is present in the POSIX shell profile.",
+      detail: "No delimited Lando shellenv block is present in the shell profile.",
     };
   }
   if (ownership.mode !== "purge") {
     return {
       ...base,
       status: "manual",
-      detail: "Strip the delimited Lando shellenv block from the POSIX shell profile.",
+      detail: "Strip the delimited Lando shellenv block from the shell profile.",
     };
   }
   return {
@@ -524,7 +538,7 @@ const shellEntriesStep = (
     status: blocks.manual ? "manual" : blocks.stripped ? "owned" : "user-owned",
     detail: [
       ...(blocks.stripped
-        ? ["Strip this install's delimited Lando shellenv blocks from the POSIX shell profile."]
+        ? ["Strip this install's delimited Lando shellenv blocks from the shell profile."]
         : []),
       ...blocks.foreignRoots.map((root) => `Leave the shellenv block for data root ${root} in place.`),
       ...(blocks.manual
@@ -620,7 +634,7 @@ const buildRunningAppsStep = async (
       ...base,
       target: "Lando apps",
       status: "user-owned" as const,
-      detail: `Cannot verify whether Lando apps are running; discovery failed: ${error}. Uninstall cannot proceed safely.`,
+      detail: `Cannot verify whether Lando apps are running; discovery failed: ${error.replace(/\.+$/u, "")}. Uninstall cannot proceed safely.`,
     };
   }
 };
@@ -1308,7 +1322,11 @@ const executeUninstall = async (
             unresolved = true;
             continue;
           }
-          const { content: rewritten, stripped, manual } = inspectShellenvBlocks(content, userDataRoot);
+          const {
+            content: rewritten,
+            stripped,
+            manual,
+          } = inspectShellenvBlocks(content, ownsShellenvRoot(userDataRoot));
           unresolved ||= manual;
           if (stripped) await writeText(profile, rewritten);
         }
@@ -1491,6 +1509,16 @@ const executeUninstall = async (
         if (exists(step.target)) {
           throw leftoverUninstallRuntimeDirError(step.target, exists);
         }
+      } else if (step.id === "install-record") {
+        // Setup rewrites the record under this lock; removing it outside the lock could let that
+        // rewrite bring the record back.
+        await Effect.runPromise(
+          withInstallRecordLock(
+            step.target,
+            "uninstall",
+            Effect.tryPromise({ try: async () => removeInstallFile(step.target), catch: (cause) => cause }),
+          ),
+        );
       } else if (installFile) {
         await removeInstallFile(step.target);
       } else {

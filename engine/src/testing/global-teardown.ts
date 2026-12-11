@@ -7,14 +7,16 @@ import { ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   AppRef,
   type AppRouteOwner,
+  type AppliedAppPlan,
   type HealthcheckPlan,
   ProviderId,
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { LandoEvent, RuntimeProviderShape } from "@lando/sdk/services";
 import {
@@ -42,7 +44,7 @@ import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
 import { RouterServiceRegistry } from "../subsystems/proxy/registry.ts";
 
-export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): AppPlan => ({
+export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): AppliedAppPlan => ({
   id: AppId.make("global"),
   name: "global",
   slug: "global",
@@ -81,7 +83,7 @@ export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): A
 export const globalTeardownHarness = async (
   dataRoot: string,
   input: {
-    readonly plan?: AppPlan;
+    readonly plan?: AppliedAppPlan;
     readonly engineIdentity?: RuntimeProviderShape["engineIdentity"];
     readonly orphanRoot?: AbsolutePath;
     readonly volumes?: ReadonlyArray<VolumeInfo>;
@@ -91,7 +93,7 @@ export const globalTeardownHarness = async (
     readonly status?: RuntimeProviderShape["getStatus"];
     readonly inspectAppliedFileSync?: RuntimeProviderShape["inspectAppliedFileSync"];
     readonly ensureReady?: RuntimeProviderShape["ensureReady"] | null;
-    readonly appliedPlans?: Effect.Effect<ReadonlyArray<AppPlan>, ProviderUnavailableError>;
+    readonly appliedPlans?: Effect.Effect<ReadonlyArray<AppliedAppPlan>, ProviderUnavailableError>;
     readonly services?: ReadonlyArray<ServiceRuntimeInfo>;
     readonly stopFailure?: boolean;
     readonly routeFailure?: boolean;
@@ -110,10 +112,10 @@ export const globalTeardownHarness = async (
   const calls: string[] = [];
   const events: LandoEvent[] = [];
   const destroyOptions: BringDownOptions[] = [];
-  const destroyed: AppPlan[] = [];
+  const destroyed: AppliedAppPlan[] = [];
   const removed: ServiceRuntimeInfo[] = [];
   const stopped: ServiceRuntimeInfo[] = [];
-  const stoppedPlans: AppPlan[] = [];
+  const stoppedPlans: AppliedAppPlan[] = [];
   const eventRoots: string[] = [];
   const selectedRoots: string[] = [];
   const routeRoots: string[] = [];
@@ -176,12 +178,12 @@ export const globalTeardownHarness = async (
         calls.push("listVolumes");
         return input.volumes ?? [];
       }),
-    bringDown: (target: { readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.sync((): BringDownOutcome => {
         calls.push("bringDown");
         destroyOptions.push(options);
         if (options.containers === "stop") {
-          if (target.plan !== undefined) stoppedPlans.push(target.plan);
+          if (target.plan !== undefined) stoppedPlans.push(appliedPlanRecord(target.plan));
           return (
             input.stopOutcome ?? {
               kind: "stopped",

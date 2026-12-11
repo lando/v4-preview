@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -83,7 +83,10 @@ test("stopping a service without authored routes leaves sibling route publicatio
     ...h.resolved,
     evidence: {
       kind: "applied",
-      plan: { ...plan, routes: plan.routes.filter((route) => String(route.service) !== "mail") },
+      plan: appliedPlanRecord({
+        ...plan,
+        routes: plan.routes.filter((route) => String(route.service) !== "mail"),
+      }),
     },
   };
   // When the non-routed service is selected.

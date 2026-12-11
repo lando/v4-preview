@@ -38,6 +38,8 @@ const runCommand = async (cmd: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {
     cwd: tmpdir(),
     env: {
       ...process.env,
+      // shellenv prints the syntax of $SHELL; these tests read POSIX.
+      SHELL: "/bin/sh",
       ...env,
     },
     stdout: "pipe",

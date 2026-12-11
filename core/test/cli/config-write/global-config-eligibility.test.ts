@@ -76,6 +76,7 @@ const fixture = () =>
               services: { custom: { depends_on: [{ service: "global" }] } },
             });
             return {
+              events: {},
               valueModel: 1 as const,
               id: AppId.make("global"),
               name: "global",

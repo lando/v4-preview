@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { ServiceName, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { globalStop } from "../../src/operations/global-lifecycle.ts";
@@ -39,7 +39,9 @@ test("selected stop withdraws missing service routes without removing its live s
       publications: { status: "missing" },
       mounts: { status: "missing" },
     });
-    expect(await Effect.runPromise(fixture.registry.resolveAppliedPlan(plan.root))).toEqual(plan);
+    expect(await Effect.runPromise(fixture.registry.resolveAppliedPlan(plan.root))).toEqual(
+      appliedPlanRecord(plan),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

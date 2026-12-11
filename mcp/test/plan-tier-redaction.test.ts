@@ -3,39 +3,24 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { makeRedactionService } from "@lando/redaction/service";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { dispatchTool } from "../src/dispatch.ts";
 
-const meta = { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 } as const;
+const db = makeServicePlanFixture({
+  name: ServiceName.make("db"),
+  type: "test",
+  environment: { DB_PASSWORD: "wordpress", API_TOKEN: "substring-private" },
+});
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "proof",
+const plan = makeAppPlanFixture({
+  id: AppId.make("proof"),
   name: "proof",
   slug: "proof",
-  root: "/tmp/proof",
-  provider: "test",
-  primaryService: "db",
-  services: {
-    db: {
-      name: "db",
-      type: "test",
-      provider: "test",
-      environment: { DB_PASSWORD: "wordpress", API_TOKEN: "substring-private" },
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: meta,
-      extensions: {},
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: meta,
-  extensions: {},
+  root: AbsolutePath.make("/tmp/proof"),
+  primaryService: db.name,
+  services: { [db.name]: db },
   committedLiteralDigests: [sha256Hex("wordpress")],
 });
 

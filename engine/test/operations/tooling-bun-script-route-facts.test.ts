@@ -6,7 +6,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { AppliedStateVersionError, type ToolingCompileError } from "@lando/sdk/errors";
 import type { AppPlan, RoutePlan, ToolingResult } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { withinEventInvocation } from "../../src/operations/event-invocation.ts";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
@@ -19,11 +19,15 @@ const route: RoutePlan = {
   hostname: "applied.test",
   scheme: "both",
   service: web.name,
-  priority: 1,
+  priority: 2,
   backend: { service: web.name, port: 3000, protocol: "http" },
   pathPrefix: "/app",
 };
-const desired: AppPlan = { ...plan, routes: [route] };
+const desired: AppPlan = makeAppPlanFixture({
+  ...plan,
+  routes: [route],
+  primaryService: plan.primaryService,
+});
 
 const withScript = async <T>(content: string, run: (root: string) => Promise<T>): Promise<T> => {
   const root = await mkdtemp(join(tmpdir(), "lando-script-route-"));

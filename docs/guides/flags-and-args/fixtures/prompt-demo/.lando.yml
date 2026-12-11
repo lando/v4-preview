@@ -1,0 +1,23 @@
+name: prompt-demo
+tooling:
+  word:
+    description: Print a word
+    service: ":host"
+    flags:
+      word:
+        alias: w
+        description: The word to print
+        default: bird
+        prompt:
+          message: What is the word?
+    cmd: echo "word={{ flags.word }}"
+  login:
+    description: Log in with an API token
+    service: ":host"
+    flags:
+      token:
+        description: API token
+        required: true
+        prompt:
+          message: API token?
+    cmd: echo "token={{ flags.token }}"

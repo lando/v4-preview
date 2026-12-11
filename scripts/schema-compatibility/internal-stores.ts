@@ -1,4 +1,4 @@
-import { GLOBAL_POLICY_VERSION, GlobalPolicy } from "@lando/engine/global-app/catalog";
+import { GLOBAL_POLICY_VERSION, GlobalPolicy } from "@lando/engine/global-app/placement";
 import { INCLUDE_LOCKFILE_VERSION, LockEntriesSchema } from "@lando/landofile/include-lockfile";
 import { Schema } from "effect";
 import {
@@ -285,7 +285,7 @@ export const INTERNAL_PERSISTED_STORES = [
     id: "global-policy",
     schema: GlobalPolicy,
     version: GLOBAL_POLICY_VERSION,
-    source: { file: "engine/src/global-app/catalog.ts", schema: "GlobalPolicy" },
+    source: { file: "engine/src/global-app/placement.ts", schema: "GlobalPolicy" },
     lifecycle: "none",
   },
   {

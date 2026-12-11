@@ -19,7 +19,8 @@ import {
 import {
   AbsolutePath,
   type AppPlan,
-  AppPlan as AppPlanSchema,
+  type AppPlanBase,
+  AppPlanBase as AppPlanSchema,
   type LandofileShape,
   type LoadScopedLandofile,
   type MountPlan,
@@ -193,7 +194,7 @@ const scratchAppError = (
     remediation: remediation ?? causeRemediation(cause) ?? scratchRemediationFor(operation),
   });
 
-export const decodeScratchPlan = (raw: unknown): AppPlan => {
+export const decodeScratchPlan = (raw: unknown): AppPlanBase => {
   if (
     Predicate.isObject(raw) &&
     Predicate.isObject(raw.services) &&
@@ -273,7 +274,7 @@ const mapInitError = (
   return scratchAppError("materialize", "Unable to render the recipe into the scratch app root.", cause);
 };
 
-const applyShareGlobalStorage = (plan: AppPlan): AppPlan => {
+const applyShareGlobalStorage = <P extends AppPlanBase>(plan: P): P => {
   const built = landoNetworkingPlan({
     slug: plan.slug,
     identity: plan.identity,
@@ -296,13 +297,13 @@ const applyShareGlobalStorage = (plan: AppPlan): AppPlan => {
   };
 };
 
-const applyScratchStartFlags = Effect.fnUntraced(function* (
-  plan: AppPlan,
+const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
   capabilities: ProviderCapabilities,
   hostCwd: string,
   sourceRoot: AbsolutePath,
-): Effect.fn.Return<AppPlan, ScratchAppError, EventService> {
+): Effect.fn.Return<P, ScratchAppError, EventService> {
   // The planner resolved mount sources against the canonical project root; compare against the same path.
   const { appRoot: projectRoot } = yield* resolveAppIdentity(sourceRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
@@ -411,7 +412,7 @@ const mountPointKind = (mount: MountPlan): Pick<ScratchMountPoint, "kind"> & { r
   }
 };
 
-const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
+const planMountPoints = (plan: AppPlanBase): ReadonlyArray<ScratchMountPoint> => {
   const points: ScratchMountPoint[] = [];
   for (const [name, service] of Object.entries(plan.services)) {
     if (service === undefined) continue;
@@ -427,7 +428,7 @@ const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
   return points;
 };
 
-const planNetworkMembership = (plan: AppPlan): ScratchNetworkMembership => ({
+const planNetworkMembership = (plan: AppPlanBase): ScratchNetworkMembership => ({
   ...(plan.networking?.perAppBridge?.name === undefined
     ? {}
     : { perAppBridge: plan.networking.perAppBridge.name }),
@@ -436,7 +437,7 @@ const planNetworkMembership = (plan: AppPlan): ScratchNetworkMembership => ({
     : { sharedNetwork: plan.networking.sharedNetworkMembership.name }),
 });
 
-const planServiceEndpoints = (plan: AppPlan): ReadonlyArray<ScratchServiceEndpoints> =>
+const planServiceEndpoints = (plan: AppPlanBase): ReadonlyArray<ScratchServiceEndpoints> =>
   Object.entries(plan.services)
     .filter(([, service]) => service !== undefined)
     .map(([name, service]) => ({
@@ -449,7 +450,7 @@ const planServiceEndpoints = (plan: AppPlan): ReadonlyArray<ScratchServiceEndpoi
     }));
 
 const scratchPlanDetail = (
-  plan: AppPlan | undefined,
+  plan: AppPlanBase | undefined,
 ): Pick<ScratchInfo, "mounts" | "network" | "endpoints"> =>
   plan === undefined
     ? { mounts: [], network: {}, endpoints: [] }
@@ -582,7 +583,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
       readonly planCache: AbsolutePath;
       readonly landofileRouter?: RouterConfig;
     },
-    recordPlan: (plan: AppPlan) => void,
+    recordPlan: (plan: AppPlanBase) => void,
   ) {
     const { id: scratchId, plan: markedPlan, planCache, landofileRouter } = request;
     // A routed scratch start without a selectable router refuses before placement, builds, or certificates.
@@ -1034,7 +1035,7 @@ export const detachScratchApp = Effect.fnUntraced(function* (
 });
 
 /**
- * Acquires a scratch app and also returns its planned `AppPlan`. The plan is
+ * Acquires a scratch app and also returns its planned `AppPlanBase`. The plan is
  * read from the scratch instance's own plan cache written during acquisition;
  * the public {@link ScratchAppService.acquire} stays plan-free (returns only the
  * handle). Core-private: keeps plan-cache coupling inside the scratch module.

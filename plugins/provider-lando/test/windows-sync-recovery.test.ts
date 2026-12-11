@@ -11,68 +11,54 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Exit, Result } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Result } from "effect";
 import { quiesceRetainedWindowsSyncWriters } from "../src/windows-sync-recovery.ts";
 
 const root = AbsolutePath.make("C:\\Users\\me\\demo");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "recovery.test.ts",
-  runtime: 4 as const,
-};
-const service = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: ProviderId.make("lando"),
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: root,
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      realization: "accelerated",
-      excludes: [],
-      includes: [],
-      mountKey: "app-mount",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
-const plan = (): AppPlan => ({
-  id: AppId.make("demo-id"),
-  name: "demo",
-  slug: "demo",
-  root,
-  provider: ProviderId.make("lando"),
-  services: { [ServiceName.make("web")]: service("web") },
-  routes: [],
-  stores: [],
-  metadata,
-  extensions: {},
-  fileSync: [
-    {
-      engineId: "mutagen",
-      session: {
-        app: { kind: "user", id: AppId.make("demo-id"), root },
-        service: ServiceName.make("web"),
-        mountKey: "app-mount",
+const service = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: ProviderId.make("lando"),
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
         source: root,
-        target: { _tag: "volume", name: "demo-web-app-mount", path: PortablePath.make("/app") },
-        mode: "two-way-safe",
-        excludes: [".git"],
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        realization: "accelerated",
+        excludes: [],
+        includes: [],
+        mountKey: "app-mount",
       },
-    },
-  ],
-});
+    ],
+  });
+const plan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("demo-id"),
+    name: "demo",
+    slug: "demo",
+    root,
+    provider: ProviderId.make("lando"),
+    services: { [ServiceName.make("web")]: service("web") },
+    fileSync: [
+      {
+        engineId: "mutagen",
+        session: {
+          app: { kind: "user", id: AppId.make("demo-id"), root },
+          service: ServiceName.make("web"),
+          mountKey: "app-mount",
+          source: root,
+          target: { _tag: "volume", name: "demo-web-app-mount", path: PortablePath.make("/app") },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+  });
 type Container = {
   Id: string;
   Config: { Labels: Record<string, string> | null };

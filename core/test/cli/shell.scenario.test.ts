@@ -32,8 +32,13 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, type Context, DateTime, Effect, Exit, Layer, Redacted, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, type Context, Effect, Exit, Layer, Redacted, Stream } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { appShellSpec } from "../../src/cli/command-specs/app/shell.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL, SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
@@ -80,31 +85,18 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-  source: "shell.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+  });
 
 const web = servicePlan("web");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("shell-scenario"),
   name: "shell-scenario",
   slug: "shell-scenario",
@@ -112,12 +104,7 @@ const plan: AppPlan = {
   provider: providerId,
   primaryService: web.name,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimeProviderShape => {
   const base: RuntimeProviderShape = {
@@ -376,10 +363,13 @@ describe("shellApp — shell modes", () => {
     "service mode reports the planned cwd unless overridden by %s",
     async (cwd) => {
       // Given: a service whose planned working directory follows a moved app mount.
-      const movedPlan: AppPlan = {
+      const movedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
-        services: { [web.name]: { ...web, workingDirectory: PortablePath.make("/site/public") } },
-      };
+        services: {
+          [web.name]: makeServicePlanFixture({ ...web, workingDirectory: PortablePath.make("/site/public") }),
+        },
+        primaryService: plan.primaryService,
+      });
       let forwardedCwd: string | undefined;
       const provider = fakeProvider({
         execStream: (_target, command) => {

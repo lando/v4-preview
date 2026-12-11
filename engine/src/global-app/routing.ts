@@ -1,7 +1,7 @@
 import { ownsAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { GlobalAppError, ProxyApplyError, ProxySetupError } from "@lando/sdk/errors";
-import { type AppPlan, type RoutePlan, type ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type RoutePlan, type ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import {
   type ProviderError,
   RouterService,
@@ -14,7 +14,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 
-export type GlobalRouterStartupPlan = Pick<AppPlan, "services" | "router" | "requires">;
+export type GlobalRouterStartupPlan = Pick<AppPlanBase, "services" | "router" | "requires">;
 
 export type GlobalRoutePublication =
   | { readonly kind: "withdrawn" }
@@ -23,7 +23,7 @@ export type GlobalRoutePublication =
 
 /** Fail with the router selection reason before mutation when a routed plan has no selectable router. */
 export const requireSelectableRouter = Effect.fn("GlobalRouting.requireSelectableRouter")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<void, ProxySetupError, RouterService> {
   if (!routerEnabled(plan) || plan.routes.length === 0) return;
   const unavailable = unavailableRouterReason(yield* RouterService);
@@ -37,11 +37,11 @@ export const requireSelectableRouter = Effect.fn("GlobalRouting.requireSelectabl
   );
 });
 
-export const requireSelectableGlobalRouter = (plan: AppPlan, services: ReadonlySet<string>) =>
+export const requireSelectableGlobalRouter = (plan: AppPlanBase, services: ReadonlySet<string>) =>
   requireSelectableRouter({ ...plan, routes: plan.routes.filter((route) => services.has(route.service)) });
 
 export const appliedGlobalRouterStartupPlan = (
-  plan: Pick<AppPlan, "router" | "requires">,
+  plan: Pick<AppPlanBase, "router" | "requires">,
   services: ReadonlyArray<ServicePlan>,
 ): GlobalRouterStartupPlan => ({
   services: Object.fromEntries(services.map((service) => [service.name, service])),
@@ -54,7 +54,7 @@ export const appliedGlobalRouterStartupPlan = (
  * router's declared services in `requires`; an older plan only knew the router by its id.
  */
 export const routerBackingServices = (
-  plan: Pick<AppPlan, "router" | "requires">,
+  plan: Pick<AppPlanBase, "router" | "requires">,
   routerId: string,
 ): ReadonlyArray<string> =>
   plan.router?.id === undefined ? [routerId] : (plan.requires?.globalServices ?? []);
@@ -87,7 +87,7 @@ export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalRouting.rev
 
 export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function* (
   router: RouterServiceShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<{ readonly kind: "withdrawn" } | { readonly kind: "no-router" }, ProxyApplyError> {
   const reason = unavailableRouterReason(router);
   return yield* router.removeRoutes(routeOwnerFromPlan(plan)).pipe(
@@ -112,7 +112,7 @@ export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function*
 export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
   router: RouterServiceShape,
   provider: Pick<RuntimeProviderShape, "list">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   outcome: { readonly started: ReadonlySet<string>; readonly failed: ReadonlySet<string> },
 ): Effect.fn.Return<GlobalRoutePublication | undefined, ProxyApplyError | ProviderError | GlobalAppError> {
   if (outcome.failed.size > 0) return;

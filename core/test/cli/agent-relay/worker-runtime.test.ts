@@ -11,7 +11,12 @@ import {
 } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { AbsolutePath, type AgentSocketBridgeInput, type AppPlan, type ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AgentSocketBridgeInput,
+  type AppPlanBase,
+  type ProviderId,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Layer, Schema } from "effect";
@@ -42,7 +47,7 @@ describe("agent relay worker runtime", () => {
           paths: { userDataRoot: root },
         });
         const calls: AgentSocketBridgeInput[] = [];
-        const selected: (AppPlan | ProviderId | undefined)[] = [];
+        const selected: (AppPlanBase | ProviderId | undefined)[] = [];
         const listeners: AgentRelayOptions[] = [];
         const closed: string[] = [];
         const provider = {

@@ -63,7 +63,6 @@ describe("backdrop decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "backdrop",
           uploadDirs: ["files"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",

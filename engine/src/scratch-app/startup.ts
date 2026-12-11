@@ -1,6 +1,6 @@
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, RouteUrlBindingError, ScratchAppError } from "@lando/sdk/errors";
-import type { AppPlan, RouterConfig } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, RouterConfig } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   RouterService,
@@ -28,7 +28,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     readonly landofileRouter?: RouterConfig;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
     /** The recorded scratch plan on a restart; a new scratch has none. */
-    readonly volumeBaseline?: AppPlan;
+    readonly volumeBaseline?: AppPlanBase;
   },
   services: {
     readonly provider: PreparedRuntimeProvider;

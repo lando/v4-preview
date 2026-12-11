@@ -8,6 +8,7 @@ import {
   ProviderId,
   type ResourceOwnership,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -18,7 +19,12 @@ import {
   type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { globalPolicyBucket } from "../../src/global-app/catalog.ts";
 import {
@@ -50,33 +56,30 @@ const service = (name: string) => ({
   metadata,
   extensions: {},
 });
-export const plan: AppPlan = {
+export const plan = makeAppliedAppPlanFixture({
   id,
   name: "global",
   slug: "global",
   root,
   provider: ProviderId.make("lando"),
+  metadata,
   services: {
-    [ServiceName.make("mail")]: {
+    [ServiceName.make("mail")]: makeServicePlanFixture({
       ...service("mail"),
       dependsOn: [{ service: ServiceName.make("database"), condition: "service_started", required: true }],
-    },
+    }),
     [ServiceName.make("database")]: service("database"),
     [ServiceName.make("sibling")]: service("sibling"),
   },
   routes: ["mail", "database", "sibling"].map((name) => ({
     hostname: `${name}.lndo.site`,
-    priority: 1,
+    priority: 2,
     scheme: "http",
     service: ServiceName.make(name),
     endpoint: 80,
     backend: { service: ServiceName.make(name), protocol: "http", port: 80 },
   })),
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 export type Resolved = Effect.Success<ReturnType<typeof resolveGlobalTeardown>>;
 
 export const harness = (
@@ -145,10 +148,11 @@ export const harness = (
     provider,
     evidence: {
       kind: "applied",
-      plan:
+      plan: appliedPlanRecord(
         options.dataRoot === undefined
           ? plan
           : { ...plan, identity: { ...planAppIdentity(plan), dataRoot: options.dataRoot } },
+      ),
       ...(options.ownership === undefined ? {} : { ownership: [options.ownership] }),
     },
     materialized: false,

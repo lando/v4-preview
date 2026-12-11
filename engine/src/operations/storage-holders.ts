@@ -1,6 +1,6 @@
 import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import type { StorageListResult } from "@lando/sdk/app";
-import { type AppPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -10,8 +10,8 @@ import { Effect } from "effect";
 import { ownedContainers } from "./stop-selection.ts";
 
 export type StorageOwner = {
-  readonly plan: AppPlan;
-  readonly superseded: readonly AppPlan[];
+  readonly plan: AppPlanBase;
+  readonly superseded: readonly AppPlanBase[];
   readonly provider: RuntimeProviderShape;
 };
 type Holder = Effect.Success<ReturnType<RuntimeProviderShape["volumeHolders"]>>[number];

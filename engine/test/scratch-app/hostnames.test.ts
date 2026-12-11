@@ -11,7 +11,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { ROUTE_HOSTNAME_ENV_EXTENSION_KEY } from "../../src/planner/route-hostname-env.ts";
 import { applyScratchHostnames, suffixScratchHostname } from "../../src/scratch-app/hostnames.ts";
 
@@ -19,11 +20,6 @@ const id = "scratch-demo-123456";
 const longestId = `scratch-${"a".repeat(25)}-123456`;
 const VITE = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS";
 const WEB = ServiceName.make("web");
-const metadata: ServicePlan["metadata"] = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "hostnames.test",
-  runtime: 4,
-};
 const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "lndo.site" } });
 const configLayer = Layer.succeed(
   ConfigService,
@@ -66,45 +62,37 @@ test("budgets against the whole hostname, not just the label", () => {
   expect(result).toEndWith(`--${longestId}.${domain}`);
 });
 
-const scratchPlan = (service: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: AbsolutePath.make("/tmp/scratch-demo"),
-  provider: ProviderId.make("lando"),
-  services: { [WEB]: service },
-  primaryService: WEB,
-  routes: [
-    {
-      priority: 2,
-      hostname: "web.demo.lndo.site",
-      scheme: "http",
-      service: WEB,
-      backend: { service: WEB, protocol: "http", port: 3000 },
-    },
-  ] satisfies RoutePlan[],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const scratchPlan = (service: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: AbsolutePath.make("/tmp/scratch-demo"),
+    provider: ProviderId.make("lando"),
+    services: { [WEB]: service },
+    primaryService: WEB,
+    routes: [
+      {
+        priority: 2,
+        hostname: "web.demo.lndo.site",
+        scheme: "http",
+        service: WEB,
+        backend: { service: WEB, protocol: "http", port: 3000 },
+      },
+    ] satisfies RoutePlan[],
+  });
 
 test("moves a planner-filled route hostname to the hostname the scratch app publishes", async () => {
   // Given
-  const plan = scratchPlan({
-    name: WEB,
-    type: "node:22",
-    provider: ProviderId.make("lando"),
-    environment: { [VITE]: "web.demo.lndo.site", UNRELATED: "web.demo.lndo.site" },
-    mounts: [],
-    endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "web" }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: { [ROUTE_HOSTNAME_ENV_EXTENSION_KEY]: { keys: [VITE] } },
-  });
+  const plan = scratchPlan(
+    makeServicePlanFixture({
+      type: "node:22",
+      provider: ProviderId.make("lando"),
+      environment: { [VITE]: "web.demo.lndo.site", UNRELATED: "web.demo.lndo.site" },
+      endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "web" }],
+      extensions: { [ROUTE_HOSTNAME_ENV_EXTENSION_KEY]: { keys: [VITE] } },
+    }),
+  );
 
   // When
   const rewritten = await Effect.runPromise(

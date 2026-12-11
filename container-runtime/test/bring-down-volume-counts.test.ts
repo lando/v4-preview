@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, LANDO_DATA_ROOT_LABEL, appIdentityKey } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Deferred, Effect, Fiber } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
@@ -15,7 +16,11 @@ const stores: AppPlan["stores"] = [
   { name: "cache-store", kind: "cache", scope: "app" },
   { name: "global-data", kind: "data", scope: "global" },
 ];
-const plan: AppPlan = { ...networkPlan, stores };
+const plan: AppPlan = makeAppPlanFixture({
+  ...networkPlan,
+  stores,
+  primaryService: networkPlan.primaryService,
+});
 
 interface Recorded {
   readonly requests: ReadonlyArray<string>;
@@ -250,7 +255,7 @@ test("destroy removes this root's historical unlabeled volume and leaves a peer 
   const oldStore = { name: "app-data", kind: "data", scope: "app" } as const;
   const newStore = { ...oldStore, name: "new-data" };
   const peerStore = { ...oldStore, name: "peer-data" };
-  const local: AppPlan = {
+  const local: AppPlan = makeAppPlanFixture({
     ...plan,
     identity: {
       appRoot: plan.root,
@@ -258,8 +263,9 @@ test("destroy removes this root's historical unlabeled volume and leaves a peer 
       dataRoot,
     },
     stores: [oldStore, newStore],
-  };
-  const peer: AppPlan = {
+    primaryService: plan.primaryService,
+  });
+  const peer: AppPlan = makeAppPlanFixture({
     ...local,
     identity: {
       appRoot: local.root,
@@ -267,7 +273,8 @@ test("destroy removes this root's historical unlabeled volume and leaves a peer 
       dataRoot: peerRoot,
     },
     stores: [peerStore],
-  };
+    primaryService: local.primaryService,
+  });
   // Historical: ownership-complete, no data-root label, still named in this plan.
   const historical = {
     ...podmanVolumeCreationLabels(

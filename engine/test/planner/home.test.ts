@@ -8,6 +8,7 @@ import {
   landoServiceHomeStoreName as homeStoreName,
 } from "@lando/sdk/schema";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 
 import {
   applyServiceHome,
@@ -26,20 +27,7 @@ const intentFor = (service: ServiceConfig, declared: ServiceImageIdentity | unde
   serviceHomeIntent({ service, serviceTypeId: "node:22", identity: declared });
 
 const planWith = (overrides: Partial<ServicePlan> = {}): ServicePlan =>
-  ({
-    name: "web",
-    type: "node:22",
-    provider: "test",
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { resolvedAt: undefined, source: "x", runtime: 4 },
-    extensions: {},
-    ...overrides,
-  }) as unknown as ServicePlan;
+  makeServicePlanFixture({ type: "node:22", ...overrides });
 
 describe("hasCustomImage", () => {
   it("Given a service with no image or build, When inspected, Then the image is the service type's own", () => {

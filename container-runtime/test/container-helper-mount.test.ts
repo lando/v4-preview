@@ -5,6 +5,7 @@ import { CONTAINER_HELPER_COMMANDS, containerHelperDelivery } from "../src/conta
 import { prepareContainerHelperMounts } from "../src/container-helper-mount.ts";
 import { commonContainerLabels } from "../src/plan.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
+import { serviceCreateLabels } from "../src/service-create-labels.ts";
 import { ctx, fakeEngine, plan, service } from "./fixtures/environment-values.ts";
 
 const target = { os: "linux", arch: "x64" } as const;
@@ -68,6 +69,72 @@ test("service creation lowers the helper directory without mutating its logical 
     },
   });
   expect(plan.services[service.name]?.mounts).toEqual([]);
+});
+
+test.each([
+  ["user", plan],
+  [
+    "compose-typed",
+    {
+      ...plan,
+      services: {
+        [service.name]: { ...service, type: "compose", extensions: { ...service.extensions, compose: {} } },
+      },
+    },
+  ],
+] as const)("records the helper bind source on a %s app's create request", async (_kind, appPlan) => {
+  // Given an engine that creates the service with this CLI's helper directory
+  const engine = fakeEngine();
+  // When the app is applied
+  await Effect.runPromise(bringUp(appPlan, { api: engine.api, ...options("a".repeat(64)) }));
+  // Then the request records the bind source it asked for, next to that bind
+  const body = engine.calls.find((call) => call.path.startsWith("/containers/create?"))?.body;
+  const hostConfig = (body as { readonly HostConfig?: { readonly Binds?: ReadonlyArray<string> } })
+    ?.HostConfig;
+  expect(hostConfig?.Binds).toContain("/helpers/linux-x64:/run/lando/helper:ro");
+  expect((body as { readonly Labels?: Readonly<Record<string, string>> })?.Labels).toMatchObject({
+    "dev.lando.helper-source": "/helpers/linux-x64",
+  });
+});
+
+test("an authored dev.lando label cannot replace the helper bind source", async () => {
+  // Given a service whose authored labels try to name another helper directory
+  const spoofed = {
+    ...plan,
+    services: {
+      [service.name]: {
+        ...service,
+        extensions: {
+          ...service.extensions,
+          compose: { labels: { "dev.lando.helper-source": "/spoofed/linux-x64" } },
+        },
+      },
+    },
+  };
+  // When the app is applied
+  const engine = fakeEngine();
+  await Effect.runPromise(bringUp(spoofed, { api: engine.api, ...options("a".repeat(64)) }));
+  // Then Lando's own value wins
+  const body = engine.calls.find((call) => call.path.startsWith("/containers/create?"))?.body;
+  expect((body as { readonly Labels?: Readonly<Record<string, string>> })?.Labels).toMatchObject({
+    "dev.lando.helper-source": "/helpers/linux-x64",
+  });
+});
+
+test("an authored helper-source label never reaches a container Lando gave no helper bind", () => {
+  // Given a service with no helper bind whose authored labels claim one
+  const spoofed = {
+    ...service,
+    extensions: {
+      ...service.extensions,
+      compose: { labels: { "dev.lando.helper-source": "/spoofed/linux-x64", keep: "me" } },
+    },
+  };
+  // When its create labels are computed
+  const labels = serviceCreateLabels(plan, spoofed).planned;
+  // Then the claim is dropped and ordinary authored labels stay
+  expect(Object.keys(labels)).not.toContain("dev.lando.helper-source");
+  expect(labels).toMatchObject({ keep: "me" });
 });
 
 test("helper delivery resolves the executable through the digest subdirectory when present", () => {
