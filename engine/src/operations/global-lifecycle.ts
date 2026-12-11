@@ -199,6 +199,33 @@ export const selectGlobalServices = <
   return Effect.succeed(available.filter((s) => selected.has(String(s.name))));
 };
 
+const stripExcludedRoutes = (plan: AppPlan, excluded: ReadonlySet<string> | undefined): AppPlan => {
+  if (excluded === undefined || excluded.size === 0) return plan;
+  if (!plan.routes.some((r) => excluded.has(String(r.service)))) return plan;
+  const indexMap = new Map<number, number>();
+  const routes: Array<(typeof plan.routes)[number]> = [];
+  for (const [oldIndex, route] of plan.routes.entries()) {
+    if (excluded.has(String(route.service))) continue;
+    indexMap.set(oldIndex, routes.length);
+    routes.push(route);
+  }
+  const services = Object.fromEntries(
+    Object.entries(plan.services).map(([id, svc]) => [
+      id,
+      excluded.has(id)
+        ? { ...svc, routes: [] }
+        : {
+            ...svc,
+            routes: svc.routes.flatMap((ref) => {
+              const next = indexMap.get(ref.index);
+              return next === undefined ? [] : [{ ...ref, index: next }];
+            }),
+          },
+    ]),
+  );
+  return { ...plan, routes, services };
+};
+
 export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(function* <E, R>(
   plan: AppPlan,
   apply: {
@@ -210,6 +237,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     readonly previousPlan?: AppPlan;
     readonly volumeBaseline?: AppPlan;
     readonly disabledIds?: ReadonlySet<string>;
+    readonly routeExcludedIds?: ReadonlySet<string>;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
   },
   build: (plan: AppPlan) => Effect.Effect<AppPlan, E, R>,
@@ -277,9 +305,10 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   const started = new Set(
     outcomes.flatMap(({ names, result }) => (Result.isSuccess(result) ? [...names] : [])),
   );
+  const publishPlan = stripExcludedRoutes(recordedPlan, apply.routeExcludedIds);
   return {
-    builtPlan: recordedPlan,
-    services: Object.values(recordedPlan.services).filter((s) => started.has(s.name)),
+    builtPlan: publishPlan,
+    services: Object.values(publishPlan.services).filter((s) => started.has(s.name)),
     failures,
     changes: Object.fromEntries(changes),
     credentialUnready,
@@ -405,7 +434,9 @@ export const globalStart = Effect.fn("GlobalStart.start")(
                 ? {
                     recordedPlan: prior,
                     disabledIds: new Set(
-                      Object.keys(prior.services).filter((id) => !uncleanedDisabled.includes(id)),
+                      Object.keys(prior.services).filter(
+                        (id) => !uncleanedDisabled.includes(id) && !finalSelected.has(id),
+                      ),
                     ),
                   }
                 : {};
@@ -420,6 +451,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
             ...(replacement === undefined ? {} : { replacement }),
             ...(options.preparedOverlays === undefined ? {} : { preparedOverlays: options.preparedOverlays }),
             ...recordedPlanOptions,
+            routeExcludedIds: disabledIds,
             options: {
               reconcile: false,
               ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -555,6 +587,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
             provider,
             services: activeServices,
             ...(recordedGlobal === undefined ? {} : { volumeBaseline: recordedGlobal }),
+            routeExcludedIds: disabledIds,
             preparedOverlays: activeOverlays,
             options: {
               reconcile: true,
