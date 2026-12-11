@@ -169,9 +169,9 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     testTargets: ["@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
   },
   "@lando/sql": {
-    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
+    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover", "@lando/paths"],
     // Recovery retention tests compose the real snapshot store without a live container runtime.
-    devDependencies: ["@lando/paths", "@lando/state-store"],
+    devDependencies: ["@lando/state-store"],
   },
   "@lando/schedule": {
     // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.

@@ -555,6 +555,6 @@ describe("sqlite command input", () => {
         flags: { force: true, yes: true },
         args: { file: "dump.sql" },
       }),
-    ).toEqual({ action: "import", yes: true, file: "dump.sql", hostCwd: process.cwd() });
+    ).toEqual({ action: "import", yes: true, file: "dump.sql" });
   });
 });

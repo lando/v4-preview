@@ -19,7 +19,7 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
   const root =
     input.fromPath === undefined
       ? undefined
-      : yield* deps.canonicalizeSourcePath(resolve(input.hostCwd ?? process.cwd(), input.fromPath));
+      : yield* deps.canonicalizeSourcePath(resolve(deps.hostCwd, input.fromPath));
   if (deps.findAppliedSource === undefined) {
     return yield* Effect.fail(
       new SqlSeedSourceError({

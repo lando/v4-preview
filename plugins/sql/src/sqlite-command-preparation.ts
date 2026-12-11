@@ -54,7 +54,7 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
   }
   const owner = sqlPlanIdentity(deps.plan);
   const store = sqliteSnapshotVolume(deps.plan, target.path);
-  const file = hostFile(deps.plan, { ...input, service: target.name });
+  const file = hostFile(deps.plan, { ...input, service: target.name, hostCwd: deps.hostCwd });
   const dumpStdio = yield* resolveDumpStdio(input);
   if (input.action === "import" && dumpStdio === undefined) yield* ensureDumpFile(file, deps.plan.root);
   if (input.action === "export" && dumpStdio === undefined) yield* ensureExportDestination(file);
@@ -112,7 +112,7 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
       store: store.store,
       ownerKey: owner.ownerKey,
       service: target.name,
-      hostCwd: input.hostCwd ?? process.cwd(),
+      hostCwd: deps.hostCwd,
       canonicalizePath: deps.canonicalizeSourcePath,
     });
     restoreSource = yield* deps.resolveSnapshot(input.snapshotId ?? "", scope);
@@ -132,7 +132,7 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
       service: target.name,
       ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
       ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-      hostCwd: input.hostCwd ?? process.cwd(),
+      hostCwd: deps.hostCwd,
       canonicalizePath: deps.canonicalizeSourcePath,
     });
     const filter = { ...sourceFilter, service: ServiceName.make(target.name) };

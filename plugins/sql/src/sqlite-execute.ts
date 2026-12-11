@@ -108,7 +108,7 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
         service: target.name,
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
         ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-        hostCwd: input.hostCwd ?? process.cwd(),
+        hostCwd: deps.hostCwd,
         canonicalizePath: deps.canonicalizeSourcePath,
       });
       listedSnapshots = yield* deps.listSnapshots(filter);

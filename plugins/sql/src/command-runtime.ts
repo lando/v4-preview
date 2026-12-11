@@ -9,6 +9,7 @@ import {
   EventService,
   InteractionService,
   PathsService,
+  RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
   ServiceReadiness,
@@ -30,6 +31,7 @@ import { failedSeedResetTarget } from "./volume-target.ts";
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
   yield* validateExportCompression(input);
+  const hostCwd = yield* RuntimeCwd;
   const userApps = yield* UserAppResolver;
   const environmentResolver = yield* EnvironmentValueResolver;
   const registry = yield* RuntimeProviderRegistry;
@@ -78,6 +80,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
     {
       landofile: authored,
       plan,
+      hostCwd,
       environmentResolver,
       transfer: (spec) => Effect.scoped(mover.transfer(spec)),
       read: (from) => mover.read(from),

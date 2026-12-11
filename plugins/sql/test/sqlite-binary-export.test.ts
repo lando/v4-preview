@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { link, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
@@ -72,6 +72,19 @@ test.each(["copy.sqlite", "copy.db.gz", "copy.sqlite3.zst", "COPY.DB.GZ", "COPY.
     expect(f.commands.some((command) => command.join(" ").includes(".dump"))).toBe(false);
   },
 );
+
+test("exports a relative SQLite copy from the invocation directory", async () => {
+  const f = await sqlitePayloadFixture();
+  const hostCwd = join(f.root, "..backups");
+  await mkdir(hostCwd);
+  const result = await Effect.runPromise(
+    executeDbCommand({ ...f.deps, hostCwd }, { action: "export", file: "copy.sqlite", yes: false }),
+  );
+  const file = join(hostCwd, "copy.sqlite");
+  expect(result.file).toBe(file);
+  expect(await Bun.file(file).exists()).toBe(true);
+  expect(await Bun.file(join(f.root, "copy.sqlite")).exists()).toBe(false);
+});
 
 test.each([false, true])(
   "integrity failure leaves binary destination untouched (existing=%s)",

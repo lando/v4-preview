@@ -162,7 +162,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       input.action === "seed" && (input.fromApp !== undefined || input.fromPath !== undefined)
         ? yield* resolveSeedSource(rawDeps, input, target)
         : undefined;
-    const file = hostFile(deps.plan, { ...input, service: target.name });
+    const file = hostFile(deps.plan, { ...input, service: target.name, hostCwd: deps.hostCwd });
     const action = input.action;
     if (action === "snapshots" || action === "prune")
       yield* registerSqlLiteralCredentials(planCredentialClassification(deps.plan), selectedCredentials);
@@ -254,7 +254,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
         ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
         service: target.name,
-        hostCwd: input.hostCwd ?? process.cwd(),
+        hostCwd: deps.hostCwd,
         canonicalizePath: deps.canonicalizeSourcePath,
       });
       restoreSource = yield* deps.resolveSnapshot(input.snapshotId ?? "", scope);
@@ -274,7 +274,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         service: target.name,
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
         ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-        hostCwd: input.hostCwd ?? process.cwd(),
+        hostCwd: deps.hostCwd,
         canonicalizePath: deps.canonicalizeSourcePath,
       });
       const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
@@ -411,7 +411,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           service: target.name,
           ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
           ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-          hostCwd: input.hostCwd ?? process.cwd(),
+          hostCwd: deps.hostCwd,
           canonicalizePath: deps.canonicalizeSourcePath,
         });
         listedSnapshots = yield* deps.listSnapshots(filter);

@@ -134,6 +134,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   const deps: SqlCommandDeps = {
     landofile,
     plan,
+    hostCwd: root,
     providerId: "test",
     environmentResolver: {
       openSession: () =>

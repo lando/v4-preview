@@ -1,4 +1,5 @@
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { planCredentialClassification } from "@lando/redaction/plan-values";
 import { CommandInputValidationError, CommandStdioError } from "@lando/sdk/errors";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
@@ -12,16 +13,13 @@ import type { SqlPlan } from "./views.ts";
 
 export const hostFile = (
   plan: SqlPlan,
-  input: { readonly service: string; readonly file?: string; readonly hostCwd?: string },
+  input: { readonly service: string; readonly file?: string; readonly hostCwd: string },
 ): string => {
   const file = input.file ?? `${input.service}.sql.gz`;
   // Keep dash as the stdio sentinel; never resolve it as a host path.
   if (file === "-") return "-";
   if (isAbsolute(file)) return file;
-  const hostCwd = input.hostCwd ?? process.cwd();
-  const rel = relative(resolve(plan.root), resolve(hostCwd));
-  const inside = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  return join(inside ? hostCwd : plan.root, file);
+  return join(isPathWithin(plan.root, input.hostCwd) ? input.hostCwd : plan.root, file);
 };
 
 export const parseCount = (stdout: string): number | undefined => {
@@ -148,7 +146,6 @@ export const dbCommandRedactionTokens = (result: unknown): ReadonlyArray<string>
 export const dbInputFromCommand = (action: DbAction, input: ExecutableCommandInput): DbCommandInput => ({
   action,
   yes: input.flags.yes === true,
-  hostCwd: process.cwd(),
   ...(typeof input.flags.service === "string" ? { service: input.flags.service } : {}),
   ...(typeof input.args.file === "string" ? { file: input.args.file } : {}),
   ...(input.stdio === undefined ? {} : { stdio: input.stdio }),

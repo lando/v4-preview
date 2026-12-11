@@ -220,7 +220,7 @@ describe("offline SQLite manual snapshot pruning", () => {
           "b-new",
           source === "fromPath" ? "renamed-app-same-owner" : "shared-app-other-owner",
         ].sort();
-        const selectors = source === "fromPath" ? { fromPath: f.sourceRoot } : { fromApp: "source-app" };
+        const selectors = source === "fromPath" ? { fromPath: "source-worktree" } : { fromApp: "source-app" };
         const result = await Effect.runPromise(
           executeSqliteCommand(
             f.deps,

@@ -33,7 +33,6 @@ export type DbCommandInput = {
   readonly fromApp?: string;
   readonly fromPath?: string;
   readonly fromService?: string;
-  readonly hostCwd?: string;
   readonly keepLatest?: number;
   readonly preview?: boolean;
   readonly recovery?: boolean;
@@ -44,6 +43,7 @@ export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
     readonly plan: SqlPlan;
+    readonly hostCwd: string;
     readonly exec: (
       service: string,
       command: ReadonlyArray<string>,
