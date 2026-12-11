@@ -505,9 +505,6 @@ describe("ci workflow", () => {
         `          bun run scripts/build-compiled-binary.ts --target ${target} --version "$VERSION" --minify --sourcemap=external`,
       );
     }
-    expect(rehearsal).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-linux-x64",
-    );
     expect(rehearsal).toContain("          ./dist/bundle/lando-linux-x64 --version");
 
     expect(rehearsal).toContain("      - name: Package distribution bundle");
@@ -866,7 +863,6 @@ ${command}`;
     expect(buildLinux).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinux).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinux).toContain("          test -f dist/lando");
     expect(buildLinux).toContain("          ./dist/lando --version");
     expect(buildLinux).toContain("          ./dist/lando --help");
@@ -903,7 +899,6 @@ ${command}`;
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -946,9 +941,6 @@ ${command}`;
     expect(buildWindows).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildWindows).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-x64.exe",
-    );
     expect(buildWindows).not.toContain("test -f dist/lando-windows-x64.exe");
     expect(buildWindows).toContain(
       "          bun run scripts/smoke-windows-binary.ts ./dist/lando-windows-x64.exe",
@@ -987,7 +979,6 @@ ${command}`;
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -1024,7 +1015,6 @@ ${command}`;
     expect(buildLinuxArm).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinuxArm).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinuxArm).toContain("          test -f dist/lando");
     expect(buildLinuxArm).toContain("          ./dist/lando --version");
     expect(buildLinuxArm).toContain("          ./dist/lando --help");

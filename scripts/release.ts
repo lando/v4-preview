@@ -1058,13 +1058,6 @@ const compileCommand = (platform: CiPlatform, version?: string): ReadonlyArray<s
   "--sourcemap=external",
 ];
 
-const sanitizeCommand = (platform: CiPlatform): ReadonlyArray<string> => [
-  "bun",
-  "run",
-  "scripts/sanitize-compiled-binary.ts",
-  releaseBinaryPath(platform),
-];
-
 const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<void> => {
   const artifactFamily = artifactFamilyForStage({ forBinary: true, forLibrary: false }, context.target);
   const platforms = releasePlatformsForContext(context);
@@ -1114,13 +1107,6 @@ const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<voi
     if (platform.id === "linux-x64" && durationMs > compileBudgetMs) {
       throw new ReleaseCompileBudgetError(platform.id, durationMs, compileBudgetMs);
     }
-    await context.runner.spawn({
-      stageId: "8-compile",
-      artifactFamily,
-      summary: "sanitize compiled release binary",
-      remediation: defaultRemediation,
-      cmd: sanitizeCommand(platform),
-    });
   }
 };
 
