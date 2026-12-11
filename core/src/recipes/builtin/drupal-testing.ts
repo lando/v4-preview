@@ -32,6 +32,7 @@ export const drupalTestingConfig = (webroot: string) =>
           SIMPLETEST_BASE_URL: drupalSimpletestBaseUrl("appserver"),
           SIMPLETEST_DB: drupalDatabaseUrl,
           BROWSERTEST_OUTPUT_DIRECTORY: `${webroot}/sites/simpletest/browser_output`,
+          // Drupal 11 and 12 select the old WebDriver protocol unless w3c is true.
           MINK_DRIVER_ARGS_WEBDRIVER:
             '["chrome", {"browserName":"chrome","goog:chromeOptions":{"w3c":true,"args":["--headless=new","--disable-gpu","--no-sandbox"]}}, "http://chrome:4444"]',
         },
@@ -48,6 +49,8 @@ export const drupalTestingConfig = (webroot: string) =>
     },
   }) as const;
 
+// Nginx SIMPLETEST_BASE_URL is per webserver, not per Drupal major, so Drupal 12
+// testing uses the same edge URL as Drupal 10 and 11.
 export const drupalTestingOverrides = (optIn: boolean) =>
   [
     {

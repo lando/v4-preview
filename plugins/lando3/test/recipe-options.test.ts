@@ -55,16 +55,17 @@ describe("published recipe option tables", () => {
     expect([...LEGACY_RECIPE_ALIASES]).toEqual([
       ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
       ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
+      ["drupal12", { recipeId: "drupal", pinned: { drupal: "12" } }],
     ]);
   });
   test("matches drupal", () => {
     expect(LANDO3_RECIPE_OPTION_MAPS.get("drupal")).toEqual({
       recipeId: "drupal",
       options: {
-        drupal: { kind: "enum", values: ["11", "10"] },
+        drupal: { kind: "enum", values: ["11", "10", "12"] },
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
         webserver: { kind: "enum", values: ["apache", "nginx"] },
-        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16"] },
+        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
         composer: { kind: "enum", values: ["2", "2.7.7"] },
         webroot: { kind: "string" },
       },
@@ -162,17 +163,14 @@ describe("recipe classification", () => {
       reason: "hoster",
     });
   });
-  test.each(["drupal7", "drupal8", "drupal9", "drupal12", "drupal010"])(
-    "rejects unavailable major %s",
-    (id) => {
-      expect(classifyRecipe(entries(`recipe: ${id}\n`).get("recipe"))).toEqual({
-        _tag: "unsupported",
-        legacyId: id,
-        reason: "no-v4-version",
-      });
-    },
-  );
-  test.each(["10", "11"])("pins drupal%s", (major) => {
+  test.each(["drupal7", "drupal8", "drupal9", "drupal010"])("rejects unavailable major %s", (id) => {
+    expect(classifyRecipe(entries(`recipe: ${id}\n`).get("recipe"))).toEqual({
+      _tag: "unsupported",
+      legacyId: id,
+      reason: "no-v4-version",
+    });
+  });
+  test.each(["10", "11", "12"])("pins drupal%s", (major) => {
     const map = LANDO3_RECIPE_OPTION_MAPS.get("drupal");
     if (map === undefined) throw new Error("Expected drupal option table");
     expect(classifyRecipe(entries(`recipe: drupal${major}\n`).get("recipe"))).toEqual({

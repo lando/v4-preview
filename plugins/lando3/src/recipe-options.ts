@@ -27,7 +27,7 @@ const lampOptions = {
   defaults: { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." },
   renames: composerRename,
 } as const;
-const drupalVersions = ["11", "10"] as const;
+const drupalVersions = ["11", "10", "12"] as const;
 
 // One entry per Lando 3 recipe that converts to a bundled v4 recipe. A v4-only
 // recipe never belongs here: no Lando 3 Landofile names it. Deliberately local:
@@ -45,7 +45,7 @@ export const LANDO3_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = n
         drupal: enumeration(drupalVersions),
         php: enumeration(PHP_VERSIONS),
         webserver: enumeration(["apache", "nginx"]),
-        database: enumeration(["mariadb:11.4", "mysql:8.0", "postgres:16"]),
+        database: enumeration(["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"]),
         composer: enumeration(["2", "2.7.7"]),
         webroot: { kind: "string" },
       },
@@ -141,6 +141,7 @@ export const LEGACY_RECIPE_ALIASES: ReadonlyMap<
 > = new Map([
   ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
   ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
+  ["drupal12", { recipeId: "drupal", pinned: { drupal: "12" } }],
 ]);
 
 type RecipeClassification =

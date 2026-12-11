@@ -75,7 +75,7 @@ export const drupalOptions = {
     prompt: { message: "Web server" },
   },
   database: {
-    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16"] },
+    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
     default: "mariadb:11.4",
     prompt: { message: "Database" },
   },
