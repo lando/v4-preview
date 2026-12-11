@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
   type AppliedAppPlan,
   AbsolutePath,
   AppId,
@@ -28,7 +29,7 @@ const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoi
 
 const at = (name: string): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-foreign-${name}`);
-  const { events: _events, ...recordedBase } = plan;
+  const recordedBase = appliedPlanRecord(plan);
   return makeAppliedAppPlanFixture({
     ...recordedBase,
     id: AppId.make(name),

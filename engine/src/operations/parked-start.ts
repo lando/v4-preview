@@ -1,6 +1,6 @@
 import { parkRefusal } from "@lando/container-runtime/parking";
 import { type ServiceNotFoundError, ServiceParkError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceName, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServiceName, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { appSteps } from "../services/build-app-plan.ts";
 import { rebuildPlanForServices, validateRequested } from "./service-selection.ts";
@@ -10,7 +10,7 @@ import { rebuildPlanForServices, validateRequested } from "./service-selection.t
  * they have no health or readiness to wait for, and a parked dependency of another parked service
  * only has to be started. Routes, certificates, stores, mounts, and environment are unchanged.
  */
-export const parkServices = (plan: AppPlan, names: ReadonlyArray<ServiceName>): AppPlan => {
+export const parkServices = <P extends AppPlanBase>(plan: P, names: ReadonlyArray<ServiceName>): P => {
   const parked = new Set(names.map(String));
   const park = (service: ServicePlan): ServicePlan => {
     const { healthcheck: _healthcheck, readiness: _readiness, readinessSource: _source, ...held } = service;
@@ -36,20 +36,26 @@ export const parkServices = (plan: AppPlan, names: ReadonlyArray<ServiceName>): 
 };
 
 /** Names of the services a plan parks, in plan order. */
-export const parkedServiceNames = (plan: AppPlan): ReadonlyArray<ServiceName> =>
+export const parkedServiceNames = (plan: AppPlanBase): ReadonlyArray<ServiceName> =>
   Object.values(plan.services).flatMap((service) => (service.parked === true ? [service.name] : []));
 
-const refuse = (plan: AppPlan, fields: Omit<ConstructorParameters<typeof ServiceParkError>[0], "app">) =>
+const refuse = (plan: AppPlanBase, fields: Omit<ConstructorParameters<typeof ServiceParkError>[0], "app">) =>
   Effect.fail(new ServiceParkError({ app: plan.name, ...fields }));
 
 /**
  * The selected-start plan that parks exactly the requested services. Their prerequisites start
  * normally; their companions are left out. Every refusal is plan math, before any provider call.
  */
-export const selectParkedStartPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const selectParkedStartPlan = <P extends AppPlanBase>(
+  plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
-): Effect.fn.Return<AppPlan, ServiceNotFoundError | ServiceParkError> {
+): Effect.Effect<P, ServiceNotFoundError | ServiceParkError> =>
+  selectParkedStartPlanImpl(plan, requested);
+
+const selectParkedStartPlanImpl = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  requested: ReadonlyArray<ServiceName> | undefined,
+): Effect.fn.Return<P, ServiceNotFoundError | ServiceParkError> {
   const names = yield* validateRequested(plan, requested);
   if (names.length === 0)
     return yield* refuse(plan, {

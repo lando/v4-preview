@@ -1,7 +1,7 @@
 import { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 import { DeliverableEventSchema } from "@lando/engine/services/event-validation";
 import { CliCommandInitEvent, CliCommandRunEvent } from "@lando/sdk/events";
-import { AppPlan, BunShellScriptFrontMatter, GlobalConfig, LandofileShape } from "@lando/sdk/schema";
+import { AppPlanBase, BunShellScriptFrontMatter, GlobalConfig, LandofileShape } from "@lando/sdk/schema";
 import type { SchemaAST } from "effect";
 
 /**
@@ -18,5 +18,5 @@ export const COMPILED_DECODER_ASTS: ReadonlyArray<SchemaAST.AST> = [
   CliCommandRunEvent.ast,
   DeliverableEventSchema.ast,
   LandofileShape.ast,
-  AppPlan.ast,
+  AppPlanBase.ast,
 ];

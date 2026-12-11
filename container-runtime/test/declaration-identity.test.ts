@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
+import {
+  AppliedAppPlan, AppPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
 import { commonContainerLabels } from "../src/plan.ts";
@@ -26,7 +27,7 @@ test.each([undefined, "derived-web"])(
         Effect.sync(() => {
           written.push(
             Schema.decodeUnknownSync(AppPlan)(
-              JSON.parse(JSON.stringify(Schema.encodeSync(AppPlan)(applied))),
+              JSON.parse(JSON.stringify(Schema.encodeSync(AppliedAppPlan)(applied))),
               { onExcessProperty: "error" },
             ),
           );

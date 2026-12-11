@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import {
+  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -409,7 +410,7 @@ describe("@lando/core App-handle library contract", () => {
         ...baseProvider,
         capabilities: { ...baseProvider.capabilities, fileSyncTargets: "prepared-volume" },
         inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-        prepareFileSyncTargets: (syncPlan: AppPlan) =>
+        prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
           Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       });
       const activeSessions = await Effect.runPromise(

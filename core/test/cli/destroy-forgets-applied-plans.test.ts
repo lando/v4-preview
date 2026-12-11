@@ -8,6 +8,7 @@ import { makePluginStateStore, stripHostProxyRunLando } from "@lando/core/testin
 import { makeLandoPaths } from "@lando/paths";
 import { layer as makeProviderLayer, persistAppliedPlan } from "@lando/provider-lando";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -37,7 +38,7 @@ const web: ServicePlan = makeServicePlanFixture({
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "http" }],
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "us586-verify-lando",
   slug: "us586-verify-lando",

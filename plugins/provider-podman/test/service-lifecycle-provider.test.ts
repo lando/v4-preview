@@ -7,6 +7,7 @@ import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podman";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -35,7 +36,7 @@ const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "busybox:1.37" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",

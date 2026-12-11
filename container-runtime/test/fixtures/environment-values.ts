@@ -1,4 +1,5 @@
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord, AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
@@ -17,7 +18,7 @@ export const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
   metadata,
 });
-const { events: _events, ...plan } = makeExecutableAppPlanFixture({
+const plan = appliedPlanRecord(makeExecutableAppPlanFixture({
   id: AppId.make("values"),
   name: "values",
   slug: "values",
@@ -26,7 +27,7 @@ const { events: _events, ...plan } = makeExecutableAppPlanFixture({
   services: { [service.name]: service },
   metadata,
   primaryService: undefined,
-});
+}));
 
 export { plan };
 export const withService = (value: ServicePlan): AppPlan =>

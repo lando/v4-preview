@@ -1,6 +1,6 @@
 import { CapabilityError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ComposePreservedPathKey,
   type HostPlatform,
   type PluginManifest,
@@ -108,7 +108,7 @@ export const missingCapability = (
 export const assertAuthoredNetworksSupported = (
   providerId: ProviderId,
   capabilities: ProviderCapabilities,
-  networking: AppPlan["networking"],
+  networking: AppPlanBase["networking"],
 ): Effect.Effect<void, CapabilityError> => {
   if (
     capabilities.authoredNetworks === true ||
@@ -192,7 +192,7 @@ export const assertComposeServiceFieldsSupported = (
 
 export const assertComposeProjectFieldsSupported = (
   context: CapabilityContext,
-  extensions: AppPlan["extensions"],
+  extensions: AppPlanBase["extensions"],
 ): Effect.Effect<void, CapabilityError> => {
   const { provider: providerId, capabilities } = context;
   const use = findUnsupportedComposeProjectField(collectComposeProjectFields(extensions), capabilities);
@@ -253,7 +253,7 @@ export const assertComposePreservedPathsSupported = (
 /** Service fields, then preserved paths, then project fields: the first unsupported one fails. */
 export const assertComposeFieldsSupported = (
   context: CapabilityContext,
-  plan: { readonly services: ComposeServices; readonly extensions: AppPlan["extensions"] },
+  plan: { readonly services: ComposeServices; readonly extensions: AppPlanBase["extensions"] },
 ): Effect.Effect<void, CapabilityError> =>
   assertComposeServiceFieldsSupported(context, plan.services).pipe(
     Effect.andThen(assertComposePreservedPathsSupported(context, plan.services)),

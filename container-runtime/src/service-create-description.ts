@@ -1,5 +1,5 @@
 import type {
-  AppPlan,
+  AppPlanBase,
   ProviderServiceCreateConfig,
   ServiceCreateDescription,
   ServicePlan,
@@ -231,7 +231,7 @@ const describeLowered = (
  * Windows), so the logical names shown here are not the ones the container joins.
  */
 export const describeServiceCreate = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: LifecycleDialect,
   networkNames: NetworkNames = "plan",

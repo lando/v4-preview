@@ -7,6 +7,7 @@ import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/e
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   AppPlan,
@@ -106,7 +107,7 @@ const plan = makeAppliedAppPlanFixture({
 });
 
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
-const proxyPlan: AppPlan = makeAppliedAppPlanFixture({
+const proxyPlan: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
@@ -430,7 +431,7 @@ describe("provider-docker applied state persistence", () => {
         operation: "remove",
         path: appliedPlanPath(stateDir, plan.id),
       });
-      expect<AppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toEqual(
+      expect<AppliedAppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toEqual(
         plan,
       );
     });
@@ -461,7 +462,7 @@ describe("provider-docker applied state persistence", () => {
   test("listAppliedPlans enumerates persisted plans including the global app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const globalPlan: AppPlan = makeAppliedAppPlanFixture({
+      const globalPlan: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("global"),
         name: "global",

@@ -9,6 +9,7 @@ import {
   isActiveRunStatus,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { EventService, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 
@@ -271,7 +272,8 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
         volumesRemoved: { ...noVolumesRemoved },
         containers: [],
       });
-    const target = {
+    const target: ResolvedAppTarget = {
+      phase: "applied",
       plan: resolved.evidence.plan,
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),

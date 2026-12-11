@@ -15,7 +15,12 @@ import type {
   RouteInputError,
   RouteProviderMismatchError,
 } from "../errors/index.ts";
-import type { AppPlan, AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "../schema/index.ts";
+import type {
+  AppPlanBase,
+  AppRef,
+  CurrentExecutableAppPlan,
+  LoadScopedLandofile,
+} from "../schema/index.ts";
 import type {
   ProviderError,
   ProviderPlacement,
@@ -97,7 +102,13 @@ export class AppPlanner extends Context.Service<
 export class BuildOrchestrator extends Context.Service<
   BuildOrchestrator,
   {
-    readonly build: (plan: AppPlan, options?: BuildOptions) => Effect.Effect<AppPlan, BuildError>;
-    readonly buildApp: (plan: AppPlan, options?: BuildAppOptions) => Effect.Effect<void, BuildAppError>;
+    readonly build: <P extends AppPlanBase>(
+      plan: P,
+      options?: BuildOptions,
+    ) => Effect.Effect<P, BuildError>;
+    readonly buildApp: <P extends AppPlanBase>(
+      plan: P,
+      options?: BuildAppOptions,
+    ) => Effect.Effect<void, BuildAppError>;
   }
 >()("@lando/core/BuildOrchestrator") {}

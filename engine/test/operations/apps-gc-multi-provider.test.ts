@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import {
+  appliedPlanRecord,
   type AppliedAppPlan,
   AbsolutePath,
   AppId,
@@ -30,7 +31,7 @@ const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoi
 
 const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-multi-${name}`);
-  const { events: _events, ...recordedBase } = plan;
+  const recordedBase = appliedPlanRecord(plan);
   return makeAppliedAppPlanFixture({
     ...recordedBase,
     id: AppId.make(name),

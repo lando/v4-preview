@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ServiceName,
   landoAppNetworkName,
   landoServiceNetworkAttachments,
@@ -199,9 +199,9 @@ const connect = Effect.fnUntraced(function* (
  */
 export const reconcileAppNetworks = Effect.fn("RuntimeProvider.reconcileAppNetworks")(function* (
   deps: AttachmentDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServiceName,
-  apps: ReadonlyArray<AppPlan>,
+  apps: ReadonlyArray<AppPlanBase>,
   aliases: ReadonlyArray<string>,
 ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
   const failed: Array<AppNetworkReconcile["failed"][number]> = [];
@@ -300,7 +300,7 @@ const GLOBAL_APP_LABEL_VALUE = "global";
 export const disconnectGlobalAppContainers = Effect.fn("RuntimeProvider.disconnectGlobalAppContainers")(
   function* (
     deps: AttachmentDeps,
-    plan: AppPlan,
+    plan: AppPlanBase,
     networkId: string,
   ): Effect.fn.Return<void, ProviderUnavailableError | ProviderInternalError> {
     if (plan.id === GLOBAL_APP_LABEL_VALUE) return;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
 import { persistAppliedPlan } from "@lando/provider-lando";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -107,7 +108,7 @@ describe("verifiedFileSyncSessions", () => {
     if (service === undefined) throw new Error("Expected service");
     const appBind = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
     if (appBind === undefined || appBind.type !== "bind") throw new Error("Expected app mount");
-    const stored: AppPlan = makeAppliedAppPlanFixture({
+    const stored: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...prior,
       services: {
         [web.name]: makeServicePlanFixture({
@@ -257,7 +258,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     await symlink(canonical, legacy);
     try {
       const patterns = acceleratedPlan(canonical, legacy);
-      const unfiltered: AppPlan = makeAppliedAppPlanFixture({
+      const unfiltered: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...patterns,
         fileSync: patterns.fileSync.map((entry) => ({
           ...entry,

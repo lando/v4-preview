@@ -18,7 +18,7 @@ import {
 import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
 import {
-  AppPlan,
+  AppPlanBase,
   CurrentExecutableAppPlan,
   type LandofileShape,
   type PluginManifest,
@@ -323,7 +323,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
   readonly appName: string;
   readonly appRoot: string;
   readonly key: string;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly now?: () => number;
   readonly shadowHostChecks?: readonly ShadowHostCheck[];
@@ -342,7 +342,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
       shadowHostChecks: input.shadowHostChecks ?? [],
       gitHostChecks: input.gitHostChecks ?? [],
       generatedAtMs,
-      plan: Schema.encodeSync(AppPlan)(input.plan),
+      plan: Schema.encodeSync(AppPlanBase)(input.plan),
     }),
   );
   return path;

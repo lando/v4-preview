@@ -111,7 +111,7 @@ test("carries only mounted previous stores while incoming store definitions win"
     { name: "shared", scope: "global", kind: "cache" },
     { name: "data", scope: "app", kind: "data" },
   ]);
-  expect<AppPlan>(mergeAppliedPlan(previous, incoming, { complete: true })).toBe(incoming);
+  expect<AppliedAppPlan>(mergeAppliedPlan(previous, incoming, { complete: true })).toBe(incoming);
   expect(mergeAppliedPlan(previous, incoming, { complete: false })).toEqual(merged);
 });
 

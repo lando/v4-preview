@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { physicalVolumeLockKey } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -23,7 +24,7 @@ const desired: AppPlan = makeAppPlanFixture({
   primaryService: plan.primaryService,
 });
 // The applied plan still has the service and store the desired plan dropped.
-const { events: _events, ...recordedBase } = plan;
+const recordedBase = appliedPlanRecord(plan);
 const applied: AppPlan = {
   ...recordedBase,
   services: { [web.name]: web, [adminer.name]: adminer },

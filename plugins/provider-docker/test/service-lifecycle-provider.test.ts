@@ -10,6 +10,7 @@ import {
 } from "@lando/provider-docker";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -34,7 +35,7 @@ const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "node:22-alpine" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",

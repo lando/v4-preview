@@ -7,7 +7,7 @@ import {
   ToolingExecError,
 } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
@@ -74,7 +74,7 @@ type CollectedLogsAppResult = LogsAppResult & { readonly lines: ReadonlyArray<Lo
 
 type LogsAppServices = AppPlanner | LandofileService | RuntimeProviderRegistry;
 
-const unknownServiceError = (requested: string, plan: AppPlan): ToolingExecError => {
+const unknownServiceError = (requested: string, plan: AppPlanBase): ToolingExecError => {
   const available = Object.values(plan.services)
     .map((service) => String(service.name))
     .sort();
@@ -94,7 +94,7 @@ const unknownServiceError = (requested: string, plan: AppPlan): ToolingExecError
 
 /** The requested services in plan order, or every service when none is requested. */
 export const selectLogServices = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   requested: ReadonlyArray<string> = [],
 ): Effect.Effect<ReadonlyArray<ServicePlan>, ToolingExecError> => {
   const services = Object.values(plan.services);
@@ -202,9 +202,9 @@ export const validateSince = Effect.fnUntraced(function* (
 });
 
 const servicesForPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: LogsAppOptions,
-  recorded: AppPlan = plan,
+  recorded: AppPlanBase = plan,
 ): Effect.fn.Return<
   { readonly services: ReadonlyArray<ServicePlan>; readonly provider: RuntimeProviderShape },
   SdkLogsAppError,
@@ -261,10 +261,10 @@ const servicesForPlan = Effect.fnUntraced(function* (
  * when it is such a job; every other service keeps its applied plan.
  */
 const withUnappliedJobs = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   requested: ReadonlyArray<ServiceName>,
-  desired: Effect.Effect<AppPlan | undefined, never, LogsAppServices>,
-): Effect.fn.Return<AppPlan, never, LogsAppServices> {
+  desired: Effect.Effect<AppPlanBase | undefined, never, LogsAppServices>,
+): Effect.fn.Return<AppPlanBase, never, LogsAppServices> {
   const unapplied = requested.filter((name) => !Object.hasOwn(plan.services, name));
   if (unapplied.length === 0) return plan;
   const candidate = yield* desired;
@@ -287,7 +287,7 @@ const resolvePlanServices = Effect.fnUntraced(function* (
   target: ResolvedAppTarget | undefined,
 ): Effect.fn.Return<
   {
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly services: ReadonlyArray<ServicePlan>;
     readonly provider: RuntimeProviderShape;
   },
@@ -353,7 +353,7 @@ const waitForAbort = (signal: AbortSignal): Effect.Effect<void> =>
   });
 
 const collectLogLines = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<ServicePlan>,
   provider: RuntimeProviderShape,
   logOptions: LogOptions,
@@ -385,7 +385,7 @@ const collectLogLines = Effect.fnUntraced(function* (
 });
 
 const drainLogFollow = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<ServicePlan>,
   provider: RuntimeProviderShape,
   logOptions: LogOptions,
@@ -436,7 +436,7 @@ const drainLogFollow = Effect.fnUntraced(function* (
 });
 
 const collectLogsForPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: LogsAppOptions,
   follow: boolean,
 ): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
@@ -452,14 +452,14 @@ const collectLogsForPlan = Effect.fnUntraced(function* (
 });
 
 export const logsForPlan = Effect.fn("AppOperation.logsForPlan")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: LogsAppOptions = {},
 ): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
   return yield* collectLogsForPlan(plan, options, false);
 });
 
 export const followLogsForPlan = Effect.fn("AppOperation.followLogsForPlan")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: FollowLogsAppOptions = {},
 ): Effect.fn.Return<LogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
   const since = yield* validateSince(options.since);

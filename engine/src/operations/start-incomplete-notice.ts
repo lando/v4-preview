@@ -4,7 +4,7 @@ import {
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import { ServiceNotFoundError, ServiceParkError, ServiceStorageResetError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, Effect, Exit, Option, Ref } from "effect";
 import { CommandWarnings } from "../services/command-warnings.ts";
@@ -12,7 +12,7 @@ import { shellArg } from "../services/shell-quote.ts";
 import { type ServiceObservation, observeServices } from "./service-observation.ts";
 
 interface IncompleteStartState {
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }
 
 /**
@@ -30,7 +30,7 @@ const markAttempt = (update: (state: IncompleteStartState) => IncompleteStartSta
   );
 
 /** Records that this attempt is about to change app resources. */
-export const markStartMutation = (plan: AppPlan): Effect.Effect<void> =>
+export const markStartMutation = (plan: AppPlanBase): Effect.Effect<void> =>
   markAttempt((state) => (state.plan === undefined ? { ...state, plan } : state));
 
 const listed = (names: ReadonlyArray<string>): string => (names.length === 0 ? "none" : names.join(", "));
@@ -108,7 +108,7 @@ const storageAdvice = (context: FailureContext): string | undefined => {
 };
 
 const inventoryNotice = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   {
     command,
     failure,

@@ -1,7 +1,7 @@
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HealthcheckError, HealthcheckTargetUnsupportedError, ServiceExecError } from "@lando/sdk/errors";
-import { type AppPlan, type HealthcheckPlan, type ServiceName, probeTargetError } from "@lando/sdk/schema";
+import { type AppPlanBase, type HealthcheckPlan, type ServiceName, probeTargetError } from "@lando/sdk/schema";
 import {
   type ProcessResult,
   ProcessRunner,
@@ -47,7 +47,7 @@ export const validateProbeTarget = (probe: HealthcheckPlan, service: ServiceName
 };
 
 export const validateHealthcheckExecution = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   runners: HostProbeRunners,
 ) {
   for (const service of Object.values(plan.services)) {
@@ -68,9 +68,9 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
 
 export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
   readonly probe: HealthcheckPlan;
-  readonly app: AppPlan["id"];
+  readonly app: AppPlanBase["id"];
   readonly service: ServiceName;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
   readonly exec: RuntimeProviderShape["exec"];
   readonly runners?: HostProbeRunners;
   readonly signal?: AbortSignal;

@@ -1,4 +1,4 @@
-import { type AppPlan, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -21,7 +21,7 @@ export const claimAppDataIdentity = Effect.fn("AppDataIdentity.claim")(function*
 
 /** Preserve the applied-plan seed before retirement can remove its only durable source. */
 export const claimDataIdentityBeforeRetirement = Effect.fn("AppDataIdentity.claimBeforeRetirement")(
-  function* (target: ResolvedAppTarget, superseded: readonly AppPlan[], provider: PreparedRuntimeProvider) {
+  function* (target: ResolvedAppTarget, superseded: readonly AppPlanBase[], provider: PreparedRuntimeProvider) {
     if (target.app.kind !== "user" || superseded.length === 0) return;
     const stateStore = yield* StateStore;
     yield* withLaunchVolumeCoordination({

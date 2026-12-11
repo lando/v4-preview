@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  appliedPlanRecord,
   AbsolutePath,
   type AppPlan,
   FileSyncSessionRef,
@@ -244,7 +245,7 @@ test("selected rebuild refuses a new accelerated session before stopping", async
     mountKey: "app-mount",
     excludes: [],
   });
-  const { events: _events, ...recordedAccelerated } = accelerated;
+  const recordedAccelerated = appliedPlanRecord(accelerated);
   const applied: AppPlan = {
     ...recordedAccelerated,
     fileSync: [],

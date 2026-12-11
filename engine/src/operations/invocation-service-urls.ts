@@ -6,7 +6,7 @@ import {
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppliedStateVersionError, ToolingCompileError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type LandofileEventName,
   type PublicRouteFact,
   type ValidationIssue,
@@ -127,7 +127,7 @@ export const serviceUrlFailureText = (
  * declaration path.
  */
 export const resolveInvocationServiceUrls = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly tool: string;
   readonly sites: InvocationProgram;
   readonly effectivePath: (site: InvocationSite) => ValidationIssuePath;

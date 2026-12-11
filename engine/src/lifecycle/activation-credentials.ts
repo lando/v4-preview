@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceName, planDataId } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServiceName, planDataId } from "@lando/sdk/schema";
 import {
   type ApplyResult,
   type EnvironmentValueResolverSession,
@@ -42,9 +42,9 @@ type CredentialPhase =
   | { readonly kind: "residual" | "observe-only" };
 
 export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredentialWorker")(function* (input: {
-  readonly plan: AppPlan;
-  readonly previousPlan?: AppPlan | undefined;
-  readonly desiredPlan?: AppPlan | undefined;
+  readonly plan: AppPlanBase;
+  readonly previousPlan?: AppPlanBase | undefined;
+  readonly desiredPlan?: AppPlanBase | undefined;
   readonly complete?: boolean;
   readonly provider: RuntimeProviderShape;
   readonly session: EnvironmentValueResolverSession;
@@ -53,7 +53,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   const retainedViews = [input.desiredPlan, input.complete === true ? undefined : previousPlan].flatMap(
     (view) => (view?.provider === plan.provider && planDataId(view) === planDataId(plan) ? [view] : []),
   );
-  const retainedIn = (view: AppPlan) =>
+  const retainedIn = (view: AppPlanBase) =>
     Object.values(view.services).filter((service) => plan.services[service.name] === undefined);
   const retained = retainedViews.flatMap(retainedIn);
   const targets = activationDatabaseTargets(plan, retained);

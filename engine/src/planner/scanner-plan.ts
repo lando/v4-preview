@@ -1,4 +1,4 @@
-import { type AppPlan, type ScanPlan, type ScannerConfig, logicalEndpointIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, type ScanPlan, type ScannerConfig, logicalEndpointIdentity } from "@lando/sdk/schema";
 
 import { endpointScanPolicies } from "../services/endpoint-scan.ts";
 import type { ResolvedService } from "./service-types.ts";
@@ -28,7 +28,7 @@ export const resolveScanPlan = (
   service: ScannerConfig | undefined,
 ): ScanPlan => overlay(overlay(defaults, global), service);
 
-export const attachScanPlans = <Plan extends AppPlan>(
+export const attachScanPlans = <Plan extends AppPlanBase>(
   plan: Plan,
   global: ScannerConfig | undefined,
   resolvedServices: ReadonlyArray<Pick<ResolvedService, "name" | "resolution">>,

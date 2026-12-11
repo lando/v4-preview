@@ -2,6 +2,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   type AppPlan,
   PluginManifest,
@@ -34,7 +35,7 @@ export const desired: AppPlan = makeAppPlanFixture({
   networking: { perAppBridge: null },
   primaryService: base.primaryService,
 });
-export const oldBridge: AppPlan = makeAppliedAppPlanFixture({
+export const oldBridge: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...base,
   routes: [],
   networking: {

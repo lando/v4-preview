@@ -14,7 +14,7 @@ import {
   PreStopEvent,
 } from "@lando/sdk/events";
 import type {
-  AppPlan,
+  AppPlanBase,
   ContainerBringDownReceipt,
   FileSyncSessionInfo,
   ServiceShutdownObservation,
@@ -75,12 +75,12 @@ export interface StopAppPreflight {
   readonly fileSyncAvailable: boolean;
   readonly sessions: ReadonlyArray<FileSyncSessionInfo>;
   readonly absentServices: ReadonlySet<string>;
-  readonly retainedWriters?: AppPlan;
+  readonly retainedWriters?: AppPlanBase;
   /**
    * With an unfinished start, the journal is judged against the desired plan, but applied
    * services the desired plan no longer names may still run, so teardown covers both.
    */
-  readonly teardownPlan?: AppPlan;
+  readonly teardownPlan?: AppPlanBase;
 }
 
 /** Verify the provider's saved mount state before any app hook or writer shutdown. */
@@ -225,9 +225,14 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     readonly beforeStop?: Effect.Effect<void, E, EventService>;
     /** The Landofile event plan, when the caller resolved it to lock its volumes first. */
     readonly events?: PreparedLandofileEventPlan;
+    /**
+     * The target hooks and their tooling run from. It carries the desired plan when the caller
+     * resolved one, so a stop never runs the event steps a provider record cannot hold.
+     */
+    readonly eventTarget?: ResolvedAppTarget;
   },
 ): Effect.fn.Return<
-  { readonly result: StopAppResult; readonly plan: AppPlan },
+  { readonly result: StopAppResult; readonly plan: AppPlanBase },
   SdkStopAppError | E,
   StopAppServices
 > {
@@ -244,9 +249,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     sessions,
     absentServices,
   } = preflight;
+  const eventTarget = execution.eventTarget ?? target;
   const resolvedEvents =
     execution.events === undefined
-      ? yield* resolveLandofileEventPlan(target)
+      ? yield* resolveLandofileEventPlan(eventTarget)
       : yield* execution.events.announce.pipe(Effect.as(execution.events.resolved));
   const landofileEvents = resolvedEvents.outcome;
   const eventPlan =

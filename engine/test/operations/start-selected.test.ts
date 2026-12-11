@@ -3,6 +3,8 @@ import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { sameRealpath } from "@lando/paths";
 import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
+  type AppliedAppPlan,
   AbsolutePath,
   type AppPlan,
   PortablePath,
@@ -210,7 +212,7 @@ describe("selected service start route URLs", () => {
   const publicUrl = {
     PUBLIC_URL: { _tag: "RouteText" as const, parts: [{ service: web.name, encoding: "raw" as const }] },
   };
-  const { events: _events, ...recordedBase } = plan;
+  const recordedBase = appliedPlanRecord(plan);
   const appliedApp = (consumer: ServicePlan = redis): AppPlan =>
     makeAppliedAppPlanFixture({
       ...recordedBase,

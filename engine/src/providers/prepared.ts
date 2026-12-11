@@ -1,4 +1,4 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { type ProviderError, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -13,7 +13,7 @@ export const prepareProvider = Effect.fn("RuntimeProvider.prepare")(function* (
   return provider as PreparedRuntimeProvider;
 });
 
-export const selectPreparedProvider = Effect.fn("RuntimeProvider.selectPrepared")(function* (plan: AppPlan) {
+export const selectPreparedProvider = Effect.fn("RuntimeProvider.selectPrepared")(function* (plan: AppPlanBase) {
   const registry = yield* RuntimeProviderRegistry;
   return yield* prepareProvider(yield* registry.select(plan));
 });

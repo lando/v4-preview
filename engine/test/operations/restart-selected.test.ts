@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
   AbsolutePath,
   type AppPlan,
   BUILD_PREPARE_EXTENSION_KEY,
@@ -382,7 +383,7 @@ describe("selected service restart", () => {
     };
     const plannedApp = withAcceleratedBind(twoServicePlan(), redis.name, mount);
     const previous = withAcceleratedBind(twoServicePlan(), redis.name, mount);
-    const { events: _events, ...recordedPrevious } = previous;
+    const recordedPrevious = appliedPlanRecord(previous);
     const applied: AppPlan = {
       ...recordedPrevious,
       fileSync: previous.fileSync.map((entry) => ({ ...entry, engineId: "other-engine" })),

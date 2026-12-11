@@ -116,7 +116,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   never,
   AppPlanner | LandofileService | RuntimeProviderRegistry
 > {
-  if (target.landofile !== undefined)
+  if (target.phase === "desired")
     return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const source = yield* planLandofileEvents(target);
   if (source.kind === "plan")

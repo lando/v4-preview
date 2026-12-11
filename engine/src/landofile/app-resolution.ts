@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  type DesiredAppTarget,
   type ResolvedAppTarget,
   type UserAppResolution,
   type UserLandofileError,
@@ -18,6 +19,7 @@ import {
 import { AppResolveError, LandofileParseError, LandofileVersionConstraintError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type AppPlan,
   type LandoCommandWarning,
   type LandofileShape,
   type LoadScopedLandofile,
@@ -31,7 +33,12 @@ import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { scopedLandofileRuntimeInputs, withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { CORE_VERSION } from "../version.ts";
 
-export type { ResolvedAppTarget, UserLandofileError } from "@lando/landofile/app-resolution";
+export type {
+  AppliedAppTarget,
+  DesiredAppTarget,
+  ResolvedAppTarget,
+  UserLandofileError,
+} from "@lando/landofile/app-resolution";
 export {
   assertUserAppIdNotReserved,
   userAppRef,
@@ -161,17 +168,16 @@ export const planLoadedApp = Effect.fnUntraced(function* (
 
 /** A user target for a plan; activation trusts a `live` plan and replans any other. */
 export const plannedAppTarget = (
-  plan: ResolvedAppTarget["plan"],
+  plan: AppPlan,
   landofile: LoadScopedLandofile,
   capabilities: PlanCapabilitySource,
-) =>
-  ({
-    plan,
-    root: plan.root,
-    app: userAppRef(plan),
-    landofile,
-    ...(capabilities === "live" ? { capabilities } : {}),
-  }) satisfies ResolvedAppTarget;
+): DesiredAppTarget => ({
+  plan,
+  root: plan.root,
+  app: userAppRef(plan),
+  landofile,
+  ...(capabilities === "live" ? { capabilities } : {}),
+});
 
 const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
   const landofile = yield* loadUserLandofile(yield* LandofileService);
@@ -242,7 +248,7 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
   return {
     ...plannedAppTarget(plan, landofile, options.capabilities),
     ...(source === undefined ? {} : { source }),
-  } satisfies ResolvedAppTarget;
+  } satisfies DesiredAppTarget;
 });
 
 export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath, capabilities: PlanCapabilitySource) =>
@@ -260,4 +266,5 @@ export const reloadAppTarget = (
       const reload = desiredTargetAtRoot(AbsolutePath.make(root), options, target.source);
       return options.readOnly ? withReadOnlyLandofile(reload) : reload;
     }),
+    Effect.map((reloaded): DesiredAppTarget => reloaded),
   );

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
+  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -181,7 +182,7 @@ const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape
     ...provider,
     capabilities: { ...provider.capabilities, fileSyncTargets: "prepared-volume" },
     appliedPlans: Effect.sync(() => (appliedPlan === undefined ? [] : [appliedPlan])),
-    prepareFileSyncTargets: (syncPlan: AppPlan) =>
+    prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
       Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
     inspectAppliedFileSync: () =>
       Effect.succeed(

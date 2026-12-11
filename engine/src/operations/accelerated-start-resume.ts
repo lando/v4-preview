@@ -1,7 +1,7 @@
 import { sameRealpath } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { type AppPlan, type AppRef, type ServiceName, fileSyncInvalidationRequired } from "@lando/sdk/schema";
+import { type AppPlanBase, type AppRef, type ServiceName, fileSyncInvalidationRequired } from "@lando/sdk/schema";
 import {
   type AppliedFileSyncInspection,
   type FileSyncEngineShape,
@@ -31,7 +31,7 @@ const resumeError = (record: PendingStart, message: string, cause?: unknown) =>
 
 export const recordedSessionInventory = Effect.fnUntraced(function* (
   app: AppRef,
-  pending: { readonly record: PendingStart; readonly plan: AppPlan },
+  pending: { readonly record: PendingStart; readonly plan: AppPlanBase },
   options: {
     readonly prior?: AppliedFileSyncInspection | undefined;
     readonly engine?: FileSyncEngineShape;
@@ -82,7 +82,7 @@ export const recordedSessionInventory = Effect.fnUntraced(function* (
 
 export const verifyPendingStartResume = Effect.fnUntraced(function* (
   app: AppRef,
-  plan: AppPlan,
+  plan: AppPlanBase,
   services?: readonly ServiceName[],
 ) {
   const record = yield* readPendingAcceleratedStart(app, plan, services);

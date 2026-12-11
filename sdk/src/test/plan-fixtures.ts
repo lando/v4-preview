@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  AppPlanBase,
   AppliedAppPlan,
   CurrentExecutableAppPlan,
   ProviderId,
@@ -30,7 +31,7 @@ const fixtureMetadata = () => ({
  * Overrides replace whole fields. Pass `primaryService: undefined` for a plan
  * with no elected primary service.
  */
-export type AppPlanFixtureOverrides<Plan extends AppPlan = AppPlan> = Omit<
+export type AppPlanFixtureOverrides<Plan extends AppPlanBase = AppPlan> = Omit<
   Partial<Plan>,
   "primaryService"
 > & {

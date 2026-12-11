@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, StateStoreError, appliedStateVersionError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AppId, type AppPlan, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord, AppId, type AppPlan, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
@@ -97,7 +98,7 @@ describe("applied plan cache", () => {
       });
       await Effect.runPromise(cache.rememberPlan(desired, { complete: true }));
       const observed = await Effect.runPromise(cache.resolvePlan(desired.id));
-      const { events: _events, ...record } = desired;
+      const record = appliedPlanRecord(desired);
       const expected = { ...record, extensions: { retainedTooling: { task: "cleanup" } } };
       expect(observed).toEqual(expected);
       expect(written).toEqual(persistent ? [expected] : []);

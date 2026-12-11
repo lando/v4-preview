@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DataStorePlan,
   type VolumeLocator,
   type VolumeRef,
@@ -95,7 +95,7 @@ export const verifyActiveVolumeCoordination = (
     Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider, allowedAbsent)),
   );
 
-export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
+export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
   ActiveLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
@@ -105,7 +105,7 @@ export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
   );
 
 /** The binding of `store` in any scope, as the active coordination currently observes it. */
-export const coordinatedVolume = (plan: AppPlan, store: string) =>
+export const coordinatedVolume = (plan: AppPlanBase, store: string) =>
   ActiveLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
@@ -278,8 +278,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
   E,
   R,
 >(input: {
-  readonly plan: AppPlan;
-  readonly additionalPlans?: ReadonlyArray<AppPlan>;
+  readonly plan: AppPlanBase;
+  readonly additionalPlans?: ReadonlyArray<AppPlanBase>;
   readonly provider: VolumeProvider;
   readonly stateStore: StateStoreShape;
   readonly cachePolicy?: CachePolicy | undefined;
@@ -385,7 +385,7 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
 
 export const adoptPlanDataRoot = (
   provider: Pick<RuntimeProviderShape, "id" | "adoptDataRoot">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   stateStore: StateStoreShape,
 ) =>
   provider.adoptDataRoot?.(plan, (key) =>
@@ -410,8 +410,8 @@ export const withLaunchVolumeCoordination = Effect.fn("Lifecycle.withLaunchVolum
   E,
   R,
 >(input: {
-  readonly plan: AppPlan;
-  readonly additionalPlans?: ReadonlyArray<AppPlan>;
+  readonly plan: AppPlanBase;
+  readonly additionalPlans?: ReadonlyArray<AppPlanBase>;
   readonly provider: PreparedRuntimeProvider;
   readonly stateStore: StateStoreShape;
   readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;

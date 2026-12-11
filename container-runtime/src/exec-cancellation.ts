@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Duration, Effect, Exit, Schema, type Scope } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
@@ -12,7 +12,7 @@ import { exec as transportExec } from "./podman/exec-transport.ts";
 export interface SupervisedExec {
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly target: ExecTarget;
   readonly containerId: string;
   readonly helper: string;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { renderRestartAppResult, restartApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
+  appliedPlanRecord,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -176,7 +177,7 @@ const makeRestartLayer = (
 ) => {
   const plannedApp = options.plannedApp ?? plan;
   // A started app as a provider reports it: every lookup answers the same record, without Landofile events.
-  const { events: _events, ...appliedRecord } = currentTestPlan(plannedApp);
+  const appliedRecord = appliedPlanRecord(currentTestPlan(plannedApp));
   const events: string[] = [];
   const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const applyCalls: Array<{

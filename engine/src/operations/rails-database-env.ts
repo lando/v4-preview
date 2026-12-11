@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ConfigLintViolation,
   type LandoCommandWarning,
   type ServiceName,
@@ -66,7 +66,7 @@ const isAuthoredPostgresService = (
 const isPostgresAdapter = (adapter: string | undefined): boolean =>
   adapter === "postgresql" || adapter === "postgis";
 
-export const planHasRailsService = (plan: Pick<AppPlan, "services">): boolean =>
+export const planHasRailsService = (plan: Pick<AppPlanBase, "services">): boolean =>
   Object.values(plan.services).some(isAuthoredRailsService);
 
 /**
@@ -225,7 +225,7 @@ export const readRailsDatabaseConfig = Effect.fnUntraced(function* (
 });
 
 const selectRailsDatabaseFindings = (
-  plan: Pick<AppPlan, "services" | "primaryService">,
+  plan: Pick<AppPlanBase, "services" | "primaryService">,
   config: RailsDatabaseConfig,
 ): ReadonlyArray<RailsDatabaseFinding> => {
   const railsServices = Object.values(plan.services).filter(isAuthoredRailsService);
@@ -329,7 +329,7 @@ const selectRailsDatabaseFindings = (
 };
 
 export const selectRailsDatabaseWarnings = (
-  plan: Pick<AppPlan, "services" | "primaryService">,
+  plan: Pick<AppPlanBase, "services" | "primaryService">,
   config: RailsDatabaseConfig,
 ): ReadonlyArray<RailsDatabaseWarning> =>
   selectRailsDatabaseFindings(plan, config).map((finding) => ({
@@ -345,7 +345,7 @@ export const selectRailsDatabaseWarnings = (
   }));
 
 export const selectRailsDatabaseLintViolations = (
-  plan: Pick<AppPlan, "services" | "primaryService">,
+  plan: Pick<AppPlanBase, "services" | "primaryService">,
   config: RailsDatabaseConfig,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectRailsDatabaseFindings(plan, config).map((finding) => ({

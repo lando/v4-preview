@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStopError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
 import type { FileSyncError } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Effect } from "effect";
@@ -20,7 +20,7 @@ export const acceleratedStartStopError = (app: AppRef, cause: FileSyncError) =>
 export const readDiscardableStart = (app: AppRef) =>
   readJournal(app).pipe(mapFailures((cause) => acceleratedStartStopError(app, cause)));
 
-export const pendingStartDisposal = Effect.fnUntraced(function* (app: AppRef, plan: AppPlan) {
+export const pendingStartDisposal = Effect.fnUntraced(function* (app: AppRef, plan: AppPlanBase) {
   const attempt = yield* resolvePendingAcceleratedStart(app, plan).pipe(
     mapFailureErrors((cause) => acceleratedStartStopError(app, cause)),
   );

@@ -21,7 +21,7 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { type DatabaseClientCheckState, classifyDatabaseClientResult } from "@lando/sdk/database-creds";
 import { ServiceNotReadyError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DatabaseConnection,
   type ServiceName,
   classifyDataVersionRefusal,
@@ -57,7 +57,7 @@ const classifyCredentialState = (
 
 export interface ReadinessTarget {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServiceName;
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
-import { AbsolutePath, AppId, AppPlan, LandofileShape, PortablePath, ProviderId } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord, AbsolutePath, AppId, AppPlan, LandofileShape, PortablePath, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
@@ -16,14 +17,14 @@ import { validEventNames } from "../../src/planner/event-names.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
 const eventPlan = (): AppPlan => {
-  const { events: _events, ...plan } = makeAppPlanFixture({
+  const plan = appliedPlanRecord(makeAppPlanFixture({
     id: AppId.make("same-app"),
     name: "same-app",
     slug: "same-app",
     root: AbsolutePath.make("/tmp/same-app"),
     provider: ProviderId.make("lando"),
     services: {},
-  });
+  }));
   return plan;
 };
 

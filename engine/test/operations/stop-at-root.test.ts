@@ -221,7 +221,7 @@ const makeHarness = (input: {
       );
     },
     list: Effect.succeed([providerId, otherProviderId]),
-    select: (target?: AppPlan | ProviderId) =>
+    select: (target?: AppPlanBase | ProviderId) =>
       Effect.succeed({
         ...provider,
         id: typeof target === "string" ? target : (target?.provider ?? provider.id),

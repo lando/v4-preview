@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, LoadScopedLandofile, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord,
+  type AppliedAppPlan, AppId, type AppPlan, LoadScopedLandofile, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { openJournal } from "../../src/operations/accelerated-start-journal.ts";
@@ -12,8 +14,8 @@ import { startApp } from "../../src/operations/start.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
 import { stoppedProviderFixtures, stoppedProviderInspection } from "./stopped-provider-support.ts";
 
-const { events: _events, ...recordedBase } = plan;
-const old: AppPlan = makeAppliedAppPlanFixture({
+const recordedBase = appliedPlanRecord(plan);
+const old: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...recordedBase,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
   stores: [

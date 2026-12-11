@@ -1,5 +1,5 @@
 import { basename, dirname, join } from "node:path";
-import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 
 export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
@@ -43,22 +43,22 @@ export const ScratchPlanExtension = Schema.Struct({
 });
 export type ScratchPlanExtension = typeof ScratchPlanExtension.Type;
 
-export const decodeScratchExtension = (plan: Pick<AppPlan, "extensions">): ScratchPlanExtension | undefined =>
+export const decodeScratchExtension = (plan: Pick<AppPlanBase, "extensions">): ScratchPlanExtension | undefined =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(ScratchPlanExtension)(plan.extensions[SCRATCH_EXTENSION_KEY]),
   );
 
 /** New plans carry `projectRoot`. Historical `{ id }` plans do not. */
-export const isManagedScratchPlan = (plan: Pick<AppPlan, "extensions">): boolean =>
+export const isManagedScratchPlan = (plan: Pick<AppPlanBase, "extensions">): boolean =>
   decodeScratchExtension(plan)?.projectRoot !== undefined;
 
-export const scratchProjectRoot = (plan: Pick<AppPlan, "root" | "extensions">): string =>
+export const scratchProjectRoot = (plan: Pick<AppPlanBase, "root" | "extensions">): string =>
   decodeScratchExtension(plan)?.projectRoot ?? String(plan.root);
 
-export const stampScratchExtension = (
-  plan: AppPlan,
+export const stampScratchExtension = <P extends AppPlanBase>(
+  plan: P,
   input: { readonly id: string; readonly projectRoot: AbsolutePath },
-): AppPlan => {
+): P => {
   const existing = decodeScratchExtension(plan);
   return {
     ...plan,

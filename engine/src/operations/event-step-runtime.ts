@@ -6,7 +6,7 @@ import {
   type ToolingInputError,
 } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type { AppPlan, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
 import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
 import type { TieredRedactionValues } from "@lando/sdk/secrets";
 // allow: SIZE_OK - leaf adapters share one private request-scoped redaction, output-tail, and failure context.

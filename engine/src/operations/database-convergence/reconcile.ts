@@ -3,7 +3,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError, type SqlCredentialFailureKind } from "@lando/sdk/errors";
-import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
   type DatabaseCredentialConvergenceRequest,
   type DatabaseCredentialConvergenceResult,
@@ -58,7 +58,7 @@ const changed = (delta: readonly CredentialStep[]) =>
   credentialMembers.filter((member) => delta.some((step) => step.members.includes(member)));
 
 export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly provider: RuntimeProviderShape;
   readonly desired: DatabaseConnection;

@@ -63,7 +63,7 @@ import {
   definePlugin,
 } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   type ProviderCapabilities,
@@ -557,7 +557,7 @@ export interface ProviderLayerOptions {
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
   readonly resolveContainerHelper?: ResolveContainerHelper;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
 }
 
 const makeNoPlanError = noPlanErrorFactory({

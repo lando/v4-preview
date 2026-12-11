@@ -3,7 +3,7 @@ import { APP_LABEL } from "@lando/container-runtime/labels";
 import { sameRealpath } from "@lando/paths";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncSessionSpec,
   fileSyncVolumeName,
   hasStructuralFileSyncCoverage,
@@ -13,17 +13,17 @@ import { Effect } from "effect";
 
 import { inspectAppliedPlan } from "./applied-state.ts";
 
-export const verifiedFileSyncSessions = (plan: AppPlan): ReadonlyArray<FileSyncSessionSpec> | undefined => {
+export const verifiedFileSyncSessions = (plan: AppPlanBase): ReadonlyArray<FileSyncSessionSpec> | undefined => {
   if (!hasStructuralFileSyncCoverage(plan, { pathEquals: sameRealpath })) return undefined;
   return plan.fileSync.map(({ session }) => session);
 };
 
-const expectedVolumeNames = (plan: AppPlan): ReadonlySet<string> =>
+const expectedVolumeNames = (plan: AppPlanBase): ReadonlySet<string> =>
   new Set(
     plan.fileSync.map(({ session }) => fileSyncVolumeName(plan.name, session.service, session.mountKey)),
   );
 
-const syncVolumeEvidence = (body: string, plan: AppPlan): "none" | "accelerated" | "unknown" => {
+const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelerated" | "unknown" => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -58,7 +58,7 @@ const syncVolumeEvidence = (body: string, plan: AppPlan): "none" | "accelerated"
 export const inspectAppliedFileSync = Effect.fnUntraced(function* (
   stateStore: PluginStateStore,
   api: Pick<PodmanApiClient, "request">,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<AppliedFileSyncInspection> {
   const prior = yield* inspectAppliedPlan(stateStore, plan.id);
   if (prior.status === "unreadable" || prior.status === "newer-version")

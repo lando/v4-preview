@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
   type ServicePlan,
   duplicateMountTarget,
@@ -15,7 +15,7 @@ export const mountSuffix = (readOnly: boolean): string => (readOnly ? ":ro" : ""
 
 /** The planner owns sync identities; renderers must never invent a replacement. */
 export const acceleratedMountVolume = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   mount: BindMountPlan,
 ): Result.Result<string, ServiceLoweringError> =>
@@ -57,7 +57,7 @@ export type BindSources = "prepared" | "planned";
 
 /** One traversal preserves the planner's shallow-to-deep order within each API field. */
 export const containerMountIntent = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   sources: BindSources = "prepared",
 ): Result.Result<ContainerMountIntent, ServiceLoweringError> =>
@@ -137,7 +137,7 @@ export const containerMountIntent = (
   });
 
 export const bindMountStrings = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
 ): Result.Result<ReadonlyArray<string>, ServiceLoweringError> =>
   Result.map(containerMountIntent(plan, service), ({ binds }) => binds);

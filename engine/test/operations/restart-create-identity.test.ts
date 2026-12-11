@@ -8,7 +8,8 @@ import {
   fixtureHelperOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
-import { ServiceName, landoAppNetworkName, landoSharedNetworkName } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord, ServiceName, landoAppNetworkName, landoSharedNetworkName } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -38,7 +39,7 @@ const realized = serviceWithArtifact(declared, {
   digest: "sha256:built-fixture",
   origin: "build",
 });
-const { events: _events, ...recordedDesired } = desired;
+const recordedDesired = appliedPlanRecord(desired);
 const applied: AppPlan = {
   ...recordedDesired,
   services: { ...desired.services, [web.name]: realized },

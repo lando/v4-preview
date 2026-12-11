@@ -7,7 +7,9 @@ import {
   ProviderUnavailableError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
-import { type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord,
+  type AppliedAppPlan, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -16,8 +18,8 @@ import { infoApp } from "../../src/operations/info.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-const { events: _events, ...recordedBase } = acceleratedPlan;
-const applied: AppPlan = makeAppliedAppPlanFixture({
+const recordedBase = appliedPlanRecord(acceleratedPlan);
+const applied: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...recordedBase,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
   primaryService: acceleratedPlan.primaryService,

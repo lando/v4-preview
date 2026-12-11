@@ -7,7 +7,7 @@
  * along: an explicit identity owns its own environment, and a root process keeps
  * the image's home.
  */
-import type { AppPlan, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
@@ -79,7 +79,7 @@ export const selectCommandIdentity = (input: SelectCommandIdentityInput): Comman
  */
 export const appliedAppPlan = (
   registry: Context.Service.Shape<typeof RuntimeProviderRegistry>,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ) =>
   registry
     .readAppliedPlanStrict(plan)
@@ -99,7 +99,7 @@ export const appliedAppPlan = (
  * container does not realize.
  */
 export const appliedServicePlanFrom = (
-  applied: AppPlan | undefined,
+  applied: AppPlanBase | undefined,
   serviceName: string,
 ): ServicePlan | undefined =>
   applied === undefined
@@ -108,7 +108,7 @@ export const appliedServicePlanFrom = (
 
 export const appliedServicePlan = (
   registry: Context.Service.Shape<typeof RuntimeProviderRegistry>,
-  plan: AppPlan,
+  plan: AppPlanBase,
   serviceName: string,
 ) =>
   appliedAppPlan(registry, plan).pipe(Effect.map((applied) => appliedServicePlanFrom(applied, serviceName)));

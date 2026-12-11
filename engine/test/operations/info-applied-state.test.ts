@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -97,7 +99,7 @@ describe("info applied-state observation", () => {
   });
 
   test("omits the issue when the targeted strict read returns the applied plan", async () => {
-    const { events: _events, ...recorded } = demoPlan();
+    const recorded = appliedPlanRecord(demoPlan());
     const applied = makeAppliedAppPlanFixture(recorded);
     const result = await runInfo(baseRegistry({ readAppliedPlanStrict: () => Effect.succeed(applied) }));
     expect(result).not.toHaveProperty("appliedStateIssue");

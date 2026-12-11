@@ -14,6 +14,7 @@ import { SSH_AGENT_PLAN_EXTENSION_KEY } from "@lando/engine/subsystems/ssh/inten
 import { withSshAgentOverlay } from "@lando/engine/subsystems/ssh-agent/overlay";
 import type { PodmanApiClient } from "@lando/provider-podman";
 import {
+  type AppliedAppPlan,
   AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
   AppId,
@@ -71,7 +72,7 @@ const toolingSite = {
   expression: "{{ vars.value }}",
   captures: {},
 };
-const basePlan: AppPlan = makeAppliedAppPlanFixture({
+const basePlan: AppliedAppPlan = makeAppliedAppPlanFixture({
   valueModel: 1,
   id: appId,
   name: "Overlay App",
@@ -242,7 +243,7 @@ test("an overlaid plan applied through provider-podman is persisted without the 
     expect.objectContaining({ source: "/tmp/container", target: "/run/lando/host-proxy", readOnly: true }),
   );
   expect(overlaid.services[serviceName]?.environment.GNUPGHOME).toBe("/tmp/lando-gnupg");
-  expect<AppPlan | undefined>(persisted).toEqual(basePlan);
+  expect<AppliedAppPlan | undefined>(persisted).toEqual(basePlan);
 });
 
 test.each(["per-app", "record", "memory"] as const)(
@@ -279,7 +280,7 @@ test.each(["per-app", "record", "memory"] as const)(
         return yield* store.loadAppliedPlanStrict(state, desired.id);
       }).pipe(Effect.provide(AppPlanSanitizerLayer.layer)),
     );
-    expect<AppPlan | undefined>(projected).toEqual(basePlan);
+    expect<AppliedAppPlan | undefined>(projected).toEqual(basePlan);
     expect(desired.events?.["pre-stop"]).toHaveLength(1);
     expect(desired.extensions["@lando/core/invocation-authority"]).toMatchObject({
       sites: expect.arrayContaining([

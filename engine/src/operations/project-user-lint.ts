@@ -1,11 +1,11 @@
-import type { AppPlan, ConfigLintViolation } from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
 
 /**
  * Reports a project user the plan deliberately did not realize. Lint stays
  * quiet for not-applicable services and for a plain unresolved identity; an
  * opt-out and an unsupported provider are choices or limits the author can act on.
  */
-export const projectUserLintFindings = (plan: AppPlan): ConfigLintViolation[] =>
+export const projectUserLintFindings = (plan: AppPlanBase): ConfigLintViolation[] =>
   Object.values(plan.services).flatMap((service) => {
     const explanation = service.projectUserExplanation;
     if (explanation === undefined) return [];

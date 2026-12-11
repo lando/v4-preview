@@ -2,7 +2,7 @@ import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assemb
 import { AppResolveError, FileSyncStartError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ContainerBringDownReceipt,
   type OwnedResourcesCleanupResult,
   type ServiceShutdownObservation,
@@ -46,7 +46,7 @@ export type RetirementReceipt = {
 
 export const validateSelectedRename = (
   target: ResolvedAppTarget,
-  superseded: readonly AppPlan[],
+  superseded: readonly AppPlanBase[],
   selected: boolean,
 ) =>
   selected && superseded.length > 0
@@ -64,7 +64,7 @@ export const validateSelectedRename = (
 export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupersededRealizations")(
   function* (
     target: ResolvedAppTarget,
-    superseded: readonly AppPlan[],
+    superseded: readonly AppPlanBase[],
     execution: {
       readonly provider: RuntimeProviderShape;
       readonly selectedServices?: boolean;
@@ -105,7 +105,10 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
           provider.inspectAppliedFileSync === undefined
             ? undefined
             : yield* provider.inspectAppliedFileSync(old);
-        const prepare = prepareDestroyFileSync({ app, root: old.root, plan: old }, provider);
+        const prepare = prepareDestroyFileSync(
+        { phase: "applied", app, root: old.root, plan: old },
+        provider,
+      );
         const disposal =
           inspected?.status === "accelerated"
             ? yield* prepare.pipe(

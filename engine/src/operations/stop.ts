@@ -129,30 +129,25 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const registry = yield* RuntimeProviderRegistry;
   const stateStore = yield* StateStore;
   let superseded: StoppedRealizations | undefined;
-  let validatedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
+  const requestedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
   const placement = yield* resolveAppPlacement(
-    execution.reconcileApp ?? validatedTarget.app,
-    validatedTarget.plan.provider,
+    execution.reconcileApp ?? requestedTarget.app,
+    requestedTarget.plan.provider,
     yield* TeardownProvider,
   );
   const pending =
-    execution.missingRoot === true ? null : (yield* readDiscardableStart(validatedTarget.app)).pending;
+    execution.missingRoot === true ? null : (yield* readDiscardableStart(requestedTarget.app)).pending;
+  // Teardown acts on the record the provider kept: its services, mounts and identity are what is
+  // running. Hooks and the tooling they call always come from the desired plan (`requestedTarget`),
+  // which stop resolves from the current Landofile rather than from that record.
+  let validatedTarget = requestedTarget;
   if (placement.plan !== undefined && (pending === null || pending.phase === "completed")) {
-    const desired = validatedTarget.plan;
-    const applied = placement.plan;
-    // An applied record never carries Landofile events. A target resolved from its Landofile
-    // keeps that Landofile's steps while the record still describes the same app and provider.
-    const events =
-      validatedTarget.landofile !== undefined &&
-      desired.id === applied.id &&
-      desired.provider === applied.provider
-        ? desired.events
-        : undefined;
-    const plan = events === undefined ? applied : { ...applied, events };
-    validatedTarget =
-      validatedTarget.phase === "applied" && events === undefined
-        ? { ...validatedTarget, plan: applied, root: applied.root }
-        : { ...validatedTarget, phase: "desired", plan, root: applied.root };
+    validatedTarget = {
+      ...requestedTarget,
+      phase: "applied",
+      plan: placement.plan,
+      root: placement.plan.root,
+    };
   }
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
@@ -244,12 +239,13 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     ? stopAppWithPlanUnlocked(validatedTarget, {
         ...stopOptions,
         prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
+        eventTarget: requestedTarget,
       })
     : Effect.gen(function* () {
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
         // needs it under these locks, so it is taken here in order with the rest. Its skip notice
         // waits for the preflight, which must refuse an untrusted stop before anything is published.
-        const events = yield* prepareLandofileEventPlan(validatedTarget);
+        const events = yield* prepareLandofileEventPlan(requestedTarget);
         const eventPlan = events.resolved.plan;
         return yield* withPlanVolumeCoordination({
           plan: validatedTarget.plan,
@@ -269,6 +265,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
             return yield* stopAppWithPlanUnlocked(validatedTarget, {
               ...stopOptions,
               prepared: preflight,
+              eventTarget: requestedTarget,
               events,
             });
           }),

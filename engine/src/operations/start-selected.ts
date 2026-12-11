@@ -1,6 +1,11 @@
 import type { StartAppOptions } from "@lando/sdk/app";
 import type { ServiceStorageResetError } from "@lando/sdk/errors";
-import { type AppPlan, type PreparedFileSyncTarget, isDownRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type PreparedFileSyncTarget,
+  isDownRunStatus,
+} from "@lando/sdk/schema";
 import { BuildOrchestrator, EventService, RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
@@ -62,10 +67,10 @@ const launchSelectedStart = Effect.fnUntraced(function* (
     workerPlan: target.plan,
     reusePolicy: "adopt",
     ...(managed === undefined ? {} : { managed }),
-    use: Effect.fnUntraced(function* (applyPlan, prepareGpgHome) {
+    use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       const builtPlan = yield* withBuildProvider(builds.build(applyPlan), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
-      const readinessPlan: AppPlan = {
+      const readinessPlan: AppPlanBase = {
         ...target.plan,
         services: { ...target.plan.services, ...runtimePlan.services },
       };

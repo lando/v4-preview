@@ -66,7 +66,7 @@ import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   type ProviderCapabilities,
@@ -155,7 +155,7 @@ export interface ProviderLayerOptions {
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly appliedPlanState?: PluginStateStore;
   readonly appliedPlanStateDir?: string;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
   /** Lando user-data root; file-mode bind copies live beneath it. */
   readonly userDataRoot?: string;
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */

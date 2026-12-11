@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlan, type PortablePath, orderMounts } from "@lando/sdk/schema";
+import { type AppPlanBase, type PortablePath, orderMounts } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -14,11 +14,11 @@ const contains = (root: string, source: string): boolean => {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
 
-export const addScratchCwdMount = (
-  plan: AppPlan,
+export const addScratchCwdMount = <P extends AppPlanBase>(
+  plan: P,
   containerTarget: PortablePath,
   hostCwd: string,
-): AppPlan | undefined => {
+): P | undefined => {
   const service = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
   if (service === undefined) return undefined;
   const replaced = service.mounts.find((mount) => mount.target === containerTarget);
@@ -52,11 +52,11 @@ export const addScratchCwdMount = (
   };
 };
 
-export const rebindScratchAppMounts = (
-  plan: AppPlan,
+export const rebindScratchAppMounts = <P extends AppPlanBase>(
+  plan: P,
   hostCwd: string,
   projectRoot: string = String(plan.root),
-): AppPlan => {
+): P => {
   const path = rootPathApi(projectRoot);
   const removedSessions = new Set<string>();
   const services = Object.fromEntries(
@@ -107,8 +107,8 @@ const sourceContained = async (root: string, source: string): Promise<boolean> =
   }
 };
 
-export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* (
-  plan: AppPlan,
+export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <P extends AppPlanBase>(
+  plan: P,
   suppressRelative: boolean,
   projectRoot: string = String(plan.root),
 ) {

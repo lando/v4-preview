@@ -1,7 +1,12 @@
 import { Context, type Effect, type Stream } from "effect";
 
 import type { EventError, ToolingCompileError, ToolingExecError } from "../errors/index.ts";
-import type { AppPlan, Environment, HostTerminal, RendererCapabilities } from "../schema/index.ts";
+import type {
+  AppPlanBase,
+  Environment,
+  HostTerminal,
+  RendererCapabilities,
+} from "../schema/index.ts";
 import type { ProviderError, RuntimeProviderShape } from "./provider.ts";
 
 /**
@@ -143,7 +148,7 @@ export class ToolingEngine extends Context.Service<
     readonly id: string;
     readonly run: (
       invocation: ToolingInvocation,
-      plan: AppPlan,
+      plan: AppPlanBase,
       provider: RuntimeProviderShape,
     ) => Effect.Effect<ToolingEngineResult, ProviderError | ToolingCompileError | ToolingExecError>;
   }

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord,
+  type AppliedAppPlan, AbsolutePath, AppId, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -79,7 +81,7 @@ test("AppPlanSanitizer delegates host-proxy persistence sanitization", async () 
   );
 
   // Then
-  const { events: _events, ...expected } = stripHostProxyRunLando(fixturePlan);
+  const expected = appliedPlanRecord(stripHostProxyRunLando(fixturePlan));
   expect(sanitized).toEqual(expected);
   expect(sanitized.services[service.name]?.serviceTypeId).toBe("derived-web");
   expect(sanitized.services[service.name]?.mounts).toEqual([

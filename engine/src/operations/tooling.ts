@@ -13,6 +13,7 @@ import {
   type ToolingInputError,
 } from "@lando/sdk/errors";
 import type {
+  AppPlan,
   Environment,
   HostTerminal,
   ToolingInputRevision,
@@ -126,10 +127,12 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     if (scriptResult !== undefined) return scriptResult;
   }
 
+  // Tooling is authored configuration, so a handle that only holds applied state plans the
+  // Landofile it loaded rather than running declared tasks against a recorded plan.
   const planResult =
-    target === undefined
-      ? yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }))
-      : Result.succeed(target.plan);
+    target?.phase === "desired"
+      ? Result.succeed(target.plan)
+      : yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }));
   if (Result.isFailure(planResult)) {
     if (appRoot !== undefined) {
       const scriptResult = yield* runBunShellTooling(options, appRoot);

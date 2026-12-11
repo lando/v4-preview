@@ -1,6 +1,7 @@
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import type { AppliedStateVersionError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -141,7 +142,7 @@ export const appliedClientFixture = (
     input.appliedServiceTypeId === null ? undefined : (input.appliedServiceTypeId ?? service.serviceTypeId);
   const { serviceTypeId: _declaration, ...serviceWithoutDeclaration } = service;
   // Applied evidence intentionally accepts invalid declarations for refusal tests.
-  const { events: _events, ...recordedBase } = base;
+  const recordedBase = appliedPlanRecord(base);
   const applied: AppPlan = {
     ...recordedBase,
     id: input.applied === "id" ? AppId.make("other") : base.id,

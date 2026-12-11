@@ -600,18 +600,18 @@ export const AppPlanBase = Schema.Struct(appPlanBaseFields).annotate({
 });
 export type AppPlanBase = typeof AppPlanBase.Type;
 
-const eventsPlanField = Schema.optionalKey(EventsPlan).annotate({
+const eventsPlanField = EventsPlan.annotate({
   description:
-    "Effective event steps resolved from current project and host configuration, never applied state.",
+    "Effective event steps resolved from the current project and host configuration; every desired plan carries this field and provider applied state never records it.",
 });
 
 export const AppPlan = Schema.Struct({
   ...appPlanBaseFields,
   /**
-   * Effective Landofile `events:` and `config.yml hostEvents` steps compiled
-   * by the planner. Omitted on hand-built plans. Provider applied state never
-   * records it: lifecycle operations resolve Landofile events from the current
-   * Landofile, not from what was applied.
+   * Effective Landofile `events:` and `config.yml hostEvents` steps compiled by the
+   * planner. Required, so a desired plan that runs no hooks says so with `{}`: a plan
+   * without this field is applied state (`AppliedAppPlan`), and lifecycle operations
+   * resolve Landofile events from the current Landofile, never from a provider record.
    */
   events: eventsPlanField,
 }).annotate({
@@ -630,6 +630,16 @@ export const AppliedAppPlan = Schema.Struct({
   description: "Provider realization without invocation-time event hooks.",
 });
 export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: never };
+/**
+ * A plan whose provenance the reader does not know: a desired plan carries its event steps,
+ * an applied record does not. Boundaries that must round-trip either variant (lifecycle event
+ * payloads, worker transport, scratch records) use this union instead of assuming one.
+ */
+export const AnyAppPlan = Schema.Union([AppliedAppPlan, AppPlan]).annotate({
+  identifier: "AnyAppPlan",
+  description: "A desired plan or the applied record a provider kept of realizing it.",
+});
+export type AnyAppPlan = typeof AnyAppPlan.Type;
 
 /**
  * The applied record for `plan`: the same topology without the invocation-time event

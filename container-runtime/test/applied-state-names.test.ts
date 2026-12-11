@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
-import { AppPlan, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import {
+  AppliedAppPlan, AppPlan, ServiceName, planAppIdentity } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { migrateAppliedPlansRecordWithCoordinate } from "../src/applied-state-migrate.ts";
 import { plan, service } from "./fixtures/environment-values.ts";
 
-const encoded = Schema.encodeSync(AppPlan)(plan);
-const web = Schema.encodeSync(AppPlan)(plan).services[service.name];
+const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
+const web = Schema.encodeSync(AppliedAppPlan)(plan).services[service.name];
 if (web === undefined) throw new Error("Missing fixture service");
 const legacy = {
   ...encoded,
@@ -33,7 +34,7 @@ test.each([1, 2, 3])("migrates v%s names without changing other persisted fields
   const result = migrateAppliedPlan(legacy, version);
 
   if (result === null) throw new Error("Historical names did not migrate");
-  expect(Schema.encodeSync(AppPlan)(result)).toEqual({
+  expect(Schema.encodeSync(AppliedAppPlan)(result)).toEqual({
     ...legacy,
     services: {
       ...legacy.services,
@@ -80,7 +81,7 @@ test("carries v4 plans forward unchanged", () => {
   const result = migrateAppliedPlan(encoded, 4);
 
   if (result === null) throw new Error("v4 plan did not migrate");
-  expect(Schema.encodeSync(AppPlan)(result)).toEqual(encoded);
+  expect(Schema.encodeSync(AppliedAppPlan)(result)).toEqual(encoded);
   expect(migrateAppliedPlansRecordWithCoordinate({ [encoded.id]: encoded }, 4)).not.toBeTypeOf("string");
 });
 
@@ -88,7 +89,7 @@ test("carries v5 plans forward unchanged", () => {
   const result = migrateAppliedPlan(encoded, 5);
 
   if (result === null) throw new Error("v5 plan did not migrate");
-  expect(Schema.encodeSync(AppPlan)(result)).toEqual(encoded);
+  expect(Schema.encodeSync(AppliedAppPlan)(result)).toEqual(encoded);
   expect(migrateAppliedPlansRecordWithCoordinate({ [encoded.id]: encoded }, 5)).not.toBeTypeOf("string");
 });
 

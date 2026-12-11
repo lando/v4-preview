@@ -81,7 +81,7 @@ const observedAdminer = (
 
 /** The provider record as a fresh read sees it after every successful apply. */
 const appliedRecord = (initial: AppPlan) => {
-  const { events: _events, ...realized } = initial;
+  const realized = appliedPlanRecord(initial);
   let persisted: AppliedAppPlan | undefined = realized;
   const cache = makeAppliedPlanCache({
     providerId: plan.provider,

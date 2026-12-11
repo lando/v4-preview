@@ -12,6 +12,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -238,7 +239,7 @@ describe("BunDataMover.layer call-time provider", () => {
     async (broken) => {
       const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-selected-"));
       const target = resolve(dir, "selected.txt");
-      const plan: AppPlan = makeAppliedAppPlanFixture({
+      const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
         valueModel: 1,
         id: broken === "data-id" || broken === "stale-service-id" ? AppId.make("renamed") : app,
         name: "Data app",

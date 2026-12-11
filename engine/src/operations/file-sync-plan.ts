@@ -1,7 +1,7 @@
 import { sameRealpath } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { type AppPlan, type FileSyncSessionSpec, hasStructuralFileSyncCoverage } from "@lando/sdk/schema";
+import { type AppPlanBase, type FileSyncSessionSpec, hasStructuralFileSyncCoverage } from "@lando/sdk/schema";
 import type { AppliedFileSyncInspection } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { acquireFileSyncEngine, requireFileSyncPlanCapabilities } from "./file-sync-acquire.ts";
@@ -9,7 +9,7 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 
 export const hasCompleteFileSyncCoverage = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   specs: readonly FileSyncSessionSpec[] = plan.fileSync.map(({ session }) => session),
 ): boolean => hasStructuralFileSyncCoverage(plan, { sessions: specs, pathEquals: sameRealpath });
 
@@ -19,7 +19,7 @@ export const hasCompleteFileSyncCoverage = (
  * service that already has a session are a settings change and must rotate.
  */
 export const fileSyncPriorIsCompatibleWithDesired = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   priorSessions: readonly FileSyncSessionSpec[],
 ): boolean => {
   if (priorSessions.length === 0) return false;
@@ -60,7 +60,7 @@ export const guardOrdinaryFileSyncFallback = Effect.fnUntraced(function* (
   );
 });
 
-export const preflightSelectedStartFileSync = Effect.fnUntraced(function* (plan: AppPlan, applied?: AppPlan) {
+export const preflightSelectedStartFileSync = Effect.fnUntraced(function* (plan: AppPlanBase, applied?: AppPlanBase) {
   const saved = applied?.fileSync ?? [];
   const selected = saved.filter(({ session }) => Object.hasOwn(plan.services, session.service));
   const priorEngine = saved[0]?.engineId;
@@ -82,7 +82,7 @@ export const preflightSelectedStartFileSync = Effect.fnUntraced(function* (plan:
   }
 });
 
-export const withOrdinaryMounts = (plan: AppPlan): AppPlan => ({
+export const withOrdinaryMounts = <P extends AppPlanBase>(plan: P): P => ({
   ...plan,
   services: Object.fromEntries(
     Object.entries(plan.services).map(([name, service]) => [
@@ -100,8 +100,8 @@ export const withOrdinaryMounts = (plan: AppPlan): AppPlan => ({
   fileSync: [],
 });
 
-export const resolveFileSyncMountPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const resolveFileSyncMountPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   inspectPrior?: () => Effect.Effect<AppliedFileSyncInspection, unknown>,
 ) {
   const bundle = yield* fileSyncBundle(plan);

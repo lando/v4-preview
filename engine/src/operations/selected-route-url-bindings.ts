@@ -1,11 +1,11 @@
 import { RouteUrlBindingError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { PreparedRouteUrls } from "../lifecycle/route-url-bindings.ts";
 import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
 
 /** Each route target an applied consumer outside the selection reads, with the facts it binds. */
-export const retainedRouteReferences = (applied: AppPlan | undefined, selected: AppPlan) =>
+export const retainedRouteReferences = (applied: AppPlanBase | undefined, selected: AppPlanBase) =>
   applied === undefined
     ? []
     : Object.values(applied.services).flatMap((consumer) =>
@@ -22,7 +22,7 @@ export const retainedRouteReferences = (applied: AppPlan | undefined, selected: 
 export const refuseRetainedRouteConsumers = Effect.fn("Activation.refuseRetainedRouteConsumers")(
   function* (input: {
     readonly retained: ReturnType<typeof retainedRouteReferences>;
-    readonly runtimePlan: AppPlan;
+    readonly runtimePlan: AppPlanBase;
     readonly proof: PreparedRouteUrls | undefined;
     readonly operation: "start" | "restart" | "rebuild";
   }) {

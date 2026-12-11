@@ -3,7 +3,9 @@ import { rmSync } from "node:fs";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord,
+  type AppliedAppPlan, type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
   makeAppliedAppPlanFixture,
@@ -16,8 +18,8 @@ import { type InfoAppOptions, infoApp } from "../../src/operations/info.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const removed = ServiceName.make("removed");
-const { events: _events, ...recordedBase } = plan;
-const applied: AppPlan = makeAppliedAppPlanFixture({
+const recordedBase = appliedPlanRecord(plan);
+const applied: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...recordedBase,
   services: {
     [web.name]: makeServicePlanFixture({ ...web, command: ["node", "applied.js"] }),

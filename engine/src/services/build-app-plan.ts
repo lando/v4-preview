@@ -1,4 +1,4 @@
-import type { AppPlan, BuildStep, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, BuildStep, ServicePlan } from "@lando/sdk/schema";
 import { ServiceBuildStepAdvisory } from "@lando/sdk/services";
 import { Graph, Result, Schema } from "effect";
 
@@ -154,7 +154,7 @@ export const appStepBatches = (steps: ReadonlyArray<AppStep>): AppStepBatchPlan 
 };
 
 /** A parked service's steps wait for its next ordinary start, which gives it a new container. */
-const stepsOf = (plan: AppPlan, advisory: boolean): ReadonlyArray<AppStep> =>
+const stepsOf = (plan: AppPlanBase, advisory: boolean): ReadonlyArray<AppStep> =>
   Object.values(plan.services).flatMap((service) => {
     if (service.parked === true) return [];
     const intents = appBuildIntents(service, advisory);
@@ -162,10 +162,10 @@ const stepsOf = (plan: AppPlan, advisory: boolean): ReadonlyArray<AppStep> =>
   });
 
 /** The app steps the build phase shows and schedules. */
-export const appSteps = (plan: AppPlan): ReadonlyArray<AppStep> => stepsOf(plan, false);
+export const appSteps = (plan: AppPlanBase): ReadonlyArray<AppStep> => stepsOf(plan, false);
 
 /** Steps that run quietly beside the build phase; see `runAdvisoryAppSteps`. */
-export const advisoryAppSteps = (plan: AppPlan): ReadonlyArray<AppStep> => stepsOf(plan, true);
+export const advisoryAppSteps = (plan: AppPlanBase): ReadonlyArray<AppStep> => stepsOf(plan, true);
 
 export const providerCommand = (command: AppStep["command"]) => ({
   command: command.command,

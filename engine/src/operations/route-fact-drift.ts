@@ -1,4 +1,4 @@
-import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { RouteFacts } from "./connection-url.ts";
@@ -12,7 +12,7 @@ export const ROUTE_URL_DRIFT_CODE = "LANDO_ROUTE_URL_DRIFT";
  * left out: there is nothing to compare. Only targets resolved for this invocation are checked.
  */
 export const routeFactDriftWarnings = (
-  applied: AppPlan,
+  applied: AppPlanBase,
   current: Readonly<Record<string, RouteFacts>>,
 ): readonly LandoCommandWarning[] =>
   Object.values(applied.services).flatMap((consumer) =>
@@ -44,5 +44,5 @@ export const routeFactDriftWarnings = (
   );
 
 /** Publishes each drift: the invocation's collector reports one per condition and source. */
-export const publishRouteFactDrift = (applied: AppPlan, current: Readonly<Record<string, RouteFacts>>) =>
+export const publishRouteFactDrift = (applied: AppPlanBase, current: Readonly<Record<string, RouteFacts>>) =>
   publishCommandWarnings(routeFactDriftWarnings(applied, current));

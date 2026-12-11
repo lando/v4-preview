@@ -18,6 +18,7 @@ import {
   ProxySetupError,
 } from "@lando/core/errors";
 import {
+  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -2478,7 +2479,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.sync(() => {
           order.push("prepare");
           return { targets: preparedFileSyncTargets(syncPlan) };
@@ -2649,7 +2650,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       isAvailable: Effect.succeed(true),
       setup: () => Effect.void,
@@ -2803,7 +2804,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       isAvailable: Effect.succeed(true),
       setup: () => Effect.void,
@@ -2959,7 +2960,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({
           targets: preparedFileSyncTargets(syncPlan),
         }),
@@ -3131,7 +3132,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({
           targets: preparedFileSyncTargets(syncPlan),
         }),
@@ -3333,7 +3334,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({
           targets: preparedFileSyncTargets(syncPlan),
         }),
@@ -3526,7 +3527,7 @@ describe("lando start", () => {
       platform: "linux",
       capabilities: { ...capabilities, fileSyncTargets: "prepared-volume" },
       inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-      prepareFileSyncTargets: (syncPlan: AppPlan) =>
+      prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
         Effect.succeed({
           targets: preparedFileSyncTargets(syncPlan),
         }),

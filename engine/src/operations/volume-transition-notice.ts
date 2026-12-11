@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import {
-  type AppPlan,
+  type AppPlanBase,
   BUILD_PREPARE_EXTENSION_KEY,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   BuildPrepareJob,
@@ -86,8 +86,8 @@ const below = (target: string, parent: string): boolean =>
   target !== parent && target.startsWith(`${parent.replace(/\/+$/u, "")}/`);
 
 export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTransitionNotices")(function* (
-  applied: AppPlan | undefined,
-  desired: AppPlan,
+  applied: AppPlanBase | undefined,
+  desired: AppPlanBase,
   discardedStores?: ReadonlySet<string>,
 ) {
   if (applied === undefined) return;
@@ -213,8 +213,8 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
 export const publishPlacementVolumeTransitionNotices = Effect.fn(
   "AppOperation.placementVolumeTransitionNotices",
 )(function* (
-  placement: { readonly plan: AppPlan | undefined; readonly superseded: readonly AppPlan[] },
-  desired: AppPlan,
+  placement: { readonly plan: AppPlanBase | undefined; readonly superseded: readonly AppPlanBase[] },
+  desired: AppPlanBase,
   discardedStores?: ReadonlySet<string>,
 ) {
   for (const applied of [

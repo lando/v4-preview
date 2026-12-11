@@ -18,6 +18,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
+  type AppPlanBase,
   type BringDownOptions,
   type BringDownOutcome,
   type LandofileShape,
@@ -26,6 +28,7 @@ import {
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -41,6 +44,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  makeAppPlanFixture,
   makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
@@ -174,8 +178,8 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string) =>
-  makeAppliedAppPlanFixture({
+const planAt = (root: string): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("applied-teardown"),
     name: "applied-teardown",
     slug: "applied-teardown",
@@ -228,7 +232,7 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 const makeLayer = (input: {
-  readonly appliedPlan?: AppPlan;
+  readonly appliedPlan?: AppPlanBase;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -263,7 +267,7 @@ const makeLayer = (input: {
   const desiredLoads: string[] = [];
   const evidenceRoots: string[] = [];
   const published: LandoEvent[] = [];
-  let appliedPlan = input.appliedPlan;
+  let appliedPlan = input.appliedPlan === undefined ? undefined : appliedPlanRecord(input.appliedPlan);
   const inspectStatus = input.inspectStatus;
   let runtimeRunning = input.idleRuntime !== true;
   let runtimePreparations = 0;

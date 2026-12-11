@@ -1,5 +1,5 @@
 import { orDieWithRole } from "@lando/sdk/command-result";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecTarget, ProviderError } from "@lando/sdk/services";
 import { type Cause, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
 import type { ProviderErrorContext } from "./engine-api.ts";
@@ -31,7 +31,7 @@ const CLEANUP_BUDGET = "6 seconds";
  * same engine requests, the same cancellation, and the same host-death behaviour.
  */
 export const supervisedExecStream = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   options: ExecSupervisionOptions,

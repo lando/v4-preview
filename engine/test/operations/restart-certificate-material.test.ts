@@ -13,6 +13,7 @@ import {
 import { makeLandoPaths } from "@lando/paths";
 import type { CertificatePair } from "@lando/sdk/certificates";
 import {
+  appliedPlanRecord,
   type AppPlan,
   CertificateName,
   PortablePath,
@@ -93,7 +94,7 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
       primaryService: plan.primaryService,
     });
     const realized = serviceWithArtifact(declared, { providerId: plan.provider, ref: "node:22-alpine" });
-    const { events: _events, ...recordedDesired } = desired;
+    const recordedDesired = appliedPlanRecord(desired);
     const applied: AppPlan = {
       ...recordedDesired,
       services: { [web.name]: realized },

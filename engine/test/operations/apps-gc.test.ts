@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  appliedPlanRecord,
   type AppliedAppPlan,
   AbsolutePath,
   AppId,
@@ -41,7 +42,7 @@ import { makeHarness, plan } from "./start-progress-topology-support.ts";
 const providerId = ProviderId.make("lando");
 const at = (name: string): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-${name}`);
-  const { events: _events, ...recordedBase } = plan;
+  const recordedBase = appliedPlanRecord(plan);
   return makeAppliedAppPlanFixture({
     ...recordedBase,
     id: AppId.make(name),

@@ -8,6 +8,7 @@ import {
 } from "@lando/container-runtime/provider-assembly";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import {
+  appliedPlanRecord,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -95,7 +96,7 @@ const fixtureAt = (directory: string) => {
 };
 
 export const webFor = (plan: AppPlan): AppPlan => {
-  const { events: _events, ...webPlan } = makeAppPlanFixture({
+  const webPlan = appliedPlanRecord(makeAppPlanFixture({
     ...plan,
     services: {
       [ServiceName.make("web")]: makeServicePlanFixture({
@@ -108,6 +109,6 @@ export const webFor = (plan: AppPlan): AppPlan => {
       }),
     },
     primaryService: plan.primaryService,
-  });
+  }));
   return webPlan;
 };

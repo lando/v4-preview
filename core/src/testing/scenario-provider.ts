@@ -12,7 +12,7 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import type { ScenarioProps } from "@lando/sdk/docs/components";
 import { ProxyApplyError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, ProviderId } from "@lando/sdk/schema";
 import {
   RouterService,
   RuntimeProviderRegistry,
@@ -38,7 +38,7 @@ const canonicalPath = (path: string): Effect.Effect<string> =>
     ),
   );
 
-const planAppRoot = (plan: AppPlan): string => plan.identity?.appRoot ?? plan.root;
+const planAppRoot = (plan: AppPlanBase): string => plan.identity?.appRoot ?? plan.root;
 
 const planMatchesRoot = (appRoot: string, root: string): boolean => {
   const child = relative(appRoot, root);

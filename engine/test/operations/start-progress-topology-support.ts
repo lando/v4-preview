@@ -12,7 +12,6 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
-  AppPlan as AppPlanSchema,
   type AppRef,
   type AppliedAppPlan,
   AppliedAppPlan as AppliedAppPlanSchema,
@@ -26,7 +25,9 @@ import {
 import {
   AppPlanner,
   type ApplyOptions,
+  type BuildAppOptions,
   BuildOrchestrator,
+  type BuildOptions,
   type DataMover,
   EventService,
   type FileSyncEngine,
@@ -100,7 +101,7 @@ export const web: ServicePlan = makeServicePlanFixture({
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
 process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const { events: _events, ...planWithoutEvents } = makeExecutableAppPlanFixture({
+export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),
   name: "test-start",
   slug: "test-start",
@@ -114,7 +115,6 @@ const { events: _events, ...planWithoutEvents } = makeExecutableAppPlanFixture({
   primaryService: web.name,
   services: { [web.name]: web },
 });
-export const plan: AppPlan = planWithoutEvents;
 
 export const byTag = <T extends LandoEvent["_tag"]>(events: ReadonlyArray<LandoEvent>, tag: T) =>
   events.filter((event): event is Extract<LandoEvent, { readonly _tag: T }> => event._tag === tag);
@@ -125,9 +125,15 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
     .filter((parentId) => parentId.startsWith("start-"));
 
 /** Round-trips a plan through JSON the way provider applied state does, dropping Landofile events. */
-export const appliedPlanRecord = ({ events: _events, ...plan }: AppPlan): AppliedAppPlan =>
+export const appliedPlanRecord = (plan: AppPlanBase): AppliedAppPlan =>
   Schema.decodeUnknownSync(AppliedAppPlanSchema)(
-    JSON.parse(JSON.stringify(Schema.encodeSync(AppPlanSchema)(plan))),
+    JSON.parse(
+      JSON.stringify(
+        Schema.encodeSync(AppliedAppPlanSchema)(
+          "events" in plan ? (({ events: _events, ...record }) => record)(plan) : plan,
+        ),
+      ),
+    ),
   );
 
 export const makeHarness = (
@@ -156,13 +162,13 @@ export const makeHarness = (
     readonly destroyEffect?: Effect.Effect<void, ProviderUnavailableError>;
     readonly onRemoveRoutes?: () => void;
     readonly afterApplyRoutes?: Effect.Effect<void>;
-    readonly onPrepareFileSync?: (plan: AppPlan) => void;
+    readonly onPrepareFileSync?: (plan: AppPlanBase) => void;
     readonly preparedFileSyncTargets?: (
-      plan: AppPlan,
+      plan: AppPlanBase,
     ) => ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>;
-    readonly onBuild?: (plan: AppPlan, options?: { readonly refresh?: boolean }) => void;
-    readonly buildResult?: (plan: AppPlan) => AppPlan;
-    readonly onBuildApp?: (plan: AppPlan, options?: { readonly force?: boolean }) => void;
+    readonly onBuild?: (plan: AppPlanBase, options?: { readonly refresh?: boolean }) => void;
+    readonly buildResult?: <P extends AppPlanBase>(plan: P) => P;
+    readonly onBuildApp?: (plan: AppPlanBase, options?: { readonly force?: boolean }) => void;
     readonly onPublish?: (event: LandoEvent) => Effect.Effect<void, EventError>;
     readonly providerCanPrepareFileSync?: boolean;
     readonly providerCanInspectFileSync?: boolean;
@@ -271,7 +277,7 @@ export const makeHarness = (
     ...(options.providerCanPrepareFileSync === false
       ? {}
       : {
-          prepareFileSyncTargets: (syncPlan: AppPlan) =>
+          prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
             Effect.sync(() => {
               options.onPrepareFileSync?.(syncPlan);
               return {
@@ -530,12 +536,14 @@ export const makeHarness = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (appPlan, buildOptions) =>
+        // The orchestrator contract is generic over the plan it is handed; this double returns the
+        // same plan kind it received so a desired plan stays desired through a build.
+        build: <P extends AppPlanBase>(appPlan: P, buildOptions?: BuildOptions) =>
           Effect.sync(() => {
             options.onBuild?.(appPlan, buildOptions);
             return options.buildResult?.(appPlan) ?? appPlan;
           }),
-        buildApp: (appPlan, buildAppOptions) =>
+        buildApp: <P extends AppPlanBase>(appPlan: P, buildAppOptions?: BuildAppOptions) =>
           Effect.sync(() => {
             options.onBuildApp?.(appPlan, buildAppOptions);
           }),

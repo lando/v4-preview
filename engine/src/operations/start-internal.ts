@@ -12,7 +12,7 @@ import {
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -35,7 +35,11 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Option } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
-import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
+import {
+  type DesiredAppTarget,
+  type ResolvedAppTarget,
+  withTargetPlan,
+} from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { type PreparedRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
@@ -118,7 +122,7 @@ export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
 export const preflightStartAppDrain = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   stopPreflight?: StopAppPreflight,
-  selected?: AppPlan,
+  selected?: AppPlanBase,
 ) {
   const execution = selected ?? target.plan;
   const services =
@@ -227,7 +231,7 @@ type DatabaseCredentialSession = Effect.Success<ReturnType<typeof openDatabaseCr
 type PendingAcceleratedStart = Effect.Success<ReturnType<typeof prepareAcceleratedStart>>["pendingStart"];
 
 export const preflightAppLaunch = Effect.fnUntraced(function* (
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   provider: PreparedRuntimeProvider,
   services?: readonly ServiceName[],
   certificates?: PreparedCertificates,
@@ -295,7 +299,7 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
 });
 
 export const announceAppLaunch = Effect.fnUntraced(function* (input: {
-  readonly target: ResolvedAppTarget;
+  readonly target: DesiredAppTarget;
   readonly plan: AppPlan;
   readonly options: StartAppOptions;
   readonly services?: readonly ServiceName[];
@@ -497,7 +501,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
 });
 
 export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
-  readonly target: ResolvedAppTarget;
+  readonly target: DesiredAppTarget;
   readonly plan: AppPlan;
   readonly services?: readonly ServiceName[];
 }) {
@@ -549,7 +553,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
     workerPlan: plan,
     reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
-    use: Effect.fnUntraced(function* (applyPlan, prepareGpgHome) {
+    use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       const builtPlan = yield* withBuildProvider(builds.build(applyPlan, execution.buildOptions), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       return yield* withGlobalConsumerAdmission(

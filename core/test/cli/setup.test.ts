@@ -3347,7 +3347,7 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-      select: (plan?: AppPlan | ProviderId) => {
+      select: (plan?: AppPlanBase | ProviderId) => {
         selectedProvider = typeof plan === "string" ? plan : plan?.provider;
         return Effect.succeed(provider);
       },
@@ -3804,7 +3804,7 @@ describe("meta:setup command", () => {
           ProviderId.make("docker"),
           ProviderId.make("podman"),
         ]),
-        select: (plan?: AppPlan | ProviderId) => {
+        select: (plan?: AppPlanBase | ProviderId) => {
           observed.providerId = typeof plan === "string" ? plan : plan?.provider;
           return Effect.succeed(provider);
         },

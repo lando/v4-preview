@@ -1,7 +1,7 @@
 import { join, posix } from "node:path";
 import { sameRealpath } from "@lando/paths";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncInfo,
   FileSyncPolicyInfo,
   type FileSyncPolicyReason,
@@ -29,7 +29,7 @@ const matchesReason = (
   }
 };
 
-export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[]): FileSyncPolicyInfo => {
+export const projectFileSyncPolicy = (plan: AppPlanBase, services?: readonly string[]): FileSyncPolicyInfo => {
   const bundle = normalizeFileSyncBundle(plan);
   const valid = Result.isSuccess(bundle);
   const engineId = valid && bundle.success.kind === "accelerated" ? bundle.success.id : undefined;
@@ -116,8 +116,8 @@ export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[
 };
 
 export const projectFileSyncInfo = (
-  planned: AppPlan | undefined,
-  applied: AppPlan | undefined,
+  planned: AppPlanBase | undefined,
+  applied: AppPlanBase | undefined,
   services?: readonly string[],
 ): FileSyncInfo => {
   const plannedPolicy = planned === undefined ? undefined : projectFileSyncPolicy(planned, services);

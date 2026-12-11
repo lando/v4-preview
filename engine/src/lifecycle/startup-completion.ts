@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, type GlobalAppError, ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlan, type RouterConfig, type ServicePlan, isDownRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type RouterConfig, type ServicePlan, isDownRunStatus } from "@lando/sdk/schema";
 import type { BuildOrchestrator, RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
@@ -30,12 +30,12 @@ type UserStart = Readiness & {
 type Selected = Readiness & {
   readonly routeUrls?: PreparedRouteUrls | undefined;
   readonly policy: "selected" | "selected-start";
-  readonly selectedPlan: AppPlan;
+  readonly selectedPlan: AppPlanBase;
   /**
    * The composed route table, including unselected applied routes. Completion publishes only the
    * routes of services that are up; the applied record keeps the whole table.
    */
-  readonly routePlan: AppPlan;
+  readonly routePlan: AppPlanBase;
   readonly builds: typeof BuildOrchestrator.Service;
   readonly router: RouterServiceShape;
   readonly events: ProgressEmitter;
@@ -57,7 +57,7 @@ export type GlobalGroups<E> = {
   readonly provider: Readiness["provider"];
   readonly router: RouterServiceShape;
   readonly outcome: {
-    readonly builtPlan: AppPlan;
+    readonly builtPlan: AppPlanBase;
     readonly services: ReadonlyArray<ServicePlan>;
     readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;

@@ -5,7 +5,7 @@ import { pullImage as runtimePullImage } from "@lando/container-runtime/image-pu
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { type AppPlan, type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
+import { type AppPlanBase, type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
@@ -72,13 +72,13 @@ export const makeWindowsFileSyncOps = (
     return {
       supportsPreparedVolume: false,
       operations: {
-        inspectAppliedFileSync: (plan: AppPlan) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
+        inspectAppliedFileSync: (plan: AppPlanBase) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
       },
     };
   }
 
   const resolveVerifiedSessions = (
-    plan: AppPlan,
+    plan: AppPlanBase,
     operation: "quiesceRetainedFileSync" | "disposeFileSyncTargets",
     messages: {
       readonly unverified: string;
@@ -122,8 +122,8 @@ export const makeWindowsFileSyncOps = (
   return {
     supportsPreparedVolume: true,
     operations: {
-      inspectAppliedFileSync: (plan: AppPlan) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
-      prepareFileSyncTargets: (plan: AppPlan) =>
+      inspectAppliedFileSync: (plan: AppPlanBase) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
+      prepareFileSyncTargets: (plan: AppPlanBase) =>
         ensureEffect.pipe(
           Effect.andThen(prepareWindowsSyncTargets(plan, windowsSyncImage, windowsSyncTargets)),
           Effect.map(({ targets }) => ({
@@ -139,7 +139,7 @@ export const makeWindowsFileSyncOps = (
             })),
           })),
         ),
-      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (plan: AppPlan) {
+      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (plan: AppPlanBase) {
         const specs = yield* resolveVerifiedSessions(plan, "quiesceRetainedFileSync", {
           unverified: "Retained sync plan cannot be verified.",
           unverifiedRemediation: "Restore the recorded app plan before retrying retained cleanup.",
@@ -170,7 +170,7 @@ export const makeWindowsFileSyncOps = (
         yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets);
         return { preparedVolumeNames };
       }),
-      disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (plan: AppPlan) {
+      disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (plan: AppPlanBase) {
         const owned = yield* resolveVerifiedSessions(plan, "disposeFileSyncTargets", {
           unverified: "The applied accelerated mount plan cannot be verified for cleanup.",
           unverifiedRemediation: "Restore the saved app plan before retrying sync cleanup.",

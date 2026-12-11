@@ -1,6 +1,6 @@
-import type { AppPlan, ServiceDependencyCondition } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceDependencyCondition } from "@lando/sdk/schema";
 
-export const completionIntentServices = (plan: Pick<AppPlan, "services">): ReadonlySet<string> =>
+export const completionIntentServices = (plan: Pick<AppPlanBase, "services">): ReadonlySet<string> =>
   new Set(
     Object.values(plan.services).flatMap((service) =>
       service.dependsOn

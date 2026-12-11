@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import {
+  appliedPlanRecord,
+  type AppliedAppPlan, AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
 import { ManagedFileTransactionGuard, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,
@@ -27,8 +29,8 @@ const operations = [startApp, restartApp, rebuildApp, destroyApp].map(
     }),
 );
 
-const { events: _events, ...recordedOrdinary } = ordinaryPlan;
-const old: AppPlan = makeAppliedAppPlanFixture({
+const recordedOrdinary = appliedPlanRecord(ordinaryPlan);
+const old: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...recordedOrdinary,
   id: AppId.make("previous"),
   name: "previous",

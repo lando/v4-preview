@@ -1,6 +1,5 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import {
-  type AppPlan,
   type AppPlanBase,
   type AppliedAppPlan,
   type PublishedEndpoint,
@@ -50,7 +49,7 @@ export const mergeAppliedPlan = (
   // with even beside new per-scheme routes for the selected services.
   const routes = [...incoming.routes];
   const routeKeys = routes.map(canonicalJson);
-  const resolveCarriedRouteIndex = (route: AppPlan["routes"][number]): number => {
+  const resolveCarriedRouteIndex = (route: AppPlanBase["routes"][number]): number => {
     const key = canonicalJson(route);
     const existing = routeKeys.indexOf(key);
     if (existing >= 0) return existing;
@@ -80,7 +79,7 @@ export const mergeAppliedPlan = (
   ];
   // A carried service keeps its sync session and policy, so an accelerated record stays complete.
   const carriedNames = new Set(carried.map(([name]) => name));
-  const sessionKey = (entry: AppPlan["fileSync"][number]) =>
+  const sessionKey = (entry: AppPlanBase["fileSync"][number]) =>
     `${entry.session.service}/${entry.session.mountKey}`;
   const incomingSessions = new Set(incoming.fileSync.map(sessionKey));
   const fileSync = [

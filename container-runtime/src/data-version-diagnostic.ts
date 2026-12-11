@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ServiceDataVersionFinding,
   type ServicePlan,
   parseContainerDestination,
@@ -30,7 +30,7 @@ export const startupFailureLogLines = (chunks: readonly LogChunk[], startedAt: n
     .flatMap(({ line }) => line.split("\n"))
     .slice(-lookback);
 
-export const startupLogsCommand = (plan: AppPlan, service: string): string =>
+export const startupLogsCommand = (plan: AppPlanBase, service: string): string =>
   plan.extensions["@lando/core/scratch"] !== undefined
     ? `lando scratch logs ${plan.id}`
     : plan.id === "global"
@@ -38,7 +38,7 @@ export const startupLogsCommand = (plan: AppPlan, service: string): string =>
       : `lando logs -s ${service}`;
 
 /** A reset command needs an exact, unambiguous, whole data volume in a user app. */
-export const resettableDatabaseMount = (plan: AppPlan, service: ServicePlan, target: string | undefined) => {
+export const resettableDatabaseMount = (plan: AppPlanBase, service: ServicePlan, target: string | undefined) => {
   if (target === undefined || plan.id === "global" || plan.extensions["@lando/core/scratch"] !== undefined)
     return undefined;
   const parsed = parseContainerDestination(target);
@@ -57,7 +57,7 @@ export const resetDatabaseStorageCommand = (service: string, target: string): st
   `lando storage:reset -s ${shellWord(service)} --path ${shellWord(target)}`;
 
 export const dataVersionRemediation = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   diagnostic: { readonly finding: ServiceDataVersionFinding; readonly hint?: string },
 ): string => {
