@@ -37,6 +37,7 @@ The public API is Effect-native only. There is no Promise facade, synchronous wr
 | `@lando/core/paths` | `resolveLandoRoots`, `makeLandoPaths`, `normalizeHostPlatform`, `LandoRoots`, `LandoPaths`, and `RootOverrides` (§7.5.1). |
 | `@lando/core/schema` | Published schemas from §7.8. |
 | `@lando/sdk/schema/standard` | Standard Schema V1 and Standard JSON Schema V1 views; both supported JSON Schema input drafts share the authoring projection (§7.8). |
+| `@lando/sdk/app-features` | `appFeatureServiceView`, `triggeredAppFeatureServices`, `selectAppFeatureServices`, and `makeAppFeatureMutationLedger`: the one activation, selector, and mutation-conflict implementation shared by planning and `runAppFeatureContract` (§6.11.4). |
 | `@lando/core/landofile` | `emitLandofileYaml`, `emitLandofileYamlEither`, `parseLandofile`, and `LandofileEmitError` (§7.8.1). |
 | `@lando/core/secrets` | Everything `@lando/sdk/secrets` exports, including `createRedactor` (whose `Redactor` carries `redactString`, `redactPrefix`, and `redactValue`), `createSecretRedactor`, `createPayloadRedactor`, `redactValueWith`, `redactSecretField`, `findOpenSecretConstruct`, `maskOpenSecretConstruct`, `RedactionProfile`, the canonical pattern catalog, `REDACTED`, the secret-name recognizers (`isSecretFieldName`, `isSecretEnvName`, `isSecretStructuralName`), and the published default credentials (`DEFAULT_PASSWORD`, `MINIO_DEFAULT_PASSWORD`, `MSSQL_DEFAULT_PASSWORD`, `PUBLIC_DEFAULT_CREDENTIALS`, `isPublicDefaultCredential`) (§3.7). |
 | `@lando/core/errors` | Published tagged errors. |

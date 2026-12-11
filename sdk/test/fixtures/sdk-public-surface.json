@@ -585,6 +585,12 @@
     ],
     "./abortable-promise": ["tryPromiseSettled"],
     "./app": [],
+    "./app-features": [
+      "appFeatureServiceView",
+      "makeAppFeatureMutationLedger",
+      "selectAppFeatureServices",
+      "triggeredAppFeatureServices"
+    ],
     "./certificates": [
       "CertificateMaterial",
       "CertificatePairPreparation",

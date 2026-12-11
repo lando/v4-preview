@@ -178,12 +178,16 @@ makeTestHttpClient records fetchInitForNetwork output with injected host roots s
 
 ### Test an app feature
 
-`runAppFeatureContract` runs one app feature against service facts you seed and fails with a `ContractFailure` that names the broken guarantee. It checks global service requirements and deterministic endpoint declarations limited to selected services. It applies an active feature twice and fails unless both passes queue the same clone requests, mutate the same services, and leave the same environment values. Set `outcome` to state what the seeded services should make the feature do:
+`runAppFeatureContract` runs one app feature against the service facts you seed. It fails with a `ContractFailure` that names the broken guarantee.
+
+It uses the same activation, selector, and conflict rules the planner uses. A `fromConfig` selector reads the app name and root, each service's normalized configuration, `env` (the environment snapshot, empty by default), and `config` (the feature configuration). A selector failure becomes a contract failure.
+
+The contract also checks global service requirements and deterministic endpoint declarations. It runs an active feature twice. Both passes must record the same mutator calls with the same arguments, queue the same clone requests, and agree on every write. Set `outcome` to state what the seeded services should make the feature do:
 
 | `outcome` | The contract requires |
 | --- | --- |
 | `contributes` (default) | Activation and selection match at least one seeded service, and the feature mutates a selected service, queues a clone, or declares an endpoint. |
-| `inactive` | Activation matches no seeded service, and `apply` with an empty selection changes nothing. |
+| `inactive` | Activation matches no seeded service. The contract does not call `declareEndpoints` or `apply`, because planning never runs an inactive feature. |
 | `active-no-op` | Activation and selection match, but the feature declares no endpoint, mutates no service, and queues no clone. |
 
 Use `active-no-op` for a valid configuration that has nothing to do, and cover the feature's positive path in a separate `contributes` run. This plugin test checks a feature that adds a scheduler companion only for services with jobs:
@@ -237,6 +241,114 @@ test("an app without jobs gets nothing", () =>
       outcome: "active-no-op",
     }),
   ));`}
+    />
+  </Step>
+</Scenario>
+
+<Scenario id="app-feature-contract-selection">
+  <Step name="evaluate-from-config-and-reject-a-divergent-command">
+    <Run
+      runtime="library"
+      code={`const { runAppFeatureContract } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const services = [
+  { serviceName: "web", serviceType: "php" },
+  { serviceName: "worker", serviceType: "php" },
+];
+const fromConfig: import("@lando/sdk/services").AppFeatureDefinition = {
+  id: "example.from-config",
+  priority: 100,
+  selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) =>
+        ctx.addClonedService({
+          from: service.service.serviceName,
+          name: service.service.serviceName + "-scheduler",
+          command: ["crond", "-f"],
+        }),
+      ),
+    ),
+};
+const recorded: Array<{ from: string }> = [];
+yield* runAppFeatureContract({
+  feature: fromConfig,
+  services,
+  env: { SCHEDULE_TARGET: "web" },
+  onRecordedClones: (clones) => recorded.push(...clones),
+});
+expect(recorded.map((clone) => clone.from)).toEqual(["web"]);
+const divergent: import("@lando/sdk/services").AppFeatureDefinition = {
+  id: "example.divergent-command",
+  priority: 100,
+  selectors: { types: ["php"] },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) => {
+        service.setCommand(["crond", "-f"]);
+        service.setCommand(["sleep", "infinity"]);
+      }),
+    ),
+};
+const failed = yield* Effect.exit(runAppFeatureContract({ feature: divergent, services }));
+expect(Exit.isFailure(failed) && Cause.pretty(failed.cause)).toContain(
+  "app feature mutations are idempotent (no divergent writes)",
+);`}
+      displayCode={`import { expect, test } from "bun:test";
+import { Effect, Exit } from "effect";
+import type { AppFeatureDefinition } from "@lando/sdk/services";
+import { runAppFeatureContract } from "@lando/sdk/test";
+
+const services = [
+  { serviceName: "web", serviceType: "php" },
+  { serviceName: "worker", serviceType: "php" },
+];
+
+// Clones a scheduler for each service the SCHEDULE_TARGET variable names.
+const fromConfig: AppFeatureDefinition = {
+  id: "example.from-config",
+  priority: 100,
+  selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) =>
+        ctx.addClonedService({
+          from: service.service.serviceName,
+          name: service.service.serviceName + "-scheduler",
+          command: ["crond", "-f"],
+        }),
+      ),
+    ),
+};
+
+test("a fromConfig selector picks only the service named in the environment", async () => {
+  const recorded: string[] = [];
+  await Effect.runPromise(
+    runAppFeatureContract({
+      feature: fromConfig,
+      services,
+      env: { SCHEDULE_TARGET: "web" },
+      onRecordedClones: (clones) => recorded.push(...clones.map((clone) => clone.from)),
+    }),
+  );
+  expect(recorded).toEqual(["web"]);
+});
+
+test("two different commands for one service are a conflict", async () => {
+  const divergent: AppFeatureDefinition = {
+    id: "example.divergent-command",
+    priority: 100,
+    selectors: { types: ["php"] },
+    apply: (ctx) =>
+      Effect.sync(() =>
+        ctx.forEachSelected((service) => {
+          service.setCommand(["crond", "-f"]);
+          service.setCommand(["sleep", "infinity"]);
+        }),
+      ),
+  };
+  const exit = await Effect.runPromiseExit(runAppFeatureContract({ feature: divergent, services }));
+  expect(Exit.isFailure(exit)).toBe(true);
+});`}
     />
   </Step>
 </Scenario>

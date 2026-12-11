@@ -1,6 +1,7 @@
 import * as sdk from "@lando/sdk";
 import * as abortablePromise from "@lando/sdk/abortable-promise";
 import * as app from "@lando/sdk/app";
+import * as appFeatures from "@lando/sdk/app-features";
 import * as certificates from "@lando/sdk/certificates";
 import * as commandResult from "@lando/sdk/command-result";
 import * as databaseCreds from "@lando/sdk/database-creds";
@@ -65,6 +66,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk": sdk,
   "@lando/sdk/abortable-promise": abortablePromise,
   "@lando/sdk/app": app,
+  "@lando/sdk/app-features": appFeatures,
   "@lando/sdk/certificates": certificates,
   "@lando/sdk/command-result": commandResult,
   "@lando/sdk/database-creds": databaseCreds,

@@ -547,7 +547,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "sdk-app-feature-contract",
     guide: "docs/guides/library/testing-runtime.mdx",
-    sources: ["sdk/src/test/service-contract.ts"],
+    sources: ["sdk/src/test/app-feature-contract.ts", "sdk/src/test/app-feature-harness.ts"],
   },
   {
     feature: "sdk-plan-fixtures",
