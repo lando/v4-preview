@@ -29,7 +29,6 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { layer as dataMoverLayer } from "../src/service.ts";
@@ -93,8 +92,7 @@ describe("BunDataMover.layer call-time provider", () => {
       const result = await Effect.runPromise(
         Effect.gen(function* () {
           const state = yield* StateStore;
-          const access = yield* PrivateFileAccessService;
-          const scopedState = makePluginStateStore(state, absolute(dir), access);
+          const scopedState = makePluginStateStore(state, absolute(dir));
           const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
           yield* store.persistAppliedPlan(scopedState, plan);
           if (newer) {
@@ -132,7 +130,7 @@ describe("BunDataMover.layer call-time provider", () => {
               ),
             ),
           );
-        }).pipe(Effect.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer))),
+        }).pipe(Effect.provide(stateStoreLayer)),
       );
       if (newer && !bound) {
         expect(result).toMatchObject({
@@ -184,8 +182,7 @@ describe("BunDataMover.layer call-time provider", () => {
       const result = await Effect.runPromise(
         Effect.gen(function* () {
           const state = yield* StateStore;
-          const access = yield* PrivateFileAccessService;
-          const scopedState = makePluginStateStore(state, absolute(dir), access);
+          const scopedState = makePluginStateStore(state, absolute(dir));
           const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
           yield* store.persistAppliedPlan(scopedState, plan);
           const registry = makeTestRuntimeProviderRegistry({
@@ -213,7 +210,7 @@ describe("BunDataMover.layer call-time provider", () => {
               ),
             ),
           );
-        }).pipe(Effect.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer))),
+        }).pipe(Effect.provide(stateStoreLayer)),
       );
 
       expect(result).toMatchObject({

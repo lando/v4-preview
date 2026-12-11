@@ -35,7 +35,6 @@ import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
 import { CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { planWithCapabilities, runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Fiber, Layer, Queue, Schema } from "effect";
 
 const CacheValue = Schema.Struct({
@@ -73,7 +72,6 @@ type ExpectedScratchOrAppServices =
   | PrivilegeService
   | SecretStore
   | ProcessRunner
-  | PrivateFileAccessService
   | PluginRegistry
   | RuntimeProviderRegistry
   | RuntimeProvider

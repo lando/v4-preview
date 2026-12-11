@@ -36,7 +36,6 @@ import { PoweroffStopError, poweroff } from "../../src/operations/poweroff.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 import { seedScratchPlan, withDestroyFixture } from "../scratch-app/destroy-fixture.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -275,7 +274,6 @@ const makeHarness = async (input: {
   const layer = Layer.mergeAll(
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
     teardown.layer,
-    layerTransactionGuard,
     emptySnapshotsLayer,
     fakeConfigService,
     scratch,

@@ -308,7 +308,6 @@ describe("sqlite helper user and scratch", () => {
     const deps = {
       applied,
       inspect: () => Effect.succeed({ status: "running" as const, running: true, containerId: "service" }),
-      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       run: () => Effect.succeed({ exitCode: 0, stdout: "100:200\n", stderr: "" }),
       pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
       paths: {
@@ -357,7 +356,6 @@ describe("sqlite helper user and scratch", () => {
     const deps = {
       applied,
       inspect: () => Effect.succeed({ status: "running" as const, running: true, containerId: "service" }),
-      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       run: () => Effect.succeed({ exitCode: 0, stdout: "100:200\n", stderr: "" }),
       pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
       paths: {
@@ -443,7 +441,6 @@ describe("sqlite export dump", () => {
       sqlite: {
         applied,
         inspect: harness.deps.inspect,
-        privateFileAccess: harness.deps.privateFileAccess,
         run: (spec: EphemeralRunSpec) => {
           commands.push(spec.command);
           if (spec.command.includes("sqlite-owner")) {

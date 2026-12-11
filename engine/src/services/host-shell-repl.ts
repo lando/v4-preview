@@ -11,7 +11,6 @@ import {
   type ShellReplIO,
   type ShellReplInput,
 } from "@lando/sdk/services";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import {
   applyBunShellReplacements,
@@ -49,7 +48,6 @@ const parseExit = (line: string, lastStatus: number): number | undefined => {
 
 export const runHostShellRepl = Effect.fn("ShellRunner.interactive")(function* (
   spec: HostShellReplSpec,
-  privateFileAccess: PrivateFileAccess,
 ): Effect.fn.Return<ShellInteractiveResult, ShellExecError> {
   const eventService = yield* Effect.serviceOption(EventService);
   const redactionService = yield* Effect.serviceOption(RedactionService);
@@ -80,8 +78,7 @@ export const runHostShellRepl = Effect.fn("ShellRunner.interactive")(function* (
     try: async (effectSignal) => {
       const iterator = io.input[Symbol.asyncIterator]();
       const historyLimit = spec.historyLimit ?? DEFAULT_SHELL_HISTORY_LIMIT;
-      if (spec.historyFile !== undefined)
-        await readShellHistory(spec.historyFile, historyLimit, privateFileAccess);
+      if (spec.historyFile !== undefined) await readShellHistory(spec.historyFile, historyLimit);
       let lastStatus = 0;
       let pending: Promise<ShellReplInput> | undefined;
       let abortIdle: (() => void) | undefined;
@@ -184,7 +181,7 @@ export const runHostShellRepl = Effect.fn("ShellRunner.interactive")(function* (
             });
           const persistHistory = async (): Promise<void> => {
             if (spec.historyFile === undefined) return;
-            await appendShellHistory(spec.historyFile, command, historyLimit, privateFileAccess);
+            await appendShellHistory(spec.historyFile, command, historyLimit);
           };
           const outputRedactor = makeStatefulShellRedactor(
             redactor,

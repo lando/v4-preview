@@ -26,7 +26,6 @@ import { LogSourceId, ServiceName } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import type { BuildOrchestrator, LogChunk, RouterService, ShellRunner } from "@lando/sdk/services";
 import { type EnvironmentValueResolver, EventService, Renderer } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import type { Context } from "effect";
 import { DateTime, Effect, Stream } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -51,7 +50,6 @@ export type AppHandleRuntimeServices =
   | EnvironmentValueResolver
   | LandoRuntimeServices
   | BuildOrchestrator
-  | PrivateFileAccessService
   | RouterService
   | ShellRunner
   | RedactionService;

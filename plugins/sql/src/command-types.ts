@@ -2,7 +2,6 @@ import type { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
 import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { Effect } from "effect";
 import type { SqlExec, SqlMover } from "./actions.ts";
 import type { SqlPublisher } from "./progress.ts";
@@ -69,5 +68,4 @@ export type SqlCommandDeps = SqlMover &
     readonly sqlite?: SqliteSnapshotDeps;
     /** Host directory for staging stdin and compressed dumps before import or seed. */
     readonly stagingDir: string;
-    readonly privateFileAccess: PrivateFileAccess;
   };

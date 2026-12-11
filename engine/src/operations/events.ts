@@ -26,7 +26,6 @@ import {
   type RuntimeProviderShape,
   ShellRunner,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
@@ -215,9 +214,8 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
     { app: plan.id, event, file: eventStepFile(first.source, plan.metadata.source) },
     Effect.gen(function* () {
       const eventsOption = yield* Effect.serviceOption(EventService);
-      const privateFileAccess = yield* Effect.serviceOption(PrivateFileAccessService);
       const shellRunner = yield* Effect.serviceOption(ShellRunner);
-      if (Option.isNone(eventsOption) || Option.isNone(redactionOption) || Option.isNone(privateFileAccess)) {
+      if (Option.isNone(eventsOption) || Option.isNone(redactionOption)) {
         return yield* Effect.fail(
           rememberEventStepSource(
             new LandofileEventStepFailedError({
@@ -321,7 +319,6 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           event,
           ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
-          privateFileAccess: privateFileAccess.value,
           environmentResolver,
           ...(Option.isSome(processRunner) ? { processRunner: processRunner.value } : {}),
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),

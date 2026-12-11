@@ -7,7 +7,6 @@ import type { LandoEvent, LockWaitEvent } from "@lando/sdk/events";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Result } from "effect";
 
 import { ADVISORY_LOCK_SUFFIX, LockHolder, acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 import { capturingEventLayer, runWithScope, sentinelPath, withAdvisoryLock } from "./native-lock-support.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
@@ -23,9 +22,7 @@ describe("advisory state lock contract", () => {
     try {
       const token = await runWithScope(
         Effect.gen(function* () {
-          const lock = yield* acquireAdvisoryLockAt(path, "test", {
-            privateFileAccess: lockTestAccess,
-          });
+          const lock = yield* acquireAdvisoryLockAt(path, "test");
           expect(typeof lock.token).toBe("string");
           expect(lock.token.length).toBeGreaterThan(0);
           expect(Object.keys(lock)).toEqual(["token"]);
@@ -48,7 +45,7 @@ describe("advisory state lock contract", () => {
     }
   });
 
-  test("withAdvisoryLockUsing derives the sentinel with ADVISORY_LOCK_SUFFIX", async () => {
+  test("withAdvisoryLock derives the sentinel with ADVISORY_LOCK_SUFFIX", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
     try {
       const file = join(dir, "state.json");
@@ -83,13 +80,12 @@ describe("advisory state lock contract", () => {
           `
         import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
         import { acquireAdvisoryLockAt } from ${JSON.stringify(import.meta.resolve("../../src/lock.ts"))};
-        import { lockTestAccess } from ${JSON.stringify(import.meta.resolve("./lock-test-access.ts"))};
         import { stat } from "node:fs/promises";
         process.umask(0o777);
         const path = ${JSON.stringify(path)};
         await Effect.runPromise(Effect.scoped(
           Effect.gen(function* () {
-            yield* acquireAdvisoryLockAt(path, "test", { privateFileAccess: lockTestAccess });
+            yield* acquireAdvisoryLockAt(path, "test");
             // umask may clear owner bits; group/other must stay closed (private-file contract).
             const mode = yield* Effect.promise(async () => (await stat(path)).mode & 0o777);
             if ((mode & 0o077) !== 0) throw new Error("mode mismatch: " + mode.toString(8));
@@ -113,16 +109,13 @@ describe("advisory state lock contract", () => {
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            yield* acquireAdvisoryLockAt(path, "holder", {
-              privateFileAccess: lockTestAccess,
-            });
+            yield* acquireAdvisoryLockAt(path, "holder");
             const started = Date.now();
             // Contending acquire must be a different fiber (same-fiber reentry dies).
             const result = yield* Effect.result(
               Effect.forkChild(
                 Effect.scoped(
                   acquireAdvisoryLockAt(path, "waiter", {
-                    privateFileAccess: lockTestAccess,
                     timeoutMs: 0,
                     resource: "cache-volume",
                   }),
@@ -156,14 +149,12 @@ describe("advisory state lock contract", () => {
         Effect.scoped(
           Effect.gen(function* () {
             yield* acquireAdvisoryLockAt(path, "holder", {
-              privateFileAccess: lockTestAccess,
               resource: "app-mutation",
             });
             const error = yield* Effect.flip(
               Effect.forkChild(
                 Effect.scoped(
                   acquireAdvisoryLockAt(path, "waiter", {
-                    privateFileAccess: lockTestAccess,
                     timeoutMs: 30,
                     resource: "app-mutation",
                   }),
@@ -209,14 +200,12 @@ describe("advisory state lock contract", () => {
         Effect.scoped(
           Effect.gen(function* () {
             yield* acquireAdvisoryLockAt(path, "holder", {
-              privateFileAccess: lockTestAccess,
               resource: "routes",
             }).pipe(Effect.provideService(LockHolder, { command: "lando start", app: "alpha" }));
             const start = yield* Clock.monotonicTimeNanos;
             const waiter = yield* Effect.forkChild(
               Effect.scoped(
                 acquireAdvisoryLockAt(path, "waiter", {
-                  privateFileAccess: lockTestAccess,
                   resource: "routes",
                 }),
               ).pipe(Effect.flip),
@@ -253,13 +242,11 @@ describe("advisory state lock contract", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const first = yield* acquireAdvisoryLockAt(path, "a", {
-              privateFileAccess: lockTestAccess,
               mode: "shared",
             });
             const secondFiber = yield* Effect.forkChild(
               Effect.scoped(
                 acquireAdvisoryLockAt(path, "b", {
-                  privateFileAccess: lockTestAccess,
                   mode: "shared",
                 }),
               ),
@@ -283,14 +270,12 @@ describe("advisory state lock contract", () => {
         Effect.scoped(
           Effect.gen(function* () {
             yield* acquireAdvisoryLockAt(path, "shared", {
-              privateFileAccess: lockTestAccess,
               mode: "shared",
             });
             const result = yield* Effect.result(
               Effect.forkChild(
                 Effect.scoped(
                   acquireAdvisoryLockAt(path, "exclusive", {
-                    privateFileAccess: lockTestAccess,
                     mode: "exclusive",
                     timeoutMs: 0,
                   }),
@@ -318,9 +303,7 @@ describe("advisory state lock contract", () => {
     try {
       const token = await runWithScope(
         Effect.gen(function* () {
-          const lock = yield* acquireAdvisoryLockAt(path, "test", {
-            privateFileAccess: lockTestAccess,
-          });
+          const lock = yield* acquireAdvisoryLockAt(path, "test");
           return lock.token;
         }),
       );

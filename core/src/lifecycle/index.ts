@@ -29,4 +29,4 @@ export const canonicalSubscriberCommandIds = (
 export const layer = (
   modules: ReadonlyArray<LandoPluginModule> = BUNDLED_PLUGIN_MODULES,
   builtIns: ReadonlyArray<string> = BUILT_IN_COMMAND_IDS,
-) => SubscriberRuntimeLayer.layerWithPrivateFileAccess(modules, builtIns);
+) => SubscriberRuntimeLayer.layer(modules, builtIns);

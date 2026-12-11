@@ -12,7 +12,6 @@ import { runProbe } from "@lando/sdk/probe";
 import { AbsolutePath, landoSharedNetworkName } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import { planHostProbe, hostProbeService as service } from "./host-reachability-fixture.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 
@@ -52,11 +51,7 @@ test.skipIf(dockerHost === undefined)(
           env: {},
           dockerApi: api,
           resolveContainerHelper: resolveBuiltContainerHelperForTest,
-          appliedPlanState: makePluginStateStore(
-            makeTestStateStore().service,
-            AbsolutePath.make(stateDir),
-            ownerOnlyFileAccess,
-          ),
+          appliedPlanState: makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(stateDir)),
         }),
       );
       const plan = await Effect.runPromise(planHostProbe(name, provider.capabilities));

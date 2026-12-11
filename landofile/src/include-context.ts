@@ -9,7 +9,6 @@ import type {
   LandofileLockMismatchError,
   LandofileParseError,
   LandofileValidationError,
-  ManagedFileTransactionError,
   NotImplementedError,
 } from "@lando/sdk/errors";
 import type { IncludeEntry, ParsedPendingSite } from "@lando/sdk/schema";
@@ -184,6 +183,5 @@ export type ResolveIncludesError =
   | LandofileLockMismatchError
   | LandofileParseError
   | LandofileValidationError
-  | ManagedFileTransactionError
   | ResolveLandofileLoadExpressionError
   | NotImplementedError;

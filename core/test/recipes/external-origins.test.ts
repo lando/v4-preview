@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 import { makeGitRecipeTransport, withRecipeSources } from "../_support/recipe-source-session.ts";
 import { externalRecipeSource, externalRecipeYaml } from "./fixtures/external-source.ts";
 

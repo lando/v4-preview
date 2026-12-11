@@ -14,7 +14,6 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import { parseLandofile } from "@lando/landofile/parser";
 import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
@@ -60,7 +59,6 @@ const layerWithFakeGlobalService = (modulePath: string) => {
     testStateStoreLayer,
     BunFileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
-    PrivateFileAccessService.layer,
     GlobalAppServiceLayer.layer.pipe(
       Layer.provide(Layer.mergeAll(LandoConfigService.layer, BunFileSystem.layer)),
     ),
@@ -246,7 +244,6 @@ describe("global configuration reconciliation", () => {
         testStateStoreLayer,
         BunFileSystem.layer,
         Layer.succeed(PathsService, makeLandoPaths()),
-        PrivateFileAccessService.layer,
         GlobalAppServiceLayer.layer.pipe(
           Layer.provide(Layer.mergeAll(LandoConfigService.layer, BunFileSystem.layer)),
         ),

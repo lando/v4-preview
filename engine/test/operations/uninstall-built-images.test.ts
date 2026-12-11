@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { preflightDataRootPurge } from "@lando/container-runtime/data-root-purge";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import type { ProviderPurgeHook } from "@lando/sdk/plugins";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import { uninstall } from "../../src/operations/uninstall.ts";
@@ -81,7 +80,7 @@ test.each(["clean", "foreign", "in-use", "failed", "listing-failed", "dry-run", 
           yes: true,
           purge: scenario !== "keep-data",
           dryRun: scenario === "dry-run",
-        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        }),
       );
       expect(present).toBe(scenario !== "clean");
       expect(existsSync(recovery)).toBe(scenario !== "clean");

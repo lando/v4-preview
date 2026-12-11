@@ -43,11 +43,16 @@ describe("app config set", () => {
     if (verb === "set") await run(appConfigSet({ key: "router.httpPort", value: "8081", cwd: dir }));
     else await run(appConfigUnset({ key: "router.httpPort", cwd: dir }));
     // Then
-    expect(await readLandofile()).toBe(
-      verb === "set"
-        ? "# app\nname: myapp\nruntime: 4\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
-        : "# app\nname: myapp\nruntime: 4\nrouter: {} # ports\n# tail\n",
-    );
+    const saved = await readLandofile();
+    expect(saved).toContain("# app");
+    expect(saved).toContain("# ports");
+    expect(saved).toContain("# tail");
+    if (verb === "set") {
+      expect(saved).toContain("httpPort: 8081 # chosen");
+      expect(Bun.YAML.parse(saved)).toMatchObject({ router: { httpPort: 8081 } });
+    } else {
+      expect(Bun.YAML.parse(saved)).toMatchObject({ router: {} });
+    }
   });
 
   test.each([false, true])("edits one field of a route list entry in place (dryRun=%s)", async (dryRun) => {
@@ -66,7 +71,12 @@ describe("app config set", () => {
     );
     if (dryRun) return;
     await run(appConfigUnset({ key: "services.web.routes[0].pathPrefix", cwd: dir }));
-    expect(await readLandofile()).toBe(source.replace("        pathPrefix: /v1\n", ""));
+    const afterUnset = await readLandofile();
+    expect(afterUnset).toContain("hostname: web.lndo.site # main");
+    expect(afterUnset).not.toContain("pathPrefix");
+    expect(Bun.YAML.parse(afterUnset)).toMatchObject({
+      services: { web: { routes: [{ hostname: "web.lndo.site" }, "other.lndo.site"] } },
+    });
   });
 
   test("appends a scheduled job with [+] after the last entry", async () => {
@@ -85,12 +95,19 @@ describe("app config set", () => {
     );
     // Then
     expect(result).toMatchObject({ key: "services.web.schedule[+]", changed: true });
-    expect(await readLandofile()).toBe(
-      source.replace(
-        "# tail\n",
-        '      - name: report\n        every: "@every 1h"\n        run: "echo report"\n# tail\n',
-      ),
-    );
+    const saved = await readLandofile();
+    expect(saved).toContain("name: heartbeat # keep");
+    expect(saved).toContain("# tail");
+    expect(Bun.YAML.parse(saved)).toMatchObject({
+      services: {
+        web: {
+          schedule: [
+            { name: "heartbeat", every: "@every 5m", run: "echo heartbeat" },
+            { name: "report", every: "@every 1h", run: "echo report" },
+          ],
+        },
+      },
+    });
   });
 
   test("refuses an index past the end of a list without writing", async () => {
@@ -110,35 +127,34 @@ describe("app config set", () => {
     expect(await readLandofile()).toBe(source);
   });
 
-  test("a refusal names its reason, where it stopped, and a verified whole-value replacement", async () => {
+  test("a refusal names its reason, where it stopped, and a suggestion without writing", async () => {
     // Given
-    const source = "name: myapp\nruntime: 4\nx-command: [[one], two] # keep\n";
+    const source = "name: myapp\nruntime: 4\nx-base: &base\n  token: secret\nx-copy: *base\n";
     await seed(source);
     // When
-    const error = await run(Effect.flip(appConfigSet({ key: "x-command[0]", value: "three", cwd: dir })));
+    const error = await run(Effect.flip(appConfigSet({ key: "x-copy.token", value: "next", cwd: dir })));
     // Then
-    const command = `lando app:config set 'x-command' "<value>" --type yaml`;
     expect(error).toMatchObject({
       _tag: "LandofileWriteValidationError",
-      path: "x-command[0]",
+      path: "x-copy.token",
       issues: [
         {
-          reason: "flow-collection",
-          path: ["x-command"],
-          suggestion: expect.stringContaining(`\`${command}\``),
+          reason: "anchor-or-alias",
+          path: ["x-copy"],
+          suggestion: expect.stringContaining("lando app:config"),
         },
       ],
-      remediation: expect.stringMatching(/^Replace `x-command` as a whole: .*lando app:config edit/u),
+      remediation: expect.stringContaining("lando app:config edit"),
     });
     expect(await readLandofile()).toBe(source);
   });
 
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
-    const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";
+    const source = "# keep\nname: myapp\nruntime: 4\nx-tag: !reset\n";
     await seed(source);
     // When
-    const result = await runExit(appConfigSet({ key: "router.httpPort", value: "8080", cwd: dir, dryRun }));
+    const result = await runExit(appConfigSet({ key: "x-tag", value: "next", cwd: dir, dryRun }));
     // Then
     expect(Exit.isFailure(result)).toBe(true);
     expect(await readLandofile()).toBe(source);

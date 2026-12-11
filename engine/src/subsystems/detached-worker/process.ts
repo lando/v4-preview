@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Schema } from "effect";
 import { openWorkerLog, stderrTailFromLog } from "./log.ts";
 
@@ -21,7 +20,6 @@ export interface DetachedWorkerSpawnSpec {
   readonly argv: ReadonlyArray<string>;
   readonly logsDir?: string;
   readonly env?: Readonly<Record<string, string>>;
-  readonly privateFileAccess?: PrivateFileAccess;
 }
 
 export class DetachedWorkerExitedBeforeReadyError extends Error {
@@ -147,7 +145,7 @@ export const spawnDetachedWorker = async <Ready, Encoded>(
     logsDir,
     `${options.logLabel}-worker-${workerLogLabel(spec.argv).replace(/[^\w.-]/g, "_")}.log`,
   );
-  const stderrFd = await openWorkerLog(logsDir, logPath, spec.privateFileAccess);
+  const stderrFd = await openWorkerLog(logsDir, logPath);
   const proc = (() => {
     try {
       return Bun.spawn([...spec.argv], {

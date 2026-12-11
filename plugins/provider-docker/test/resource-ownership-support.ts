@@ -18,7 +18,6 @@ import {
 import { StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 export const withInventory = async <A>(use: (fixture: ReturnType<typeof fixtureAt>) => Promise<A>) => {
   const directory = await mkdtemp(join(tmpdir(), "ownership-test-"));
@@ -32,8 +31,8 @@ export const withInventory = async <A>(use: (fixture: ReturnType<typeof fixtureA
 const fixtureAt = (directory: string) => {
   const root = AbsolutePath.make(directory);
   const stateRoot = AbsolutePath.make(join(directory, "plugin-state"));
-  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
-  const state = makePluginStateStore(stateStore, stateRoot, ownerOnlyFileAccess);
+  const stateStore = makeStateStore();
+  const state = makePluginStateStore(stateStore, stateRoot);
   const store = makeResourceOwnershipStore("docker", state);
   const plan: AppPlan = {
     valueModel: 1,

@@ -5,7 +5,6 @@ import { constants } from "node:os";
 import { Effect } from "effect";
 import { acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { NativeLockLoader, posix, windows } from "../../src/native-lock.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
   removeDir,
@@ -129,7 +128,6 @@ describe("native advisory lock error classification", () => {
       const error = await runWithScope(
         Effect.flip(
           acquireAdvisoryLockAt(sentinel, "test", {
-            privateFileAccess: lockTestAccess,
             timeoutMs: 0,
             refuseOnContention: (record) => Effect.succeed(record.token === "holder"),
           }),

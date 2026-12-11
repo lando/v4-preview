@@ -2,8 +2,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/core/paths";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { GlobalAppService, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { layerWithPrivateFileAccess } from "@lando/state-store/service";
+import { layer as stateStoreLayer } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 
 /** Real operation locks and isolated policy state for direct config entrypoints. */
@@ -16,10 +15,10 @@ export const globalConfigLayer = (root: string) => {
     env: {},
     platform: "linux",
   });
-  const dependencies = Layer.merge(Layer.succeed(PathsService, paths), PrivateFileAccessService.layer);
+  const pathsLayer = Layer.succeed(PathsService, paths);
   return Layer.mergeAll(
-    dependencies,
-    layerWithPrivateFileAccess.pipe(Layer.provide(dependencies)),
+    pathsLayer,
+    stateStoreLayer.pipe(Layer.provide(pathsLayer)),
     Layer.succeed(
       GlobalAppService,
       GlobalAppService.of({

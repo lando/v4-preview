@@ -31,7 +31,6 @@ const stateStore = makeStateStore({
     userConfRoot: join(cacheRoot, "conf"),
     systemPluginRoot: join(cacheRoot, "system"),
   }).roots,
-  privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
 });
 
 const store = makeSourceStore({

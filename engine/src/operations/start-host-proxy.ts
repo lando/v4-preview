@@ -14,7 +14,6 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, PathsService, type RootOverrides, type ShellRunner } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, type Scope } from "effect";
 import { resolveContainerHelper } from "../composition.ts";
 import {
@@ -203,7 +202,6 @@ export const startHostProxyRunLandoSession = Effect.fnUntraced(function* (
     capabilities,
   );
   const events = yield* EventService;
-  const privateFileAccess = yield* PrivateFileAccessService;
   return yield* runWithTaskTree(
     makeTaskTree(events, {
       parentId: startHostProxyTreeId(String(plan.id)),
@@ -228,7 +226,6 @@ export const startHostProxyRunLandoSession = Effect.fnUntraced(function* (
               shimArtifactPath: helper.path,
               shimDigest: helper.digest,
               shimTarget,
-              privateFileAccess,
               ...(hostGatewayName === undefined ? {} : { hostGatewayName }),
             }),
           (session) =>
@@ -267,7 +264,7 @@ export const withStartedHostProxy = Effect.fnUntraced(function* <A, E, R>(
 ): Effect.fn.Return<
   A,
   E | HostProxyTransportUnavailableError,
-  R | ShellRunner | EventService | RedactionService | PathsService | PrivateFileAccessService
+  R | ShellRunner | EventService | RedactionService | PathsService
 > {
   const paths = yield* PathsService;
   const session = yield* startHostProxyRunLandoSession(plan, app, capabilities, {

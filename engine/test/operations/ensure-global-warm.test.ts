@@ -32,7 +32,6 @@ import {
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
 import { bundledPluginModules } from "../../src/composition.ts";
@@ -269,7 +268,6 @@ const makeFixture = async (directory: string) => {
   const layer = Layer.mergeAll(
     state.layer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     Layer.succeed(
       PathsService,
       makeLandoPaths({

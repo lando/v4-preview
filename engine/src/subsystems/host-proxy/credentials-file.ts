@@ -2,8 +2,7 @@ import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostProxyTransportUnavailableError } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { HOST_PROXY_CREDENTIALS_NAME, ensureHostProxyContainerDirectory } from "./run-directory.ts";
 
 interface SessionCredentials {
@@ -19,25 +18,14 @@ interface SessionCredentials {
 export const writeHostProxyCredentials = (
   directory: string,
   credentials: SessionCredentials,
-): Effect.Effect<void, HostProxyTransportUnavailableError> => {
-  const write = Effect.gen(function* () {
-    const access = yield* PrivateFileAccessService;
-    yield* Effect.tryPromise(async () => {
-      const containerDirectory = await ensureHostProxyContainerDirectory(directory);
-      await access.enforce(directory);
-      await access.verify(directory);
-      await writeFileAtomic(
-        join(containerDirectory, HOST_PROXY_CREDENTIALS_NAME),
-        JSON.stringify({ version: 1, ...credentials }),
-        { mode: 0o444 },
-      );
-    });
-  });
-  return Effect.gen(function* () {
-    const access = yield* Effect.serviceOption(PrivateFileAccessService);
-    yield* Option.isSome(access)
-      ? write.pipe(Effect.provideService(PrivateFileAccessService, access.value))
-      : Effect.scoped(write.pipe(Effect.provide(PrivateFileAccessService.layer)));
+): Effect.Effect<void, HostProxyTransportUnavailableError> =>
+  Effect.tryPromise(async () => {
+    const containerDirectory = await ensureHostProxyContainerDirectory(directory);
+    await writeFileAtomic(
+      join(containerDirectory, HOST_PROXY_CREDENTIALS_NAME),
+      JSON.stringify({ version: 1, ...credentials }),
+      { mode: 0o444 },
+    );
   }).pipe(
     mapFailures(
       () =>
@@ -48,4 +36,3 @@ export const writeHostProxyCredentials = (
         }),
     ),
   );
-};

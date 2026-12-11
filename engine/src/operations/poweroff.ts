@@ -7,7 +7,6 @@ import {
   ScratchAppService,
   type StateStore,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Option, Result, Schema } from "effect";
 import { EngineMismatchError } from "../providers/app-placement.ts";
@@ -57,7 +56,6 @@ export type PoweroffServices =
   | ConfigService
   | FileSystem
   | GlobalStopServices
-  | PrivateFileAccessService
   | RuntimeProviderRegistry
   | ScratchAppService
   | StateStore
@@ -244,25 +242,21 @@ export const poweroff = Effect.fn("AppsPoweroff.poweroff")(function* (
   };
 });
 
-const stopManagedRuntimeService: Effect.Effect<
-  RuntimeServiceStopResult,
-  never,
-  ConfigService | PrivateFileAccessService
-> = Effect.gen(function* () {
-  const service = yield* Effect.serviceOption(HostMaintenanceRegistry);
-  if (Option.isNone(service)) return { terminated: false };
-  const config = yield* ConfigService;
-  const userDataRoot = yield* config.get("userDataRoot");
-  if (userDataRoot === undefined) return { terminated: false };
-  const privateFileAccess = yield* PrivateFileAccessService;
-  const platform = normalizeHostPlatform();
-  const paths = makeLandoPaths({ userDataRoot, platform });
-  const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
-  const result = yield* teardownHostMaintainers(service.value, {
-    paths,
-    platform,
-    privateFileAccess,
-    stateStore,
-  });
-  return result satisfies RuntimeServiceStopResult;
-});
+const stopManagedRuntimeService: Effect.Effect<RuntimeServiceStopResult, never, ConfigService> = Effect.gen(
+  function* () {
+    const service = yield* Effect.serviceOption(HostMaintenanceRegistry);
+    if (Option.isNone(service)) return { terminated: false };
+    const config = yield* ConfigService;
+    const userDataRoot = yield* config.get("userDataRoot");
+    if (userDataRoot === undefined) return { terminated: false };
+    const platform = normalizeHostPlatform();
+    const paths = makeLandoPaths({ userDataRoot, platform });
+    const stateStore = makeStateStore({ roots: paths.roots, writer: CORE_VERSION });
+    const result = yield* teardownHostMaintainers(service.value, {
+      paths,
+      platform,
+      stateStore,
+    });
+    return result satisfies RuntimeServiceStopResult;
+  },
+);

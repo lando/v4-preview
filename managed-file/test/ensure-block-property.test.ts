@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ManagedFile } from "@lando/sdk/schema";
 import { PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { decode, encode } from "../src/codecs.ts";
+import { encode } from "../src/codecs.ts";
 import { composeBlock, locateBlockSpan, normalizeBlockText } from "../src/marker.ts";
 import { makeTestManagedFileStore } from "./support.ts";
 
@@ -66,8 +66,19 @@ const blockOf = (content: string): string => {
   return span.text;
 };
 
-const decodeBlock = (text: string): Promise<unknown> =>
-  Effect.runPromise(decode("env", `${text.split("\n").slice(1, -1).join("\n")}\n`));
+const decodeEnvBlock = (text: string): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const rawLine of text.split("\n").slice(1, -1)) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const raw = line.slice(eq + 1);
+    result[line.slice(0, eq)] =
+      raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'") ? raw.slice(1, -1) : raw;
+  }
+  return result;
+};
 
 const generatedFile = (random: () => number): string => {
   const lineCount = Math.floor(random() * 9);
@@ -115,7 +126,7 @@ test("ensured blocks preserve every byte outside the fence across 500 generated 
       expect({ index, separator: /^[\r\n]*$/u.test(rest) }).toEqual({ index, separator: true });
     }
     // (c) The block decodes to exactly the desired values.
-    expect({ index, values: await decodeBlock(blockOf(written)) }).toEqual({
+    expect({ index, values: decodeEnvBlock(blockOf(written)) }).toEqual({
       index,
       values: { ...DESIRED },
     });

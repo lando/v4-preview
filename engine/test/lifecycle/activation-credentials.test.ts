@@ -1344,7 +1344,7 @@ test("reports acknowledged changes when the database target changes after a writ
 test("rechecks the retained SQL Server managed login once sa has authenticated", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-activation-mssql-"));
   try {
-    const { run, warnings } = activation("mssql", { userDataRoot: root, privateFileAccess: true });
+    const { run, warnings } = activation("mssql", { userDataRoot: root });
     const managed = { ready: false, catalogReads: 0 };
     await run("started", mssqlExec({ databaseExists: true, managed }));
 
@@ -1390,7 +1390,6 @@ test.skipIf(process.platform === "win32")(
       await writeFile(seed, "not a seed\n", { mode: 0o600 });
       const { run, warnings } = activation("mssql", {
         userDataRoot: root,
-        privateFileAccess: true,
       });
       const state = { databaseExists: false };
       const changes = await run("created", mssqlExec(state));

@@ -62,10 +62,7 @@ const prepared = async () => {
   const state = makeTestStateStore({ writer: "lando-current" });
   const store = makeResourceOwnershipStore(
     "test",
-    makePluginStateStore(state.service, AbsolutePath.make("/data"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    }),
+    makePluginStateStore(state.service, AbsolutePath.make("/data")),
   );
   await Effect.runPromise(store.prepare(plan));
   const file = [...state.snapshot().keys()].find((path) => path.includes("resource-ownership"));

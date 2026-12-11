@@ -22,7 +22,6 @@ import {
   type FileSystem,
   type GlobalAppService,
   type LandofileService,
-  ManagedFileTransactionGuard,
   type PathsService,
   type PluginRegistry,
   RouterService,
@@ -31,7 +30,6 @@ import {
   type ShellRunner,
   type StateStore,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
@@ -92,10 +90,8 @@ type StartAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PluginRegistry
-  | PrivateFileAccessService
   | RouterService
   | RedactionService
   | RuntimeProviderRegistry
@@ -105,10 +101,6 @@ type StartAppServices =
 type BoundStartAppServices = Exclude<StartAppServices, LandofileService>;
 
 const now = () => DateTime.nowUnsafe();
-
-/** Private preflight shared by start, restart, and rebuild before any app hook or provider action. */
-export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
-  ManagedFileTransactionGuard.pipe(Effect.flatMap((guard) => guard.ensureConsistent(String(target.root))));
 
 /**
  * Verify saved accelerated ownership and clear a prior drain before init hooks can write. A

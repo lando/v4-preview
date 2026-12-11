@@ -28,7 +28,6 @@ import {
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { appliedPlanPath } from "../src/applied-state.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("crossprocessapp");
@@ -246,11 +245,7 @@ const makeProvider = (stateDir: string, dockerApi: DockerApiClient) =>
       env: {},
       dockerApi,
       ...supervisedExecFixtureOptions(dockerApi),
-      appliedPlanState: makePluginStateStore(
-        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-        AbsolutePath.make(stateDir),
-        ownerOnlyFileAccess,
-      ),
+      appliedPlanState: makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir)),
       appliedPlanStateDir: stateDir,
       sanitizeAppliedPlan: (applied) => applied,
     }),

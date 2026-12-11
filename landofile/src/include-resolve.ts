@@ -21,7 +21,6 @@ import { hasResolvableIncludes } from "./include-source.ts";
 import { withIncludeSourceSession } from "./include-sources.ts";
 import { type ResolvedTree, asOverlay, resolveTree } from "./include-tree.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
-import { ensureConsistentRoot } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { createLoadFailureRecorder } from "./load-failures.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
@@ -147,7 +146,6 @@ export const resolveLandofileIncludeLayers = Effect.fnUntraced(function* (
 export const resolveLandofileIncludes = Effect.fnUntraced(function* (
   options: ResolveLandofileIncludesOptions,
 ) {
-  yield* ensureConsistentRoot(options.appRoot);
   const session = yield* createIncludeResolutionSession(options);
   const file = options.sourcePath ?? join(options.appRoot, ".lando.yml");
   const pendingSites = options.pendingSites ?? options.loadScope?.pendingSites ?? [];

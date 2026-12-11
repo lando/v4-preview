@@ -13,7 +13,6 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, GlobalAppService, PathsService, SshService } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option, type Scope } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { SshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -189,7 +188,6 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
       closed: Promise.resolve(),
     } satisfies AgentRelaySession;
   }
-  const privateFileAccess = yield* PrivateFileAccessService;
   const events = yield* EventService;
   return yield* runWithTaskTree(
     makeTaskTree(events, {
@@ -212,7 +210,6 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
               kind: "ssh",
               socketName: SSH_AGENT_SOCKET_NAME,
               paths: { ...paths.roots, platform: paths.platform },
-              privateFileAccess,
             }),
           (session) => tree.completeTask("session").pipe(Effect.as(session)),
           {
@@ -234,7 +231,7 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
     readonly use: (plan: AppPlan) => Effect.Effect<A, E, R>;
     readonly startSession?: () => Effect.Effect<AgentRelaySession | undefined, AgentError>;
   },
-): Effect.fn.Return<A, E | AgentError, R | PathsService | PrivateFileAccessService | EventService> {
+): Effect.fn.Return<A, E | AgentError, R | PathsService | EventService> {
   if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan))
     return yield* options.use(plan);
   const { startSession } = options;

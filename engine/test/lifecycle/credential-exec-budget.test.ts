@@ -18,7 +18,7 @@ afterEach(async () => {
 const seededActivation = async (...[family, options]: Parameters<typeof activation>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-credential-budget-"));
   roots.push(root);
-  return activation(family, { ...options, userDataRoot: root, privateFileAccess: true });
+  return activation(family, { ...options, userDataRoot: root });
 };
 
 /**

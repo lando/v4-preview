@@ -10,7 +10,6 @@ import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { manifest, plugin } from "../src/index.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const contributionId = (entry: string | { readonly id: string }): string =>
   typeof entry === "string" ? entry : entry.id;
@@ -78,7 +77,6 @@ describe("provider-lando plugin descriptor", () => {
       stateStore: makePluginStateStore(
         stateStore,
         AbsolutePath.make("/tmp/provider-lando-plugin-descriptor/state"),
-        ownerOnlyFileAccess,
       ),
       httpClient,
       events: { publishRender: () => Effect.void },

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { recipeTsConsent } from "../../src/recipes/ts-consent";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 import { makeArchiveTransportForBytes, withRecipeSources } from "../_support/recipe-source-session.ts";
 import { externalRecipeSource, externalRecipeYaml } from "./fixtures/external-source.ts";
 

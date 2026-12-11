@@ -20,7 +20,6 @@ test("a separate process waits when the holder removes its worker run directory"
           path,
           label: "host-proxy-worker",
           paths: { userDataRoot: root },
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
         },
         () =>
           Effect.promise(async () => {

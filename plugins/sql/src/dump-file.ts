@@ -3,14 +3,13 @@ import { access, chmod, mkdir, mkdtemp, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CommandStdioError,
-  DataTransferError,
+  type DataTransferError,
   SqlDumpCompressionError,
   type SqlDumpIncompleteError,
   SqlDumpNotFoundError,
   errnoCode,
 } from "@lando/sdk/errors";
 import { mapVerifiedStreamFailures, persistVerifiedStream } from "@lando/sdk/verified-stream";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, type Scope, Stream } from "effect";
 
 import { type DumpCompression, releaseStagedDump } from "./compression.ts";
@@ -81,8 +80,6 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   readonly appRoot: string;
   /** Lando's transfer staging directory; dumps can be large, so not the OS temp directory. */
   readonly stagingDir: string;
-  /** Owner-only access on Windows, where file modes set no ACL. */
-  readonly privateFileAccess: PrivateFileAccess;
   readonly completeness: DumpCompletenessRule | undefined;
   readonly stdin?: Stream.Stream<Uint8Array, CommandStdioError>;
 }): Effect.fn.Return<
@@ -91,19 +88,6 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   Scope.Scope
 > {
   const stageFailure = (cause: unknown) => dumpTransferError("stage", input.stagingDir, cause);
-  let privacyFailure: DataTransferError | undefined;
-  const privateAccessFailure = (path: string, cause: unknown) =>
-    new DataTransferError({
-      operation: "stage",
-      toEndpoint: "hostPath",
-      message: `Failed to secure private access to the dump staging path: ${path}`,
-      cause,
-      remediation: "Check owner-only access and ACL settings on the dump staging path, then retry.",
-    });
-  const makePrivate = async (path: string): Promise<void> => {
-    await input.privateFileAccess.enforce(path);
-    await input.privateFileAccess.verify(path);
-  };
   const fromStdin = input.stdin !== undefined;
   const label = fromStdin ? "stdin" : input.file;
   // The scope owns the source reader: interruption at any point, even mid-peek, waits for the
@@ -130,18 +114,17 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
     },
     catch: stageFailure,
   });
-  yield* Effect.tryPromise({
-    try: () => makePrivate(input.stagingDir),
-    catch: (cause) => privateAccessFailure(input.stagingDir, cause),
-  });
   const directory = yield* Effect.acquireRelease(
-    Effect.tryPromise({ try: () => mkdtemp(join(input.stagingDir, "sql-dump-")), catch: stageFailure }),
+    Effect.tryPromise({
+      try: async () => {
+        const dir = await mkdtemp(join(input.stagingDir, "sql-dump-"));
+        await chmod(dir, 0o700);
+        return dir;
+      },
+      catch: stageFailure,
+    }),
     releaseStagedDump,
   );
-  yield* Effect.tryPromise({
-    try: () => makePrivate(directory),
-    catch: (cause) => privateAccessFailure(directory, cause),
-  });
   const path = join(directory, "dump");
   const compression = opened.compression;
   const plaintext =
@@ -166,15 +149,7 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
     ),
     destinationPath: path,
     mode: 0o600,
-    beforeWrite: async (path) => {
-      try {
-        await makePrivate(path);
-      } catch (cause) {
-        privacyFailure = privateAccessFailure(path, cause);
-        throw privacyFailure;
-      }
-    },
-  }).pipe(mapVerifiedStreamFailures((error) => privacyFailure ?? dumpTransferError("persist", path, error)));
+  }).pipe(mapVerifiedStreamFailures((error) => dumpTransferError("persist", path, error)));
   yield* tracker.requireComplete(label, fromStdin);
   return { path, digest: staged.sha256 } satisfies PreparedDump;
 });

@@ -3,7 +3,6 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { writeTranslateTargets } from "../../src/cli/commands/app-config-translate-write.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 test.each(["foreign-path", "unwritable-layer", "foreign-deletion"] as const)(
@@ -17,7 +16,6 @@ test.each(["foreign-path", "unwritable-layer", "foreign-deletion"] as const)(
         writeTranslateTargets({
           appRoot: root,
           documents: [],
-          privateFileAccess: ownerOnlyFileAccess,
           shape: {
             mode: "full",
             selectedSourceIds: [],

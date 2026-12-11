@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
@@ -35,9 +34,7 @@ test.each(["foreign", "missing", "unparseable", "mixed", "canonical", "quoted"] 
     writeFileSync(roots.shellProfilePath, original);
     try {
       const result = await Effect.runPromise(
-        uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true, userDataRoot: ownerRoot })).pipe(
-          Effect.provide(PrivateFileAccessService.layer),
-        ),
+        uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true, userDataRoot: ownerRoot })).pipe(),
       );
       const step = result.steps.find((entry) => entry.id === "shell-entries");
       const manual = scenario === "missing" || scenario === "unparseable";

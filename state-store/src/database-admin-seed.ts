@@ -8,14 +8,10 @@ import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Redacted } from "effect";
 import { writeFileAtomic } from "./atomic.ts";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "./lock.ts";
-import {
-  type PrivateFileAccess,
-  PrivateFileAccessError,
-  PrivateFileAccessService,
-} from "./private-file-access.ts";
 
 const windows = process.platform === "win32";
 const owned = (stat: Stats) => stat.uid === process.geteuid?.();
+const unsafeSeedError = (path: string) => new Error(`Unsafe private seed path: ${path}`);
 
 // The data root is often group-writable under user-private groups (umask 0002); the 0700 seed
 // directory is the privacy boundary, so only a root other users can all write to is refused.
@@ -27,30 +23,28 @@ const prepareRoot = async (root: string) => {
 const verifyRoot = async (root: string) => {
   const rootStat = await lstat(root);
   if (!rootStat.isDirectory() || (!windows && (!owned(rootStat) || (rootStat.mode & 0o002) !== 0))) {
-    throw new PrivateFileAccessError(root);
+    throw unsafeSeedError(root);
   }
 };
 
-const prepareDirectory = async (directory: string, access: PrivateFileAccess) => {
+const prepareDirectory = async (directory: string) => {
   try {
     await mkdir(directory, { mode: 0o700 });
-    if (windows) await access.enforce(directory);
-    else await chmod(directory, 0o700);
+    if (!windows) await chmod(directory, 0o700);
   } catch (error) {
     if (!isErrnoCode(error, "EEXIST")) throw error;
   }
-  await verifyDirectory(directory, access);
+  await verifyDirectory(directory);
 };
 
-const verifyDirectory = async (directory: string, access: PrivateFileAccess) => {
+const verifyDirectory = async (directory: string) => {
   const stat = await lstat(directory);
   if (!stat.isDirectory() || (!windows && (!owned(stat) || (stat.mode & 0o777) !== 0o700))) {
-    throw new PrivateFileAccessError(directory);
+    throw unsafeSeedError(directory);
   }
-  if (windows) await access.verify(directory);
 };
 
-const readSeed = async (file: string, access: PrivateFileAccess) => {
+const readSeed = async (file: string) => {
   const named = await lstat(file).catch((error: unknown) => {
     if (!isErrnoCode(error, "ENOENT")) throw error;
     return undefined;
@@ -58,13 +52,12 @@ const readSeed = async (file: string, access: PrivateFileAccess) => {
   if (named === undefined) return undefined;
   const privateRegularFile = (stat: Stats) =>
     stat.isFile() && (windows || (owned(stat) && (stat.mode & 0o777) === 0o600));
-  if (!privateRegularFile(named)) throw new PrivateFileAccessError(file);
+  if (!privateRegularFile(named)) throw unsafeSeedError(file);
   const handle = await open(
     file,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   );
   try {
-    if (windows) await access.verify(file);
     const observed = await handle.stat();
     const current = await lstat(file);
     if (
@@ -74,7 +67,7 @@ const readSeed = async (file: string, access: PrivateFileAccess) => {
       current.dev !== observed.dev ||
       current.ino !== observed.ino
     ) {
-      throw new PrivateFileAccessError(file);
+      throw unsafeSeedError(file);
     }
     const encoded = Buffer.alloc(45);
     const { bytesRead } = await handle.read(encoded, 0, encoded.length, 0);
@@ -84,7 +77,7 @@ const readSeed = async (file: string, access: PrivateFileAccess) => {
       seed.length !== 32 ||
       !encoded.subarray(0, bytesRead).equals(Buffer.from(`${seed.toString("base64url")}\n`))
     ) {
-      throw new PrivateFileAccessError(file);
+      throw unsafeSeedError(file);
     }
     return seed;
   } finally {
@@ -99,7 +92,6 @@ export const deriveDatabaseAdminPassword = Effect.fnUntraced(function* <R>(input
   readonly mode?: "read";
   readonly register: (values: readonly string[]) => Effect.Effect<void, never, R>;
 }) {
-  const access = yield* PrivateFileAccessService;
   const file = databaseAdminSeedPath(input.userDataRoot);
   const directory = dirname(file);
   const seedError = () =>
@@ -114,9 +106,9 @@ export const deriveDatabaseAdminPassword = Effect.fnUntraced(function* <R>(input
     ? Effect.tryPromise({
         try: async () => {
           await verifyRoot(input.userDataRoot);
-          await verifyDirectory(directory, access);
-          const stored = await readSeed(file, access);
-          if (stored === undefined) throw new PrivateFileAccessError(file);
+          await verifyDirectory(directory);
+          const stored = await readSeed(file);
+          if (stored === undefined) throw unsafeSeedError(file);
           return stored;
         },
         catch: seedError,
@@ -124,14 +116,12 @@ export const deriveDatabaseAdminPassword = Effect.fnUntraced(function* <R>(input
     : Effect.tryPromise({ try: () => prepareRoot(input.userDataRoot), catch: seedError }).pipe(
         Effect.andThen(
           Effect.scoped(
-            acquireAdvisoryLockAt(`${directory}${ADVISORY_LOCK_SUFFIX}`, "database admin seed", {
-              privateFileAccess: access,
-            }).pipe(
+            acquireAdvisoryLockAt(`${directory}${ADVISORY_LOCK_SUFFIX}`, "database admin seed").pipe(
               Effect.andThen(
                 Effect.tryPromise({
                   try: async () => {
-                    await prepareDirectory(directory, access);
-                    return readSeed(file, access);
+                    await prepareDirectory(directory);
+                    return readSeed(file);
                   },
                   catch: seedError,
                 }),
@@ -144,7 +134,6 @@ export const deriveDatabaseAdminPassword = Effect.fnUntraced(function* <R>(input
                           const fresh = randomBytes(32);
                           await writeFileAtomic(file, `${fresh.toString("base64url")}\n`, {
                             mode: 0o600,
-                            privateFileAccess: access.enforce,
                             // Never overwrite seed material, including a file created by a different writer.
                             renameFile: async (source, target) => {
                               await link(source, target);

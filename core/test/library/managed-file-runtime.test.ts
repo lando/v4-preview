@@ -8,11 +8,8 @@ import { ManagedFileService } from "@lando/core/services";
 import { Effect } from "effect";
 
 describe("library makeLandoRuntime managed-file surface", () => {
-  test("applies a managed file under an isolated base and re-reads status", async () => {
+  test("applies and removes a managed file under an isolated base", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-lib-mf-base-")));
-    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-lib-mf-data-")));
-    const previous = process.env.LANDO_USER_DATA_ROOT;
-    process.env.LANDO_USER_DATA_ROOT = dataRoot;
 
     try {
       const result = await Effect.runPromise(
@@ -28,28 +25,21 @@ describe("library makeLandoRuntime managed-file surface", () => {
             base: base as NonNullable<ManagedFile["base"]>,
           };
           const applied = yield* Effect.scoped(managed.apply([file]));
-          const status = yield* managed.status;
-          return { applied, status };
+          const content = yield* Effect.promise(() => readFile(join(base, "settings.txt"), "utf8"));
+          const removed = yield* managed.remove({
+            id: file.id,
+            path: file.path,
+            base,
+          });
+          return { applied, content, removed };
         }).pipe(Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }))),
       );
 
       expect(result.applied.entries[0]?.action).toBe("create");
-      expect(
-        result.status.some(
-          (info) =>
-            info.path === "settings.txt" && info.owner === "embedding-host" && info.state === "managed",
-        ),
-      ).toBe(true);
-      expect(await readFile(join(base, "settings.txt"), "utf8")).toContain("managed by host");
+      expect(result.content).toContain("managed by host");
+      expect(result.removed.entries[0]?.action).toBe("update");
     } finally {
-      if (previous === undefined) {
-        process.env.LANDO_USER_DATA_ROOT = "";
-        Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
-      } else {
-        process.env.LANDO_USER_DATA_ROOT = previous;
-      }
       await rm(base, { recursive: true, force: true });
-      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

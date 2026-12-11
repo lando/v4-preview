@@ -1,7 +1,6 @@
 import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import type { SourceSession, SourceStore } from "@lando/source-acquisition";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { InteractionPrompter } from "../../interaction/prompter";
 import type { RecipeInitReview } from "../../recipes/prepared-init-types";
 import type { RecipeRegistryClient } from "../../recipes/registry-source";
@@ -42,7 +41,6 @@ export interface InitAppOptions {
   ) => Promise<void>;
   /** Whether a local recipe.ts may run; build it with `recipeTsConsent`. */
   readonly recipeTsConsent: RecipeTsConsent;
-  readonly privateFileAccess: PrivateFileAccess;
   readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   readonly events?: ProgressEmitter;
   // Absolute render target; defaults to `<cwd>/<appName>` when omitted.

@@ -223,12 +223,7 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
 
 test("purge needs the recorded daemon, including when a different socket aliases it", () =>
   withInventory(async (opts, pluginRoot) => {
-    const access = { enforce: async () => undefined, verify: async () => undefined };
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(pluginRoot),
-      access,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
     const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
     const recorded = dockerEngineIdentity({ ID: "A" }, "unix:///recorded.sock");
     if (!recorded) throw new Error("Expected a Docker identity");
@@ -308,12 +303,7 @@ test("purge needs the recorded daemon, including when a different socket aliases
 
 test("purges exactly receipted legacy objects and leaves replacements and peer-labeled objects alone", () =>
   withInventory(async (opts, pluginRoot) => {
-    const access = { enforce: async () => undefined, verify: async () => undefined };
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(pluginRoot),
-      access,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
     const { api, containers, actions } = fixture({ legacy: true });
     const owner = {
       appId: AppId.make("web"),
@@ -398,12 +388,7 @@ test("reports an unreachable endpoint without listing or removing anything", asy
 
 test("--forget-engine forgets only the named engine's group, even with identical records elsewhere", () =>
   withInventory(async (opts, pluginRoot) => {
-    const access = { enforce: async () => undefined, verify: async () => undefined };
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(pluginRoot),
-      access,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
     const engineA = dockerEngineIdentity({ ID: "A" }, "unix:///a.sock");
     const engineB = dockerEngineIdentity({ ID: "B" }, "unix:///b.sock");
     if (engineA === undefined || engineB === undefined) throw new Error("Expected Docker identities");
@@ -457,12 +442,7 @@ test("--forget-engine forgets only the named engine's group, even with identical
  */
 test("a waived claim cannot sweep past a record that names no engine", () =>
   withInventory(async (opts, pluginRoot) => {
-    const access = { enforce: async () => undefined, verify: async () => undefined };
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(pluginRoot),
-      access,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
     const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
     const recorded = dockerEngineIdentity({ ID: "A" }, "unix:///recorded.sock");
     if (recorded === undefined) throw new Error("Expected a Docker identity");
@@ -523,12 +503,7 @@ test("every destroy command a purge refusal prints names a root its own provider
       const provider = ProviderId.make(entry.providerId);
       const pluginId = `@lando/provider-${entry.providerId}`;
       const pluginRoot = makeLandoPaths({ userDataRoot: opts.dataRoot }).pluginStateDir(pluginId);
-      const access = { enforce: async () => undefined, verify: async () => undefined };
-      const state = makePluginStateStore(
-        makeStateStore({ privateFileAccess: access }),
-        AbsolutePath.make(pluginRoot),
-        access,
-      );
+      const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
       const store = makeAppliedPlanStore({ providerId: entry.providerId, layout: "per-app" });
       // A plan persisted without an identity: purge cannot attribute it, so it refuses.
       await Effect.runPromise(

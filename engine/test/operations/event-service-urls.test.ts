@@ -19,7 +19,6 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runAppEvent } from "../../src/operations/events.ts";
@@ -31,7 +30,6 @@ import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 import { scriptHostLayer } from "./tooling-bun-script-support.ts";
 
@@ -80,7 +78,6 @@ const runEvent = async (
     BunProcessRunner.layer,
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(RedactionService, redaction),
     Layer.succeed(RouterService, publicUrlRouter()),
     Layer.succeed(

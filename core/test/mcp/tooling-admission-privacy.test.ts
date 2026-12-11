@@ -12,7 +12,6 @@ import { outcomeFromExit } from "@lando/mcp/execute";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import type { LandoEvent } from "@lando/sdk/events";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp";
 import { environmentResolverLayer } from "../_support/value-contracts";
@@ -66,13 +65,7 @@ test("tooling events stay value-free when current admission newly marks retained
                 }),
                 Effect.exit,
                 Effect.flatMap(outcomeFromExit),
-                Effect.provide(
-                  Layer.mergeAll(
-                    BunProcessRunner.layer,
-                    PrivateFileAccessService.layer,
-                    environmentResolverLayer(),
-                  ),
-                ),
+                Effect.provide(Layer.mergeAll(BunProcessRunner.layer, environmentResolverLayer())),
               ),
             publish: (event) =>
               Effect.sync(() => {

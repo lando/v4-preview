@@ -1,6 +1,5 @@
 import { RedactionService } from "@lando/redaction/service";
 import { Renderer } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../../runtime/invocation-context";
 import {
@@ -55,7 +54,6 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
     const files = Array.isArray(flags.file)
       ? flags.file.filter((file): file is string => typeof file === "string")
       : undefined;
-    const privateFileAccess = yield* PrivateFileAccessService;
     const renderer = yield* Renderer;
     const redaction = yield* RedactionService;
     const sourceEnv = (yield* CliInvocation).env;
@@ -66,7 +64,6 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
       ...(typeof flags.from === "string" ? { from: flags.from } : {}),
       ...(typeof flags.to === "string" ? { to: flags.to } : {}),
       ...(files === undefined ? {} : { files }),
-      privateFileAccess,
       ...(isMachineResultFormat(commandResultFormat(input))
         ? {}
         : {

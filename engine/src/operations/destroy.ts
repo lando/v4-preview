@@ -20,12 +20,10 @@ import {
   type EventService,
   type FileSystem,
   type LandofileService,
-  type ManagedFileTransactionGuard,
   type PathsService,
   RuntimeProviderRegistry,
   type StateStore,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
@@ -49,13 +47,11 @@ export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | Lan
 export type { DestroyAppOptions, DestroyAppResult } from "@lando/sdk/app";
 
 type DestroyAppServices =
-  | ManagedFileTransactionGuard
   | AppPlanner
   | DataMover
   | EventService
   | LandofileService
   | PathsService
-  | PrivateFileAccessService
   | StateStore
   | RuntimeProviderRegistry;
 

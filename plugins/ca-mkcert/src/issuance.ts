@@ -12,7 +12,7 @@ import { CA_ID, type MkcertContext, NO_TRUST_STORES, caError, failureDetail } fr
 
 /** Run mkcert for `names` into a private temporary directory that is removed afterwards. */
 export const makeIssueInto =
-  ({ privateFileAccess, runMkcert }: MkcertContext) =>
+  ({ runMkcert }: MkcertContext) =>
   <A>(
     caroot: string,
     names: ReadonlyArray<string>,
@@ -23,7 +23,6 @@ export const makeIssueInto =
         try: async () => {
           const dir = await mkdtemp(join(tmpdir(), "lando-mkcert-"));
           await chmod(dir, 0o700);
-          await privateFileAccess.enforce(dir);
           return dir;
         },
         catch: (cause) => caError("Failed to create a private temporary directory for mkcert.", { cause }),

@@ -18,7 +18,6 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema, Stream } from "effect";
 import {
@@ -34,7 +33,6 @@ import { layerUnavailable } from "../../src/subsystems/proxy/api.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { emptySnapshotsLayer } from "../operations/data-mover-support.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 interface StartupFixtureOptions {
   readonly onEvent?: (event: LandoEvent) => void;
@@ -176,7 +174,6 @@ const makeFixture = async (
     defaultDomain === undefined ? {} : { proxy: { defaultDomain } },
   );
   const dependencies = Layer.mergeAll(
-    PrivateFileAccessService.layer,
     router === undefined ? layerUnavailable : Layer.succeed(RouterService, router),
     Layer.succeed(
       ConfigService,
@@ -187,7 +184,7 @@ const makeFixture = async (
     ),
     FileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
-    Layer.succeed(StateStore, makeStateStore({ privateFileAccess: ownerOnlyFileAccess })),
+    Layer.succeed(StateStore, makeStateStore()),
     testEnvironmentResolverLayer,
     emptySnapshotsLayer,
     providers,

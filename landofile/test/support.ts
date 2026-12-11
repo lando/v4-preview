@@ -22,10 +22,6 @@ export const loadTestLandofileFile = (...args: Parameters<typeof loadLandofileFi
 
 export const makeTestLandofileStateStore = (cacheRoot?: string): StateStoreShape =>
   makeStateStore({
-    privateFileAccess: {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    },
     ...(cacheRoot === undefined
       ? {}
       : {

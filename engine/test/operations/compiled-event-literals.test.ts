@@ -16,7 +16,6 @@ import {
   type ServiceType,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import * as Invocation from "../../src/operations/tooling-compile.ts";
@@ -31,7 +30,6 @@ import * as Events from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as Tooling from "../../src/services/tooling-engine.ts";
 import { planApp } from "../plan-app.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { admitAndCompileTooling } from "./compile-tooling-fixture.ts";
 
 const serviceType: ServiceType = {
@@ -99,7 +97,6 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
   const runtime = Layer.mergeAll(
     BunProcessRunner.layer,
     Events.layer,
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     resolver,
     Layer.succeed(
       RuntimeProviderRegistry,

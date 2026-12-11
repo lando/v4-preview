@@ -1,7 +1,6 @@
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 
 import { EventService, Renderer } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { makeInteractionPrompter } from "../interaction/prompter";
 import { retainedRecipeSourceStore } from "../recipes/runtime-sources";
@@ -39,7 +38,6 @@ export const runNativeOnlyBuiltIn = async (
           runCompiledCommand(
             Effect.gen(function* () {
               const events = yield* EventService;
-              const privateFileAccess = yield* PrivateFileAccessService;
               const format = activeResultFormat();
               const onWarn = yield* makeInitWarning();
               const { trust, ...options } = initOptionsFromInput(input, context);
@@ -80,7 +78,6 @@ export const runNativeOnlyBuiltIn = async (
                 onWarn,
                 recipeTsConsent: consent,
                 events,
-                privateFileAccess,
               });
             }),
             makeLandoRuntime(

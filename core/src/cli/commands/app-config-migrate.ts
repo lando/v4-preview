@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
-import type { ConfigError, LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import type { ConfigError, LandofileNotFoundError } from "@lando/sdk/errors";
 import {
   isBareRecipeReference,
   renderRecipeSnapshot,
@@ -15,17 +15,15 @@ import {
   sameRecipeFamily,
   sameRecipeVersion,
 } from "@lando/sdk/schema";
-import { type InteractionError, InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import { type InteractionError, InteractionService } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { BUILTIN_RECIPE_SNAPSHOTS } from "../../recipes/builtin/snapshots.ts";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { analyzeRecipeMigration } from "./app-config-migrate-analysis.ts";
 import type { AppConfigMigrateResult, MigrateBlockedReason } from "./app-config-migrate-output.ts";
 import {
-  AppConfigMigrateCommitError,
+  type AppConfigMigrateCommitError,
   AppConfigMigrateError,
-  honorMigrationJournal,
   writeRecipeMigration,
 } from "./app-config-migrate-write.ts";
 import {
@@ -50,7 +48,6 @@ export interface AppConfigMigrateOptions {
   readonly yes?: boolean;
   readonly dryRun?: boolean;
   readonly nonInteractive?: boolean;
-  readonly privateFileAccess?: PrivateFileAccess;
   readonly recipes?: ReadonlyMap<
     string,
     { readonly snapshot: RecipeSnapshot; readonly migrations: ReadonlyArray<RecipeMigration> }
@@ -76,7 +73,6 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     AppConfigMigrateResult,
     | LandofileNotFoundError
     | ConfigError
-    | ManagedFileTransactionError
     | AppConfigMigrateError
     | AppConfigMigrateCommitError
     | InteractionError,
@@ -84,8 +80,6 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   > {
     const cwd = options.cwd ?? (yield* CliInvocation).cwd;
     const { appRoot, dualForm } = yield* discoverRecipeAnalysisRoot(cwd);
-    const guard = yield* Effect.serviceOption(ManagedFileTransactionGuard);
-    if (Option.isSome(guard)) yield* honorMigrationJournal(guard.value, appRoot, options.dryRun === true);
     const landofilePath = join(appRoot, CANONICAL_LANDOFILE);
     const programmaticPath = join(appRoot, PROGRAMMATIC_LANDOFILE);
     const recipes = options.recipes ?? bundledRecipes;
@@ -233,21 +227,10 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
         }),
       );
     if (!options.dryRun && analysis.committed !== undefined) {
-      if (options.privateFileAccess === undefined) {
-        return yield* Effect.fail(
-          new AppConfigMigrateCommitError({
-            message: "Private file access is unavailable for the migration commit.",
-            phase: "prepare",
-            reason: "private-file-access-unavailable",
-            remediation: "Run the migration through the Lando runtime.",
-          }),
-        );
-      }
       yield* writeRecipeMigration({
         appRoot,
         document: analysis.document,
         expectedBefore: originalBytes.success,
-        privateFileAccess: options.privateFileAccess,
       });
     }
     let precedingBlock = false;

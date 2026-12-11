@@ -27,7 +27,6 @@ import {
   ToolingEngine,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
 
 import { execApp } from "../../src/operations/exec.ts";
@@ -158,7 +157,6 @@ describe("live plan-secret redaction", () => {
       const config = Schema.decodeUnknownSync(GlobalConfig)({});
       const runtime = Layer.mergeAll(
         layer,
-        PrivateFileAccessService.layer,
         Layer.succeed(PathsService, paths),
         Layer.succeed(
           RuntimeProviderRegistry,

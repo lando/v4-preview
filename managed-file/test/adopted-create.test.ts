@@ -1,28 +1,36 @@
-import { expect, test } from "bun:test";
-import { lstat, readFile, readlink, symlink, unlink, writeFile } from "node:fs/promises";
+import { afterEach, expect, test } from "bun:test";
+import { lstat, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
 import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { Effect } from "effect";
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
-import { fixture, ownerOnlyFileAccess, scoped } from "./transaction-fixture.ts";
 
-const tests = [
-  { mode: "file", prior: "adopted", targetKind: "file", timing: "before commit" },
-  { mode: "block", prior: "adopted", targetKind: "file", timing: "before commit" },
-  { mode: "file", prior: "adopted", targetKind: "dangling symlink", timing: "before commit" },
-  { mode: "file", prior: "adopted", targetKind: "live symlink", timing: "before commit" },
-  { mode: "file", prior: "adopted", targetKind: "dangling symlink", timing: "before apply" },
-  { mode: "file", prior: "untracked", targetKind: "file", timing: "before commit" },
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+const makeAppRoot = async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-mf-create-")));
+  roots.push(root);
+  return root;
+};
+
+const cases = [
+  { mode: "file", targetKind: "file" },
+  { mode: "block", targetKind: "file" },
+  { mode: "file", targetKind: "dangling symlink" },
+  { mode: "file", targetKind: "live symlink" },
 ] as const;
 
-for (const { mode, prior, targetKind, timing } of tests) {
-  test(`${mode} mode refuses to create at an ${prior} path when a ${targetKind} appears ${timing}`, async () => {
-    const { appRoot, dataRoot } = await fixture();
+for (const { mode, targetKind } of cases) {
+  test(`${mode} mode refuses to create when a ${targetKind} appears before commit`, async () => {
+    const appRoot = await makeAppRoot();
     const file: ManagedFile = {
-      id: "test:adopted",
+      id: "test:create",
       owner: "test",
-      path: PortablePath.make("adopted.txt"),
+      path: PortablePath.make("target.txt"),
       mode,
       format: "text",
       content: { kind: "text", value: "managed content\n" },
@@ -30,36 +38,19 @@ for (const { mode, prior, targetKind, timing } of tests) {
     const target = join(appRoot, file.path);
     const destination = join(appRoot, "user-owned.txt");
     const userContent = "user content\n";
-    const backend = Effect.runSync(
-      makeDiskBackend({
-        defaultBase: () => appRoot,
-        ledgerRoot: () => dataRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }),
-    );
-    if (prior === "adopted") {
-      const service = Effect.runSync(makeManagedFileService(backend));
-      await scoped(service.apply([file]));
-      await Effect.runPromise(service.adopt(file.path));
-      await unlink(target);
-    }
-    const ledgerBefore = await Effect.runPromise(backend.peekLedger("plan"));
-    expect(ledgerBefore.map((entry) => entry.state)).toEqual(prior === "adopted" ? ["adopted"] : []);
+    const backend = Effect.runSync(makeDiskBackend({ defaultBase: () => appRoot }));
     if (targetKind === "live symlink") await writeFile(destination, userContent);
     const occupyTarget = () =>
       targetKind === "file" ? writeFile(target, userContent) : symlink(destination, target, "file");
-    if (timing === "before apply") await occupyTarget();
 
     const racingService = Effect.runSync(
       makeManagedFileService(backend, {
         redactText: (text) => text,
         publish: (event) =>
-          event._tag === "pre-managed-file-write" && timing === "before commit"
-            ? Effect.promise(occupyTarget)
-            : Effect.void,
+          event._tag === "pre-managed-file-write" ? Effect.promise(occupyTarget) : Effect.void,
       }),
     );
-    const result = await scoped(Effect.result(racingService.apply([file])));
+    const result = await Effect.runPromise(Effect.scoped(Effect.result(racingService.apply([file]))));
 
     if (targetKind === "file") {
       expect(await readFile(target, "utf8")).toBe(userContent);
@@ -71,37 +62,23 @@ for (const { mode, prior, targetKind, timing } of tests) {
       _tag: "Failure",
       failure: { _tag: "ManagedFileError", reason: "conflict", operation: "apply", path: file.path },
     });
-    expect(await Effect.runPromise(backend.peekLedger("plan"))).toEqual(ledgerBefore);
   });
 }
 
-test("a published adopted-file create advances the ledger even when stage cleanup fails", async () => {
-  const { appRoot, dataRoot } = await fixture();
+test("a published file create succeeds even when stage cleanup fails", async () => {
+  const appRoot = await makeAppRoot();
   const file: ManagedFile = {
-    id: "test:adopted",
+    id: "test:create",
     owner: "test",
-    path: PortablePath.make("adopted.txt"),
+    path: PortablePath.make("target.txt"),
     mode: "file",
     format: "text",
     content: { kind: "text", value: "managed content\n" },
   };
-  const target = join(appRoot, file.path);
-  const backendOptions = {
-    defaultBase: () => appRoot,
-    ledgerRoot: () => dataRoot,
-    privateFileAccess: ownerOnlyFileAccess,
-  };
-  const backend = Effect.runSync(makeDiskBackend(backendOptions));
-  const service = Effect.runSync(makeManagedFileService(backend));
-  await scoped(service.apply([file]));
-  const original = await readFile(target, "utf8");
-  await Effect.runPromise(service.adopt(file.path));
-  await unlink(target);
-
   let cleanupAttempted = false;
   const cleanupFailureBackend = Effect.runSync(
     makeDiskBackend({
-      ...backendOptions,
+      defaultBase: () => appRoot,
       atomicWrite: (path, content, options) =>
         writeFileAtomicScoped(path, content, {
           ...options,
@@ -113,10 +90,9 @@ test("a published adopted-file create advances the ledger even when stage cleanu
     }),
   );
   const writer = Effect.runSync(makeManagedFileService(cleanupFailureBackend));
-  const result = await scoped(Effect.result(writer.apply([file])));
+  const result = await Effect.runPromise(Effect.scoped(Effect.result(writer.apply([file]))));
 
   expect(cleanupAttempted).toBe(true);
-  expect(await readFile(target, "utf8")).toBe(original);
+  expect(await readFile(join(appRoot, file.path), "utf8")).toContain("managed content\n");
   expect(result).toMatchObject({ _tag: "Success", success: { entries: [{ action: "create" }] } });
-  expect((await Effect.runPromise(backend.peekLedger("plan")))[0]?.state).toBe("managed");
 });

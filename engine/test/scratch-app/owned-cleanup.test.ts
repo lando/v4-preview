@@ -119,10 +119,7 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
   const stateStore = makeTestStateStore();
   const store = makeResourceOwnershipStore(
     providerId,
-    makePluginStateStore(stateStore.service, AbsolutePath.make("/state"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    }),
+    makePluginStateStore(stateStore.service, AbsolutePath.make("/state")),
   );
   const planAt = (id: string, stores: AppPlan["stores"], extensions: AppPlan["extensions"]): AppPlan => ({
     id: AppId.make(id),

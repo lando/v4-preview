@@ -10,7 +10,6 @@ import {
   writeSync,
 } from "node:fs";
 import { REDACTED, type Redactor } from "@lando/sdk/secrets";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 
 export class DetachedWorkerLogError extends Error {
   constructor(
@@ -22,11 +21,7 @@ export class DetachedWorkerLogError extends Error {
   }
 }
 
-export const openWorkerLog = async (
-  logsDir: string,
-  logPath: string,
-  privateFileAccess: PrivateFileAccess | undefined,
-): Promise<number> => {
+export const openWorkerLog = async (logsDir: string, logPath: string): Promise<number> => {
   let fd: number | undefined;
   try {
     mkdirSync(logsDir, { recursive: true, mode: 0o700 });
@@ -44,14 +39,7 @@ export const openWorkerLog = async (
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new DetachedWorkerLogError(logPath);
     if (stat.size > 1024 * 1024) ftruncateSync(fd, 0);
-    if (process.platform === "win32") {
-      if (privateFileAccess === undefined) throw new DetachedWorkerLogError(logPath);
-      await privateFileAccess.enforce(logPath);
-      await privateFileAccess.verify(logPath);
-      const current = lstatSync(logPath);
-      if (!current.isFile() || current.ino !== stat.ino || current.dev !== stat.dev)
-        throw new DetachedWorkerLogError(logPath);
-    } else {
+    if (process.platform !== "win32") {
       if (stat.uid !== process.getuid?.()) throw new DetachedWorkerLogError(logPath);
       fchmodSync(fd, 0o600);
     }

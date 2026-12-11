@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readdir, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Result } from "effect";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { prepareTestSource, testSource } from "./fixtures/prepared-source.ts";
 
@@ -32,8 +31,6 @@ const fixture = async () => {
     prepared,
     request: {
       prepared,
-      privateFileAccess: ownerOnlyFileAccess,
-      journalRoot: () => join(root, "journal"),
     },
   };
 };

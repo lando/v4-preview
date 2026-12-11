@@ -21,25 +21,18 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import { observeHostInventory } from "../../src/operations/host-inventory.ts";
 import { listApps, listAppsWithPrune } from "../../src/operations/list-apps.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const withUnresolvedDataRoot = async (
   failure: "initial" | "recheck",
   run: (fixture: {
     readonly layer: Layer.Layer<
-      | ConfigService
-      | PathsService
-      | RuntimeProviderRegistry
-      | StateStore
-      | PrivateFileAccessService
-      | FileSystem
+      ConfigService | PathsService | RuntimeProviderRegistry | StateStore | FileSystem
     >;
     readonly legacyPath: string;
     readonly modernPath: string;
@@ -79,8 +72,8 @@ const withUnresolvedDataRoot = async (
     await fs.writeFile(legacyPath, JSON.stringify({ version: 1, providerId, plan }));
     await fs.writeFile(modernPath, JSON.stringify({ version: 1, data: plan }));
 
-    const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess, roots: paths.roots });
-    const pluginStore = makePluginStateStore(store, AbsolutePath.make(stateDir), ownerOnlyFileAccess);
+    const store = makeStateStore({ roots: paths.roots });
+    const pluginStore = makePluginStateStore(store, AbsolutePath.make(stateDir));
     const plans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
     const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: dataRoot });
     let observations = 0;
@@ -144,7 +137,6 @@ const withUnresolvedDataRoot = async (
       Layer.succeed(RuntimeProviderRegistry, registry),
       Layer.succeed(StateStore, store),
       BunFileSystem.layer,
-      PrivateFileAccessService.layer,
     );
     await run({ layer, legacyPath, modernPath });
   } finally {

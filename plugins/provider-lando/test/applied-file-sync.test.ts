@@ -19,13 +19,11 @@ import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/servic
 import { DateTime, Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "../src/applied-file-sync.ts";
 
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
-
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
   root: Parameters<typeof makePluginStateStoreWithAccess>[1],
-) => makePluginStateStoreWithAccess(store, root, ownerOnlyFileAccess);
-const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
+) => makePluginStateStoreWithAccess(store, root);
+const makeStateStore = () => makeStateStoreUsing();
 
 const providerId = ProviderId.make("lando");
 const metadata = {

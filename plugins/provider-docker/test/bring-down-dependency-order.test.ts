@@ -7,7 +7,6 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { persistAppliedPlan } from "@lando/provider-docker";
 import { AbsolutePath, AppPlan, type DependencyPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const metadata = { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "docker-stop-order" };
@@ -52,7 +51,6 @@ const state = () =>
   makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), `lando-provider-docker-order-${crypto.randomUUID()}`)),
-    ownerOnlyFileAccess,
   );
 
 const makeFake = (plan: AppPlan) => {

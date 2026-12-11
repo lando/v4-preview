@@ -11,7 +11,6 @@ import {
   uninstall as uninstallEffect,
 } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import {
   metaUninstallSpec as declarativeUninstallSpec,
@@ -19,8 +18,7 @@ import {
 } from "../../src/cli/command-specs/meta/uninstall.ts";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
-const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
-  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+const uninstall = (options: Parameters<typeof uninstallEffect>[0]) => uninstallEffect(options);
 
 const seedInstall = (userDataRoot: string, binary: string, profiles: readonly string[] = []) => {
   mkdirSync(dirname(binary), { recursive: true });
@@ -64,8 +62,7 @@ const seedInstall = (userDataRoot: string, binary: string, profiles: readonly st
 
 const metaUninstallSpec = {
   ...declarativeUninstallSpec,
-  run: (input: unknown) =>
-    declarativeUninstallSpec.run(input).pipe(Effect.provide(PrivateFileAccessService.layer)),
+  run: (input: unknown) => declarativeUninstallSpec.run(input),
 };
 
 const makeRoots = () => {
@@ -142,41 +139,28 @@ describe("meta:uninstall", () => {
       throw new Error("dry-run attempted host I/O or mutation");
     });
     const listDiscoveredApps = mock(async () => []);
-    const lifecycle: string[] = [];
-    const privateAccess = Layer.effect(
-      PrivateFileAccessService,
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          lifecycle.push("acquired");
-          return { enforce: forbidden, verify: forbidden };
-        }),
-        () => Effect.sync(() => void lifecycle.push("released")),
-      ),
-    );
     try {
       // When: call the unwrapped declarative spec, as non-native executors do.
       const result = await Effect.runPromise(
-        declarativeUninstallSpec
-          .run({
-            flags: { "dry-run": true, purge: true },
-            _userDataRoot: userDataRoot,
-            _userCacheRoot: userCacheRoot,
-            ...sandboxCliExtras(root),
-            _exists: () => false,
-            _listDiscoveredApps: listDiscoveredApps,
-            _readManagedProviderMachine: () => ({ ownership: "absent" }),
-            _readText: forbidden,
-            _writeText: forbidden,
-            _remove: forbidden,
-            _elevate: forbidden,
-            _cleanupDiscoveredApps: forbidden,
-            _teardownProviderMachines: forbidden,
-            _terminateRuntimeBinProcesses: forbidden,
-          })
-          .pipe(Effect.provide(privateAccess)),
+        declarativeUninstallSpec.run({
+          flags: { "dry-run": true, purge: true },
+          _userDataRoot: userDataRoot,
+          _userCacheRoot: userCacheRoot,
+          ...sandboxCliExtras(root),
+          _exists: () => false,
+          _listDiscoveredApps: listDiscoveredApps,
+          _readManagedProviderMachine: () => ({ ownership: "absent" }),
+          _readText: forbidden,
+          _writeText: forbidden,
+          _remove: forbidden,
+          _elevate: forbidden,
+          _cleanupDiscoveredApps: forbidden,
+          _teardownProviderMachines: forbidden,
+          _terminateRuntimeBinProcesses: forbidden,
+        }),
       );
 
-      // Then: an actual plan is returned without executing its steps or leaking the service scope.
+      // Then: an actual plan is returned without executing its steps.
       expect(result).toMatchObject({ dryRun: true, mode: "purge", refused: false, failed: false });
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
         target: userDataRoot,
@@ -185,7 +169,6 @@ describe("meta:uninstall", () => {
       expect(result.steps.every((step) => step.outcome === undefined)).toBe(true);
       expect(listDiscoveredApps).toHaveBeenCalledWith(userDataRoot, userCacheRoot);
       expect(forbidden).not.toHaveBeenCalled();
-      expect(lifecycle).toEqual(["acquired", "released"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

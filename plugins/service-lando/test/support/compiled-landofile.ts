@@ -4,7 +4,6 @@ import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
 import { SecretStore } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 
 /** Compile authored fixture expressions instead of granting an empty pending-site list. */
@@ -31,8 +30,4 @@ export const toolingValueResolverLayer = EnvironmentResolver.layer.pipe(
   ),
 );
 
-export const toolingExecutionLayer = Layer.mergeAll(
-  PrivateFileAccessService.layer,
-  BunProcessRunner.layer,
-  toolingValueResolverLayer,
-);
+export const toolingExecutionLayer = Layer.mergeAll(BunProcessRunner.layer, toolingValueResolverLayer);

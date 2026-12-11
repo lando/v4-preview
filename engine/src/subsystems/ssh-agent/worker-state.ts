@@ -6,7 +6,6 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { SshAgentTransportError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AgentSocketKind, AppRef } from "@lando/sdk/schema";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Duration, Effect, Option } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { terminateWorker } from "../detached-worker/lifecycle.ts";
@@ -26,7 +25,6 @@ import {
 export interface AgentRelayWorkerStateOptions {
   readonly paths?: RootOverrides;
   readonly kind: AgentSocketKind;
-  readonly privateFileAccess: PrivateFileAccess;
 }
 export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateOptions {
   readonly removeDir?: (path: string) => Promise<void>;
@@ -54,14 +52,13 @@ export const readAgentRelayWorkerRecord = (
 /** Publishes the record under a claim the caller already holds. */
 export const publishAgentRelayWorkerRecord = (
   claim: WorkerClaim,
-  options: AgentRelayWorkerStateOptions,
+  _options: AgentRelayWorkerStateOptions,
   record: AgentRelayWorkerRecord,
 ) =>
   writeDetachedWorkerRecord(
     claim,
     {
       schema: AgentRelayWorkerRecord,
-      privateFileAccess: options.privateFileAccess,
       directoryMode: AGENT_RELAY_DIRECTORY_MODE,
     },
     record,
@@ -89,7 +86,6 @@ export const withAgentRelayWorkerLock = <A, E>(
       path: recordPath(app, options),
       label: "agent-relay-worker",
       paths: options.paths,
-      privateFileAccess: options.privateFileAccess,
     },
     body,
   ).pipe(mapFailures(stateError));
@@ -131,7 +127,7 @@ export const replaceAgentRelayWorkerClaim = Effect.fnUntraced(function* (
       yield* registerAgentRelayControlToken(record.controlToken);
       if (record.appId !== app.id || record.appRoot !== app.root || record.kind !== options.kind)
         return yield* Effect.fail(stateError("Worker record belongs to another app."));
-      if (!(yield* isOwnerOnlyRecordFile(recordPath(app, options), options.privateFileAccess)))
+      if (!(yield* isOwnerOnlyRecordFile(recordPath(app, options))))
         return yield* Effect.fail(stateError("Worker record is not private and owned by this user."));
       if (yield* Effect.try({ try: () => alive(record.pid), catch: stateError })) {
         const identity = yield* Effect.tryPromise({

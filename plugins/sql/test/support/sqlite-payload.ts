@@ -117,7 +117,6 @@ export const sqlitePayloadFixture = async (
       run,
       paths,
       stateStore,
-      privateFileAccess: harness.deps.privateFileAccess,
       pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
     },
   };

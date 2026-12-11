@@ -7,7 +7,6 @@ import { makeRuntimeProvider } from "@lando/provider-lando";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import type { PodmanMachineRunner } from "../src/setup.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const networkId = "3aedd499152655a20462dcc5c661a54070e0677a5a1b40ab1a323300bf0dd0a1";
 const networkName = "lando-vm-generation";
@@ -69,7 +68,6 @@ const makeHarness = async (
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make("/tmp/windows-published-facts-http"),
-    ownerOnlyFileAccess,
   );
   const provider = await Effect.runPromise(
     makeRuntimeProvider({

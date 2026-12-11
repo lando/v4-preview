@@ -39,7 +39,6 @@ import {
   ToolingEngine,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
 import {
   type ResolvedAppTarget,
@@ -66,7 +65,6 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
@@ -358,10 +356,8 @@ const makeLayer = (input: {
     },
   });
   const layer = Layer.mergeAll(
-    layerTransactionGuard,
     emptySnapshotsLayer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     Layer.succeed(StateStore, makeTestStateStore().service),
     Layer.succeed(
       PathsService,

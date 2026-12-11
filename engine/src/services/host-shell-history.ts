@@ -2,7 +2,6 @@ import { mkdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { CORE_VERSION } from "../version.ts";
@@ -28,10 +27,10 @@ const ensureHistoryRoot = (path: string): Effect.Effect<void, StateStoreError> =
       }),
   });
 
-const historyBucket = (path: string, limit: number, privateFileAccess: PrivateFileAccess) =>
+const historyBucket = (path: string, limit: number) =>
   ensureHistoryRoot(path).pipe(
     Effect.flatMap(() =>
-      makeStateStore({ privateFileAccess, writer: CORE_VERSION }).open({
+      makeStateStore({ writer: CORE_VERSION }).open({
         root: { path: AbsolutePath.make(dirname(path)) },
         key: basename(path),
         schema: HistorySchema,
@@ -55,26 +54,17 @@ const historyBucket = (path: string, limit: number, privateFileAccess: PrivateFi
     ),
   );
 
-export const readShellHistory = async (
-  path: string,
-  limit: number,
-  privateFileAccess: PrivateFileAccess,
-): Promise<ReadonlyArray<string>> =>
+export const readShellHistory = async (path: string, limit: number): Promise<ReadonlyArray<string>> =>
   Effect.runPromise(
-    historyBucket(path, limit, privateFileAccess).pipe(
+    historyBucket(path, limit).pipe(
       Effect.flatMap((bucket) => bucket.get),
       Effect.map((lines) => lines ?? []),
     ),
   );
 
-export const appendShellHistory = async (
-  path: string,
-  line: string,
-  limit: number,
-  privateFileAccess: PrivateFileAccess,
-): Promise<void> => {
+export const appendShellHistory = async (path: string, line: string, limit: number): Promise<void> => {
   await Effect.runPromise(
-    historyBucket(path, limit, privateFileAccess).pipe(
+    historyBucket(path, limit).pipe(
       Effect.flatMap((bucket) =>
         bucket.update((current) => (limit <= 0 ? [] : [...(current ?? []), line].slice(-limit))),
       ),

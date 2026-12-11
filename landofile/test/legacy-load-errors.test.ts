@@ -2,14 +2,12 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LandofileParseError, ManagedFileTransactionError } from "@lando/sdk/errors";
-import { LandofileService, ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
-import { Cause, Effect, Layer, Result } from "effect";
+import { LandofileParseError } from "@lando/sdk/errors";
+import { Effect, Result } from "effect";
 import * as legacyKeys from "../src/legacy-keys.ts";
 import { legacyLoadFailure } from "../src/legacy-load-failure.ts";
 import { composeLandofileRootLayers } from "../src/root-compile.ts";
-import { layer, loadLandofileLayers } from "../src/service.ts";
-import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { loadLandofileLayers } from "../src/service.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -33,39 +31,6 @@ test("composes legacy root layers without classifying their dialect", async () =
   await writeFile(join(root, ".lando.yml"), "recipe: lamp\nconfig: {}\n");
   const composed = await Effect.runPromise(composeLandofileRootLayers(root));
   expect(composed.merged.value).toMatchObject({ recipe: "lamp", config: {} });
-});
-
-test.each([
-  ["defect", Cause.die(new TypeError("transaction guard defect"))],
-  ["interruption", Cause.interrupt(42)],
-] as const)("discovery preserves the original %s cause", async (_kind, cause) => {
-  // Given: a prerequisite that terminates without a typed load failure.
-  const serviceLayer = layer({
-    ports: makeTestLandofilePorts(root),
-    templates: { modules: [], context: { env: {}, scope: "test", bootstrapLevel: "minimal" } },
-  }).pipe(
-    Layer.provide(Layer.succeed(StateStore, makeTestLandofileStateStore())),
-    Layer.provide(
-      Layer.succeed(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.failCause(cause),
-          pending: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
-  // When
-  const exit = await Effect.runPromiseExit(
-    Effect.flatMap(LandofileService, (service) => service.discover).pipe(Effect.provide(serviceLayer)),
-  );
-  // Then
-  expect(exit._tag).toBe("Failure");
-  if (exit._tag !== "Failure") throw new Error("expected discovery to terminate");
-  expect(exit.cause.reasons.map(({ annotations: _annotations, ...reason }) => reason)).toEqual(
-    cause.reasons.map(({ annotations: _annotations, ...reason }) => reason),
-  );
 });
 
 test("preserves dialect-mix detection for a legacy layer that fails during preparation", async () => {
@@ -178,40 +143,6 @@ test.each([
   const result = await Effect.runPromise(Effect.result(load()));
   // Then
   expect(Result.isFailure(result) && result.failure._tag).toBe(tag);
-});
-
-test("blocks pending transactions before inspecting legacy content", async () => {
-  // Given
-  await writeFile(join(root, ".lando.yml"), "recipe: lamp\nconfig: {}\n");
-  const failure = new ManagedFileTransactionError({
-    reason: "blocked",
-    phase: "recover",
-    path: root,
-    cause: "invariant",
-    remediation: "Resolve the journal.",
-  });
-  let calls = 0;
-  // When
-  const result = await Effect.runPromise(
-    load().pipe(
-      Effect.provideService(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () =>
-            Effect.suspend(() => {
-              calls++;
-              return Effect.fail(failure);
-            }),
-          pending: () => Effect.succeed(null),
-        }),
-      ),
-      Effect.result,
-    ),
-  );
-  // Then
-  expect(Result.isFailure(result) && result.failure).toBe(failure);
-  expect(calls).toBe(1);
 });
 
 test("detects legacy raw keys after a native syntax error", async () => {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
-import { ManagedFileTransactionGuard, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
@@ -133,14 +133,6 @@ test.each(operations)(
                 }),
             }),
           ),
-          Effect.provideService(ManagedFileTransactionGuard, {
-            assertReadable: () => Effect.void,
-            pending: () => Effect.succeed(null),
-            ensureConsistent: () =>
-              Effect.sync(() => {
-                calls.push("recover");
-              }),
-          }),
           Effect.provide(harness.layer),
           Effect.result,
         ),

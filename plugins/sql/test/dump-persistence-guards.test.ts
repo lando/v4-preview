@@ -90,7 +90,6 @@ for (const flow of ["compression", "import"] as const) {
                   stagingDir,
                   stdin: Stream.make(new TextEncoder().encode("select 1;")),
                   completeness: undefined,
-                  privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
                 }),
               ).pipe(Effect.asVoid);
         const error = failureOf(await Effect.runPromiseExit(effect));

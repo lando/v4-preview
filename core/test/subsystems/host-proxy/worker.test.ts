@@ -11,10 +11,10 @@ import { sendHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/trans
 import {
   hostProxyMountInfoFromPlan,
   hostProxyWorkerArgv,
-  removeOwnedHostProxyWorkerState as removeOwnedHostProxyWorkerStateWithPrivateFileAccess,
-  startDetachedHostProxyWorker as startDetachedHostProxyWorkerWithPrivateFileAccess,
-  terminateOwnedHostProxyWorker as terminateOwnedHostProxyWorkerWithPrivateFileAccess,
-  terminateOwnedHostProxyWorkersInRoot as terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess,
+  removeOwnedHostProxyWorkerState,
+  startDetachedHostProxyWorker as startDetachedHostProxyWorkerRaw,
+  terminateOwnedHostProxyWorker,
+  terminateOwnedHostProxyWorkersInRoot,
   workerStatePath,
 } from "@lando/engine/subsystems/host-proxy/worker";
 import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
@@ -25,9 +25,9 @@ import {
 import {
   HOST_PROXY_WORKER_PROTOCOL_VERSION,
   type HostProxyWorkerRecord,
-  probeWorker as probeWorkerWithPrivateFileAccess,
-  readWorkerRecord as readWorkerRecordWithPrivateFileAccess,
-  writeWorkerRecord as writeWorkerRecordWithPrivateFileAccess,
+  probeWorker,
+  readWorkerRecord,
+  writeWorkerRecord,
 } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { readWorkerRecordStateAt } from "@lando/engine/subsystems/host-proxy/worker-state-file";
 import { makeLandoPaths, normalizeHostPlatform, sanitizeAppName } from "@lando/paths";
@@ -45,7 +45,6 @@ import {
 } from "@lando/sdk/schema";
 import { Cause, DateTime, Effect, Exit, Fiber, Schema } from "effect";
 import "../../../src/runtime/engine-composition.ts";
-import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
 const appRoot = mkdtempSync(join(tmpdir(), "lando-worker-app-"));
 afterAll(() => rm(appRoot, { recursive: true, force: true }));
@@ -104,59 +103,14 @@ const servicePlan = (name: string, target: string, eligible = true): ServicePlan
 
 const tempRoot = async (): Promise<string> => mkdtemp(join(tmpdir(), "lando-host-proxy-worker-"));
 const spawnedWorkers = new Set<Awaited<ReturnType<typeof defaultSpawnWorker>>>();
-const startDetachedHostProxyWorker = (
-  options: Omit<
-    Parameters<typeof startDetachedHostProxyWorkerWithPrivateFileAccess>[0],
-    "privateFileAccess"
-  > & {
-    readonly privateFileAccess?: Parameters<
-      typeof startDetachedHostProxyWorkerWithPrivateFileAccess
-    >[0]["privateFileAccess"];
-  },
-) =>
-  startDetachedHostProxyWorkerWithPrivateFileAccess({
+const startDetachedHostProxyWorker = (options: Parameters<typeof startDetachedHostProxyWorkerRaw>[0]) =>
+  startDetachedHostProxyWorkerRaw({
     ...options,
-    privateFileAccess: options.privateFileAccess ?? ownerOnlyFileAccess,
     spawnWorker: async (spec) => {
       const worker = await (options.spawnWorker ?? defaultSpawnWorker)(spec);
       if (options.spawnWorker === undefined) spawnedWorkers.add(worker);
       return worker;
     },
-  });
-const terminateOwnedHostProxyWorker = (
-  app: Parameters<typeof terminateOwnedHostProxyWorkerWithPrivateFileAccess>[0],
-  options: Omit<
-    Parameters<typeof terminateOwnedHostProxyWorkerWithPrivateFileAccess>[1],
-    "privateFileAccess"
-  >,
-) =>
-  terminateOwnedHostProxyWorkerWithPrivateFileAccess(app, {
-    ...options,
-    privateFileAccess: ownerOnlyFileAccess,
-  });
-const terminateOwnedHostProxyWorkersInRoot = (
-  userDataRoot: Parameters<typeof terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess>[0],
-) =>
-  terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess(userDataRoot, {
-    privateFileAccess: ownerOnlyFileAccess,
-  });
-const writeWorkerRecord = (
-  app: Parameters<typeof writeWorkerRecordWithPrivateFileAccess>[0],
-  paths: Parameters<typeof writeWorkerRecordWithPrivateFileAccess>[1],
-  record: Parameters<typeof writeWorkerRecordWithPrivateFileAccess>[2],
-) => writeWorkerRecordWithPrivateFileAccess(app, paths, record, ownerOnlyFileAccess);
-const readWorkerRecord = (
-  app: Parameters<typeof readWorkerRecordWithPrivateFileAccess>[0],
-  paths?: Parameters<typeof readWorkerRecordWithPrivateFileAccess>[1],
-) => readWorkerRecordWithPrivateFileAccess(app, paths);
-const probeWorker = (record: Parameters<typeof probeWorkerWithPrivateFileAccess>[0]) =>
-  probeWorkerWithPrivateFileAccess(record);
-const removeOwnedHostProxyWorkerState = (
-  app: Parameters<typeof removeOwnedHostProxyWorkerStateWithPrivateFileAccess>[0],
-  paths: Parameters<typeof removeOwnedHostProxyWorkerStateWithPrivateFileAccess>[1],
-) =>
-  removeOwnedHostProxyWorkerStateWithPrivateFileAccess(app, paths, {
-    privateFileAccess: ownerOnlyFileAccess,
   });
 const workerEntry = hostProxyWorkerEntry();
 
@@ -194,69 +148,54 @@ afterEach(async () => {
   await Promise.all(workers.map((worker) => worker.terminate()));
 });
 
-test.each(["interruption", "failure"] as const)(
-  "ownership record write %s preserves worker ownership semantics",
-  async (outcome) => {
-    const root = await tempRoot();
-    const published: string[] = [];
-    let terminated = 0;
-    try {
-      const fiber = Effect.runFork(
-        startDetachedHostProxyWorker({
-          app,
-          plan,
-          paths: { userDataRoot: root },
-          shimArtifactPath: join(root, "shim"),
-          privateFileAccess: {
-            enforce: async (path) => {
-              await chmod(path, 0o600);
-              if (path.includes("worker.json.tmp-")) {
-                if (outcome === "failure") throw new Error("record write denied");
-                fiber.interruptUnsafe();
-              }
-            },
-            verify: async () => undefined,
-          },
-          publish: (session) =>
-            Effect.sync(() => {
-              published.push(session.sessionId);
-            }),
-          spawnWorker: (spec) => ({
-            pid: 876543,
-            logPath: join(root, "worker.log"),
-            argv: spec.argv,
-            writeStdin: async () => undefined,
-            readReady: async () => ({
-              _tag: "ready",
+test("ownership record write failure terminates worker without publishing", async () => {
+  const root = await tempRoot();
+  const published: string[] = [];
+  let terminated = 0;
+  try {
+    const fiber = Effect.runFork(
+      startDetachedHostProxyWorker({
+        app,
+        plan,
+        paths: { userDataRoot: root },
+        shimArtifactPath: join(root, "shim"),
+        publish: (session) =>
+          Effect.sync(() => {
+            published.push(session.sessionId);
+          }),
+        spawnWorker: (spec) => ({
+          pid: 876543,
+          logPath: join(root, "worker.log"),
+          argv: spec.argv,
+          writeStdin: async () => undefined,
+          readReady: async () => {
+            await mkdir(workerStatePath(app, { userDataRoot: root }), { recursive: true });
+            return {
+              _tag: "ready" as const,
               appId: app.id,
               sessionId: "session",
               token: "token",
               controlToken: "control",
               socketPath: join(root, "host-proxy.sock"),
               shimPath: join(root, "lando"),
-              transport: "unix-socket",
-            }),
-            terminate: async () => {
-              terminated++;
-            },
-          }),
+              transport: "unix-socket" as const,
+            };
+          },
+          terminate: async () => {
+            terminated++;
+          },
         }),
-      );
-      const exit = await Effect.runPromise(Fiber.await(fiber));
-      expect(exit._tag).toBe("Failure");
-      expect(Exit.hasInterrupts(exit)).toBe(outcome === "interruption");
-      expect(terminated).toBe(outcome === "interruption" ? 0 : 1);
-      expect(published).toEqual(outcome === "interruption" ? ["session"] : []);
-      expect(await Effect.runPromise(readWorkerRecord(app, { userDataRoot: root }))).toEqual(
-        outcome === "interruption"
-          ? expect.objectContaining({ sessionId: "session", pid: 876543 })
-          : undefined,
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+      }),
+    );
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(exit._tag).toBe("Failure");
+    expect(terminated).toBe(1);
+    expect(published).toEqual([]);
+    expect(await Effect.runPromise(readWorkerRecord(app, { userDataRoot: root }))).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 const workerRecord = (
   root: string,
@@ -388,8 +327,7 @@ describe("detached host-proxy worker manager", () => {
         // When a cleanup or replacement is requested.
         if (operation === "root")
           await Effect.runPromise(
-            terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess(root, {
-              privateFileAccess: ownerOnlyFileAccess,
+            terminateOwnedHostProxyWorkersInRoot(root, {
               terminateProcess: async (pid) => {
                 signals.push(pid);
               },
@@ -663,7 +601,6 @@ console.log(JSON.stringify({
 
       const worker = await defaultSpawnWorker({
         argv: [process.execPath, scriptPath],
-        privateFileAccess: ownerOnlyFileAccess,
       });
       const ready = await worker.readReady();
 
@@ -693,9 +630,7 @@ console.log(JSON.stringify({
     const root = await tempRoot();
     const { record, server } = await listenControlServer(root);
     try {
-      expect(
-        await Effect.runPromise(probeWorkerWithPrivateFileAccess(record, { requireSessionIdentity: true })),
-      ).toBe("dead");
+      expect(await Effect.runPromise(probeWorker(record, { requireSessionIdentity: true }))).toBe("dead");
       expect(await Effect.runPromise(probeWorker(record))).toBe("live");
     } finally {
       server.close();
@@ -1429,7 +1364,6 @@ console.log(JSON.stringify({
     "provider",
     "v1",
     "non-private",
-    "verify-fails",
     "corrupt",
     "bearer",
     "session",
@@ -1477,8 +1411,6 @@ console.log(JSON.stringify({
           case "non-private":
             await chmod(path, 0o644);
             break;
-          case "verify-fails":
-            break;
           case "corrupt":
             break;
           case "bearer":
@@ -1513,17 +1445,6 @@ console.log(JSON.stringify({
           startDetachedHostProxyWorker({
             ...options,
             ...(rejection === "identity-digest" ? { reusePolicy: "adopt" as const } : {}),
-            ...(rejection === "verify-fails"
-              ? {
-                  privateFileAccess: {
-                    ...ownerOnlyFileAccess,
-                    verify: async (candidate) => {
-                      if (candidate === path) throw new Error("private access rejected");
-                      await ownerOnlyFileAccess.verify(candidate);
-                    },
-                  },
-                }
-              : {}),
           }),
         );
         const after = await Effect.runPromise(readWorkerRecord(app, options.paths));

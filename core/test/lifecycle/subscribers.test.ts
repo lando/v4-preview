@@ -19,8 +19,6 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { canonicalSubscriberCommandIds } from "../../src/lifecycle/index.ts";
-import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const resolveNotifyConfig = (config: GlobalConfig, commandIds: ReadonlySet<string>) =>
   Effect.fromResult(decodeGlobalConfigFile(config, "/config.yml", { commandIds })).pipe(
@@ -465,12 +463,9 @@ describe("subscriber runtime", () => {
     // Given: a factory loader that records module and factory evaluation.
     let loads = 0;
     let calls = 0;
-    const managedFileService = (await Effect.runPromise(Effect.scoped(makeTestManagedFileStore()))).service;
     const context = makeLandoPluginContext({
       id: "@example/subscriber",
-      managedFileService,
-      stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-      privateFileAccess: ownerOnlyFileAccess,
+      stateStore: makeStateStore(),
       pluginStateRoot: Schema.decodeUnknownSync(AbsolutePath)("/tmp/lando-subscriber-test"),
       httpClient: stubHttpClient(),
       publishRender: () => Effect.void,

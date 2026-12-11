@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { chmod, link, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errnoCode } from "@lando/sdk/errors";
-import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
+
+const unsafeDirectoryError = (path: string) => new Error(`Refusing an unsafe host-proxy run path: ${path}`);
 
 /**
  * Subdirectory of an app's private host-proxy run directory that containers bind. It holds only
@@ -31,12 +32,12 @@ export const hostProxyContainerDirectory = (runDir: string): string =>
 
 const verifyOwnedDirectory = async (directory: string, mode: number): Promise<void> => {
   const metadata = await lstat(directory);
-  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new PrivateFileAccessError(directory);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw unsafeDirectoryError(directory);
   if (
     process.platform !== "win32" &&
     ((metadata.mode & 0o777) !== mode || metadata.uid !== process.getuid?.())
   ) {
-    throw new PrivateFileAccessError(directory);
+    throw unsafeDirectoryError(directory);
   }
 };
 
@@ -58,9 +59,9 @@ const readGeneration = async (directory: string): Promise<string | undefined> =>
   });
   if (metadata === undefined) return undefined;
   if (!metadata.isFile() || (process.platform !== "win32" && metadata.uid !== process.getuid?.()))
-    throw new PrivateFileAccessError(path);
+    throw unsafeDirectoryError(path);
   const generation = await readFile(path, "utf8");
-  if (!GENERATION_PATTERN.test(generation)) throw new PrivateFileAccessError(path);
+  if (!GENERATION_PATTERN.test(generation)) throw unsafeDirectoryError(path);
   return generation;
 };
 
@@ -80,7 +81,7 @@ const ensureGeneration = async (directory: string): Promise<string> => {
     await rm(staged, { force: true });
   }
   const published = await readGeneration(directory);
-  if (published === undefined) throw new PrivateFileAccessError(join(directory, HOST_PROXY_GENERATION_NAME));
+  if (published === undefined) throw unsafeDirectoryError(join(directory, HOST_PROXY_GENERATION_NAME));
   return published;
 };
 
@@ -94,7 +95,7 @@ const ensureContainerDirectory = async (
     if (errnoCode(cause) !== "EEXIST") throw cause;
   });
   const metadata = await lstat(directory);
-  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new PrivateFileAccessError(directory);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw unsafeDirectoryError(directory);
   // mkdir applies the umask; the mode is part of the contract with non-root container users.
   if (process.platform !== "win32") await chmod(directory, CONTAINER_DIRECTORY_MODE);
   await verifyOwnedDirectory(directory, CONTAINER_DIRECTORY_MODE);

@@ -6,7 +6,6 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { makeDataMoverService } from "../src/service.ts";
-import { privateFileAccess } from "./private-file-access.ts";
 
 export const withFileTransport = async (
   body: (fixture: Awaited<ReturnType<typeof fileTransportFixture>>) => Promise<void>,
@@ -21,11 +20,11 @@ export const withFileTransport = async (
 
 const fileTransportFixture = (root: string) => {
   const paths = makeLandoPaths({ userCacheRoot: root });
-  const mover = (provider: RuntimeProviderShape = TestRuntimeProvider, access = privateFileAccess) =>
+  const mover = (provider: RuntimeProviderShape = TestRuntimeProvider) =>
     makeDataMoverService(
       Effect.succeed(provider),
       { redactText: (text) => text, publish: () => Effect.void },
-      { paths, stateStore: makeTestStateStore().service, privateFileAccess: access },
+      { paths, stateStore: makeTestStateStore().service },
     );
   return { root, paths, mover };
 };

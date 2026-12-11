@@ -12,7 +12,6 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import {
   LANDO_SHELLENV_BEGIN,
@@ -41,8 +40,7 @@ import {
   writeManagedVolumeTree,
 } from "./uninstall-support.ts";
 
-const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
-  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+const uninstall = (options: Parameters<typeof uninstallEffect>[0]) => uninstallEffect(options);
 
 describe("record-backed uninstall", () => {
   for (const scenario of [

@@ -27,12 +27,7 @@ test("lints user includes against runtime roots rather than a conflicting proces
       appConfigLint({ cwd: root }).pipe(
         Effect.provide(PluginRegistryLayer.layer),
         Effect.provideService(PathsService, paths),
-        Effect.provideService(
-          StateStore,
-          makeStateStore({
-            privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-          }),
-        ),
+        Effect.provideService(StateStore, makeStateStore()),
       ),
     );
     expect(result.violations).toEqual([]);

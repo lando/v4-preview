@@ -20,7 +20,6 @@ import {
   HostEnvironment,
   PathsService,
 } from "@lando/sdk/services";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, type Option } from "effect";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import {
@@ -41,7 +40,6 @@ interface ProviderRuntimeContext {
   readonly appPlanSanitizer: Context.Service.Shape<typeof AppPlanSanitizer>;
   readonly eventService: Option.Option<Context.Service.Shape<typeof EventService>>;
   readonly redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>;
-  readonly privateFileAccess: PrivateFileAccess;
   readonly errorRedactor: Redactor;
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
 }
@@ -54,7 +52,6 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
     appPlanSanitizer,
     eventService,
     redaction,
-    privateFileAccess,
     errorRedactor,
   } = services;
   return (
@@ -110,7 +107,6 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                     registerProviderOutput({ target: selected, provider: runtime, appliedPlans: plans }),
                   ),
                   Effect.provideService(PathsService, paths),
-                  Effect.provideService(PrivateFileAccessService, privateFileAccess),
                   Effect.provideService(RedactionService, redaction.value),
                 );
               }),

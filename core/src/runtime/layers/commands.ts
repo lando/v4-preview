@@ -25,7 +25,7 @@ export const makeCommandsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
 
 export const makeCommandsBootstrapLayer = (inputs: BootstrapLayerInputs) => {
   const commandsBase = makeCommandsBootstrapBaseLayer(inputs);
-  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layerWithPrivateFileAccess(
+  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layer(
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(commandsBase));

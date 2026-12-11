@@ -590,9 +590,6 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain(`        uses: ${pinnedAction("oven-sh/setup-bun")}`);
     expect(staticChecksPlatform).toContain("          bun-version-file: .bun-version");
     expect(staticChecksPlatform).toContain("        run: bun install --frozen-lockfile");
-    expect(staticChecksPlatform).toContain("      - name: Native Windows private-file ACL tests");
-    expect(staticChecksPlatform).toContain("        if: startsWith(matrix.platform, 'windows-')");
-    expect(staticChecksPlatform).toContain("        run: bun run test:selection windows-private-file-access");
     expect(staticChecksPlatform).toContain(
       "        if: runner.os != 'Linux'\n        run: bun run test:selection host-tree-copy-portable",
     );

@@ -43,7 +43,6 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Predicate, Stream } from "effect";
 import { resolveAppliedPlanEvidence } from "../../src/providers/applied-state-resolution.ts";
@@ -63,7 +62,6 @@ import {
 import { ScratchResourceScanner } from "../../src/scratch-app/scanner.ts";
 import * as Scratch from "../../src/scratch-app/service.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 export const seedScratchPlan = (
   instanceRoot: string,
@@ -72,7 +70,7 @@ export const seedScratchPlan = (
 ): Promise<void> =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+      const store = makeStateStore();
       const bucket = yield* store.open({
         root: { path: AbsolutePath.make(instanceRoot) },
         key: "plan.bin",
@@ -219,7 +217,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     : [];
   if (!options.orphan && !options.ownershipOnly && options.skipDesiredPlan !== true)
     await seedScratchPlan(instanceRoot, plan, options.desiredPlanVersion ?? SCRATCH_DESIRED_PLAN_VERSION);
-  const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const store = makeStateStore();
   const stateStore: StateStoreShape =
     options.buildResultIndexFail === true
       ? {
@@ -324,7 +322,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
           },
         ];
   const planStore = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
-  const planState = makePluginStateStore(stateStore, AbsolutePath.make(root), ownerOnlyFileAccess);
+  const planState = makePluginStateStore(stateStore, AbsolutePath.make(root));
   if (options.appliedRoute !== undefined && applied !== undefined) {
     await Effect.runPromise(
       planStore.persistAppliedPlan(planState, { ...applied, routes: [options.appliedRoute] }),
@@ -381,7 +379,6 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     }),
   );
   const dependencies = Layer.mergeAll(
-    PrivateFileAccessService.layer,
     testEnvironmentResolverLayer,
     FileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),

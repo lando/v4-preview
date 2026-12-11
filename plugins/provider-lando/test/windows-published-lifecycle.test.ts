@@ -17,7 +17,6 @@ import {
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const deferred = () => {
@@ -157,11 +156,7 @@ describe("managed Windows published lifecycle", () => {
       const releaseLock = deferred();
       const teardownWaiting = deferred();
       const calls: string[] = [];
-      const baseState = makePluginStateStore(
-        makeTestStateStore().service,
-        AbsolutePath.make(directory),
-        ownerOnlyFileAccess,
-      );
+      const baseState = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(directory));
       const stateStore: PluginStateStore = {
         ...baseState,
         withLock: (key, body, options) => {
@@ -382,7 +377,6 @@ describe("managed Windows published lifecycle", () => {
     const baseState = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/windows-published-lifecycle"),
-      ownerOnlyFileAccess,
     );
     const stateStore: PluginStateStore = {
       ...baseState,

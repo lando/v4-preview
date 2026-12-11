@@ -6,7 +6,6 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { HostProxyTransportUnavailableError, causeMessage } from "@lando/sdk/errors";
 import { AppPlan, type AppRef } from "@lando/sdk/schema";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Schema } from "effect";
 import { hostProxyWorkerEntry } from "../../composition.ts";
 import { acquireWorker, terminateWorker, workerSessionLifetime } from "../detached-worker/lifecycle.ts";
@@ -49,7 +48,6 @@ export interface DetachedHostProxyWorkerOptions {
   readonly hostGatewayName?: string;
   readonly spawnWorker?: HostProxyWorkerSpawner;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
-  readonly privateFileAccess: PrivateFileAccess;
   readonly reusePolicy?: "exact" | "adopt";
   /** Takes ownership in the same uninterruptible step that keeps the worker. */
   readonly publish?: (
@@ -112,7 +110,6 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
         replace: replaceExistingHostProxyWorker(claim, options.app, {
           ...(options.paths === undefined ? {} : { paths: options.paths }),
           ...(options.terminateProcess === undefined ? {} : { terminateProcess: options.terminateProcess }),
-          privateFileAccess: options.privateFileAccess,
         }).pipe(Effect.uninterruptible),
         spawn: Effect.tryPromise({
           try: async () =>
@@ -120,7 +117,6 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
               redactor,
               argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: options.app.id }),
               logsDir: makeLandoPaths(options.paths).logsDir,
-              privateFileAccess: options.privateFileAccess,
             }),
           catch: (cause) => cause,
         }),
@@ -169,14 +165,13 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                           if (current?.sessionId !== ready.sessionId || current.pid !== worker.pid) return;
                           yield* terminateWorker({
                             claim: closing,
-                            owned: isOwnerOnlyRecordFile(closing.path, options.privateFileAccess),
+                            owned: isOwnerOnlyRecordFile(closing.path),
                             shutdown: Effect.promise(() => worker.terminate()),
                             // Closing a session leaves its containers running; they keep the
                             // container-facing directory.
                             remove: Effect.promise(() => resetHostProxyRunDirectory(dirname(closing.path))),
                           });
                         }),
-                        options.privateFileAccess,
                       ),
                     ),
                   ),
@@ -184,28 +179,24 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                 const startedAt = DateTime.formatIso(yield* DateTime.now);
                 return {
                   session,
-                  persist: publishWorkerRecord(
-                    claim,
-                    {
-                      appId: options.app.id,
-                      appRoot: options.app.root,
-                      providerId: String(options.plan.provider),
-                      pid: worker.pid,
-                      ...(ready.socketPath === undefined ? {} : { socketPath: ready.socketPath }),
-                      ...(ready.url === undefined ? {} : { url: ready.url }),
-                      ...(ready.containerUrl === undefined ? {} : { containerUrl: ready.containerUrl }),
-                      ...(probeServices.length === 0 ? {} : { probeServices }),
-                      shimPath: ready.shimPath,
-                      transport,
-                      protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
-                      configDigest,
-                      sessionId: ready.sessionId,
-                      token: ready.token,
-                      startedAt,
-                      controlToken: ready.controlToken,
-                    },
-                    options.privateFileAccess,
-                  ),
+                  persist: publishWorkerRecord(claim, {
+                    appId: options.app.id,
+                    appRoot: options.app.root,
+                    providerId: String(options.plan.provider),
+                    pid: worker.pid,
+                    ...(ready.socketPath === undefined ? {} : { socketPath: ready.socketPath }),
+                    ...(ready.url === undefined ? {} : { url: ready.url }),
+                    ...(ready.containerUrl === undefined ? {} : { containerUrl: ready.containerUrl }),
+                    ...(probeServices.length === 0 ? {} : { probeServices }),
+                    shimPath: ready.shimPath,
+                    transport,
+                    protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+                    configDigest,
+                    sessionId: ready.sessionId,
+                    token: ready.token,
+                    startedAt,
+                    controlToken: ready.controlToken,
+                  }),
                 };
               }),
             ),
@@ -234,7 +225,6 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
       });
       return { ...session, containerGeneration };
     }),
-    options.privateFileAccess,
   ).pipe(
     Effect.catch((cause) =>
       Effect.fail(
@@ -255,8 +245,5 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
   );
 });
 
-export const removeHostProxyWorkerState = (
-  app: AppRef,
-  paths: RootOverrides | undefined,
-  privateFileAccess: PrivateFileAccess,
-): Effect.Effect<void, never> => removeOwnedHostProxyWorkerState(app, paths, { privateFileAccess });
+export const removeHostProxyWorkerState = (app: AppRef, paths?: RootOverrides): Effect.Effect<void, never> =>
+  removeOwnedHostProxyWorkerState(app, paths);

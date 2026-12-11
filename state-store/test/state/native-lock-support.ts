@@ -5,13 +5,12 @@ import { fileURLToPath } from "node:url";
 import { type LandoEvent, LockWaitEvent } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
 import { Effect, Layer, Queue, Schema, Stream } from "effect";
-import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt, withAdvisoryLockUsing } from "../../src/lock.ts";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt, withAdvisoryLock } from "../../src/lock.ts";
 import type { HolderPhase } from "./fixtures/advisory-lock-holder.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 
 const holderFixturePath = fileURLToPath(new URL("./fixtures/advisory-lock-holder.ts", import.meta.url));
 
-export const withAdvisoryLock = withAdvisoryLockUsing(lockTestAccess);
+export { withAdvisoryLock };
 
 /** Run an effect that requires Scope by closing the scope at the end. */
 export const runWithScope = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>): Promise<A> =>
@@ -172,7 +171,6 @@ export const acquireExclusive = (
   } = {},
 ) =>
   acquireAdvisoryLockAt(sentinel, "test", {
-    privateFileAccess: lockTestAccess,
     mode: "exclusive",
     ...options,
   });
@@ -185,7 +183,6 @@ export const acquireShared = (
   } = {},
 ) =>
   acquireAdvisoryLockAt(sentinel, "test", {
-    privateFileAccess: lockTestAccess,
     mode: "shared",
     ...options,
   });

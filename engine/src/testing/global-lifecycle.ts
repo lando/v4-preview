@@ -29,7 +29,6 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { makeGlobalAppService } from "../global-app/service.ts";
 import * as BunFileSystem from "../services/file-system.ts";
@@ -144,7 +143,6 @@ export const makeGlobalLifecycleFixture = (
   const base = Layer.mergeAll(
     state.layer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     Layer.succeed(ConfigService, configService),
     Layer.succeed(
       PathsService,

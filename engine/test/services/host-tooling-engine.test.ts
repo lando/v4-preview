@@ -19,7 +19,6 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, DateTime, Effect, Exit, Layer } from "effect";
 
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
@@ -35,9 +34,9 @@ import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const runHostToolingWith = (...args: Parameters<typeof runHostToolingWithEffect>) =>
   runHostToolingWithEffect(...args).pipe(Effect.provide(testEnvironmentResolverLayer));
-const hostShellLayer = BunShellRunner.layerWithPrivateFileAccess(() => {
+const hostShellLayer = BunShellRunner.layer(() => {
   throw new TypeError("Interactive host tooling is unavailable in tests.");
-}).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
+}).pipe(Layer.provide(BunProcessRunner.layer));
 const hostToolingEngineLayer = HostToolingEngine.layer.pipe(
   Layer.provide(Layer.mergeAll(hostShellLayer, BunProcessRunner.layer, testEnvironmentResolverLayer)),
 );

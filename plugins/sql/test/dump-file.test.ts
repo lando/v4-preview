@@ -39,10 +39,7 @@ describe("dump files", () => {
   });
 
   const prepare = (
-    input: Omit<
-      Parameters<typeof prepareImportDump>[0],
-      "stagingDir" | "privateFileAccess" | "completeness"
-    > & {
+    input: Omit<Parameters<typeof prepareImportDump>[0], "stagingDir" | "completeness"> & {
       readonly completeness?: Parameters<typeof prepareImportDump>[0]["completeness"];
     },
   ) =>
@@ -52,7 +49,6 @@ describe("dump files", () => {
           completeness: dumpCompleteness("mysql"),
           ...input,
           stagingDir: join(root, "staging"),
-          privateFileAccess: noPrivateAccess,
         }).pipe(
           Effect.flatMap((prepared) =>
             Effect.promise(async () => ({
@@ -157,35 +153,20 @@ describe("dump files", () => {
       },
     );
 
-    test("makes the staging directories and the staged file private before any dump byte is written", async () => {
-      // Given private-access hooks that record each path and how much of the staged file exists.
+    test("stages stdin into 0700 staging directories and 0600 files", async () => {
       const staging = join(root, "staging");
-      const calls: string[] = [];
-      const record = (operation: string) => async (path: string) => {
-        const size = existsSync(path) && (await stat(path)).isFile() ? (await stat(path)).size : undefined;
-        calls.push(
-          `${operation} ${path.startsWith(staging) ? path.slice(staging.length) || "/" : path}${size === undefined ? "" : ` size=${size}`}`,
-        );
-      };
-      // When stdin is staged.
       const exit = await Effect.runPromiseExit(
         Effect.scoped(
           prepareImportDump({
             file: "-",
             appRoot: root,
             stagingDir: staging,
-            privateFileAccess: { enforce: record("enforce"), verify: record("verify") },
             stdin: Stream.make(new TextEncoder().encode(MYSQL_DUMP)),
             completeness: dumpCompleteness("mysql"),
           }),
         ),
       );
-      // Then the shared directory, the per-dump directory, and the empty temp file are each enforced and verified.
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(calls.slice(0, 2)).toEqual(["enforce /", "verify /"]);
-      expect(calls[2]).toMatch(/^enforce \/sql-dump-[^/]+$/u);
-      expect(calls[4]).toMatch(/^enforce \/sql-dump-[^/]+\/dump\.tmp-.+ size=0$/u);
-      expect(calls[5]).toMatch(/^verify .+ size=0$/u);
       if (process.platform !== "win32") expect((await stat(staging)).mode & 0o777).toBe(0o700);
     });
 
@@ -403,7 +384,6 @@ describe("dump files", () => {
             file: "-",
             appRoot: root,
             stagingDir: join(root, "staging"),
-            privateFileAccess: noPrivateAccess,
             stdin,
             completeness: dumpCompleteness("mysql"),
           }),

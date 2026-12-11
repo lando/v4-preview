@@ -9,7 +9,6 @@ import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { layer } from "../../src/runtime/scratch-init-port";
-import { privateFileAccessLayer } from "../_support/private-file-access";
 import { processRunnerFor } from "../_support/process-runner";
 import { withEnvVar } from "../_support/temp-cwd";
 
@@ -60,7 +59,6 @@ test("retained scratch init observes npm config changes on every acquisition", a
             layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  privateFileAccessLayer,
                   makeTestStateStore().layer,
                   Layer.succeed(HttpClient.HttpClient, client),
                   Layer.succeed(

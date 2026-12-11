@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, rmSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths } from "@lando/paths";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import { uninstall } from "../../src/operations/uninstall.ts";
@@ -73,7 +72,7 @@ for (const scenario of [
           },
           terminateRuntimeBinProcesses: async () => {},
           teardownRuntimeService: async () => ({ terminated: true }),
-        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        }),
       );
       // Then only verified zero counts allow owned machine and root cleanup.
       if (scenario === "clean" || scenario === "network") {

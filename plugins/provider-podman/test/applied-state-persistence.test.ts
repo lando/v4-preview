@@ -16,7 +16,6 @@ import {
   removeAppliedPlan,
 } from "../src/applied-state.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("podman");
 const serviceName = ServiceName.make("web");
@@ -69,12 +68,7 @@ const withStateRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> =
   }
 };
 
-const stateFor = (root: string) =>
-  makePluginStateStore(
-    makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    AbsolutePath.make(root),
-    ownerOnlyFileAccess,
-  );
+const stateFor = (root: string) => makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
 
 const withFailingMutate = (state: PluginStateStore): PluginStateStore => ({
   open: <A, I>(spec: PluginStateBucketSpec<A, I>) =>

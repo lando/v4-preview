@@ -20,7 +20,6 @@ import {
   makeMintingCertificateAuthority,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { testStateStoreLayer } from "./landofile-layer.ts";
@@ -140,7 +139,6 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
   const admissionLayer = Layer.mergeAll(
     registryLayer,
     testStateStoreLayer,
-    PrivateFileAccessService.layer,
     LandoConfigService.layer,
     BunFileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),

@@ -19,7 +19,6 @@ import type {
   LandofileSandboxError,
   LandofileTimeoutError,
   LandofileValidationError,
-  ManagedFileTransactionError,
   NotImplementedError,
 } from "@lando/sdk/errors";
 import type { StateStore } from "@lando/sdk/services";
@@ -64,7 +63,6 @@ export type AppIncludesUpdateError =
   | import("@lando/sdk/errors").ConfigExpressionError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | LandofileNotFoundError
   | LandofileParseError
   | LandofileFormConflictError

@@ -4,12 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildUninstallPlan, uninstall as uninstallEffect } from "@lando/engine/operations/uninstall";
 import type { ManagedProviderMachineClassification } from "@lando/engine/runtime/managed-provider-machine";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
-const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
-  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+const uninstall = (options: Parameters<typeof uninstallEffect>[0]) => uninstallEffect(options);
 
 const makeRoots = () => {
   const root = mkdtempSync(join(tmpdir(), "lando-uninstall-machine-"));

@@ -9,9 +9,9 @@ import {
   resolveAgentSkillsAppRoot,
   updateAgentSkills as updateAgentSkillsOperation,
 } from "@lando/engine/operations/agent-skills";
-import { ManagedFileServiceFactory, layerFactory } from "@lando/managed-file/service";
+import * as ManagedFileLayer from "@lando/managed-file/service";
 import type { ManagedFileAction } from "@lando/sdk/schema";
-import { ManagedFileService } from "@lando/sdk/services";
+import type { ManagedFileService } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 export {
@@ -34,10 +34,8 @@ const withAppManagedFiles = Effect.fn("withAppManagedFiles")(
   ): Effect.Effect<AgentSkillsResult, AgentSkillsError> =>
     Effect.gen(function* () {
       const appRoot = yield* resolveAgentSkillsAppRoot(options);
-      const factory = yield* ManagedFileServiceFactory;
-      const managed = yield* factory.forBase(appRoot);
-      return yield* run(appRoot).pipe(Effect.provideService(ManagedFileService, managed));
-    }).pipe(Effect.provide(layerFactory)),
+      return yield* run(appRoot);
+    }).pipe(Effect.provide(ManagedFileLayer.layer)),
 );
 
 export const installAgentSkills = (

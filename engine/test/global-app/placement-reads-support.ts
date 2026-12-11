@@ -38,7 +38,6 @@ import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 
-const access = { enforce: async () => undefined, verify: async () => undefined };
 const providerIds = ["lando", "docker"] as const;
 type TestProvider = (typeof providerIds)[number];
 const pluginName = (provider: TestProvider) => `@test/provider-${provider}`;
@@ -85,10 +84,10 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
   const userDataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-global-placement-reads-")));
   scratchRoots.push(userDataRoot);
   const paths = makeLandoPaths({ userDataRoot });
-  const store = makeStateStore({ privateFileAccess: access, roots: paths.roots });
+  const store = makeStateStore({ roots: paths.roots });
   const globalRoot = AbsolutePath.make(join(userDataRoot, "global"));
   const pluginState = (provider: TestProvider) =>
-    makePluginStateStore(store, AbsolutePath.make(paths.pluginStateDir(pluginName(provider))), access);
+    makePluginStateStore(store, AbsolutePath.make(paths.pluginStateDir(pluginName(provider))));
   const appliedDir = (provider: TestProvider) =>
     join(paths.pluginStateDir(pluginName(provider)), "applied-plans");
 
@@ -218,7 +217,7 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
       }),
     ),
   );
-  const layer = makeRuntimeProviderRegistry(modules, access).pipe(Layer.provideMerge(dependencies));
+  const layer = makeRuntimeProviderRegistry(modules).pipe(Layer.provideMerge(dependencies));
   return { layer, opens };
 };
 

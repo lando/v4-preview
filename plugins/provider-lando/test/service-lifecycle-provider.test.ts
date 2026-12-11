@@ -18,13 +18,12 @@ import {
 import type { ListFilter } from "@lando/sdk/services";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
-const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
+const makeStateStore = () => makeStateStoreUsing();
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
   root: Parameters<typeof makePluginStateStoreWithAccess>[1],
-) => makePluginStateStoreWithAccess(store, root, ownerOnlyFileAccess);
+) => makePluginStateStoreWithAccess(store, root);
 
 import type {
   EngineHttpRequest,

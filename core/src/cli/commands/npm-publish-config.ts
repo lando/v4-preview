@@ -1,52 +1,49 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileIoError } from "@lando/sdk/errors";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 
 class NpmPublishConfigFiles extends Context.Service<
   NpmPublishConfigFiles,
   { readonly create: (contents: string) => Effect.Effect<string, FileIoError, import("effect").Scope.Scope> }
 >()("@lando/core/NpmPublishConfigFiles") {
-  static readonly layer = Layer.effect(
+  static readonly layer = Layer.succeed(
     this,
-    Effect.gen(function* () {
-      const access = yield* PrivateFileAccessService;
-      return NpmPublishConfigFiles.of({
-        create: Effect.fn("NpmPublishConfigFiles.create")(function* (contents) {
-          const directory = yield* Effect.acquireRelease(
-            Effect.tryPromise({
-              try: () => mkdtemp(join(tmpdir(), "lando-npm-publish-")),
-              catch: () =>
-                new FileIoError({
-                  path: tmpdir(),
-                  message: "Could not create private Bun configuration.",
-                  remediation: "Check temporary directory permissions and retry.",
-                }),
-            }),
-            (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
-          );
-          const path = join(directory, "bunfig.toml");
-          yield* Effect.tryPromise({
+    NpmPublishConfigFiles.of({
+      create: Effect.fn("NpmPublishConfigFiles.create")(function* (contents) {
+        const directory = yield* Effect.acquireRelease(
+          Effect.tryPromise({
             try: async () => {
-              await access.enforce(directory);
-              await writeFile(path, contents, { mode: 0o600, flag: "wx" });
-              await access.enforce(path);
-              await access.verify(path);
+              const dir = await mkdtemp(join(tmpdir(), "lando-npm-publish-"));
+              await chmod(dir, 0o700);
+              return dir;
             },
             catch: () =>
               new FileIoError({
-                path,
-                message: "Could not write owner-only Bun configuration.",
+                path: tmpdir(),
+                message: "Could not create private Bun configuration.",
                 remediation: "Check temporary directory permissions and retry.",
               }),
-          });
-          return path;
-        }),
-      });
+          }),
+          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+        );
+        const path = join(directory, "bunfig.toml");
+        yield* Effect.tryPromise({
+          try: async () => {
+            await writeFile(path, contents, { mode: 0o600, flag: "wx" });
+          },
+          catch: () =>
+            new FileIoError({
+              path,
+              message: "Could not write owner-only Bun configuration.",
+              remediation: "Check temporary directory permissions and retry.",
+            }),
+        });
+        return path;
+      }),
     }),
-  ).pipe(Layer.provide(PrivateFileAccessService.layer));
+  );
 }
 
 export const publishRegistryConfig = Effect.fn("NpmPublishConfig.registry")(function* (

@@ -28,14 +28,12 @@ import {
   ContainerHelperAssets,
   Downloader,
   EventService,
-  ManagedFileService,
   PathsService,
   PluginRegistry,
   type PruneAppliedPlanTarget,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { bundledPluginModules } from "../composition.ts";
@@ -92,10 +90,7 @@ const toProviderUnavailable = (cause: unknown) =>
       "Run lando doctor and repair the provider plugin manifest or import reported by the cause before retrying.",
   });
 
-export const makeRuntimeProviderRegistry = (
-  modules: ReadonlyArray<LandoPluginModule>,
-  privateFileAccess: PrivateFileAccess,
-) => {
+export const makeRuntimeProviderRegistry = (modules: ReadonlyArray<LandoPluginModule>) => {
   const capabilityIndex = makePluginCapabilityIndex(modules);
 
   return Layer.unwrap(
@@ -107,7 +102,6 @@ export const makeRuntimeProviderRegistry = (
       const eventService = yield* Effect.serviceOption(EventService);
       const downloader = yield* Downloader;
       const containerHelperAssets = yield* ContainerHelperAssets;
-      const managedFileService = yield* ManagedFileService;
       const paths = yield* PathsService;
       const capturedEnv = yield* resolveScopedHostEnv(
         captured._tag === "Some" ? captured.value.env : undefined,
@@ -262,10 +256,8 @@ export const makeRuntimeProviderRegistry = (
             : undefined;
         const context = makeLandoPluginContext({
           id: module.name,
-          managedFileService,
           stateStore,
           pluginStateRoot,
-          privateFileAccess,
           httpClient,
           ...(publishRender === undefined ? {} : { publishRender }),
         });
@@ -316,7 +308,6 @@ export const makeRuntimeProviderRegistry = (
         appPlanSanitizer,
         eventService,
         redaction,
-        privateFileAccess,
         errorRedactor,
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
@@ -503,17 +494,6 @@ export const makeRuntimeProviderRegistry = (
   );
 };
 
-export const makeRuntimeProviderRegistryWithPrivateFileAccess = (modules: ReadonlyArray<LandoPluginModule>) =>
-  Layer.unwrap(
-    Effect.map(PrivateFileAccessService, (privateFileAccess) =>
-      makeRuntimeProviderRegistry(modules, privateFileAccess),
-    ),
-  );
-
 export { RuntimeProviderRegistry };
 
-export const layer = Layer.suspend(() =>
-  makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
-    Layer.provide(PrivateFileAccessService.layer),
-  ),
-);
+export const layer = Layer.suspend(() => makeRuntimeProviderRegistry(bundledPluginModules()));

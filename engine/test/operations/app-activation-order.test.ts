@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ManagedFileError,
-  ManagedFileTransactionError,
-  ProviderUnavailableError,
-  ProxyError,
-} from "@lando/sdk/errors";
+import { ManagedFileError, ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
 import {
   ManagedFileService,
-  ManagedFileTransactionGuard,
   RouterService,
   RuntimeProviderRegistry,
   physicalVolumeLockKey,
@@ -52,7 +46,6 @@ interface Fault {
   readonly router?: typeof RouterService.Service;
   readonly ensureReady?: Effect.Effect<void, ProviderUnavailableError>;
   readonly volumeOwner?: AbsolutePath;
-  readonly transactionCheck?: Effect.Effect<void, ManagedFileTransactionError>;
   readonly dotenvFailure?: ManagedFileError;
 }
 
@@ -113,14 +106,6 @@ const traced = async (
             Effect.sync(() => mark("applied state")).pipe(Effect.andThen(registry.appliedPlansFor(root))),
         }),
       ),
-      Effect.provideService(ManagedFileTransactionGuard, {
-        assertReadable: () => Effect.void,
-        ensureConsistent: () =>
-          Effect.sync(() => mark("transaction check")).pipe(
-            Effect.andThen(fault.transactionCheck ?? Effect.void),
-          ),
-        pending: () => Effect.succeed(null),
-      }),
       Effect.provideService(
         ManagedFileService,
         ManagedFileService.of({
@@ -142,9 +127,6 @@ const traced = async (
                 })
               : Effect.fail(fault.dotenvFailure),
           remove: () => Effect.succeed({ entries: [] }),
-          status: Effect.succeed([]),
-          adopt: () => Effect.void,
-          release: () => Effect.void,
         }),
       ),
       fault.router === undefined ? (effect) => effect : Effect.provideService(RouterService, fault.router),
@@ -156,19 +138,11 @@ const traced = async (
 };
 
 // Every operation runs the same admission before its own body: reconcile and placement read
-// applied state, the runtime is prepared, volumes are locked, the transaction check runs, the
-// plan's dotenv files are reconciled, then init.
-const admission = [
-  "applied state",
-  "ensureReady",
-  "volume lock",
-  "transaction check",
-  "dotenv",
-  "pre-init",
-  "post-init",
-];
+// applied state, the runtime is prepared, volumes are locked, the plan's dotenv files are
+// reconciled, then init.
+const admission = ["applied state", "ensureReady", "volume lock", "dotenv", "pre-init", "post-init"];
 // A selected restart or rebuild reads applied state again, after any resume and before init hooks.
-const selectedAdmission = [...admission.slice(0, 4), "applied state", ...admission.slice(4)];
+const selectedAdmission = [...admission.slice(0, 3), "applied state", ...admission.slice(3)];
 const haltAndRelaunch = [
   "applied state",
   "pre-stop",
@@ -293,23 +267,7 @@ const refusals: ReadonlyArray<readonly [step: string, fault: Fault, error: strin
       }),
     },
     "ManagedFileError",
-    ["applied state", "ensureReady", "volume lock", "transaction check", "dotenv"],
-  ],
-  [
-    "an unfinished managed-file transaction",
-    {
-      transactionCheck: Effect.fail(
-        new ManagedFileTransactionError({
-          reason: "blocked",
-          phase: "inspect",
-          path: String(stored.root),
-          cause: "invariant",
-          remediation: "Finish the pending transaction.",
-        }),
-      ),
-    },
-    "ManagedFileTransactionError",
-    ["applied state", "ensureReady", "volume lock", "transaction check"],
+    ["applied state", "ensureReady", "volume lock", "dotenv"],
   ],
 ];
 

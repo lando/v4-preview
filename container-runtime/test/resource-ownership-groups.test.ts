@@ -58,10 +58,7 @@ const engine = (fingerprint: string, endpoint: string): EngineIdentity => ({ fin
 const storeAt = (identity: EngineIdentity | undefined, state: ReturnType<typeof makeTestStateStore>) =>
   makeResourceOwnershipStore(
     "test",
-    makePluginStateStore(state.service, AbsolutePath.make("/data"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    }),
+    makePluginStateStore(state.service, AbsolutePath.make("/data")),
     identity,
   );
 

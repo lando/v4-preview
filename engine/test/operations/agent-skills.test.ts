@@ -3,14 +3,11 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ManagedFileServiceFactory,
-  layerFactory,
   makeDiskBackend,
   makeManagedFileService,
+  layer as managedFileLayer,
 } from "@lando/managed-file/service";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
-import type { ManagedFileError } from "@lando/sdk/errors";
-import { ManagedFileService } from "@lando/sdk/services";
 import { Effect, type Scope } from "effect";
 
 import {
@@ -22,7 +19,6 @@ import {
   removeAgentSkills,
   updateAgentSkills,
 } from "../../src/operations/agent-skills.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
 const runScoped = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>): Promise<A> =>
@@ -132,53 +128,32 @@ describe("agent skill pack ownership", () => {
     });
   });
 
-  test("disk-backed legacy ownership updates and removes outside the app cwd", async () => {
+  test("disk-backed ownership updates and removes outside the app cwd", async () => {
     await withApp(async (dir) => {
-      const dataRoot = process.env.LANDO_USER_DATA_ROOT;
-      if (dataRoot === undefined) throw new Error("test data root must be configured");
-      const backend = await run(
-        makeDiskBackend({
-          defaultBase: () => dir,
-          ledgerRoot: () => dataRoot,
-          privateFileAccess: ownerOnlyFileAccess,
-        }),
-      );
+      const backend = await run(makeDiskBackend({ defaultBase: () => dir }));
       const legacy = await run(makeManagedFileService(backend));
-      const declared = agentSkillManagedFiles()[0];
+      const declared = agentSkillManagedFiles(dir)[0];
       if (declared === undefined) throw new Error("agent skill pack must declare a managed file");
       const prior = { ...declared, content: { kind: "text" as const, value: "prior skill body\n" } };
       const skillPath = join(dir, AGENT_SKILLS_SKILL_PATH);
       const cwd = process.cwd();
-      const againstApp = <A, E>(
-        effect: Effect.Effect<A, E, ManagedFileService>,
-      ): Effect.Effect<A, E | ManagedFileError> =>
-        Effect.gen(function* () {
-          const factory = yield* ManagedFileServiceFactory;
-          const managed = yield* factory.forBase(dir);
-          return yield* effect.pipe(Effect.provideService(ManagedFileService, managed));
-        }).pipe(Effect.provide(layerFactory));
 
       await runScoped(legacy.apply([prior]));
-      const updated = await runScoped(againstApp(updateAgentSkills({ appRoot: dir })));
+      const updated = await runScoped(
+        updateAgentSkills({ appRoot: dir }).pipe(Effect.provide(managedFileLayer)),
+      );
       expect(updated.entries[0]?.action).toBe("update");
       expect(await readFile(skillPath, "utf8")).toContain("name: lando");
 
-      const removed = await run(againstApp(removeAgentSkills({ appRoot: dir })));
+      const removed = await run(removeAgentSkills({ appRoot: dir }).pipe(Effect.provide(managedFileLayer)));
       expect(removed.entries[0]?.action).toBe("update");
       await expect(readFile(skillPath, "utf8")).rejects.toBeDefined();
 
       await runScoped(legacy.apply([prior]));
       await writeFile(skillPath, "user adopted skill\n");
-      const adopted = await run(againstApp(removeAgentSkills({ appRoot: dir })));
-      expect(adopted.entries[0]?.action).toBe("adopt-detected");
+      const adopted = await run(removeAgentSkills({ appRoot: dir }).pipe(Effect.provide(managedFileLayer)));
+      expect(adopted.entries).toEqual([]);
       expect(await readFile(skillPath, "utf8")).toBe("user adopted skill\n");
-
-      await rm(skillPath);
-      await runScoped(legacy.apply([prior]));
-      await writeFile(skillPath, `${await readFile(skillPath, "utf8")}user edit\n`);
-      const edited = await run(againstApp(removeAgentSkills({ appRoot: dir })));
-      expect(edited.entries[0]?.action).toBe("conflict");
-      expect(await readFile(skillPath, "utf8")).toContain("user edit");
       expect(process.cwd()).toBe(cwd);
     });
   });

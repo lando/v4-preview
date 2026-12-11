@@ -26,7 +26,6 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/mutation.ts";
 import {
@@ -53,7 +52,6 @@ const leaseLayer = Layer.mergeAll(
   makeTestStateStore().layer,
   testEnvironmentResolverLayer,
   BunFileSystem.layer,
-  PrivateFileAccessService.layer,
   Layer.succeed(
     PathsService,
     makeLandoPaths({

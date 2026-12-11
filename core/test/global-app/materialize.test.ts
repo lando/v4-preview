@@ -29,7 +29,6 @@ import { parseLandofile } from "@lando/landofile/parser";
 import { makeLandoPaths } from "@lando/paths";
 import { type FileSystem, PathsService } from "@lando/sdk/services";
 import { makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
@@ -38,7 +37,6 @@ const provider = { ...TestRuntimeProvider, id: "lando" };
 
 const globalAppLayer = Layer.mergeAll(
   BunFileSystem.layer,
-  PrivateFileAccessService.layer,
   Layer.sync(PathsService, () => makeLandoPaths({ env: process.env })),
   Layer.succeed(RouterService, makeTestRouterService()),
   testStateStoreLayer,
@@ -98,7 +96,6 @@ type GlobalAppHarnessServices =
   | StateStore
   | FileSystem
   | PathsService
-  | PrivateFileAccessService
   | RouterService;
 
 const runWithGlobalApp = <A, E>(effect: Effect.Effect<A, E, GlobalAppHarnessServices>): Promise<A> =>

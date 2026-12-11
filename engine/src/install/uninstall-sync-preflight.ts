@@ -4,7 +4,6 @@ import { makeAppliedPlanStore, protectedSlotError } from "@lando/container-runti
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Result, Schema } from "effect";
 import { uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
@@ -25,11 +24,10 @@ const assertPersistedSyncSafe = async (userDataRoot: string): Promise<void> => {
   const stateDir = AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando"));
   const inventory = await Effect.runPromise(
     Effect.gen(function* () {
-      const privateFileAccess = yield* PrivateFileAccessService;
-      const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots });
-      const pluginStore = makePluginStateStore(stateStore, stateDir, privateFileAccess);
+      const stateStore = makeStateStore({ roots: paths.roots });
+      const pluginStore = makePluginStateStore(stateStore, stateDir);
       return yield* makeAppliedPlanStore({ providerId, layout }).listAppliedPlans(pluginStore, stateDir);
-    }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.result),
+    }).pipe(Effect.result),
   );
   if (Result.isFailure(inventory))
     throw uninstallCleanupFailure(inventory.failure.message, inventory.failure);

@@ -1084,7 +1084,6 @@ export const persistSetupState = (
       }
       await writeFileAtomic(statePath, body, {
         mode: 0o600,
-        ownerOnly: "best-effort",
         renameFile: renameState,
       });
 

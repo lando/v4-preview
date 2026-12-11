@@ -9,13 +9,11 @@ import {
   ConfigService,
   EventService,
   Logger,
-  ManagedFileService,
   PathsService,
   PluginRegistry,
   type RegisteredCommand,
   StateStore,
 } from "@lando/sdk/services";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { builtInCommandIds, bundledPluginModules } from "../composition.ts";
@@ -138,7 +136,6 @@ const dispatchEntry = (input: DispatchEntry): Effect.Effect<void, EventError> =>
 };
 
 export const layer = (
-  privateFileAccess: PrivateFileAccess,
   modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
   builtIns: ReadonlyArray<string> = builtInCommandIds(),
 ) =>
@@ -149,7 +146,6 @@ export const layer = (
       const events = yield* EventService;
       const dispatchControl = yield* EventDispatchControl;
       const logger = yield* Logger;
-      const managedFiles = yield* ManagedFileService;
       const stateStore = yield* StateStore;
       const paths = yield* PathsService;
       const httpClient = yield* HttpClient.HttpClient;
@@ -168,10 +164,8 @@ export const layer = (
         );
         const context = makeLandoPluginContext({
           id: subscriber.pluginName,
-          managedFileService: managedFiles,
           stateStore,
           pluginStateRoot,
-          privateFileAccess,
           httpClient,
           publishRender: makePublishRender(events, redaction),
         });
@@ -211,12 +205,4 @@ export const layer = (
         },
       });
     }),
-  );
-
-export const layerWithPrivateFileAccess = (
-  modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
-  builtIns: ReadonlyArray<string> = builtInCommandIds(),
-) =>
-  Layer.unwrap(
-    Effect.map(PrivateFileAccessService, (privateFileAccess) => layer(privateFileAccess, modules, builtIns)),
   );

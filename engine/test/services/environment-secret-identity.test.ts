@@ -20,7 +20,6 @@ import { makePluginStateStore } from "../../src/plugins/context-state.ts";
 import { appBuildKeyForStep, buildKeyForService } from "../../src/services/build-key.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { CORE_VERSION } from "../../src/version.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"),
@@ -121,11 +120,7 @@ test("roundtrips bindings through applied state", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-binding-applied-"));
   try {
-    const stateStore = makePluginStateStore(
-      makeTestStateStore().service,
-      AbsolutePath.make(root),
-      ownerOnlyFileAccess,
-    );
+    const stateStore = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root));
     const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
     // When
     await Effect.runPromise(store.persistAppliedPlan(stateStore, plan));

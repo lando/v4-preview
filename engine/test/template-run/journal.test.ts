@@ -7,7 +7,6 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Fiber, Layer, Ref } from "effect";
 
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
@@ -32,12 +31,7 @@ const fixture = async () => {
   const root = await realpath(temporary);
   const data = join(root, "data");
   const paths = makeLandoPaths({ userDataRoot: data });
-  const layer = Layer.mergeAll(
-    Layer.succeed(PathsService, paths),
-    PrivateFileAccessService.layer,
-    layerAt(paths.roots),
-    eventLayer,
-  );
+  const layer = Layer.mergeAll(Layer.succeed(PathsService, paths), layerAt(paths.roots), eventLayer);
   const destination = join(root, "project");
   const at = <A, E>(body: Parameters<typeof withTemplateRunJournal<A, E, never>>[1], path = destination) =>
     withTemplateRunJournal(path, body);

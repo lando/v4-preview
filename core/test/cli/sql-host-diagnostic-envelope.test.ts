@@ -22,7 +22,6 @@ test("SQL host read diagnostics reach the CLI envelope with a redacted path", as
           appRoot: root,
           stagingDir: join(root, "stage"),
           completeness: undefined,
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
         }),
       ),
       {

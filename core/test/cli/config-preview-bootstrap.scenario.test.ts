@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect } from "effect";
 import { type RouterFixture, lastEnvelope, makeFixture, runSource } from "./subprocess-support.ts";
 
 const preload = new URL("./fixtures/config-preview-acquisition.ts", import.meta.url).pathname;
@@ -74,51 +71,5 @@ for (const global of [false, true]) {
       },
       30_000,
     );
-
-    test(`${command} preview refuses a real prepared journal without recovery (notify=${notify})`, async () => {
-      // Given
-      const fixture = await makeFixture("config-pending");
-      try {
-        if (notify) await configureNotify(fixture, commandId);
-        const data = fixture.env.LANDO_USER_DATA_ROOT;
-        if (data === undefined) throw new Error("Missing isolated data root");
-        const target = global ? join(data, "global") : fixture.root;
-        await mkdir(target, { recursive: true });
-        await writeFile(join(target, ".lando.yml"), "name: before\n");
-        const privateFileAccess = await Effect.runPromise(
-          PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
-        );
-        const transactions = makeManagedFileTransactions({ journalRoot: () => data, privateFileAccess });
-        await Effect.runPromise(
-          Effect.scoped(
-            transactions.prepare({
-              appRoot: target,
-              operations: [{ kind: "write", path: ".lando.yml", content: "name: recovered\n" }],
-            }),
-          ),
-        );
-        const before = await snapshot(target);
-        const journals = await snapshot(join(data, "managed-files"));
-        // When
-        const result = await runSource({ ...fixture, root: target }, [
-          ...(notify ? [`${commandId}:set`] : [command, "set"]),
-          "name",
-          "candidate",
-          "--dry-run",
-          "--format=json",
-        ]);
-        // Then
-        expect(result.exitCode, result.stdout + result.stderr).toBe(1);
-        expect(lastEnvelope(result.stdout)).toMatchObject({
-          ok: false,
-          error: { _tag: "ManagedFileTransactionError", phase: "inspect", reason: "pending-transaction" },
-        });
-        expect(await snapshot(target)).toEqual(before);
-        expect(await snapshot(join(data, "managed-files"))).toEqual(journals);
-        expect(await Effect.runPromise(transactions.pending(target))).toMatchObject({ state: "prepared" });
-      } finally {
-        await fixture.cleanup();
-      }
-    }, 30_000);
   }
 }

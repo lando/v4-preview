@@ -10,7 +10,7 @@ import { normalizeRoute } from "@lando/landofile/route-normalize";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { projectInitReviewRoutes } from "../../src/cli/commands/init-review-routes";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 
 test("post-answer URL candidates agree with the independently reloaded committed recipe branch", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-init-summary-parity-"));

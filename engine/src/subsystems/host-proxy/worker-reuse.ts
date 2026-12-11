@@ -41,10 +41,7 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
     (options.reusePolicy !== "adopt" && record.configDigest !== configDigest)
   )
     return undefined;
-  const privateRecord = yield* isOwnerOnlyRecordFile(
-    workerStatePath(options.app, options.paths),
-    options.privateFileAccess,
-  );
+  const privateRecord = yield* isOwnerOnlyRecordFile(workerStatePath(options.app, options.paths));
   if (!privateRecord || !(yield* Effect.promise(() => Bun.file(record.shimPath).exists()))) return undefined;
   if (record.transport === "unix-socket" && record.url === undefined) {
     const privateSocket = yield* Effect.tryPromise(async () => {
@@ -67,13 +64,12 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
           if (current?.sessionId !== record.sessionId) return;
           // Closing a session leaves its containers running; they keep the container-facing directory.
           const removeRunDir = Effect.promise(() => resetHostProxyRunDirectory(dirname(claim.path)));
-          if (!(yield* isOwnerOnlyRecordFile(claim.path, options.privateFileAccess))) {
+          if (!(yield* isOwnerOnlyRecordFile(claim.path))) {
             yield* changeWorkerClaim(claim, "reap-stale", removeRunDir);
             return;
           }
           yield* terminateControlRecord(record, { ...options, claim }, removeRunDir);
         }),
-        options.privateFileAccess,
       ),
     ),
   );

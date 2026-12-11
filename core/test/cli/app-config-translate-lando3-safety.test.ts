@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { makeManagedFileTransactionGuard } from "@lando/managed-file/transaction";
 import { Effect } from "effect";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 test.each(["edit", "delete"] as const)(
@@ -53,37 +51,6 @@ test("single-layer conversion refuses legacy context before staging", () =>
       expect(result.failure.remediation).toContain("full conversion");
     expect(await snapshot(root)).toEqual(originals);
     expect((await readdir(root)).sort()).toEqual(Object.keys(originals).sort());
-  }));
-
-test("guard blocks manual resolution when a prepared source is edited", () =>
-  withFixture(async ({ root, run, journalRoot }) => {
-    // Given
-    const edited = `${originals[".lando.local.yml"]}# concurrent edit\n`;
-    const result = await failure(
-      run({
-        write: true,
-        transactionCheckpoint: (point) =>
-          point === "prepared"
-            ? Effect.promise(async () => {
-                await Bun.write(join(root, ".lando.local.yml"), edited);
-              })
-            : Effect.void,
-      }),
-    );
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
-    // When
-    const recovery = await failure(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
-    // Then
-    expect(recovery).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "ManagedFileTransactionError", reason: "blocked" },
-    });
-    expect(await snapshot(root)).toEqual({ ...originals, ".lando.local.yml": edited });
   }));
 
 test("identical inputs produce byte-identical previews, writes, and diagnostics", async () => {

@@ -8,7 +8,6 @@ import { GlobalAppError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { GlobalAppService, PathsService, StateStore } from "@lando/sdk/services";
 import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 
@@ -49,16 +48,10 @@ const fixture = async () => {
       regenerateDist: () => Effect.die("No generation in lock tests."),
     });
   const base = Layer.mergeAll(
-    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(GlobalAppService, service(root)),
   );
-  const layer = Layer.effect(
-    StateStore,
-    Effect.map(PrivateFileAccessService, (access) =>
-      makeStateStore({ privateFileAccess: access, roots: paths.roots }),
-    ),
-  ).pipe(Layer.provideMerge(base));
+  const layer = Layer.mergeAll(base, Layer.succeed(StateStore, makeStateStore({ roots: paths.roots })));
   const lockPath = (appRoot: string) =>
     join(
       dirname(appRoot),
@@ -186,16 +179,10 @@ test("body failures retain their identity instead of becoming coordination failu
 test("coordination failures retain lock remediation rather than blaming policy booleans", async () => {
   const isolated = await fixture();
   try {
+    // Block lock directory creation with a regular file so lock acquisition fails cleanly.
+    await Bun.write(isolated.paths.roots.userConfRoot, "not-a-directory");
     const result = await Effect.runPromise(
-      Effect.result(withGlobalMutation(Effect.void)).pipe(
-        Effect.provideService(PrivateFileAccessService, {
-          enforce: async () => {
-            throw new Error("private lock access denied");
-          },
-          verify: async () => undefined,
-        }),
-        Effect.provide(isolated.layer),
-      ),
+      Effect.result(withGlobalMutation(Effect.void)).pipe(Effect.provide(isolated.layer)),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
@@ -217,16 +204,13 @@ test("different global policy roots stay independent, and cross-policy nesting r
   const otherRoot = join(isolated.directory, "other-global");
   await mkdir(otherRoot);
   const otherBase = Layer.mergeAll(
-    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, otherPaths),
     Layer.succeed(GlobalAppService, isolated.service(otherRoot)),
   );
-  const otherLayer = Layer.effect(
-    StateStore,
-    Effect.map(PrivateFileAccessService, (access) =>
-      makeStateStore({ privateFileAccess: access, roots: otherPaths.roots }),
-    ),
-  ).pipe(Layer.provideMerge(otherBase));
+  const otherLayer = Layer.mergeAll(
+    otherBase,
+    Layer.succeed(StateStore, makeStateStore({ roots: otherPaths.roots })),
+  );
   const entered = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
   try {
@@ -285,13 +269,11 @@ test("shared policy excludes a separate process using different data and global 
  import {makeLandoPaths} from "${repo}/paths/src/paths.ts";
  import {GlobalAppService,PathsService,StateStore} from "${repo}/sdk/src/services/index.ts";
  import {AbsolutePath,ProviderId} from "${repo}/sdk/src/schema/index.ts";
- import {PrivateFileAccessService} from "${repo}/state-store/src/private-file-access.ts";
  import {makeStateStore} from "${repo}/state-store/src/service.ts";
  import {withGlobalMutation} from "${repo}/engine/src/global-app/mutation.ts";
  const root=AbsolutePath.make(${JSON.stringify(otherRoot)});
  const paths=makeLandoPaths({userDataRoot:${JSON.stringify(join(isolated.directory, "other-data"))},userConfRoot:${JSON.stringify(isolated.paths.roots.userConfRoot)}});
- const base=Layer.mergeAll(PrivateFileAccessService.layer,Layer.succeed(PathsService,paths),Layer.succeed(GlobalAppService,{id:"global",paths:Effect.succeed({root}),root:Effect.succeed(root),providerId:Effect.succeed(ProviderId.make("docker"))}));
- const layer=Layer.effect(StateStore,Effect.map(PrivateFileAccessService,access=>makeStateStore({privateFileAccess:access,roots:paths.roots}))).pipe(Layer.provideMerge(base));
+ const layer=Layer.mergeAll(Layer.succeed(PathsService,paths),Layer.succeed(GlobalAppService,{id:"global",paths:Effect.succeed({root}),root:Effect.succeed(root),providerId:Effect.succeed(ProviderId.make("docker"))}),Layer.succeed(StateStore,makeStateStore({roots:paths.roots})));
  const result=await Effect.runPromise(withGlobalMutation(Effect.succeed("must not enter")).pipe(Effect.result,Effect.provide(layer)));
  ${childResultOutput}
  `,
@@ -341,14 +323,12 @@ test.each(["shared-policy", "shared-runtime"] as const)(
       import {Effect,Layer,Result} from "${repo}/node_modules/effect/dist/index.js";
       import {makeLandoPaths} from "${repo}/paths/src/paths.ts";
       import {GlobalAppService,PathsService,StateStore} from "${repo}/sdk/src/services/index.ts";
-      import {PrivateFileAccessService} from "${repo}/state-store/src/private-file-access.ts";
- import {makeStateStore} from "${repo}/state-store/src/service.ts";
+      import {makeStateStore} from "${repo}/state-store/src/service.ts";
       import {withGlobalMutation} from "${repo}/engine/src/global-app/mutation.ts";
       const owner=process.argv[2]==="owner";
       const root=owner?${JSON.stringify(isolated.root)}:${JSON.stringify(peerRoot)};
       const paths=makeLandoPaths({userDataRoot:owner?${JSON.stringify(isolated.paths.roots.userDataRoot)}:${JSON.stringify(join(isolated.directory, "peer-data"))},userConfRoot:owner?${JSON.stringify(isolated.paths.roots.userConfRoot)}:${JSON.stringify(peerConf)}});
-      const base=Layer.mergeAll(PrivateFileAccessService.layer,Layer.succeed(PathsService,paths),Layer.succeed(GlobalAppService,{id:"global",paths:Effect.succeed({root})}));
- const layer=Layer.effect(StateStore,Effect.map(PrivateFileAccessService,access=>makeStateStore({privateFileAccess:access,roots:paths.roots}))).pipe(Layer.provideMerge(base));
+      const layer=Layer.mergeAll(Layer.succeed(PathsService,paths),Layer.succeed(GlobalAppService,{id:"global",paths:Effect.succeed({root})}),Layer.succeed(StateStore,makeStateStore({roots:paths.roots})));
       const result=await Effect.runPromise(withGlobalMutation(Effect.promise(async()=>{
         if(owner){await Bun.write(${JSON.stringify(ready)},"ready");while(!await Bun.file(${JSON.stringify(release)}).exists())await Bun.sleep(5)}
         return "owned";

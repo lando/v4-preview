@@ -9,7 +9,6 @@ import {
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
 import {
   appConfigFileAtRoot,
@@ -19,7 +18,6 @@ import {
 import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { assertConfigReadable } from "../config-write/readiness.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import {
@@ -57,7 +55,7 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
     command: "lando app:config",
     commandId: "app:config",
     label: "app Landofile",
-    ready: appConfigFileAtRoot(root, verb).pipe(Effect.andThen(assertConfigReadable(root))),
+    ready: appConfigFileAtRoot(root, verb),
     readFailure: (cause) =>
       new ConfigError({
         message: `Failed to read ${file}`,
@@ -75,7 +73,7 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
     recoveryDir: PathsService.pipe(
       Effect.map((paths) => configEditRecoveryDir(paths.roots.userDataRoot, paths.platform)),
     ),
-  }).lockedBy<AppLockTimeoutError | StateStoreError, PathsService | PrivateFileAccessService>((body) =>
+  }).lockedBy<AppLockTimeoutError | StateStoreError, PathsService>((body) =>
     withAppMutationLock({ id: root, root, kind: "user" }, body),
   );
 };

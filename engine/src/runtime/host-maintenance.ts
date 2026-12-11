@@ -7,7 +7,6 @@ import type {
 } from "@lando/sdk/plugins";
 import { AbsolutePath, type HostPlatform } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import { makePluginStateStore } from "../plugins/context-state.ts";
 
@@ -38,7 +37,6 @@ export const teardownHostMaintainers = (
     readonly paths: HostRuntimePaths & Pick<LandoPaths, "pluginStateDir">;
     readonly platform: HostPlatform;
     readonly stateStore: StateStoreShape;
-    readonly privateFileAccess: PrivateFileAccess;
   },
 ): Effect.Effect<HostTeardownResult> =>
   Effect.forEach(registry.maintainers, (maintainer) =>
@@ -50,7 +48,6 @@ export const teardownHostMaintainers = (
           stateStore: makePluginStateStore(
             input.stateStore,
             AbsolutePath.make(input.paths.pluginStateDir(maintainer.pluginId)),
-            input.privateFileAccess,
           ),
         }),
   ).pipe(

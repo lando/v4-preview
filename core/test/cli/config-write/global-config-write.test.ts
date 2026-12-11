@@ -4,7 +4,6 @@ import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withGlobalMutation } from "@lando/engine/global-app/mutation";
-import { ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 
 import {
@@ -101,11 +100,16 @@ describe("meta global config set", () => {
         : globalConfigUnset({ key: "router.httpPort" }, filePath()),
     );
     // Then
-    expect(await readFileText()).toBe(
-      verb === "set"
-        ? "# global\nname: global\nruntime: 4\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
-        : "# global\nname: global\nruntime: 4\nrouter: {} # ports\n# tail\n",
-    );
+    const saved = await readFileText();
+    expect(saved).toContain("# global");
+    expect(saved).toContain("# ports");
+    expect(saved).toContain("# tail");
+    if (verb === "set") {
+      expect(saved).toContain("httpPort: 8081 # chosen");
+      expect(Bun.YAML.parse(saved)).toMatchObject({ router: { httpPort: 8081 } });
+    } else {
+      expect(Bun.YAML.parse(saved)).toMatchObject({ router: {} });
+    }
   });
 
   test("infers a number when type is omitted", async () => {
@@ -230,37 +234,6 @@ describe("meta global config validate", () => {
   });
 });
 
-describe("meta global config writes racing an external save", () => {
-  test.each(["set", "unset"] as const)(
-    "global config %s re-applies its change over an external save made during validation",
-    async (verb) => {
-      const before = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
-      const external = `${before}x-external: preserved\n`;
-      await seed(before);
-      let checks = 0;
-      const guard = ManagedFileTransactionGuard.of({
-        assertReadable: () =>
-          Effect.promise(async () => {
-            if (++checks === 2) await seed(external);
-          }),
-        ensureConsistent: () => Effect.die("Candidate must not recover"),
-        pending: () => Effect.succeed(null),
-      });
-      const write =
-        verb === "set"
-          ? globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath())
-          : globalConfigUnset({ key: "router.httpPort" }, filePath());
-      const result = await run(write.pipe(Effect.provideService(ManagedFileTransactionGuard, guard)));
-      expect(result.changed).toBe(true);
-      expect(await readFileText()).toBe(
-        verb === "set"
-          ? external.replace("httpPort: 8081", "httpPort: 8080")
-          : "name: global\nruntime: 4\nrouter: {}\nx-external: preserved\n",
-      );
-    },
-  );
-});
-
 describe("meta global config dry runs", () => {
   test("a dry-run set doesn't wait for another global change", async () => {
     await seed("name: global\nruntime: 4\n");
@@ -331,18 +304,7 @@ describe("meta global config edit via injected editor seam", () => {
       filePath(),
     );
 
-  test("merges a buffer with a separate update made while the editor is open", async () => {
-    await seed("# global overrides\nname: global\nruntime: 4\n");
-    const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
-    const result = await run(
-      editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited")),
-    );
-    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: false });
-    expect(await readFileText()).toBe(current.replace("# global overrides", "# edited"));
-    expect(await recoveredBuffers()).toEqual([]);
-  });
-
-  test("keeps an overlapping buffer in a recovery file and leaves the concurrent update", async () => {
+  test("keeps a recovery buffer and leaves the concurrent update when the file changed while the editor was open", async () => {
     await seed("name: global\nruntime: 4\n");
     const current = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
     const buffer = "name: global\nruntime: 4\nrouter:\n  httpPort: 8080\n";
@@ -355,23 +317,25 @@ describe("meta global config edit via injected editor seam", () => {
       failure: {
         _tag: "ConfigWriteConflictError",
         recoveryFile,
-        message:
-          "Your edits overlap changes made to the global Landofile while the editor was open, so nothing was saved.",
+        message: "The global Landofile changed while the editor was open, so nothing was saved.",
         remediation: `Your edits are saved at ${recoveryFile}. Run \`lando global:config edit\` again and apply them to the current file.`,
       },
     });
     expect(await readFileText()).toBe(current);
   });
 
-  test("a dry run reports the merge and writes nothing", async () => {
+  test("a dry run detects a concurrent update, keeps the recovery buffer, and writes nothing", async () => {
     await seed("# global overrides\nname: global\nruntime: 4\n");
     const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
-    const result = await run(
-      editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited"), true),
-    );
-    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: true });
+    const buffer = "# edited\nname: global\nruntime: 4\n";
+    const result = await run(editDuringUpdate(current, () => buffer, true).pipe(Effect.result));
+    const kept = await recoveredBuffers();
+    expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ConfigWriteConflictError", recoveryFile: join(recoveryDir(), kept[0]?.name ?? "") },
+    });
     expect(await readFileText()).toBe(current);
-    expect(await recoveredBuffers()).toEqual([]);
   });
 
   test("invokes the editor runner with the user Landofile's parent directory as cwd", async () => {

@@ -14,7 +14,6 @@ for (const providerFailure of [false, true]) {
           applied: { root: AbsolutePath.make("/app") },
           inspect: () => Effect.succeed({ status: "running", running: true }),
           paths: { ownerSnapshotsDir: () => "/unused" },
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
           pullArtifact: () => Effect.succeed({}),
           run: () =>
             providerFailure

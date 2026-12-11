@@ -24,7 +24,6 @@ const prepare = (
       stagingDir,
       stdin,
       completeness: undefined,
-      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     }),
   );
 const failureOf = (exit: Exit.Exit<unknown, unknown>) => {

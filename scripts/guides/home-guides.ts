@@ -294,16 +294,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-config-edit-regions",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: [
-      "engine/src/config-write/definition-edit.ts",
-      "engine/src/config-write/write-intent.ts",
-      "engine/src/config-write/unsupported-edit.ts",
-      "engine/src/config-write/yaml-edit.ts",
-      "engine/src/config-write/yaml-flow-edit.ts",
-      "engine/src/config-write/yaml-fragment.ts",
-      "engine/src/config-write/yaml-locate.ts",
-      "engine/src/config-write/yaml-reference.ts",
-    ],
+    sources: ["engine/src/config-write/yaml-edit.ts"],
   },
   {
     feature: "landofile-config-writes",

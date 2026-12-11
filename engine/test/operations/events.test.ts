@@ -33,7 +33,6 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, DateTime, Effect, Layer } from "effect";
 import {
   publishAndRunAppEvent,
@@ -54,7 +53,6 @@ import {
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
 const eventPlan = (): AppPlan => ({
@@ -214,7 +212,6 @@ const runWithFakes = (
   const services = Layer.mergeAll(
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RedactionService,
       RedactionService.of({
@@ -313,7 +310,6 @@ const eventRuntime = (
     BunProcessRunner.layer,
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RedactionService,
       RedactionService.of({

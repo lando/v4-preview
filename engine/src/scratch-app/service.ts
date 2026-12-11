@@ -37,7 +37,6 @@ import {
   FileSystem,
   GlobalAppService,
   InteractionService,
-  ManagedFileTransactionGuard,
   PathsService,
   ProcessRunner,
   type ProviderPlacement,
@@ -469,7 +468,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem;
   const configuredPaths = yield* PathsService;
   const stateStore = yield* StateStore;
-  const transactionGuard = yield* Effect.serviceOption(ManagedFileTransactionGuard);
   const events = yield* EventService;
   const environmentResolver = yield* EnvironmentValueResolver;
   const planner = yield* AppPlanner;
@@ -701,9 +699,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     const inputs = {
       ...provided,
       stateStore,
-      ...(provided.transactionGuard === undefined && Option.isSome(transactionGuard)
-        ? { transactionGuard: transactionGuard.value }
-        : {}),
     };
     const { selection, admitted, verify } = yield* selectScratchForkSource(
       { source, cwd: hostCwd, graph: pluginGraph },

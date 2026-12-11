@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { startDetachedAgentRelayWorker } from "@lando/engine/subsystems/ssh-agent/detached-worker";
 import { type AgentRelaySession, sshAgentSessionPaths } from "@lando/engine/subsystems/ssh-agent/session";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 
 test.each(["ssh", "gpg"] as const)(
@@ -26,11 +25,6 @@ test.each(["ssh", "gpg"] as const)(
           server.listen(join(root, `upstream-${index}.sock`), resolve);
         });
       }
-      const privateFileAccess = await Effect.runPromise(
-        Effect.gen(function* () {
-          return yield* PrivateFileAccessService;
-        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
-      );
       const app = { kind: "user" as const, id: "replace", root: AbsolutePath.make(root) };
       const options = {
         app,
@@ -40,7 +34,6 @@ test.each(["ssh", "gpg"] as const)(
         delivery: "bind-directory" as const,
         socketName: "agent.sock",
         paths: { userDataRoot: root },
-        privateFileAccess,
       };
       session = await Effect.runPromise(startDetachedAgentRelayWorker(options));
       const paths = sshAgentSessionPaths(app, options.paths, kind);

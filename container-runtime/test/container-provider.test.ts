@@ -368,12 +368,7 @@ describe("assembleContainerRuntimeProvider", () => {
 
   test("runs transformPlan and fresh mutation-plan resolution inside lifecycle.wrap on apply", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-container-provider-apply-"));
-    const access = { enforce: async () => undefined, verify: async () => undefined };
-    const stateStore = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(root),
-      access,
-    );
+    const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
     const plan: AppliedAppPlan = { ...makePlan("global", "proxy"), services: {} };
     const trace: string[] = [];
     const api: EngineHttpApi = {

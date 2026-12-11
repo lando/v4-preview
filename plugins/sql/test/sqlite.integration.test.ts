@@ -317,7 +317,6 @@ test.skipIf(dockerHost === undefined)(
       sqlite: {
         applied,
         inspect,
-        privateFileAccess: harness.deps.privateFileAccess,
         run: (spec) => runEphemeral(spec),
         pullArtifact: () =>
           Effect.succeed({
@@ -932,7 +931,6 @@ test.skipIf(dockerHost === undefined)(
         sqlite: {
           applied,
           inspect,
-          privateFileAccess: harness.deps.privateFileAccess,
           run: runEphemeral,
           pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
           paths,

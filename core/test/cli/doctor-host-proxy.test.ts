@@ -26,7 +26,6 @@ import {
 import { HostProxyDoctorFileSystem } from "../../src/cli/commands/doctor-host-proxy-filesystem.ts";
 import { DoctorReportSchema, collectDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { independentSection } from "../../src/cli/commands/doctor-sections";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const testProvider = makeTestRuntimeProvider();
 const roots: string[] = [];
@@ -37,20 +36,14 @@ const writeWorkerRecord = (
   record: Omit<HostProxyWorkerRecord, "sessionId" | "token" | "configDigest" | "providerId"> & {
     readonly providerId?: string;
   },
-  access: Parameters<typeof writeWorkerRecordV2>[3],
 ) =>
-  writeWorkerRecordV2(
-    app,
-    paths,
-    {
-      providerId: String(testProvider.id),
-      sessionId: "doctor-session",
-      token: "doctor-bearer",
-      configDigest: "doctor-config",
-      ...record,
-    },
-    access,
-  );
+  writeWorkerRecordV2(app, paths, {
+    providerId: String(testProvider.id),
+    sessionId: "doctor-session",
+    token: "doctor-bearer",
+    configDigest: "doctor-config",
+    ...record,
+  });
 
 afterEach(async () => {
   await Promise.all(
@@ -208,7 +201,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
 
@@ -325,7 +317,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     await chmod(runDir, 0o755);
@@ -393,7 +384,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           shimPath: join(isolated, "lando"),
           ...workerFields,
         },
-        ownerOnlyFileAccess,
       ),
     );
     await Effect.runPromise(
@@ -411,7 +401,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           shimPath: join(ambient, "lando"),
           ...workerFields,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const previousUserDataRoot = process.env.LANDO_USER_DATA_ROOT;
@@ -506,7 +495,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const provider = {
@@ -578,7 +566,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     let execCalls = 0;
@@ -631,7 +618,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken: secret,
         },
-        ownerOnlyFileAccess,
       ),
     );
 
@@ -688,7 +674,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const calls: Array<{ readonly target: unknown; readonly command: unknown }> = [];
@@ -846,7 +831,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const commands: unknown[] = [];
@@ -940,7 +924,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const commands: unknown[] = [];
@@ -1007,7 +990,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken: "control-token",
         },
-        ownerOnlyFileAccess,
       ),
     );
 
@@ -1144,7 +1126,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken: "control-token",
         },
-        ownerOnlyFileAccess,
       ),
     );
     const provider = {
@@ -1267,7 +1248,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const calls: string[] = [];
@@ -1343,7 +1323,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const calls: string[] = [];
@@ -1447,7 +1426,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const provider = {
@@ -1521,7 +1499,6 @@ describe("meta:doctor host-proxy transport reachability", () => {
           pid: process.pid,
           controlToken,
         },
-        ownerOnlyFileAccess,
       ),
     );
     const provider = {

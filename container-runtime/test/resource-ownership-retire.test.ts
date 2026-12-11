@@ -53,10 +53,7 @@ const planFor = (id: string, stores: AppPlan["stores"] = []): AppPlan => ({
 test("retiring a mixed inventory keeps the source member and deletes the file on last removal", async () => {
   const store = makeResourceOwnershipStore(
     "test",
-    makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/data"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    }),
+    makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/data")),
   );
   const source = planFor("source-app");
   const scratch = planFor("scratch-cwd-111111", [{ name: "data", scope: "app", kind: "data" }]);
@@ -79,10 +76,7 @@ test("retiring a mixed inventory keeps the source member and deletes the file on
 test("retiring the last member keeps a checked adoption batch, and a retire after removal is a no-op", async () => {
   const store = makeResourceOwnershipStore(
     "test",
-    makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/data"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    }),
+    makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/data")),
   );
   const scratch = planFor("scratch-cwd-222222", [{ name: "data", scope: "app", kind: "data" }]);
   await Effect.runPromise(store.prepare(scratch));

@@ -6,7 +6,6 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { SqlCommandFailedError, SqlDatabasePathError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { type AppPlan, planAppIdentity } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult } from "@lando/sdk/services";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result } from "effect";
 import type { SqlRuntimeObservationDeps } from "./runtime-observation.ts";
 import { removeSqliteHelperScratch } from "./sqlite-helper-files.ts";
@@ -34,7 +33,6 @@ export type SqliteHelperDeps = {
   readonly run: SqliteHelperRun;
   readonly pullArtifact: SqliteHelperPull;
   readonly inspect: SqlRuntimeObservationDeps["inspect"];
-  readonly privateFileAccess: PrivateFileAccess;
   readonly paths: { readonly ownerSnapshotsDir: (ownerKey: string) => string };
 };
 export type SqliteHelperContext = {
@@ -193,12 +191,8 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
       );
       await mkdir(parent, { recursive: true, mode: 0o700 });
       await chmod(parent, 0o700);
-      await deps.privateFileAccess.enforce(parent);
-      await deps.privateFileAccess.verify(parent);
       const operation = await mkdtemp(join(parent, "op-"));
       await chmod(operation, 0o700);
-      await deps.privateFileAccess.enforce(operation);
-      await deps.privateFileAccess.verify(operation);
       const leaf = join(operation, "work");
       await mkdir(leaf, { mode: 0o777 });
       await chmod(leaf, 0o1777);

@@ -5,13 +5,11 @@ import { LandofileEventStepFailedError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { EventService, RuntimeProviderRegistry, ToolingEngine } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Layer, Option, Stream } from "effect";
 import { runAppEvent, runAppInitEvents } from "../../src/operations/events.ts";
 import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as EnvSecretStore from "../../src/services/secret-store.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withAuthoredProjectEvents as withProjectEvents } from "./event-plan.ts";
 
 const eventPlan = (): AppPlan => ({
@@ -41,7 +39,6 @@ const eventRuntime = (
     EnvironmentResolver.layer.pipe(
       Layer.provide(Layer.merge(RedactionService.layer, EnvSecretStore.layerWith({ env: {} }))),
     ),
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       EventService,
       EventService.of({

@@ -11,7 +11,6 @@ import { Duration, Effect, Semaphore } from "effect";
 import { ensureRuntime } from "../src/ensure-runtime.ts";
 import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { makeRuntimeShutdownStore, openRuntimeShutdown } from "../src/runtime-shutdown.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const unavailable = () =>
   new ProviderUnavailableError({
@@ -27,11 +26,7 @@ describe("ensureRuntime launch serialization", () => {
     async (fail) => {
       const dir = await mkdtemp(join(tmpdir(), "lando-admission-"));
       try {
-        const stateStore = makePluginStateStore(
-          makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-          AbsolutePath.make(join(dir, "state")),
-          ownerOnlyFileAccess,
-        );
+        const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(join(dir, "state")));
         const receipt = await Effect.runPromise(
           makeRuntimeShutdownStore(stateStore, () => Effect.succeed("boot")),
         );
@@ -102,11 +97,7 @@ describe("ensureRuntime launch serialization", () => {
   test("a concurrent admission supersedes shutdown and repeated quiesce writes nothing", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-receipt-generation-"));
     try {
-      const stateStore = makePluginStateStore(
-        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-        AbsolutePath.make(dir),
-        ownerOnlyFileAccess,
-      );
+      const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(dir));
       const receipt = await Effect.runPromise(
         makeRuntimeShutdownStore(stateStore, () => Effect.succeed("boot")),
       );

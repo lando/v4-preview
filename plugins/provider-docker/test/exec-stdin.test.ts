@@ -22,7 +22,6 @@ import {
 } from "@lando/sdk/schema";
 import type { CommandSpec } from "@lando/sdk/services";
 import { DateTime, Effect, Stream } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("exec-stdin-app");
@@ -98,7 +97,6 @@ const runExec = async (api: DockerApiClient, command: CommandSpec, user?: string
   const appliedPlanState = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make("/tmp/provider-docker-exec-stdin-state"),
-    ownerOnlyFileAccess,
   );
   await Effect.runPromise(persistAppliedPlan(appliedPlanState, plan));
   const provider = await Effect.runPromise(

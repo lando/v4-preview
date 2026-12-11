@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ManagedFileError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Option } from "effect";
 
-import { decode, encode } from "../src/codecs.ts";
+import { encode } from "../src/codecs.ts";
 
 const run = <A>(effect: Effect.Effect<A, ManagedFileError>): Promise<A> => Effect.runPromise(effect);
 
@@ -16,11 +16,9 @@ const failure = async <A>(effect: Effect.Effect<A, ManagedFileError>): Promise<M
 };
 
 describe("managed-file codecs", () => {
-  test("encodes every declared format with current deferred errors", async () => {
-    // Given
+  test("encodes every declared format with unsupported errors for toml/ini", async () => {
     const verbatim = "export const value = 1;\n";
 
-    // When / Then
     expect(await run(encode("text", verbatim))).toBe(verbatim);
     expect(await run(encode("javascript", verbatim))).toBe(verbatim);
     expect(await run(encode("typescript", verbatim))).toBe(verbatim);
@@ -37,48 +35,14 @@ describe("managed-file codecs", () => {
     }
   });
 
-  test("round-trips structured codecs including env escapes and landofile YAML", async () => {
-    // Given
-    const json = { nested: { enabled: true }, values: [1, 2] };
-    const env = { MESSAGE: 'hello "world"', PATH_VALUE: "one\\two", MULTILINE: "one\ntwo" };
-    const landofile = { name: "app", services: { db: { type: "mysql:8.0" } }, tags: ["a", "b"] };
+  test("quotes env values with escapes and rejects non-POSIX keys", async () => {
+    const env = { MESSAGE: 'hello "world"', PATH_VALUE: "one\\two", MULTILINE: "one\ntwo", EMPTY: "" };
+    expect(await run(encode("env", env))).toBe(
+      'MESSAGE=\'hello "world"\'\nPATH_VALUE=\'one\\two\'\nMULTILINE="one\\ntwo"\nEMPTY=""\n',
+    );
 
-    // When
-    const jsonText = await run(encode("json", json));
-    const envText = await run(encode("env", env));
-    const landofileText = await run(encode("landofile", landofile));
-
-    // Then
-    expect(await run(decode("json", jsonText))).toEqual(json);
-    expect(await run(decode("env", envText))).toEqual(env);
-    expect(await run(decode("landofile", landofileText))).toEqual(landofile);
-    expect(landofileText).toContain("services:\n  db:\n    type: mysql:8.0");
+    const invalid = await failure(encode("env", { "MY-KEY": "1" }, { operation: "plan" }));
+    expect(invalid.reason).toBe("format");
+    expect(invalid.operation).toBe("plan");
   });
-
-  test("tags malformed and deferred decode failures with the current operation", async () => {
-    // Given / When
-    const jsonError = await failure(decode("json", "{not-json", { operation: "status" }));
-    const landofileError = await failure(decode("landofile", "name: *missing\n", { operation: "status" }));
-    const tomlError = await failure(decode("toml", "value = 1", { operation: "status" }));
-
-    // Then
-    expect(jsonError.reason).toBe("decode");
-    expect(jsonError.operation).toBe("status");
-    expect(landofileError.reason).toBe("decode");
-    expect(landofileError.operation).toBe("status");
-    expect(tomlError.reason).toBe("format");
-    expect(tomlError.operation).toBe("status");
-  });
-
-  test.each(["${env.MISSING}", "{{ env.MISSING }}", "$${HOME}"])(
-    "keeps authored expression text %s inert during syntax decoding",
-    async (name) => {
-      // Given
-      const text = `name: ${JSON.stringify(name)}\n`;
-      // When
-      const value = await run(decode("landofile", text));
-      // Then
-      expect(value).toEqual({ name });
-    },
-  );
 });

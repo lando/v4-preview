@@ -9,7 +9,6 @@ import * as LandoHttpClient from "@lando/http-client";
 import { AbsolutePath, PortNumber } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -105,12 +104,7 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
   };
   const httpPort = hostPort("80");
   const httpsPort = hostPort("443");
-  const access = yield* PrivateFileAccessService;
-  const stateStore = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(join(root, "state")),
-    access,
-  );
+  const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(join(root, "state")));
   const http = yield* HttpClient.HttpClient;
   const counts = { writes: 0, issues: 0, roots: 0, requests: 0 };
   const authority = { root: pem.rootA, pair: pem.current };
@@ -180,7 +174,4 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
   };
 });
 
-export const liveTraefikLayers = Layer.mergeAll(
-  PrivateFileAccessService.layer,
-  LandoHttpClient.layerWith({ env: {} }),
-);
+export const liveTraefikLayers = Layer.mergeAll(LandoHttpClient.layerWith({ env: {} }));

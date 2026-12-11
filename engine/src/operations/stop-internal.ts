@@ -31,7 +31,6 @@ import {
   type RuntimeProviderShape,
   type StateStore,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -61,7 +60,6 @@ type StopAppServices =
   | EventService
   | LandofileService
   | PathsService
-  | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
 

@@ -8,7 +8,6 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { WindowsSyncHelperReceipt, changeReceipt, openReceipt } from "../src/windows-sync-helper-receipt.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const identity = { specDigest: "spec", volumeNonce: "volume", helperNonce: "helper" };
 const claimed = { ...identity, phase: "claimed", volumeCreatedAt: null, containerId: null } as const;
@@ -23,11 +22,7 @@ const removing = { ...helper, phase: "removing" } as const;
 
 const harness = async () => {
   const memory = makeTestStateStore();
-  const store = makePluginStateStore(
-    memory.service,
-    AbsolutePath.make(join(tmpdir(), randomUUID())),
-    ownerOnlyFileAccess,
-  );
+  const store = makePluginStateStore(memory.service, AbsolutePath.make(join(tmpdir(), randomUUID())));
   const bucket = await Effect.runPromise(openReceipt(store, "receipt.json"));
   return { memory, store, bucket };
 };

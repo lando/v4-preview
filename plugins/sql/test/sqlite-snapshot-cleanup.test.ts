@@ -26,7 +26,6 @@ test("returns a catalogued manual snapshot ID when scratch cleanup fails", async
     applied: { root: owner.appRoot, identity: owner },
     paths,
     stateStore,
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     inspect: () =>
       Effect.succeed({
         status: "running" as const,

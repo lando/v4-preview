@@ -12,7 +12,6 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { deriveDatabaseAdminPassword } from "@lando/state-store/database-admin-seed";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Equal, Option, Redacted, Result } from "effect";
 import { settleOrdinaryFailure } from "../../lifecycle/failure-compensation.ts";
@@ -197,21 +196,15 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   let managedPassword: string | undefined;
   if (family === "postgres") managedPassword = "";
   else {
-    const access = yield* Effect.serviceOption(PrivateFileAccessService);
-    const derived = Option.isNone(access)
-      ? Option.none()
-      : yield* settleOrdinaryFailure(
-          deriveDatabaseAdminPassword({
-            userDataRoot: input.adminSeedRoot,
-            family,
-            generation: observed.physical.generation,
-            register: redaction.registerValues,
-            ...(fallback === undefined ? {} : { mode: "read" as const }),
-          }).pipe(
-            Effect.provideService(PrivateFileAccessService, access.value),
-            mapFailures(() => failure("The private database administrator seed could not be read.")),
-          ),
-        ).pipe(Effect.map(Result.getSuccess));
+    const derived = yield* settleOrdinaryFailure(
+      deriveDatabaseAdminPassword({
+        userDataRoot: input.adminSeedRoot,
+        family,
+        generation: observed.physical.generation,
+        register: redaction.registerValues,
+        ...(fallback === undefined ? {} : { mode: "read" as const }),
+      }).pipe(mapFailures(() => failure("The private database administrator seed could not be read."))),
+    ).pipe(Effect.map(Result.getSuccess));
     if (Option.isSome(derived)) managedPassword = Redacted.value(derived.value);
     else yield* input.onAdminSeedUnavailable ?? Effect.void;
   }

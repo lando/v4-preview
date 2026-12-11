@@ -21,7 +21,6 @@ import {
   ShellRunner,
   StreamFrameSink,
 } from "@lando/sdk/services";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option } from "effect";
 import { UnobservedProcessExit } from "../operations/exec-stream-drain.ts";
 import { bunShellDialectIssues, bunShellScriptIssue, describeBunShellIssue } from "./bun-shell-dialect.ts";
@@ -231,7 +230,6 @@ const execWithEvents = Effect.fn("ShellRunner.exec")(function* <Options extends 
 
 export const makeShellRunnerService = (
   makeReplIO: () => ShellReplIO,
-  privateFileAccess: PrivateFileAccess,
   runner: import("@lando/sdk/services").ProcessRunner["Service"],
 ): Context.Service.Shape<typeof ShellRunner> => {
   const service: Context.Service.Shape<typeof ShellRunner> = ShellRunner.of({
@@ -300,20 +298,15 @@ export const makeShellRunnerService = (
         scriptRejection(resolve(options?.cwd ?? ".", path)),
       );
     }),
-    interactive: (spec) => runHostShellRepl({ ...spec, io: spec.io ?? makeReplIO() }, privateFileAccess),
+    interactive: (spec) => runHostShellRepl({ ...spec, io: spec.io ?? makeReplIO() }),
   });
   return service;
 };
 
 export const layer = (makeReplIO: () => ShellReplIO): Layer.Layer<ShellRunner, never, ProcessRunner> =>
-  layerWithPrivateFileAccess(makeReplIO).pipe(Layer.provide(PrivateFileAccessService.layer));
-
-export const layerWithPrivateFileAccess = (
-  makeReplIO: () => ShellReplIO,
-): Layer.Layer<ShellRunner, never, PrivateFileAccessService | ProcessRunner> =>
   Layer.effect(
     ShellRunner,
     Effect.gen(function* () {
-      return makeShellRunnerService(makeReplIO, yield* PrivateFileAccessService, yield* ProcessRunner);
+      return makeShellRunnerService(makeReplIO, yield* ProcessRunner);
     }),
   );

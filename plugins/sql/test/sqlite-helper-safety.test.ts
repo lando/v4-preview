@@ -69,7 +69,6 @@ const setup = () => {
         containerId: "live-container",
         imageIdentity: "image",
       }),
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
     run: (_spec: EphemeralRunSpec) => Effect.succeed({ exitCode: 0, stdout: "1234:2345\n", stderr: "" }),
   };

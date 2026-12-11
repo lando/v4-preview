@@ -751,10 +751,7 @@ describe("applied plan records", () => {
   /** A plan persisted once, whose stored envelope then names a different writer. */
   const persistedOnce = async (layout: "per-app" | "record") => {
     const state = makeTestStateStore({ writer: "lando-current" });
-    const pluginState = makePluginStateStore(state.service, AbsolutePath.make("/state"), {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    });
+    const pluginState = makePluginStateStore(state.service, AbsolutePath.make("/state"));
     const store =
       layout === "per-app"
         ? makeAppliedPlanStore({ providerId: "lando", layout })

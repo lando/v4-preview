@@ -25,13 +25,10 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { InteractionService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Stream } from "effect";
 
-const stateStoreLayer = StateStoreLayer.layer.pipe(
-  Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
-);
+const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
@@ -169,7 +166,7 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], layerInteraction?: Test
   );
   const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
   const initPortLive = ScratchInitAppPortLayer.layer.pipe(
-    Layer.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer)),
+    Layer.provide(Layer.mergeAll(stateStoreLayer, BunProcessRunner.layer)),
   );
   const scratchDeps = Layer.mergeAll(
     stateStoreLayer,
@@ -177,7 +174,6 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], layerInteraction?: Test
     environmentResolverLayer(),
     LandoEventService.layer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     stateStoreLayer,
     Layer.succeed(PathsService, makeLandoPaths()),
     landofileServiceLayer,
@@ -205,7 +201,6 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], layerInteraction?: Test
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
-        PrivateFileAccessService.layer,
         BunProcessRunner.layer,
         layerInteraction === undefined ? Layer.empty : Layer.succeed(InteractionService, layerInteraction),
       ),

@@ -91,10 +91,6 @@ const withRepository = async (
       const landofile = { includes: [...includes] };
       const stateStore = makeStateStore({
         roots: makeLandoPaths({ userCacheRoot: cacheRoot }).roots,
-        privateFileAccess: {
-          enforce: async () => undefined,
-          verify: async () => undefined,
-        },
       });
       return Effect.runPromise(
         buildLandofileLoadScope([{ file: join(appRoot, ".lando.yml"), value: landofile }]).pipe(

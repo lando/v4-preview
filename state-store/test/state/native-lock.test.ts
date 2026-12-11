@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import { Clock, Effect, Exit, Fiber, Latch } from "effect";
 import { acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
   removeDir,
@@ -118,19 +117,24 @@ describe("native advisory lock (source two-process)", () => {
         await Effect.runPromise(
           Effect.gen(function* () {
             const probed = yield* Latch.make();
+            const clock = yield* Clock.Clock;
             const fiber = yield* Effect.forkChild(
               Effect.scoped(
                 acquireAdvisoryLockAt(sentinel, "test", {
                   timeoutMs: 30_000,
                   resource: "interrupt-wait",
-                  privateFileAccess: {
-                    enforce: lockTestAccess.enforce,
-                    verify: () => Effect.runPromise(Effect.asVoid(probed.open)),
-                  },
+                }),
+              ).pipe(
+                Effect.provideService(Clock.Clock, {
+                  ...clock,
+                  currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+                  currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+                  monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+                  sleep: (duration) => probed.open.pipe(Effect.andThen(clock.sleep(duration))),
                 }),
               ),
             );
-            // The waiter verifies the sentinel on every probe, so it is now in the poll loop.
+            // The waiter sleeps after its first contended probe, so it is now in the poll loop.
             yield* probed.await.pipe(Effect.timeout("2 seconds"));
             yield* Fiber.interrupt(fiber);
             const waited = yield* Fiber.await(fiber);
@@ -172,10 +176,7 @@ for (const mode of ["exclusive", "shared"] as const) {
                   acquireAdvisoryLockAt(sentinel, "waiter", {
                     mode,
                     timeoutMs: 8_000,
-                    privateFileAccess: {
-                      enforce: lockTestAccess.enforce,
-                      verify: () => Effect.runPromise(Effect.asVoid(checked.open)),
-                    },
+                    refuseOnContention: () => checked.open.pipe(Effect.as(false)),
                   }),
                 ).pipe(
                   Effect.provideService(Clock.Clock, {

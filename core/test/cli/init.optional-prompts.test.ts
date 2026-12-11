@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const answerCases: Readonly<Record<string, string>>[] = [{}, { label: "ok" }];
 
@@ -44,7 +43,6 @@ config:
         full: false,
         nonInteractive: true,
         answers,
-        privateFileAccess: ownerOnlyFileAccess,
       });
       // Then
       expect(result.prepared.status).toBe("ready");

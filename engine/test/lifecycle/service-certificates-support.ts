@@ -101,6 +101,7 @@ interface AuthorityState {
   issuedRoot?: string;
   rootFailure?: CaError;
   issueFailure?: CaError;
+  onIssue?: (() => Promise<void>) | undefined;
 }
 
 export const makeHarness = async () => {
@@ -131,11 +132,14 @@ export const makeHarness = async () => {
       Effect.suspend(() => {
         issued.push(spec);
         if (authority.issueFailure !== undefined) return Effect.fail(authority.issueFailure);
-        return Effect.succeed({
+        const result = {
           certificate: authority.issue.certificate,
           privateKey: Redacted.make(authority.issue.privateKey),
           root: { certificate: authority.issuedRoot ?? authority.root, trusted: true },
-        });
+        };
+        return authority.onIssue === undefined
+          ? Effect.succeed(result)
+          : Effect.promise(authority.onIssue).pipe(Effect.as(result));
       }),
   });
   const layer = Layer.mergeAll(

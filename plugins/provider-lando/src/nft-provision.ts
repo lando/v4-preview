@@ -282,7 +282,7 @@ export const hasUsableManagedNft = async (runtimeBinDir: string): Promise<boolea
 };
 
 const writeAtomic = async (path: string, bytes: Uint8Array, mode: number): Promise<void> =>
-  writeFileAtomic(path, bytes, { mode, ownerOnly: "best-effort" });
+  writeFileAtomic(path, bytes, { mode });
 
 export const installManagedNftLayout = async (
   runtimeBinDir: string,

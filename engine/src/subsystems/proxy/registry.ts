@@ -9,12 +9,10 @@ import {
   EventService,
   type FileSystem,
   type GlobalAppService,
-  ManagedFileService,
   PathsService,
   RouterService,
   StateStore,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -66,17 +64,13 @@ export class RouterServiceRegistry extends Context.Service<
       Effect.gen(function* () {
         const config = yield* ConfigService;
         const paths = yield* PathsService;
-        const managedFileService = yield* ManagedFileService;
         const stateStore = yield* StateStore;
-        const privateFileAccess = yield* PrivateFileAccessService;
         const httpClient = yield* HttpClient.HttpClient;
         const eventService = yield* Effect.serviceOption(EventService);
         const redaction = yield* Effect.serviceOption(RedactionService);
         const registrations = yield* registrationsFromModules(modules, {
           paths,
-          managedFileService,
           stateStore,
-          privateFileAccess,
           httpClient,
           ...(eventService._tag === "Some" ? { eventService: eventService.value } : {}),
           ...(redaction._tag === "Some" ? { redaction: redaction.value } : {}),
@@ -127,9 +121,7 @@ const registrationsFromModules = Effect.fnUntraced(function* (
   modules: ReadonlyArray<LandoPluginModule>,
   dependencies: {
     readonly paths: Context.Service.Shape<typeof PathsService>;
-    readonly managedFileService: Context.Service.Shape<typeof ManagedFileService>;
     readonly stateStore: Context.Service.Shape<typeof StateStore>;
-    readonly privateFileAccess: Context.Service.Shape<typeof PrivateFileAccessService>;
     readonly httpClient: HttpClient.HttpClient;
     readonly eventService?: Context.Service.Shape<typeof EventService>;
     readonly redaction?: Context.Service.Shape<typeof RedactionService>;
@@ -164,9 +156,7 @@ const registrationsFromModules = Effect.fnUntraced(function* (
             : undefined;
         const context = makeLandoPluginContext({
           id: module.name,
-          managedFileService: dependencies.managedFileService,
           stateStore: dependencies.stateStore,
-          privateFileAccess: dependencies.privateFileAccess,
           pluginStateRoot,
           httpClient: dependencies.httpClient,
           ...(publishRender === undefined ? {} : { publishRender }),

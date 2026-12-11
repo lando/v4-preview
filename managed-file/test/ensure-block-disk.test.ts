@@ -21,8 +21,6 @@ const ENTRY: ManagedFile = {
   onConflict: "overwrite",
   ensureBlock: { notice: NOTICE },
 };
-const privateFileAccess = { enforce: async () => {}, verify: async () => {} };
-
 const withDiskApp = async (
   body: (app: {
     readonly root: string;
@@ -36,14 +34,10 @@ const withDiskApp = async (
     const backend = Effect.runSync(
       makeDiskBackend({
         defaultBase: () => root,
-        ledgerRoot: () => join(root, "ledger"),
-        privateFileAccess,
         ...(beforeCommitCheck === undefined ? {} : { beforeCommitCheck }),
       }),
     );
-    const service = Effect.runSync(
-      makeManagedFileService(backend, undefined, { defaultBase: root, ledgerBase: root }),
-    );
+    const service = Effect.runSync(makeManagedFileService(backend));
     await body({
       root,
       target: join(root, ".env"),

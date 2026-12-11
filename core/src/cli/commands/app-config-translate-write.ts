@@ -1,15 +1,11 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { landofileLayerPaths } from "@lando/landofile/layers";
-import { type TransactionOptions, makeManagedFileTransactions } from "@lando/managed-file/transaction";
-import { resolveLandoRoots } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import type { ConfigTranslateDiagnostic, ConfigTranslateDocument } from "@lando/sdk/schema";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
-import { CliInvocation } from "../../runtime/invocation-context";
+import { applyCheckedFileWrites } from "../../services/atomic-file-writes.ts";
 import type { DocumentSetShape } from "./app-config-translate-document-set.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 
@@ -18,8 +14,6 @@ interface WriteTranslateTargetsRequest {
   readonly preview: Extract<AppConfigTranslateResult, { readonly mode: "preview" }>;
   readonly shape: DocumentSetShape;
   readonly documents: ReadonlyArray<ConfigTranslateDocument>;
-  readonly privateFileAccess: PrivateFileAccess;
-  readonly transactionCheckpoint?: TransactionOptions["checkpoint"];
   readonly onWriteBlocked?: (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>) => Effect.Effect<void>;
 }
 
@@ -28,8 +22,6 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
   preview,
   shape,
   documents,
-  privateFileAccess,
-  transactionCheckpoint,
   onWriteBlocked,
 }: WriteTranslateTargetsRequest) {
   if (preview.target !== "lando4")
@@ -95,43 +87,34 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
       },
     ]),
   );
-  const { env, coldConfig } = yield* CliInvocation;
-  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
-  const transactions = makeManagedFileTransactions({
-    journalRoot: () => roots.userDataRoot,
-    privateFileAccess,
-    ...(transactionCheckpoint === undefined ? {} : { checkpoint: transactionCheckpoint }),
-  });
-  const receipt = yield* transactions
-    .run({
-      appRoot,
-      readConditions: [...expectedBefore].map(([path, expectedBefore]) => ({ path, expectedBefore })),
-      operations: [
-        ...preview.targets.map((target) => ({
-          kind: "write" as const,
-          path: relative(appRoot, target.path),
-          content: target.content,
-          expectedBefore: expectedBefore.get(relative(appRoot, target.path).replaceAll("\\", "/")) ?? {
-            present: false as const,
-          },
-        })),
-        ...preview.deletions.map((deletion) => ({
-          kind: "remove" as const,
-          path: String(deletion.sourceId),
-          expectedBefore: expectedBefore.get(String(deletion.sourceId)) ?? { present: false as const },
-        })),
-      ],
-    })
-    .pipe(
-      mapFailures(
-        (cause) =>
-          new ConfigTranslateError({
-            message: `Translation transaction ${cause.phase}/${cause.reason}: ${cause.path}`,
-            cause: cause.cause,
-            remediation: cause.remediation,
-          }),
-      ),
-    );
+  const receipt = yield* applyCheckedFileWrites({
+    appRoot,
+    readConditions: [...expectedBefore].map(([path, expectedBefore]) => ({ path, expectedBefore })),
+    writes: preview.targets.map((target) => {
+      const rel = relative(appRoot, target.path).replaceAll("\\", "/");
+      return {
+        path: rel,
+        content: target.content,
+        expectedBefore: expectedBefore.get(rel) ?? { present: false as const },
+      };
+    }),
+    removals: preview.deletions.map((deletion) => {
+      const rel = String(deletion.sourceId);
+      return {
+        path: rel,
+        expectedBefore: expectedBefore.get(rel) ?? { present: false as const },
+      };
+    }),
+  }).pipe(
+    mapFailures(
+      (cause) =>
+        new ConfigTranslateError({
+          message: `Translation write failed (${cause.phase}/${cause.reason}): ${cause.path}`,
+          cause: cause.cause,
+          remediation: cause.remediation,
+        }),
+    ),
+  );
   return {
     mode: "write" as const,
     inputPath: preview.inputPath,

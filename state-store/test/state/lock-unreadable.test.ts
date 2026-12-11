@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 
 const sentinelFor = (dir: string) => join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`);
 
@@ -19,7 +18,6 @@ test("stale diagnostic bytes alone never block a kernel acquisition", async () =
     await Effect.runPromise(
       Effect.scoped(
         acquireAdvisoryLockAt(path, "test", {
-          privateFileAccess: lockTestAccess,
           timeoutMs: 2_000,
         }),
       ),
@@ -59,7 +57,6 @@ for (const [kind, defect] of [
           Effect.result(
             Effect.scoped(
               acquireAdvisoryLockAt(path, "test", {
-                privateFileAccess: lockTestAccess,
                 timeoutMs: 200,
               }),
             ),
@@ -136,11 +133,9 @@ for (const phase of ["before open", "after the lock is granted"] as const) {
       };
       try {
         const result = await Effect.runPromise(
-          Effect.result(
-            Effect.scoped(
-              acquireAdvisoryLockAt(path, "test", { privateFileAccess: lockTestAccess, timeoutMs: 100 }),
-            ),
-          ).pipe(Effect.provideService(NativeLockLoader, load)),
+          Effect.result(Effect.scoped(acquireAdvisoryLockAt(path, "test", { timeoutMs: 100 }))).pipe(
+            Effect.provideService(NativeLockLoader, load),
+          ),
         );
         expect(result).toMatchObject(expected);
       } finally {

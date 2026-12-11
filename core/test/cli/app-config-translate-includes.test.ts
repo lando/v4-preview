@@ -7,7 +7,7 @@ import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { ConfigTranslateSourceId } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
-import { appConfigTranslateWithOwnerOnlyFileAccess as appConfigTranslate } from "../_support/private-file-access.ts";
+import { appConfigTranslate } from "../../src/cli/commands/app-config-translate.ts";
 
 const dirs: string[] = [];
 const sourceId = ConfigTranslateSourceId.make(".lando.yml");

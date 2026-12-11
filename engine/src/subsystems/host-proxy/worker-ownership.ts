@@ -3,7 +3,6 @@ import { dirname, resolve } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
 import type { AppRef } from "@lando/sdk/schema";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
@@ -20,7 +19,6 @@ import {
 export interface TerminateHostProxyWorkerOptions {
   readonly paths?: RootOverrides;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
-  readonly privateFileAccess: PrivateFileAccess;
 }
 
 export type TerminateOwnershipResult = "terminated" | "absent";
@@ -50,7 +48,7 @@ const removeHostProxyClaim = (
   options: TerminateHostProxyWorkerOptions,
   removal: RunDirRemoval,
 ) =>
-  isOwnerOnlyRecordFile(claim.path, options.privateFileAccess).pipe(
+  isOwnerOnlyRecordFile(claim.path).pipe(
     Effect.flatMap((trusted) =>
       trusted ? readWorkerRecordStateAt(claim.path) : Effect.succeed({ _tag: "malformed" as const }),
     ),
@@ -84,36 +82,30 @@ const removeHostProxyClaim = (
 export const replaceExistingHostProxyWorker = (
   claim: WorkerClaim,
   app: Pick<AppRef, "id" | "root">,
-  options: TerminateHostProxyWorkerOptions,
+  options: TerminateHostProxyWorkerOptions = {},
 ) => removeHostProxyClaim(claim, app, options, "reset").pipe(Effect.asVoid);
 
 export const terminateOwnedHostProxyWorker = (
   app: Pick<AppRef, "id" | "root">,
-  options: TerminateHostProxyWorkerOptions,
+  options: TerminateHostProxyWorkerOptions = {},
 ): Effect.Effect<TerminateOwnershipResult> =>
-  withWorkerRecordLock(
-    app,
-    options.paths,
-    (claim) => removeHostProxyClaim(claim, app, options, "retire"),
-    options.privateFileAccess,
+  withWorkerRecordLock(app, options.paths, (claim) =>
+    removeHostProxyClaim(claim, app, options, "retire"),
   ).pipe(Effect.catch(() => Effect.succeed("absent" as const)));
 
 /** Stops the app's worker and resets its run directory, keeping the container-facing directory. */
 export const stopOwnedHostProxyWorker = (
   app: Pick<AppRef, "id" | "root">,
-  options: TerminateHostProxyWorkerOptions,
+  options: TerminateHostProxyWorkerOptions = {},
 ): Effect.Effect<TerminateOwnershipResult> =>
-  withWorkerRecordLock(
-    app,
-    options.paths,
-    (claim) => removeHostProxyClaim(claim, app, options, "reset"),
-    options.privateFileAccess,
+  withWorkerRecordLock(app, options.paths, (claim) =>
+    removeHostProxyClaim(claim, app, options, "reset"),
   ).pipe(Effect.catch(() => Effect.succeed("absent" as const)));
 
 export const removeOwnedHostProxyWorkerState = (
   app: Pick<AppRef, "id" | "root">,
-  paths: RootOverrides | undefined,
-  options: Omit<TerminateHostProxyWorkerOptions, "paths">,
+  paths?: RootOverrides,
+  options: Omit<TerminateHostProxyWorkerOptions, "paths"> = {},
 ): Effect.Effect<void, never> =>
   terminateOwnedHostProxyWorker(app, { ...options, ...(paths === undefined ? {} : { paths }) }).pipe(
     Effect.asVoid,
@@ -124,7 +116,7 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
     userDataRoot: string,
     options: Omit<TerminateHostProxyWorkerOptions, "paths"> & {
       readonly removeDir?: (path: string) => Promise<void>;
-    },
+    } = {},
   ): Effect.fn.Return<void, never> {
     const paths = makeLandoPaths({ userDataRoot });
     const removeDir = (dir: string) =>
@@ -147,10 +139,9 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
           path: recordPath,
           label: "host-proxy-worker",
           paths: { userDataRoot },
-          privateFileAccess: options.privateFileAccess,
         },
         Effect.fnUntraced(function* (claim) {
-          if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) {
+          if (!(yield* isOwnerOnlyRecordFile(recordPath))) {
             yield* changeWorkerClaim(claim, "reap-stale", removeDir(runDir));
             return;
           }

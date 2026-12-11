@@ -19,7 +19,6 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import * as GlobalApp from "../../src/global-app/service.ts";
@@ -94,7 +93,6 @@ export const makeGlobalAdmissionFixture = (options: {
   const config = Schema.decodeSync(GlobalConfig)({ ...paths.roots, defaultProviderId: template.provider });
   const dependencies = Layer.mergeAll(
     FileSystem.layer,
-    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(
       ConfigService,
@@ -111,16 +109,16 @@ export const makeGlobalAdmissionFixture = (options: {
       })),
     ).pipe(Layer.provide(GlobalApp.layer.pipe(Layer.provide(dependencies)))),
     Layer.succeed(PluginRegistry, pluginRegistry),
-    Layer.effect(
+    Layer.succeed(
       StateStore,
-      Effect.map(PrivateFileAccessService, (access) => {
-        const disk = makeStateStore({ roots: paths.roots, privateFileAccess: access });
+      (() => {
+        const disk = makeStateStore({ roots: paths.roots });
         return StateStore.of({
           ...options.stateStore,
           open: (spec) => (spec.root === "userConf" ? disk.open(spec) : options.stateStore.open(spec)),
         });
-      }),
-    ).pipe(Layer.provide(dependencies)),
+      })(),
+    ),
   );
   const observed = new Map<string, ServiceRuntimeInfo>();
   let applied: AppPlan | undefined;

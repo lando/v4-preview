@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type { LandoEvent } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import {
   mutateInstalledPluginRegistry,
@@ -80,7 +79,6 @@ test.each(["direct", "alias"] as const)(
     try {
       await Effect.runPromise(
         Effect.gen(function* () {
-          const access = yield* PrivateFileAccessService;
           const held = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
           const waiting = yield* Deferred.make<void>();
@@ -106,9 +104,7 @@ test.each(["direct", "alias"] as const)(
           const holder = yield* Effect.forkChild(
             Effect.scoped(
               Effect.gen(function* () {
-                yield* acquireAdvisoryLockAt(pluginMutationSentinel(root), "test", {
-                  privateFileAccess: access,
-                });
+                yield* acquireAdvisoryLockAt(pluginMutationSentinel(root), "test", {});
                 yield* Deferred.succeed(held, undefined);
                 yield* Deferred.await(release);
                 yield* Effect.promise(() =>
@@ -139,7 +135,7 @@ test.each(["direct", "alias"] as const)(
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(holder);
           yield* Fiber.join(writer);
-        }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.timeout("15 seconds")),
+        }).pipe(Effect.timeout("15 seconds")),
       );
       expect(Object.keys(await readInstalledPluginRegistry(root)).sort()).toEqual(["example", "first"]);
       expect(await Bun.file(pluginMutationSentinel(root)).exists()).toBe(process.platform === "win32");

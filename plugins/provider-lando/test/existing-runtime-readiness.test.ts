@@ -10,7 +10,6 @@ import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lan
 import { DateTime, Effect, Stream } from "effect";
 import { makeRuntimeProvider, persistAppliedPlan } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
@@ -87,11 +86,7 @@ test("old reachable managed runtime serves rescue requests without repair or ext
     },
   });
   try {
-    const state = makePluginStateStore(
-      makeTestStateStore().service,
-      AbsolutePath.make(join(root, "state")),
-      ownerOnlyFileAccess,
-    );
+    const state = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(join(root, "state")));
     await Effect.runPromise(persistAppliedPlan(state, plan));
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

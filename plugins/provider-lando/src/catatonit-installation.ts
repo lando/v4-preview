@@ -116,7 +116,7 @@ export const writeBridgeNotices = async (
   await ensureOwnerControlledDir(licensesDir);
   await ensureOwnerControlledDir(dir);
   for (const text of licenseFiles) {
-    await writeFileAtomic(join(dir, text.file), text.bytes, { mode: 0o644, ownerOnly: "best-effort" });
+    await writeFileAtomic(join(dir, text.file), text.bytes, { mode: 0o644 });
   }
   const lines = [
     `# catatonit ${pkg.version}`,
@@ -128,16 +128,13 @@ export const writeBridgeNotices = async (
     ...licenseFiles.map((text) => `- licenses/catatonit/${text.file}`),
     "",
   ];
-  await writeFileAtomic(join(dir, "NOTICES.md"), `${lines.join("\n")}\n`, {
-    mode: 0o644,
-    ownerOnly: "best-effort",
-  });
+  await writeFileAtomic(join(dir, "NOTICES.md"), `${lines.join("\n")}\n`, { mode: 0o644 });
 };
 
 export const writeBridgeIdentity = async (runtimeBinDir: string, pkg: CatatonitPackage): Promise<void> => {
   await writeFileAtomic(
     managedCatatonitIdentityPath(runtimeBinDir),
     serializeCatatonitIdentity(buildCatatonitIdentity(pkg)),
-    { mode: 0o644, ownerOnly: "best-effort" },
+    { mode: 0o644 },
   );
 };

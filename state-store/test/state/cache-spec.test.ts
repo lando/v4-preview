@@ -9,15 +9,11 @@ import { Effect, Schema } from "effect";
 
 import { makeStateStore } from "../../src/service.ts";
 import { makeTestStateStore } from "../../src/testing.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 for (const backend of ["disk", "memory"] as const) {
   for (const violation of ["default", "onCorrupt", "onVersionMismatch", "onNewerVersion"] as const) {
     test(`${backend} rejects a JavaScript cache spec violating ${violation} at open`, async () => {
-      const store =
-        backend === "disk"
-          ? makeStateStore({ privateFileAccess: ownerOnlyFileAccess })
-          : makeTestStateStore().service;
+      const store = backend === "disk" ? makeStateStore() : makeTestStateStore().service;
       const spec: CacheStateBucketSpec<number, number> = {
         root: "userCache",
         key: "cache.json",
@@ -43,7 +39,6 @@ for (const backend of ["disk", "memory"] as const) {
       const store =
         backend === "disk"
           ? makeStateStore({
-              privateFileAccess: ownerOnlyFileAccess,
               roots: { userDataRoot: root, userCacheRoot: root, userConfRoot: root, systemPluginRoot: root },
             })
           : makeTestStateStore().service;

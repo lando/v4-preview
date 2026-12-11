@@ -38,7 +38,6 @@ import {
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { applyJqToRedactedJsonLine } from "../../src/cli/jq/eval.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const config = Schema.decodeUnknownSync(GlobalConfig)({});
 
@@ -112,7 +111,7 @@ const makeRegistry = (
   },
 ) => {
   const paths = makeLandoPaths({ userDataRoot: root });
-  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const stateStore = makeStateStore();
   const listIds = (options.listIds ?? ["lando"]).map((id) => ProviderId.make(id));
   return makeTestRuntimeProviderRegistry({
     list: Effect.succeed(listIds),
@@ -120,7 +119,6 @@ const makeRegistry = (
       const store = makePluginStateStore(
         stateStore,
         AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
-        ownerOnlyFileAccess,
       );
       return makeAppliedPlanStore({
         providerId: String(id) === "docker" ? "docker" : "lando",

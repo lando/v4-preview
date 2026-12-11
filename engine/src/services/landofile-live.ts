@@ -26,14 +26,7 @@ import {
   renderLandofileTemplate as renderLandofileTemplatePackage,
 } from "@lando/landofile/template-render";
 import { RedactionService } from "@lando/redaction/service";
-import {
-  Downloader,
-  LandofileService,
-  type ManagedFileTransactionGuard,
-  PathsService,
-  ProcessRunner,
-  StateStore,
-} from "@lando/sdk/services";
+import { Downloader, LandofileService, PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
@@ -209,16 +202,14 @@ export const loadLandofileLayers = (
     ),
   );
 
-export const layer = (
-  inputs: LandofileRuntimeInputs,
-): Layer.Layer<LandofileService, never, ManagedFileTransactionGuard | StateStore> =>
+export const layer = (inputs: LandofileRuntimeInputs): Layer.Layer<LandofileService, never, StateStore> =>
   LandofileServiceLayer.layer(inputs);
 
 /** Retains runtime services while resolving source ports in each discover caller's context. */
 export const layerDefault = Layer.effect(
   LandofileService,
   Effect.gen(function* () {
-    const runtime = yield* Effect.context<ManagedFileTransactionGuard | StateStore>();
+    const runtime = yield* Effect.context<StateStore>();
     return LandofileService.of({
       discover: Effect.gen(function* () {
         const caller = yield* Effect.context<never>();

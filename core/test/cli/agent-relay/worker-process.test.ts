@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnDetachedWorker } from "@lando/engine/subsystems/detached-worker/process";
@@ -36,7 +36,6 @@ test.each(["exit", "invalid-ready", "stdout-eof", "timeout"] as const)(
           delivery: "bind-directory",
           socketName: "agent.sock",
           paths: { userCacheRoot: root, userDataRoot: root },
-          privateFileAccess: { enforce: async (path) => chmod(path, 0o600), verify: async () => undefined },
           spawnWorker: (spec) =>
             spawnDetachedWorker(
               { ...spec, argv: [process.execPath, "-e", source, "--app-id", app.id] },
@@ -204,12 +203,6 @@ test.each(["ssh", "gpg"] as const)(
       delivery: "bind-directory" as const,
       socketName: "agent.sock",
       paths: { userDataRoot: root },
-      privateFileAccess: {
-        enforce: async (path: string) => chmod(path, 0o600),
-        verify: async (path: string) => {
-          if (((await stat(path)).mode & 0o777) !== 0o600) throw new Error("Not private");
-        },
-      },
     };
     const paths = sshAgentSessionPaths(app, options.paths, kind);
     let session: AgentRelaySession | undefined;

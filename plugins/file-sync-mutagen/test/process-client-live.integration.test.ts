@@ -13,7 +13,6 @@ import { AbsolutePath, AppId, type FileSyncSessionSpec, PortablePath, ServiceNam
 import { Effect, Exit, Layer, Schema } from "effect";
 import { makeMutagenProcessClient } from "../src/mutagen-process-client.ts";
 import { provisionMutagen } from "../src/provision.ts";
-import { privateFileAccess } from "./support/mutagen-process.ts";
 
 const liveSocket = resolveLiveProviderSocket();
 const dockerCliPath = Bun.which("docker");
@@ -119,7 +118,6 @@ describe.skipIf(prerequisites === undefined)("Mutagen process client against a l
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(dir, "state")),
-      privateFileAccess,
     );
     const options = {
       ...prerequisites,

@@ -21,7 +21,6 @@ import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { listServices } from "../../src/cli/commands/list.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("us586-verify-lando");
@@ -88,11 +87,7 @@ const liveAppliedState = (userDataRoot: string) => {
   return {
     pluginStateDir,
     stateDir: `${userDataRoot}/providers`,
-    appliedPlanState: makePluginStateStore(
-      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-      AbsolutePath.make(pluginStateDir),
-      ownerOnlyFileAccess,
-    ),
+    appliedPlanState: makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginStateDir)),
   };
 };
 

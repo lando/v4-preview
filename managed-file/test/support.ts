@@ -3,13 +3,12 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import type { ManagedFileService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
-import { type LedgerEntry, type ManagedFileBackend, makeManagedFileService } from "../src/service.ts";
+import { type ManagedFileBackend, makeManagedFileService } from "../src/service.ts";
 
 export interface TestManagedFileStore {
   readonly service: Context.Service.Shape<typeof ManagedFileService>;
   readonly read: (relPath: string) => string | null;
   readonly seed: (relPath: string, content: string) => void;
-  readonly ledger: () => ReadonlyArray<LedgerEntry>;
   /** How many atomic writes this store performed. */
   readonly writes: () => number;
 }
@@ -18,7 +17,6 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
   function* (): Effect.fn.Return<TestManagedFileStore> {
     const base = "/lando-managed-file-test/app";
     const files = new Map<string, string>();
-    let entries: ReadonlyArray<LedgerEntry> = [];
     let writes = 0;
 
     const contain = (root: string, relPath: string): string | null => {
@@ -68,14 +66,6 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
         });
       },
       removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
-      peekLedger: () => Effect.succeed(entries),
-      mutateLedger: (_operation, mutate) =>
-        mutate(entries).pipe(
-          Effect.map(([result, next]) => {
-            entries = next;
-            return result;
-          }),
-        ),
     };
 
     const service = yield* makeManagedFileService(backend);
@@ -90,7 +80,6 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
         const abs = contain(base, relPath);
         if (abs !== null) files.set(abs, content);
       },
-      ledger: () => entries,
       writes: () => writes,
     } satisfies TestManagedFileStore;
   },

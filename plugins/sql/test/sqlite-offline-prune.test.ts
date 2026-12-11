@@ -116,7 +116,6 @@ const setup = () => {
   const sqlite: SqliteSnapshotDeps = {
     applied,
     inspect: harness.deps.inspect,
-    privateFileAccess: harness.deps.privateFileAccess,
     run: () => {
       helperCalls++;
       return Effect.die("Offline pruning must not access SQLite or start a helper");

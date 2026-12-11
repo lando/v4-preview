@@ -4,7 +4,6 @@ import { dirname } from "node:path";
 
 import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
-import { type OwnerOnlyFileAccess, PrivateFileAccessError } from "./private-file-access.ts";
 
 export const syncDirectory = async (path: string): Promise<void> => {
   // Windows does not support opening directories for fsync through this adapter.
@@ -56,9 +55,6 @@ export class AtomicCommitAborted extends Error {
 
 export interface WriteFileAtomicOptions {
   readonly mode?: number;
-  readonly privateFileAccess?: OwnerOnlyFileAccess;
-  /** Strict (default) requires Windows owner-only ACLs; best-effort pins mode only, without ACL enforcement or identity verification. */
-  readonly ownerOnly?: "strict" | "best-effort";
   readonly randomId?: () => string;
   readonly renameFile?: (from: string, to: string) => Promise<void>;
   readonly syncFile?: (handle: FileHandle) => Promise<void>;
@@ -90,22 +86,6 @@ export const writeFileAtomic = async (
       options.onTempCreated?.(tempPath, identity);
       // The create mode is masked by umask; chmod pins the requested permissions.
       if (options.mode !== undefined) await handle.chmod(options.mode);
-      if (options.ownerOnly !== "best-effort") {
-        if (
-          options.mode === 0o600 &&
-          process.platform === "win32" &&
-          options.privateFileAccess === undefined
-        ) {
-          throw new PrivateFileAccessError(tempPath);
-        }
-        if (options.mode === 0o600 && options.privateFileAccess !== undefined) {
-          await options.privateFileAccess(tempPath);
-          const current = await lstat(tempPath);
-          if (current.dev !== identity.dev || current.ino !== identity.ino) {
-            throw new PrivateFileAccessError(tempPath);
-          }
-        }
-      }
       await handle.writeFile(content);
       await (options.syncFile ?? ((h: FileHandle) => h.sync()))(handle);
     } finally {
@@ -139,7 +119,6 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
   options: {
     readonly randomId?: () => string;
     readonly mode?: number;
-    readonly privateFileAccess?: OwnerOnlyFileAccess;
     readonly syncFile?: (handle: FileHandle) => Promise<void>;
     readonly syncDirectory?: (path: string) => Promise<void>;
     readonly beforeCommit?: () => Promise<void>;

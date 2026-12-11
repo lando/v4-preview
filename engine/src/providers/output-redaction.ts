@@ -4,7 +4,6 @@ import { SecretReferenceInvalidError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import { type AppSelector, PathsService, type RuntimeProviderShape } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Redacted } from "effect";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { isOwnerOnlyRecordFile } from "../subsystems/detached-worker/state-file.ts";
@@ -51,14 +50,12 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   ];
   for (const plan of plans) yield* registerPlanRedaction(plan);
   const paths = yield* Effect.serviceOption(PathsService);
-  const access = yield* Effect.serviceOption(PrivateFileAccessService);
-  if (Option.isSome(paths) && Option.isSome(access)) {
+  if (Option.isSome(paths)) {
     const roots = paths.value.roots;
-    const privateFileAccess = access.value;
     for (const root of new Set(plans.map((plan) => plan.root))) {
       const app = { id: target.app, root };
       const path = workerStatePath(app, roots);
-      if (yield* isOwnerOnlyRecordFile(path, privateFileAccess)) {
+      if (yield* isOwnerOnlyRecordFile(path)) {
         const record = yield* readWorkerRecordAt(path);
         if (
           record !== undefined &&
@@ -71,8 +68,8 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
       }
       for (const kind of ["ssh", "gpg"] as const) {
         const path = sshAgentSessionPaths(app, roots, kind).recordPath;
-        if (!(yield* isOwnerOnlyRecordFile(path, privateFileAccess))) continue;
-        const record = yield* readAgentRelayWorkerRecord(app, { paths: roots, kind, privateFileAccess }).pipe(
+        if (!(yield* isOwnerOnlyRecordFile(path))) continue;
+        const record = yield* readAgentRelayWorkerRecord(app, { paths: roots, kind }).pipe(
           Effect.catchTag("SshAgentTransportError", () => Effect.succeed(undefined)),
         );
         if (

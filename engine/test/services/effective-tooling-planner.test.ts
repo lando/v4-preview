@@ -25,7 +25,6 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { compileToolingCommands } from "../../src/cache/command-compiler.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
@@ -216,7 +215,6 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
       ),
       emptyConfigServiceLayer,
       LandoEventService.layer,
-      PrivateFileAccessService.layer,
     );
     const registryIds = await Effect.runPromise(
       Effect.flatMap(CommandRegistry, (registry) => registry.list).pipe(
@@ -482,7 +480,6 @@ test("fails runTooling reserved when a stale plan predates authored run", async 
         ),
         emptyConfigServiceLayer,
         LandoEventService.layer,
-        PrivateFileAccessService.layer,
       );
 
       // When

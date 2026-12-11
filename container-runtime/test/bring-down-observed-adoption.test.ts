@@ -26,10 +26,7 @@ const row: ServiceRuntimeInfo = {
 };
 
 const stopLegacy = async (receipted: boolean) => {
-  const appliedPlanState = makePluginStateStore(makeTestStateStore().service, dataRoot, {
-    enforce: async () => undefined,
-    verify: async () => undefined,
-  });
+  const appliedPlanState = makePluginStateStore(makeTestStateStore().service, dataRoot);
   if (receipted)
     await Effect.runPromise(
       makeResourceOwnershipStore(providerId, appliedPlanState).recordAdoption(

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { plugin } from "@lando/lando4";
 import { Effect, Result } from "effect";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { compileTestSource, testSource } from "./fixtures/prepared-source.ts";
 
@@ -48,7 +47,7 @@ const fixture = async (
     ...(options.secret === undefined ? {} : { secretAnswers: { token: options.secret } }),
     encoder: await loader(),
   };
-  const publication = { privateFileAccess: ownerOnlyFileAccess, journalRoot: () => join(root, "journal") };
+  const publication = {};
   return { root, request, publication };
 };
 const ready = async (request: Parameters<typeof prepareRecipeInit>[0]) => {
@@ -72,30 +71,25 @@ test("preserves the BOM and literal app name when the pipeline renders template 
   );
 });
 
-test("stops static publication when an authorized destination appears during commit", async () => {
+test("stops static publication when an authorized destination appears after preparation", async () => {
   // Given
   const f = await fixture(new TextEncoder().encode("prepared"));
   const prepared = await ready(f.request);
   // When
   const result = await Effect.runPromise(
     Effect.result(
-      runRecipeInitPipeline({
-        ...f.publication,
-        prepared,
-        checkpoint: (point, index) =>
-          point === "before-create-link" && index === 1
-            ? Effect.promise(async () => {
-                await Bun.write(join(f.request.appRoot, "asset"), "competitor");
-              })
-            : Effect.void,
-      }),
+      runRecipeInitPipeline({ prepared }, () =>
+        Effect.promise(async () => {
+          await mkdir(f.request.appRoot, { recursive: true });
+          await Bun.write(join(f.request.appRoot, "asset"), "competitor");
+        }),
+      ),
     ),
   );
   // Then
   expect(Result.isFailure(result) && result.failure).toMatchObject({
     _tag: "RecipeInitCommitError",
     reason: "conflict",
-    transactionState: "committing",
   });
   expect(await Bun.file(join(f.request.appRoot, "asset")).text()).toBe("competitor");
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { Effect } from "effect";
@@ -211,17 +211,12 @@ test.each([
     if (failure === "foreign-root") record.appRoot = "/foreign";
     if (failure === "kind") record.kind = "gpg";
     await writeFile(sessionPaths.recordPath, failure === "corrupt" ? "{broken" : JSON.stringify(record));
+    if (failure === "private") await chmod(sessionPaths.recordPath, 0o644);
     // When
     const result = await Effect.runPromise(
       Effect.result(
         startDetachedAgentRelayWorker({
           ...options,
-          privateFileAccess: {
-            ...options.privateFileAccess,
-            verify: async () => {
-              if (failure === "private") throw new Error("Not private");
-            },
-          },
           identify: async () => {
             if (failure === "unauthenticated") throw new Error("Authentication failed");
             const identity = await options.identify();

@@ -1,6 +1,5 @@
 import { createServer } from "node:net";
 import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
-import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
 export const closedInputWorker = async (logsDir: string, exits: boolean) => {
   const connection = Promise.withResolvers<import("node:net").Socket>();
@@ -25,7 +24,6 @@ export const closedInputWorker = async (logsDir: string, exits: boolean) => {
       "demo",
     ],
     logsDir,
-    privateFileAccess: ownerOnlyFileAccess,
   });
   const socket = await connection.promise;
   await worker.readReady();

@@ -73,7 +73,7 @@ describe("lando init --recipe (non-node-postgres)", () => {
         "id: my-recipe\ntitle: My Recipe\ndescription: A custom recipe.\nversion: 0.0.1\n",
       );
 
-      const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
+      const { initAppForTest: initApp } = await import("../_support/init-app.ts");
       let caught: unknown;
       try {
         await initApp({ cwd: dir, full: false, recipe: "./my-recipe", nonInteractive: true });
@@ -123,7 +123,7 @@ describe("lando init --full", () => {
   test("resolves a relative answers file against InitAppOptions.cwd", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(join(dir, "answers.json"), JSON.stringify({ name: "from-file" }), "utf8");
-      const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
+      const { initAppForTest: initApp } = await import("../_support/init-app.ts");
 
       const result = await initApp({
         cwd: dir,
@@ -163,9 +163,7 @@ describe("lando init --full", () => {
       const directExit = await Effect.runPromiseExit(
         Effect.tryPromise({
           try: async () => {
-            const { initAppWithOwnerOnlyFileAccess: initApp } = await import(
-              "../_support/private-file-access.ts"
-            );
+            const { initAppForTest: initApp } = await import("../_support/init-app.ts");
             await initApp({ cwd: dir, full: true, name: "existing", nonInteractive: true });
           },
           catch: (cause) => cause,
@@ -188,7 +186,7 @@ describe("lando init --full", () => {
       await mkdir(join(dir, "existing"));
       await Bun.write(join(dir, "existing", "package.json"), JSON.stringify({ name: "keep-me" }));
 
-      const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
+      const { initAppForTest: initApp } = await import("../_support/init-app.ts");
       const result = await initApp({
         cwd: dir,
         full: true,
@@ -214,7 +212,7 @@ describe("lando init --recipe (non-node-postgres)", () => {
         "id: my-recipe\ntitle: My Recipe\ndescription: A test local recipe.\nversion: 0.1.0\nconfig:\n  runtime: invalid\n",
       );
 
-      const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
+      const { initAppForTest: initApp } = await import("../_support/init-app.ts");
       let caught: unknown;
       try {
         await initApp({

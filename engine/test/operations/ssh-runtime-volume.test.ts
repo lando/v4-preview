@@ -13,7 +13,6 @@ import {
   SshService,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
@@ -194,7 +193,6 @@ test.each(["win32", "linux", "darwin"] as const)(
         Effect.provideService(GlobalAppService, globalApp),
         Effect.provideService(PathsService, makeLandoPaths({ platform })),
         Effect.provide(LandoEventService.layer),
-        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
     // Then
@@ -237,7 +235,6 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
       Effect.provideService(GlobalAppService, globalApp),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
       Effect.provide(LandoEventService.layer),
-      Effect.provide(PrivateFileAccessService.layer),
     ),
   );
   // Then
@@ -386,7 +383,6 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
         }),
       ),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
-      Effect.provide(PrivateFileAccessService.layer),
       Effect.provide(LandoEventService.layer),
       Effect.provide(TestClock.layer()),
       Effect.provideService(GlobalAppService, globalApp),
@@ -432,7 +428,6 @@ test.each([
         forProfile: () => Effect.succeed(redactor),
       }),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
-      Effect.provide(PrivateFileAccessService.layer),
       Effect.provide(LandoEventService.layer),
     ),
   );

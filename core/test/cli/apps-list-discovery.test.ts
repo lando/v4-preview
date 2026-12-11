@@ -54,7 +54,6 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -65,7 +64,6 @@ import { CliInvocation, processInvocationContext } from "../../src/runtime/invoc
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const socketTmp = process.platform === "win32" ? tmpdir() : "/tmp";
 
@@ -213,7 +211,7 @@ const makeRegistry = (
   } = {},
 ) => {
   const paths = makeLandoPaths({ userDataRoot });
-  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const stateStore = makeStateStore();
   const providerIds = (options.providers ?? ["lando", "docker", "podman"]).map((id) => ProviderId.make(id));
   const pluginIdFor = (id: ProviderId): string => {
     const raw = String(id);
@@ -223,20 +221,12 @@ const makeRegistry = (
     list: Effect.succeed(providerIds),
     appliedStateInventory: (id) => {
       const pluginId = pluginIdFor(id);
-      const pluginStore = makePluginStateStore(
-        stateStore,
-        AbsolutePath.make(paths.pluginStateDir(pluginId)),
-        ownerOnlyFileAccess,
-      );
+      const pluginStore = makePluginStateStore(stateStore, AbsolutePath.make(paths.pluginStateDir(pluginId)));
       return listProviderInventory(String(id), pluginStore, paths.pluginStateDir(pluginId));
     },
     pruneAppliedPlan: (id, target) => {
       const pluginId = pluginIdFor(id);
-      const pluginStore = makePluginStateStore(
-        stateStore,
-        AbsolutePath.make(paths.pluginStateDir(pluginId)),
-        ownerOnlyFileAccess,
-      );
+      const pluginStore = makePluginStateStore(stateStore, AbsolutePath.make(paths.pluginStateDir(pluginId)));
       const providerKey = id === "docker" ? "docker" : id === "podman" ? "podman" : "lando";
       return providerKey === "podman"
         ? makeAppliedPlanStore({ providerId: "podman", layout: "record" }).pruneAppliedPlan(
@@ -306,8 +296,7 @@ const runList = (
               systemPluginRoot: userDataRoot,
             }),
           ),
-          PrivateFileAccessService.layer,
-          Layer.succeed(StateStore, makeStateStore({ privateFileAccess: ownerOnlyFileAccess })),
+          Layer.succeed(StateStore, makeStateStore()),
           BunFileSystem.layer,
         ),
       ),
@@ -327,8 +316,8 @@ const makePluginRegistryLayer = (
   const httpClient = HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
-  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
-  return makeRuntimeProviderRegistry(modules, ownerOnlyFileAccess).pipe(
+  const stateStore = makeStateStore();
+  return makeRuntimeProviderRegistry(modules).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
@@ -356,7 +345,6 @@ const makePluginRegistryLayer = (
           }),
         ),
         Layer.succeed(StateStore, stateStore),
-        PrivateFileAccessService.layer,
         BunFileSystem.layer,
       ),
     ),
@@ -1585,8 +1573,7 @@ describe("apps:list inventory contract & regression coverage", () => {
               registryLayer,
               fakeConfigService(),
               Layer.succeed(PathsService, paths),
-              Layer.succeed(StateStore, makeStateStore({ privateFileAccess: ownerOnlyFileAccess })),
-              PrivateFileAccessService.layer,
+              Layer.succeed(StateStore, makeStateStore()),
               BunFileSystem.layer,
             ),
           ),
@@ -2001,8 +1988,7 @@ describe("apps:list inventory contract & regression coverage", () => {
                 makePluginRegistryLayer([runningEmptyLandoPlugin], overrideRoot),
                 fakeConfigService(),
                 Layer.succeed(PathsService, outerPaths),
-                Layer.succeed(StateStore, makeStateStore({ privateFileAccess: ownerOnlyFileAccess })),
-                PrivateFileAccessService.layer,
+                Layer.succeed(StateStore, makeStateStore()),
                 BunFileSystem.layer,
               ),
             ),
@@ -2209,8 +2195,7 @@ describe("apps:list inventory contract & regression coverage", () => {
               makePluginRegistryLayer([customPlugin], canonicalRoot),
               fakeConfigService(),
               Layer.succeed(PathsService, paths),
-              Layer.succeed(StateStore, makeStateStore({ privateFileAccess: ownerOnlyFileAccess })),
-              PrivateFileAccessService.layer,
+              Layer.succeed(StateStore, makeStateStore()),
               BunFileSystem.layer,
             ),
           ),

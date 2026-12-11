@@ -9,7 +9,6 @@ import {
   createCollectingStreamFrameSink,
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer } from "effect";
 import { withStreamedTail } from "../../src/operations/event-step-output.ts";
 import { runAppEvent } from "../../src/operations/events.ts";
@@ -17,7 +16,6 @@ import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as EventRuntime from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 for (const kind of ["cmd", "task"] as const) {
   for (const live of [false, true]) {
@@ -48,7 +46,6 @@ for (const kind of ["cmd", "task"] as const) {
         testEnvironmentResolverLayer,
         EventRuntime.layer,
         Layer.succeed(RedactionService, makeRedactionService()),
-        Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
@@ -116,7 +113,6 @@ const eventFailureLayer = (stdout: string, stderr: string, live: boolean) => {
     testEnvironmentResolverLayer,
     EventRuntime.layer,
     Layer.succeed(RedactionService, makeRedactionService()),
-    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({

@@ -195,12 +195,7 @@ test.each([
     const layers = Layer.mergeAll(
       registryLayer,
       Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: join(root, "cache") })),
-      Layer.succeed(
-        StateStore,
-        makeStateStore({
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-        }),
-      ),
+      Layer.succeed(StateStore, makeStateStore()),
     );
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
     const findings = result.violations.filter(

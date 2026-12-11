@@ -35,16 +35,13 @@ import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Stream } from "effect";
 import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 
-const stateStoreLayer = StateStoreLayer.layer.pipe(
-  Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
-);
+const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
@@ -205,7 +202,6 @@ const makeLayer = (
     environmentResolverLayer(),
     LandoEventService.layer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     stateStoreLayer,
     Layer.succeed(PathsService, makeLandoPaths()),
     landofileServiceLayer,
@@ -215,9 +211,7 @@ const makeLayer = (
     ScratchResourceScannerLayer.ScratchResourceScanner.layer,
     initApp === undefined
       ? ScratchInitAppPortLayer.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer),
-          ),
+          Layer.provide(Layer.mergeAll(stateStoreLayer, BunProcessRunner.layer)),
         )
       : Layer.succeed(ScratchAppServiceLayer.ScratchInitAppPort, initApp),
     BunDataMover.layer.pipe(
@@ -236,7 +230,7 @@ const makeLayer = (
   return Layer.mergeAll(
     scratchDeps,
     ScratchAppServiceLayer.layerWith(landofileRuntimeInputs).pipe(Layer.provide(scratchDeps)),
-  ).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
+  ).pipe(Layer.provide(BunProcessRunner.layer));
 };
 
 const primaryService = (plan: AppPlan): ServicePlan => {

@@ -9,7 +9,6 @@ import type { ProviderPurgeHook } from "@lando/sdk/plugins";
 import type { PurgeEngineClaim, PurgeForgottenEngine } from "@lando/sdk/schema";
 import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit } from "effect";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
@@ -20,8 +19,7 @@ import {
 } from "../../src/operations/uninstall.ts";
 import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
 
-const uninstall = (options: UninstallOptions) =>
-  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+const uninstall = (options: UninstallOptions) => uninstallEffect(options);
 
 const claim: PurgeEngineClaim = {
   id: "9f1c0b7e2a41",
@@ -142,14 +140,9 @@ test("an unreadable record still fails purge even with a waiver", async () => {
  */
 test("a waiver reaches the provider sweep for a recorded global app and an app inventory", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-hook-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const engine = podmanEngineIdentity(
     { host: { hostname: "old" }, store: { graphRoot: "/g" } },
     "unix:///old.sock",
@@ -209,14 +202,9 @@ test("a waiver reaches the provider sweep for a recorded global app and an app i
  */
 test("a recorded symlink alias verifies by fingerprint without contacting its endpoint", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-alias-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const info = { host: { hostname: "same-store" }, store: { graphRoot: "/g" } };
   const recorded = podmanEngineIdentity(info, "unix:///alias/engine.sock");
   const connected = podmanEngineIdentity(info, "unix:///real/podman.sock");
@@ -290,14 +278,9 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
 
 test("an unreadable identity refuses without blaming the recorded engine, and still takes a waiver", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-unknown-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const recorded = podmanEngineIdentity(
     { host: { hostname: "same-store" }, store: { graphRoot: "/g" } },
     "unix:///gone/engine.sock",
@@ -386,14 +369,9 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
  */
 test("a waiver whose engine answers at execution time refuses before touching it", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-stale-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const info = { host: { hostname: "same-store" }, store: { graphRoot: "/g" } };
   const recorded = podmanEngineIdentity(info, "unix:///live/engine.sock");
   const connected = podmanEngineIdentity(info, "unix:///live/engine.sock");
@@ -483,14 +461,9 @@ test("a waiver whose engine answers at execution time refuses before touching it
  */
 test("a reset engine's plan and inventory are one claim that a waiver forgets together", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-reset-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const endpoint = "unix:///same/engine.sock";
   const before = podmanEngineIdentity(
     { host: { hostname: "before-reset" }, store: { graphRoot: "/g" } },
@@ -588,14 +561,9 @@ test("a reset engine's plan and inventory are one claim that a waiver forgets to
  */
 test("an identity-less applied plan blocks a purge of an unreachable engine", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-unattributed-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
   const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
   // Deliberately no `engineIdentity`, which is what a failed identity probe persists.
@@ -652,14 +620,9 @@ test("an identity-less applied plan blocks a purge of an unreachable engine", as
  */
 test("a waiver cannot drop a record that names no engine", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-unattributed-claim-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const recorded = podmanEngineIdentity(
     { host: { hostname: "old" }, store: { graphRoot: "/g" } },
     "unix:///old.sock",
@@ -737,14 +700,9 @@ test("a waiver cannot drop a record that names no engine", async () => {
  */
 test("a skipped listing cannot verify a claim by the identity that answers an info probe", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-skipped-identity-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
   const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(pluginRoot),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
   const info = { host: { hostname: "slow-daemon" }, store: { graphRoot: "/g" } };
   const recorded = podmanEngineIdentity(info, "unix:///recorded.sock");
   if (recorded === undefined) throw new Error("expected a podman identity");
@@ -820,16 +778,11 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
  */
 test("a waiver must cover every unverifiable engine before any provider sweeps", async () => {
   const roots = makeUninstallRoots("lando-uninstall-engines-partial-");
-  const access = { enforce: async () => undefined, verify: async () => undefined };
   const sweeps: string[] = [];
   const owner = async (providerId: "docker" | "podman", hostname: string) => {
     const pluginId = `@lando/provider-${providerId}`;
     const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: access }),
-      AbsolutePath.make(pluginRoot),
-      access,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
     const recorded = podmanEngineIdentity(
       { host: { hostname }, store: { graphRoot: "/g" } },
       `unix:///${providerId}.sock`,

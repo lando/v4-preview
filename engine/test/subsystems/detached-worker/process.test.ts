@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { spawnDetachedWorker } from "../../../src/subsystems/detached-worker/process.ts";
-import { ownerOnlyFileAccess } from "../../private-file-access.ts";
 
 const readySchema = Schema.TaggedStruct("ready", { token: Schema.String });
 
@@ -19,7 +18,6 @@ describe("detached worker readiness diagnostics", () => {
         argv: [process.execPath, "-e", "console.error(process.env.P5_WORKER_SECRET); process.exit(7);"],
         env: { ...process.env, P5_WORKER_SECRET: secret },
         logsDir: root,
-        privateFileAccess: ownerOnlyFileAccess,
       },
       { readySchema, logLabel: "test" },
     );
@@ -54,7 +52,6 @@ describe("detached worker readiness diagnostics", () => {
           'console.error("worker boom: missing compiled entry"); process.exit(7);',
         ],
         logsDir: join(root, "logs"),
-        privateFileAccess: ownerOnlyFileAccess,
       },
       { readySchema, logLabel: "test" },
     );
@@ -78,7 +75,6 @@ describe("detached worker readiness diagnostics", () => {
       {
         argv: [process.execPath, "-e", `console.log(${JSON.stringify(line)}); setInterval(() => {}, 60000);`],
         logsDir: root,
-        privateFileAccess: ownerOnlyFileAccess,
       },
       { readySchema, logLabel: "test" },
     );
@@ -115,7 +111,6 @@ describe("detached worker readiness diagnostics", () => {
            socket.on("data", () => { console.error("controlled worker crash"); process.exit(7); });`,
         ],
         logsDir: root,
-        privateFileAccess: ownerOnlyFileAccess,
       },
       { readySchema, logLabel: "test" },
     );

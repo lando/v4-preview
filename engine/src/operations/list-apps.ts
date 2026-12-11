@@ -26,7 +26,6 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Schema, type Scope } from "effect";
 import { cliRuntimeOptions } from "../runtime/cli-options.ts";
 import { RuntimeLayerFactory } from "../runtime/runtime-layer-factory.ts";
@@ -437,9 +436,8 @@ export const listAppsWithPrune = Effect.fn("AppsList.listAppsWithPrune")(functio
 ): Effect.fn.Return<
   ListServicesResult,
   AppLockTimeoutError | CacheError | LandoCommandError | StateStoreError,
-  ConfigService | FileSystem | PrivateFileAccessService | StateStore
+  ConfigService | FileSystem | StateStore
 > {
-  const privateFileAccess = yield* PrivateFileAccessService;
   const stateStore = yield* StateStore;
   return yield* listAppsInternal({ ...options, prune: true }, ({ registry, observeCurrent, entry, paths }) =>
     withAppMutationLock(
@@ -475,9 +473,6 @@ export const listAppsWithPrune = Effect.fn("AppsList.listAppsWithPrune")(functio
         );
         return yield* pruneLegacyAppliedPlanState(paths, stateStore, entry, modernOutcome);
       }),
-    ).pipe(
-      Effect.provideService(PathsService, paths),
-      Effect.provideService(PrivateFileAccessService, privateFileAccess),
-    ),
+    ).pipe(Effect.provideService(PathsService, paths)),
   );
 });

@@ -16,7 +16,6 @@ import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { AbsolutePath, ProviderCapabilities } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths", "fileSyncTargets"];
 
@@ -60,7 +59,6 @@ describe("provider-lando capabilities", () => {
     const appliedPlanState = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/lando-sync-capabilities"),
-      ownerOnlyFileAccess,
     );
     const podmanApi = {
       ...podmanApiForArch("x64"),

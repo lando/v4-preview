@@ -19,13 +19,12 @@ import {
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { makeRuntimeProvider } from "../src/index.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
-const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
+const makeStateStore = () => makeStateStoreUsing();
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
   root: Parameters<typeof makePluginStateStoreWithAccess>[1],
-) => makePluginStateStoreWithAccess(store, root, ownerOnlyFileAccess);
+) => makePluginStateStoreWithAccess(store, root);
 
 const withFailingRemove = (state: PluginStateStore): PluginStateStore => ({
   open: <A, I>(spec: PluginStateBucketSpec<A, I>) =>

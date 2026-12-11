@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type CaError, isErrnoCode } from "@lando/sdk/errors";
 import type { CaRootCertificate } from "@lando/sdk/services";
-import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { withAdvisoryLock } from "@lando/state-store/lock";
 import { Effect } from "effect";
 
 import type { IssueInto } from "./issuance.ts";
@@ -26,7 +26,7 @@ const readRootFile = (path: string): Promise<string | undefined> =>
   });
 
 export const makeMkcertRoot = (
-  { binDir, platform, arch, binary, privateFileAccess, runMkcert }: MkcertContext,
+  { binDir, platform, arch, binary, runMkcert }: MkcertContext,
   issueInto: IssueInto,
   hostTrustsPem: (pem: string) => boolean,
 ) => {
@@ -93,10 +93,10 @@ export const makeMkcertRoot = (
       }
       return created;
     });
-    return yield* withAdvisoryLockUsing(privateFileAccess, {
+    return yield* withAdvisoryLock(join(caroot, "lando-root"), "mkcert-root", createWhenMissing, {
       wait: "operation",
       resource: "the local certificate authority",
-    })(join(caroot, "lando-root"), "mkcert-root", createWhenMissing).pipe(
+    }).pipe(
       mapFailures((cause) =>
         cause._tag === "CaError"
           ? cause

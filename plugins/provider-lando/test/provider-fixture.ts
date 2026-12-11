@@ -7,13 +7,11 @@ import { bringUp as apply, makeRuntimeProvider as factory, layer } from "@lando/
 import { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const state = () =>
   makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), `lando-fixture-${crypto.randomUUID()}`)),
-    ownerOnlyFileAccess,
   );
 export const makeRuntimeProvider = (options: NonNullable<Parameters<typeof factory>[0]>) =>
   factory({

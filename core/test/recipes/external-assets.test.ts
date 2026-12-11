@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 import { externalRecipeSource, externalRecipeYaml } from "./fixtures/external-source.ts";
 
 const roots: string[] = [];

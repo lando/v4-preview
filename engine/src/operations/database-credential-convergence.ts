@@ -12,7 +12,6 @@ import {
   StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Equal, Layer } from "effect";
 import { recordCredentialConvergence } from "../lifecycle/credential-convergence-failures.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
@@ -191,7 +190,6 @@ export const layer = Layer.effect(
       | AppPlanner
       | EnvironmentValueResolver
       | PathsService
-      | PrivateFileAccessService
       | RedactionService
       | RuntimeProviderRegistry
       | StateStore

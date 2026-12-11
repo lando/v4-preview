@@ -116,7 +116,6 @@ export const makeTestSourceStore = async (options: TestSourceStoreOptions = {}):
         userConfRoot: join(cacheRoot, "conf"),
         systemPluginRoot: join(cacheRoot, "system"),
       }).roots,
-      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     });
   const transports: SourceTransports = {
     ...options.transports,

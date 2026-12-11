@@ -13,7 +13,6 @@ import {
   ensureWindowsSyncHelper,
   removeWindowsSyncHelper,
 } from "../src/windows-sync-helper.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const spec: WindowsSyncHelperSpec = {
   appId: "demo-id",
@@ -45,7 +44,6 @@ const makeFakeApi = () => {
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), `lando-sync-helper-${randomUUID()}`)),
-    ownerOnlyFileAccess,
   );
   const response = (status: number, body: unknown = {}): EngineHttpResponse => ({
     status,

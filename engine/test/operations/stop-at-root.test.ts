@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -44,7 +45,6 @@ import {
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import {
   beginOrResumeAcceleratedStart,
@@ -57,7 +57,6 @@ import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -264,10 +263,8 @@ const makeHarness = (input: {
       }),
   });
   const layer = Layer.mergeAll(
-    layerTransactionGuard,
     emptySnapshotsLayer,
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     Layer.succeed(StateStore, makeTestStateStore().service),
     Layer.succeed(
       PathsService,
@@ -503,7 +500,7 @@ describe("stopAppAtRoot", () => {
 
   test.each([
     { kind: "applied", writers: ["stop"], services: ["web"] },
-    { kind: "orphans", writers: ["stopObservedService:web", "cleanupAppWorkers"], services: ["web"] },
+    { kind: "orphans", writers: ["stopObservedService:web"], services: ["web"] },
     { kind: "owned", writers: [], services: [] },
     { kind: "absent", writers: [], services: [] },
     { kind: "foreign-app", writers: [], services: [] },
@@ -575,7 +572,6 @@ describe("stopAppAtRoot", () => {
           await mkdir(directory, { recursive: true, mode: 0o700 });
           await writeFile(join(directory, "credentials"), "stale", { mode: 0o600 });
         }
-        const workerRecord = join(paths.hostProxyRunDir(app.id, app.root), "worker.json");
         const sessions = startPlan.fileSync.map(({ session }) => ({
           ...session,
           ref: FileSyncSessionRef.make(`${session.service}-${session.mountKey}`),
@@ -606,12 +602,18 @@ describe("stopAppAtRoot", () => {
         };
         const layer = Layer.mergeAll(
           harness.layer,
-          Layer.succeed(PrivateFileAccessService, {
-            enforce: async () => undefined,
-            verify: async (path) => {
-              if (path === workerRecord) harness.calls.push("cleanupAppWorkers");
-            },
-          }),
+          Layer.succeed(
+            RouterService,
+            RouterService.of({
+              ...makeTestRouterService(),
+              removeRoutes: (owner) =>
+                Effect.sync(() => {
+                  if (workerDirs.every((directory) => !existsSync(directory)))
+                    harness.calls.push("cleanupAppWorkers");
+                  harness.calls.push(`withdrawOwnerRoutes:${owner.id}`);
+                }),
+            }),
+          ),
           Layer.succeed(FileSyncResolver, {
             candidates: [],
             select: () => Effect.succeed(undefined),

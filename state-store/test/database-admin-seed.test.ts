@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { databaseAdminSeedPath } from "@lando/paths";
 import { Effect, Redacted } from "effect";
 import { deriveDatabaseAdminPassword } from "../src/database-admin-seed.ts";
-import { PrivateFileAccessService } from "../src/private-file-access.ts";
 
 const generation = "b4edd6d7-8640-4b39-a81b-f93f9e01e7d2";
 const derive = (
@@ -32,7 +31,7 @@ test.skipIf(process.platform === "win32")(
           {
             concurrency: "unbounded",
           },
-        ).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        ),
       );
       const password = derived.map(Redacted.value);
       const file = databaseAdminSeedPath(root);
@@ -52,9 +51,7 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-db-seed-"));
     try {
-      const derived = await Effect.runPromiseExit(
-        derive(root, { mode: "read" }).pipe(Effect.provide(PrivateFileAccessService.layer)),
-      );
+      const derived = await Effect.runPromiseExit(derive(root, { mode: "read" }));
       expect(derived._tag).toBe("Failure");
       expect(await readdir(root)).toEqual([]);
     } finally {
@@ -84,7 +81,7 @@ test.skipIf(process.platform === "win32")(
           }),
           derive(root, { family: "mongodb" }),
           derive(root, { generation: "aacdb8e8-fe33-4b58-9b3b-734f934e4e7e" }),
-        ]).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        ]),
       );
       const password = Redacted.value(first);
       expect(password).toBe("L1a!nWwagrMnuBV9xS57WcOdYb0e_drcRpP5u4t7tZbq6EA");
@@ -125,9 +122,7 @@ test
         }
       }
       const before = await lstat(kind === "linked-directory" ? directory : file);
-      await expect(
-        Effect.runPromise(derive(root).pipe(Effect.provide(PrivateFileAccessService.layer))),
-      ).rejects.toMatchObject({
+      await expect(Effect.runPromise(derive(root))).rejects.toMatchObject({
         _tag: "StateStoreError",
         operation: "database admin seed",
       });
@@ -154,9 +149,7 @@ test.skipIf(process.platform === "win32").each([
   try {
     await mkdir(root);
     await chmod(root, mode);
-    const exit = await Effect.runPromiseExit(
-      derive(root).pipe(Effect.provide(PrivateFileAccessService.layer)),
-    );
+    const exit = await Effect.runPromiseExit(derive(root));
     expect(exit._tag).toBe(accepted ? "Success" : "Failure");
   } finally {
     await rm(parent, { recursive: true, force: true });

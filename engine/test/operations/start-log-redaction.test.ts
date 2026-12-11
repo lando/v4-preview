@@ -77,10 +77,7 @@ const registryLayerFor = (harness: ReturnType<typeof makeHarness>) => {
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
   );
-  return makeRuntimeProviderRegistry([module], {
-    enforce: async () => undefined,
-    verify: async () => undefined,
-  }).pipe(Layer.provide(dependencies));
+  return makeRuntimeProviderRegistry([module]).pipe(Layer.provide(dependencies));
 };
 
 test("start supplies a canonical redactor with registered plan secrets to provider apply", async () => {

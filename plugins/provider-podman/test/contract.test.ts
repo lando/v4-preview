@@ -39,7 +39,6 @@ import {
 } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Option, Schema, Stream } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
@@ -1136,11 +1135,7 @@ describe("provider-podman RuntimeProvider contract", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-podman-state-"));
     try {
       const firstFake = makeFakeApi();
-      const firstState = makePluginStateStore(
-        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-        AbsolutePath.make(stateDir),
-        ownerOnlyFileAccess,
-      );
+      const firstState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
       const firstProvider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
@@ -1157,11 +1152,7 @@ describe("provider-podman RuntimeProvider contract", () => {
       await Effect.runPromise(Effect.scoped(firstProvider.apply(plan, { reconcile: true })));
 
       const secondFake = makeFakeApi();
-      const secondState = makePluginStateStore(
-        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-        AbsolutePath.make(stateDir),
-        ownerOnlyFileAccess,
-      );
+      const secondState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
       const secondProvider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(

@@ -11,7 +11,7 @@ import { Effect, Layer } from "effect";
 
 import { makeInitWarning, renderInitCompletion } from "../../src/cli/commands/init-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 
 const redaction = Layer.effect(
   RedactionService,

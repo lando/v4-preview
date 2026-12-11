@@ -33,12 +33,7 @@ test.each([
   },
 ] as const)("reports a safe current-envelope coordinate for $name", async ({ layout, data, coordinate }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-applied-diagnostic-"));
-  const access = { enforce: async () => undefined, verify: async () => undefined };
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: access }),
-    AbsolutePath.make(root),
-    access,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
   const providerId = layout === "record" ? "podman" : "lando";
   const store =
     layout === "record"

@@ -28,10 +28,8 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { serviceTypeFacts } from "@lando/service-lando";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
 
 /**
@@ -141,7 +139,6 @@ const run = (landofile: LandofileShape, failOn?: string) => {
     BunProcessRunner.layer,
     LandoEventService.layer,
     Layer.succeed(RedactionService, makeRedactionService()),
-    Layer.succeed(PrivateFileAccessService, PrivateFileAccessService.of(ownerOnlyFileAccess)),
     Layer.succeed(
       ToolingEngine,
       ToolingEngine.of({

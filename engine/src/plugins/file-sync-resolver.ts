@@ -11,12 +11,10 @@ import {
   Downloader,
   FileSyncEngine,
   type FileSyncEngineShape,
-  ManagedFileService,
   PathsService,
   ProcessRunner,
   StateStore,
 } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Predicate, Result, Schema, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -94,9 +92,7 @@ export class FileSyncResolver extends Context.Service<FileSyncResolver, FileSync
     Effect.gen(function* () {
       const graph = yield* PluginContributionGraph;
       const paths = yield* PathsService;
-      const managedFileService = yield* ManagedFileService;
       const stateStore = yield* StateStore;
-      const privateFileAccess = yield* PrivateFileAccessService;
       const httpClient = yield* HttpClient.HttpClient;
       const downloader = yield* Downloader;
       const processRunner = yield* ProcessRunner;
@@ -128,9 +124,7 @@ export class FileSyncResolver extends Context.Service<FileSyncResolver, FileSync
         }
         const layer = yield* loadContributionLayer(candidate, {
           paths,
-          managedFileService,
           stateStore,
-          privateFileAccess,
           httpClient,
         });
         const provided = layer.pipe(Layer.provide(engineDeps));
@@ -227,9 +221,7 @@ const loadContributionLayer = (
   candidate: GraphFileSyncCandidate,
   deps: {
     readonly paths: Context.Service.Shape<typeof PathsService>;
-    readonly managedFileService: Context.Service.Shape<typeof ManagedFileService>;
     readonly stateStore: Context.Service.Shape<typeof StateStore>;
-    readonly privateFileAccess: Context.Service.Shape<typeof PrivateFileAccessService>;
     readonly httpClient: HttpClient.HttpClient;
   },
 ): Effect.Effect<FileSyncEngineContributionLayer, FileSyncStartError> => {
@@ -264,10 +256,8 @@ const loadContributionLayer = (
     return contribution.make(
       makeLandoPluginContext({
         id: pluginName,
-        managedFileService: deps.managedFileService,
         stateStore: deps.stateStore,
         pluginStateRoot,
-        privateFileAccess: deps.privateFileAccess,
         httpClient: deps.httpClient,
       }),
     );

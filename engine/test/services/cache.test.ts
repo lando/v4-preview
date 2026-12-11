@@ -19,8 +19,7 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { CacheService } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Schema } from "effect";
+import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -106,35 +105,6 @@ const providerCapabilities: ProviderCapabilities = {
 };
 
 describe("AppCacheService.layer", () => {
-  test("uses the composed private-file service before publishing an atomic cache file", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-cache-private-access-"));
-    const path = join(root, "plan.bin");
-    const enforcedPaths: string[] = [];
-    const cacheLayer = AppCacheService.layerWithPrivateFileAccess.pipe(
-      Layer.provide(
-        Layer.succeed(
-          PrivateFileAccessService,
-          PrivateFileAccessService.of({
-            enforce: async (candidate) => {
-              enforcedPaths.push(candidate);
-            },
-            verify: async () => undefined,
-          }),
-        ),
-      ),
-    );
-
-    await Effect.runPromise(
-      Effect.flatMap(CacheService, (cache) => cache.writeAtomic(path, "private-cache")).pipe(
-        Effect.provide(cacheLayer),
-      ),
-    );
-
-    expect(await readFile(path, "utf8")).toBe("private-cache");
-    expect(enforcedPaths).toHaveLength(1);
-    expect(enforcedPaths[0]).toStartWith(`${path}.tmp-`);
-  });
-
   test("six-layer source fingerprints are stable and invalidate when any layer changes", async () => {
     const appRoot = await mkdtemp(join(tmpdir(), "lando-layer-fingerprint-"));
     await writeFile(join(appRoot, ".lando.yml"), "name: app\n");

@@ -32,7 +32,6 @@ import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { EmptyResultSchema } from "../../src/cli/spec/command-base.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 
 test.each([
@@ -155,7 +154,6 @@ test.each([
       store,
       redaction,
       EnvironmentValueResolverLayer.layer.pipe(Layer.fresh, Layer.provide(Layer.mergeAll(store, redaction))),
-      TestLandofileLayers.layerTransactionGuard,
       Layer.succeed(StateStore, makeTestStateStore().service),
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
       Layer.succeed(RouterService, RouterService.of(TestRouterService)),

@@ -40,9 +40,7 @@ test("plans user profile build context and env_file from the consuming app root"
         appRoot,
         cacheRoot: join(root, "cache"),
         ports: { ...landofileRuntimeInputs().ports, resolveUserIncludesDir: () => includesRoot },
-        stateStore: makeStateStore({
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-        }),
+        stateStore: makeStateStore(),
       }),
     );
 

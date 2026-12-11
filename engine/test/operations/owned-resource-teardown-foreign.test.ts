@@ -16,7 +16,6 @@ import {
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer } from "effect";
 import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
@@ -104,7 +103,6 @@ const fixture = () => {
     ),
     // The teardown helpers this test drives ask for these even when they never reach a runtime.
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp", env: {}, platform: "linux" })),
-    PrivateFileAccessService.layer,
   );
   return { layer, forgotten, cleanupCalls: () => cleanupCalls, warnings };
 };
@@ -167,10 +165,7 @@ const realStoreFixture = async () => {
   const storeFor = (identity: EngineIdentity) =>
     makeResourceOwnershipStore(
       "test",
-      makePluginStateStore(state.service, AbsolutePath.make("/data"), {
-        enforce: async () => undefined,
-        verify: async () => undefined,
-      }),
+      makePluginStateStore(state.service, AbsolutePath.make("/data")),
       identity,
     );
   const plan: AppPlan = {

@@ -8,7 +8,6 @@ import { Effect } from "effect";
 import { ADVISORY_LOCK_SUFFIX } from "../../src/lock.ts";
 import { makePluginStateStore } from "../../src/plugin.ts";
 import { makeTestStateStore } from "../../src/testing.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 import { sourceHolderCommand, spawnHolder } from "./native-lock-support.ts";
 
 const pluginLockKey = "routes.lock";
@@ -24,11 +23,9 @@ test("plugin lock can wait past the default deadline for a live process", async 
         import { AbsolutePath } from ${JSON.stringify(import.meta.resolve("@lando/sdk/schema"))};
         import { makePluginStateStore } from ${JSON.stringify(import.meta.resolve("../../src/plugin.ts"))};
         import { makeTestStateStore } from ${JSON.stringify(import.meta.resolve("../../src/testing.ts"))};
-        import { lockTestAccess } from ${JSON.stringify(import.meta.resolve("./lock-test-access.ts"))};
         const store = makePluginStateStore(
           makeTestStateStore().service,
           AbsolutePath.make(${JSON.stringify(root)}),
-          lockTestAccess,
         );
         await Effect.runPromise(store.withLock(${JSON.stringify(pluginLockKey)}, Effect.promise(async () => {
           process.stdout.write("held\\n");
@@ -42,7 +39,7 @@ test("plugin lock can wait past the default deadline for a live process", async 
   try {
     const first = await child.stdout.getReader().read();
     expect(new TextDecoder().decode(first.value)).toContain("held");
-    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root), lockTestAccess);
+    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root));
     const startedAt = performance.now();
     const acquiring = Effect.runPromise(
       store.withLock(
@@ -69,7 +66,6 @@ test("plugin lock rejects an unbounded runtime wait before opening a lock", asyn
   const store = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), "lando-invalid-plugin-lock-wait")),
-    lockTestAccess,
   );
   const error = await Effect.runPromise(
     Effect.flip(
@@ -97,7 +93,7 @@ test("plugin lock ignores stale diagnostic bytes and old .lock suffixes", async 
   await writeFile(sentinel, stale, { mode: 0o600 });
   await writeFile(legacyDouble, stale, { mode: 0o600 });
   try {
-    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root), lockTestAccess);
+    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root));
     const acquired = await Effect.runPromise(
       store.withLock(pluginLockKey, Effect.succeed("acquired"), { timeoutMs: 2_000 }),
     );
@@ -120,7 +116,7 @@ test("plugin lock times out against a live kernel holder without taking the lock
     resource: pluginLockKey,
   });
   try {
-    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root), lockTestAccess);
+    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root));
     let bodyRan = false;
     const result = await Effect.runPromise(
       Effect.result(

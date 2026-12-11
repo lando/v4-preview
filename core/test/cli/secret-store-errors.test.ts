@@ -29,7 +29,6 @@ import {
 import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 
 const unavailable = new SecretStoreUnavailableError({
@@ -124,7 +123,6 @@ const renderStartFailure = async (reference: string) => {
       Layer.fresh,
       Layer.provide(Layer.mergeAll(store, RedactionService.layer)),
     ),
-    TestLandofileLayers.layerTransactionGuard,
     Layer.succeed(StateStore, makeTestStateStore().service),
     Layer.succeed(
       LandofileService,

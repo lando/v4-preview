@@ -28,13 +28,11 @@ import {
   type StateStoreShape,
 } from "@lando/sdk/services";
 import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { destroyTreeId } from "../../src/operations/destroy-progress.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
 export { destroyTreeId };
@@ -147,10 +145,8 @@ export const makeHarness = (
     logs: () => Stream.empty,
   };
   const layer = Layer.mergeAll(
-    layerTransactionGuard,
     options.dataMover === undefined ? emptySnapshotsLayer : Layer.succeed(DataMover, options.dataMover),
     BunFileSystem.layer,
-    PrivateFileAccessService.layer,
     // The app root holds no Landofile, so teardown skips Landofile events before it would plan.
     Layer.succeed(LandofileService, LandofileService.of({ discover: Effect.die("not used") })),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.die("not used") })),

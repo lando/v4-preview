@@ -13,7 +13,7 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import { ManagedFileTransactionGuard, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Result } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
@@ -398,18 +398,7 @@ test("desired resolution does not recover managed files", async () => {
       "name: read-only-storage\nservices:\n  web:\n    type: lando\n    image: alpine:3.22\n",
     );
     const f = fixture({ prior: null });
-    // The loader reads the guard from the caller's context, so the effect must see this one.
-    const readOnlyLandofile = Layer.provideMerge(
-      layerDefault,
-      Layer.merge(
-        Layer.succeed(ManagedFileTransactionGuard, {
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.die("observation must not recover or clean up journals"),
-          pending: () => Effect.succeed(null),
-        }),
-        Layer.effect(StateStore, StateStore),
-      ),
-    );
+    const readOnlyLandofile = Layer.provideMerge(layerDefault, Layer.effect(StateStore, StateStore));
     const listed = await Effect.runPromise(
       withDiscoveryCwd(root, listAppStorage()).pipe(
         Effect.provide(readOnlyLandofile),

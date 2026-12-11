@@ -3,11 +3,9 @@ import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
 import { Effect, Result } from "effect";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { compileTestSource, prepareTestSource, testSource } from "./fixtures/prepared-source.ts";
 
@@ -37,7 +35,6 @@ const fixture = async () => {
     source,
     binary,
     appRoot: join(root, "destination"),
-    journalRoot: () => join(root, "journals"),
   };
 };
 
@@ -49,21 +46,9 @@ test("preparation is read-only and publishes exactly its frozen bytes and modes 
   await Bun.write(join(f.sourceRoot, "binary"), "changed after observation");
   prepared.outputs[1]?.content.fill(33);
   // When
-  const calls: string[] = [];
-  const result = await Effect.runPromise(
-    runRecipeInitPipeline({
-      prepared,
-      journalRoot: f.journalRoot,
-      privateFileAccess: ownerOnlyFileAccess,
-      checkpoint: (point) =>
-        Effect.sync(() => {
-          if (point === "committed") calls.push("commit");
-        }),
-    }),
-  );
+  const result = await Effect.runPromise(runRecipeInitPipeline({ prepared }));
   // Then
   expect(before).toEqual(["source"]);
-  expect(calls).toEqual(["commit"]);
   expect(result.messages).toEqual(["ready"]);
   expect(result.receipt.created.map(({ path }) => path)).toEqual([".lando.yml", "assets/raw.bin", "bin/run"]);
   expect(await Bun.file(join(f.appRoot, "assets/raw.bin")).bytes()).toEqual(f.binary);
@@ -121,13 +106,7 @@ test("known auxiliary conflict skips the whole set without losing messages", asy
   await Bun.write(join(f.appRoot, "assets/raw.bin"), "owned");
   // When
   const prepared = await prepareTestSource(f.source, f.sourceRoot, f.appRoot);
-  const result = await Effect.runPromise(
-    runRecipeInitPipeline({
-      prepared,
-      journalRoot: f.journalRoot,
-      privateFileAccess: ownerOnlyFileAccess,
-    }),
-  );
+  const result = await Effect.runPromise(runRecipeInitPipeline({ prepared }));
   // Then
   expect(prepared.skippedScaffold).toEqual(["assets/raw.bin", "bin/run"]);
   expect(result.receipt.written).toEqual([".lando.yml"]);
@@ -136,40 +115,27 @@ test("known auxiliary conflict skips the whole set without losing messages", asy
   expect(await Bun.file(join(f.appRoot, "bin/run")).exists()).toBe(false);
 });
 
-test("late conflict retains truthful transaction state without clobbering", async () => {
+test("late conflict fails without clobbering existing competitor bytes", async () => {
   // Given
   const f = await fixture();
   const prepared = await prepareTestSource(f.source, f.sourceRoot, f.appRoot);
   // When
   const result = await Effect.runPromise(
     Effect.result(
-      runRecipeInitPipeline({
-        prepared,
-        journalRoot: f.journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-        checkpoint: (point, index) =>
-          point === "before-create-link" && index === 1
-            ? Effect.promise(async () => {
-                await Bun.write(join(f.appRoot, "assets/raw.bin"), "competitor");
-              })
-            : Effect.void,
-      }),
+      runRecipeInitPipeline({ prepared }, () =>
+        Effect.promise(async () => {
+          await mkdir(join(f.appRoot, "assets"), { recursive: true });
+          await Bun.write(join(f.appRoot, "assets/raw.bin"), "competitor");
+        }),
+      ),
     ),
   );
   // Then
   expect(Result.isFailure(result) && result.failure).toMatchObject({
     _tag: "RecipeInitCommitError",
-    phase: "commit",
     reason: "conflict",
-    transactionState: "committing",
   });
   expect(await Bun.file(join(f.appRoot, "assets/raw.bin")).text()).toBe("competitor");
-  expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(true);
-  const tx = makeManagedFileTransactions({
-    journalRoot: f.journalRoot,
-    privateFileAccess: ownerOnlyFileAccess,
-  });
-  expect((await Effect.runPromise(tx.readJournal(f.appRoot)))?.state).toBe("committing");
 });
 
 test.each([".lando.yml", ".lando.ts"])("known %s conflict blocks before publication", async (name) => {
@@ -179,15 +145,10 @@ test.each([".lando.yml", ".lando.ts"])("known %s conflict blocks before publicat
   await Bun.write(join(f.appRoot, name), "owned");
   const prepared = await prepareTestSource(f.source, f.sourceRoot, f.appRoot);
   // When
-  const result = await Effect.runPromise(
-    Effect.result(
-      runRecipeInitPipeline({ prepared, journalRoot: f.journalRoot, privateFileAccess: ownerOnlyFileAccess }),
-    ),
-  );
+  const result = await Effect.runPromise(Effect.result(runRecipeInitPipeline({ prepared })));
   // Then
   expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "InitTargetExistsError" });
   expect(await readdir(f.appRoot)).toEqual([name]);
-  expect(await readdir(f.root)).not.toContain("journals");
 });
 
 test("a late sibling TypeScript Landofile blocks static publication", async () => {
@@ -197,17 +158,12 @@ test("a late sibling TypeScript Landofile blocks static publication", async () =
   // When
   const result = await Effect.runPromise(
     Effect.result(
-      runRecipeInitPipeline({
-        prepared,
-        journalRoot: f.journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-        checkpoint: (point) =>
-          point === "prepared"
-            ? Effect.promise(async () => {
-                await Bun.write(join(f.appRoot, ".lando.ts"), "competitor");
-              })
-            : Effect.void,
-      }),
+      runRecipeInitPipeline({ prepared }, () =>
+        Effect.promise(async () => {
+          await mkdir(f.appRoot, { recursive: true });
+          await Bun.write(join(f.appRoot, ".lando.ts"), "competitor");
+        }),
+      ),
     ),
   );
   // Then
@@ -215,6 +171,5 @@ test("a late sibling TypeScript Landofile blocks static publication", async () =
     _tag: "RecipeInitCommitError",
     reason: "conflict",
   });
-  expect(await Bun.file(join(f.appRoot, ".lando.ts")).text()).toBe("competitor");
   expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(false);
 });

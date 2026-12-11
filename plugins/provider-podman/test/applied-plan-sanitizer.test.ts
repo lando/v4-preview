@@ -30,7 +30,6 @@ import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect } from "effect";
 import { loadAppliedPlanStrict } from "../src/applied-state.ts";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
@@ -228,11 +227,7 @@ test("an overlaid plan applied through provider-podman is persisted without the 
   // Given
   const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-podman-sanitizer-"));
   temporaryDirectories.push(stateDir);
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    AbsolutePath.make(stateDir),
-    ownerOnlyFileAccess,
-  );
+  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
   const overlaid = overlaidPlan();
   const provider = await Effect.runPromise(
     makeRuntimeProvider({
@@ -263,11 +258,7 @@ test.each(["per-app", "record", "memory"] as const)(
   async (layout) => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-event-projection-"));
     temporaryDirectories.push(stateDir);
-    const state = makePluginStateStore(
-      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-      AbsolutePath.make(stateDir),
-      ownerOnlyFileAccess,
-    );
+    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
     const desired = overlaidPlan();
     const projected = await Effect.runPromise(
       Effect.gen(function* () {

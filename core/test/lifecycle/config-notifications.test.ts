@@ -32,9 +32,7 @@ test("notify-enabled registration delivers configured events without listing com
       loadAppFeature: () => Effect.die("App feature load must not run"),
     }),
   );
-  const runtime = Subscribers.layerWithPrivateFileAccess(modules, BUILT_IN_COMMAND_IDS).pipe(
-    Layer.provideMerge(base),
-  );
+  const runtime = Subscribers.layer(modules, BUILT_IN_COMMAND_IDS).pipe(Layer.provideMerge(base));
   // When: the retained event service publishes a configured terminal event.
   const notifications = await Effect.runPromise(
     Effect.gen(function* () {

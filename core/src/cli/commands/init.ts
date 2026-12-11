@@ -8,11 +8,7 @@ import { PathsService, type ProcessRunner } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect, Option } from "effect";
-import {
-  RecipeInitCommitError,
-  type RecipeInitReceipt,
-  runRecipeInitPipeline,
-} from "../../recipes/init-pipeline";
+import { type RecipeInitReceipt, runRecipeInitPipeline } from "../../recipes/init-pipeline";
 import type { RecipeInitPreview } from "../../recipes/prepared-init";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
@@ -118,39 +114,25 @@ const initAppInContext = async (
       });
     }
 
-    if (options.privateFileAccess === undefined) {
-      throw new RecipeInitCommitError({
-        message: "Private file access is unavailable for recipe initialization.",
-        remediation: "Run initialization through the Lando runtime.",
-        phase: "prepare",
-        reason: "private-file-access-unavailable",
-      });
-    }
     const result = await run(
-      runRecipeInitPipeline(
-        {
-          prepared,
-          journalRoot: () => options.userDataRoot,
-          privateFileAccess: options.privateFileAccess,
-        },
-        (review) =>
-          Effect.gen(function* () {
-            const onPrepared = options.onPrepared;
-            if (reviewEligible && onPrepared !== undefined) {
-              yield* Effect.tryPromise({
-                try: async (signal) => {
-                  const sharedSignal = options.signal ?? signal;
-                  sharedSignal.throwIfAborted();
-                  await onPrepared(review, { interaction, signal: sharedSignal });
-                  sharedSignal.throwIfAborted();
-                },
-                catch: (cause) => cause,
-              });
-            }
-            yield* tree.start;
-            renderStarted = true;
-            yield* tree.startTask("render");
-          }),
+      runRecipeInitPipeline({ prepared }, (review) =>
+        Effect.gen(function* () {
+          const onPrepared = options.onPrepared;
+          if (reviewEligible && onPrepared !== undefined) {
+            yield* Effect.tryPromise({
+              try: async (signal) => {
+                const sharedSignal = options.signal ?? signal;
+                sharedSignal.throwIfAborted();
+                await onPrepared(review, { interaction, signal: sharedSignal });
+                sharedSignal.throwIfAborted();
+              },
+              catch: (cause) => cause,
+            });
+          }
+          yield* tree.start;
+          renderStarted = true;
+          yield* tree.startTask("render");
+        }),
       ),
       options.signal === undefined ? undefined : { signal: options.signal },
     );

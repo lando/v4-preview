@@ -52,7 +52,6 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
-  ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
   PendingStartScopeError,
@@ -154,8 +153,7 @@ type LegacyDiscoverChannel =
   | LandofileLoadLimitError
   | LandofileLoadOutsideRootError
   | NotImplementedError
-  | ComposeKeyRejectedError
-  | ManagedFileTransactionError;
+  | ComposeKeyRejectedError;
 
 // The app contract's local LandofileNotFoundError alias includes LandofileFormConflictError.
 type LegacyStartAppError =
@@ -164,7 +162,6 @@ type LegacyStartAppError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | BuildPhaseFailedError
   | ComposeKeyRejectedError
@@ -224,7 +221,6 @@ type LegacyStopAppError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | AppResolveError
   | EventError
@@ -266,7 +262,6 @@ type LegacyInfoAppError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | ComposeKeyRejectedError
   | LandofileNotFoundError
@@ -299,7 +294,6 @@ type LegacyExecAppError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | ComposeKeyRejectedError
   | CapabilityError
@@ -332,7 +326,6 @@ type LegacyToolingError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | LandofileEventLifecycleReentryError
   | LandofileEventInvocationDepthError
@@ -374,7 +367,6 @@ type LegacyLogsAppError =
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
-  | ManagedFileTransactionError
   | AppIdReservedError
   | LandofileNotFoundError
   | LandofileFormConflictError

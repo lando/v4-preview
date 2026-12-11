@@ -7,7 +7,6 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
 import { resolveStatePath } from "@lando/state-store/paths";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber, Layer } from "effect";
 import { appMutationLockIdentity, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 
@@ -15,10 +14,7 @@ test("forked app-lock children reuse the parent's lock, while a later unbound ac
   // Given
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-app-lock-fiber-")));
   const app = { id: "fiber-local-app", root };
-  const dependencies = Layer.mergeAll(
-    PrivateFileAccessService.layer,
-    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: root })),
-  );
+  const dependencies = Layer.mergeAll(Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: root })));
   try {
     // When
     const result = await Effect.runPromise(

@@ -3,13 +3,12 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { makePluginStateStore } from "../../src/plugin.ts";
 import { makeTestStateStore } from "../../src/testing.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 
 test("plugin writer metadata survives a protected read without changing binary frames", async () => {
   const memory = makeTestStateStore({ writer: "4.14.0" });
   const root = AbsolutePath.make(process.cwd());
-  const current = makePluginStateStore(memory.service, root, lockTestAccess);
-  const future = makePluginStateStore(memory.service, root, lockTestAccess, { writer: "4.15.0" });
+  const current = makePluginStateStore(memory.service, root);
+  const future = makePluginStateStore(memory.service, root, { writer: "4.15.0" });
   const spec = { namespace: "writer-test", key: "state.json", schema: Schema.Int, version: 2 };
 
   const result = await Effect.runPromise(

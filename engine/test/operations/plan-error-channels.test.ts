@@ -21,7 +21,6 @@ import type {
   LandofileParseError,
   LandofileValidationError,
   LandofileWriteValidationError,
-  ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
   PluginManifestError,
@@ -112,7 +111,6 @@ type LegacyOrphanTeardownError =
 type ExpectedGlobalInstallError =
   | Exclude<LandofileRootLoadError, LandofileValidationError>
   | LandofileWriteValidationError
-  | ManagedFileTransactionError
   | AppPlacementError
   | GlobalAppError
   | GlobalDistConflictError
@@ -131,7 +129,6 @@ type ExpectedEnsureGlobalServicesError =
   | DebuggerHostUnavailableError
   | StateStoreError
   | LandofileWriteValidationError
-  | ManagedFileTransactionError
   | FileSyncSelectionError
   | RouteProviderMismatchError
   | AppPlacementError

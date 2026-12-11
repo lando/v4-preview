@@ -65,7 +65,6 @@ import {
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
 import { findRealpathAncestor, resolveStatePath } from "@lando/state-store/paths";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import {
   Cause,
@@ -655,7 +654,7 @@ const requireVolumeImportAdmission = Effect.fnUntraced(function* (
 });
 
 interface CopyRestoreTargetCheck {
-  readonly persistence: SnapshotPersistence & { readonly privateFileAccess: PrivateFileAccess };
+  readonly persistence: SnapshotPersistence;
   readonly info: SnapshotInfo;
   readonly target: VolumeInfo | undefined;
   readonly store: VolumeRef;
@@ -824,7 +823,7 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
     ArchiveFormatError | DataTransferError | DataEndpointUnsupportedError,
     Scope.Scope
   >,
-  staging: { readonly transferStagingDir: string; readonly privateFileAccess: PrivateFileAccess },
+  staging: { readonly transferStagingDir: string },
 ): Effect.fn.Return<DataTransferResult, DataMoverTransferError, Scope.Scope> {
   const target = spec.to;
   switch (target._tag) {
@@ -1019,7 +1018,7 @@ const failureDetail = (cause: Cause.Cause<unknown>): string => {
 export const makeDataMoverService = (
   selectedProvider: DataProvider,
   events: DataMoverEvents,
-  persistence: SnapshotPersistence & { readonly privateFileAccess: PrivateFileAccess },
+  persistence: SnapshotPersistence,
 ): Context.Service.Shape<typeof DataMover> =>
   DataMover.of({
     volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
@@ -1080,7 +1079,6 @@ export const makeDataMoverService = (
         const body = streamFromEndpoint(selectedProvider, spec.from);
         const result = yield* writeStreamToEndpoint(selectedProvider, spec, body, {
           transferStagingDir: persistence.paths.transferStagingDir,
-          privateFileAccess: persistence.privateFileAccess,
         });
         const adjusted = nativeServiceCopy ? { ...result, accelerated: true } : result;
         const progress: DataTransferProgress = {
@@ -1714,27 +1712,21 @@ export const makeDataMoverService = (
     ),
   });
 
-export const layerWithPrivateFileAccess: Layer.Layer<
+export const layer: Layer.Layer<
   DataMover,
   never,
-  | RuntimeProviderRegistry
-  | PathsService
-  | StateStore
-  | EventService
-  | RedactionService
-  | PrivateFileAccessService
+  RuntimeProviderRegistry | PathsService | StateStore | EventService | RedactionService
 > = Layer.suspend(() =>
   Layer.effect(
     DataMover,
     Effect.gen(function* () {
       const paths = yield* PathsService;
       const stateStore = yield* StateStore;
-      const privateFileAccess = yield* PrivateFileAccessService;
       const providerRegistry = yield* RuntimeProviderRegistry;
       const eventService = yield* Effect.serviceOption(EventService);
       const redaction = yield* Effect.serviceOption(RedactionService);
       const events = yield* makeEvents(eventService, redaction);
-      const persistence = { paths, stateStore, providerRegistry, privateFileAccess };
+      const persistence = { paths, stateStore, providerRegistry };
       const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlan | undefined) => {
         const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [record] });
         return mismatch === undefined ? Effect.void : Effect.fail(mismatch);
@@ -1833,5 +1825,3 @@ export const layerWithPrivateFileAccess: Layer.Layer<
     }),
   ),
 );
-
-export const layer = layerWithPrivateFileAccess.pipe(Layer.provide(PrivateFileAccessService.layer));

@@ -6,14 +6,13 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Option } from "effect";
 import { hasDurableMutagenOwnership } from "../src/mutagen-process-client.ts";
-import { privateFileAccess } from "./support/mutagen-process.ts";
 
 const upgrade =
   "A newer Lando wrote mutagen.json (envelope version 3; this Lando supports 1). Run the newer Lando that wrote it or upgrade Lando. Leave the file in place.";
 
 test("hasDurableMutagenOwnership preserves newer-version upgrade remediation", async () => {
   const memory = makeTestStateStore();
-  const base = makePluginStateStore(memory.service, AbsolutePath.make("/tmp/mutagen-nv"), privateFileAccess);
+  const base = makePluginStateStore(memory.service, AbsolutePath.make("/tmp/mutagen-nv"));
   const store: PluginStateStore = {
     open: base.open,
     withLock: <A, E>(_key: string, _body: Effect.Effect<A, E>) =>

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { HUGO_BUILD_ARTIFACT } from "../../src/recipes/builtin/hugo/install.ts";
 import { HUGO_SCAFFOLD } from "../../src/recipes/builtin/hugo/scaffold.ts";
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { initAppForTest as initApp } from "../_support/init-app.ts";
 
 const roots: string[] = [];
 afterEach(async () => {

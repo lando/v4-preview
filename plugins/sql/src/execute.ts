@@ -307,7 +307,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           file,
           appRoot: deps.plan.root,
           stagingDir: deps.stagingDir,
-          privateFileAccess: deps.privateFileAccess,
           completeness: dumpCompleteness(target.family),
           ...(dumpStdio?._tag === "stdin" ? { stdin: dumpStdio.stream } : {}),
         })

@@ -7,7 +7,6 @@ import { type StateStoreContractHarness, runStateStoreContract } from "@lando/sd
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 let root: AbsolutePathType;
 
@@ -44,7 +43,7 @@ describe("StateStore contract suite", () => {
   test("StateStore disk implementation satisfies the StateStore contract", async () => {
     const harness: StateStoreContractHarness = {
       name: "StateStore disk layer",
-      store: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+      store: makeStateStore(),
       root,
       readRaw,
       list,

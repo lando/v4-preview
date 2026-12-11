@@ -36,7 +36,6 @@ import { RedactionService } from "@lando/redaction/service";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { PathsService } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
 import { testStateStoreLayer } from "./landofile-layer.ts";
@@ -56,7 +55,6 @@ export interface Harness {
     | GlobalAppService
     | PluginRegistry
     | PathsService
-    | PrivateFileAccessService
     | RuntimeProviderRegistry,
     import("@lando/sdk/errors").ConfigError | import("@lando/sdk/errors").PluginManifestError
   >;
@@ -210,7 +208,6 @@ export const makeHarness = async (
     loadAppFeature: () => Effect.die("not used"),
   });
   const layer = Layer.mergeAll(
-    PrivateFileAccessService.layer,
     Layer.succeed(
       PathsService,
       makeLandoPaths({

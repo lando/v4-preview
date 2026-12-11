@@ -36,7 +36,6 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
@@ -287,12 +286,7 @@ export const globalTeardownHarness = async (
             )
           : Effect.succeed({ id: router.id, layer: routerLayer }),
     }),
-    Layer.succeed(
-      StateStore,
-      makeStateStore({
-        privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-      }),
-    ),
+    Layer.succeed(StateStore, makeStateStore()),
     Layer.succeed(
       PluginRegistry,
       PluginRegistry.of({
@@ -303,7 +297,6 @@ export const globalTeardownHarness = async (
         loadAppFeature: () => Effect.die("no app feature load during teardown"),
       }),
     ),
-    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(FileSystem, { ...fileSystem, readText: () => Effect.die("desired YAML must not be read") }),
     Layer.succeed(

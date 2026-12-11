@@ -19,7 +19,6 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { execApp } from "../../src/operations/exec.ts";
@@ -92,7 +91,6 @@ const fixture = (
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
     testEnvironmentResolverLayer,
-    PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
     Layer.succeed(
       LandofileService,

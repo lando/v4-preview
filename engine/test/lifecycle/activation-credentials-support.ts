@@ -17,7 +17,6 @@ import {
   type StateStoreShape,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Stream } from "effect";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
@@ -30,7 +29,6 @@ export const activation = (
   family: DatabaseConnection["family"],
   options: {
     readonly userDataRoot?: string;
-    readonly privateFileAccess?: boolean;
     readonly authorOwned?: boolean;
     readonly database?: string;
     readonly password?: string;
@@ -152,17 +150,18 @@ export const activation = (
     warnings = collector;
     return warnings;
   };
-  const paths =
-    options.userDataRoot === undefined
-      ? makeLandoPaths()
-      : makeLandoPaths({
-          env: {},
-          sources: { user: false, env: false },
-          userDataRoot: options.userDataRoot,
+  const paths = makeLandoPaths({
+    env: {},
+    sources: { user: false, env: false },
+    userDataRoot: options.userDataRoot ?? (process.platform === "win32" ? "NUL" : "/dev/null"),
+    ...(options.userDataRoot === undefined
+      ? {}
+      : {
           userCacheRoot: join(options.userDataRoot, "cache"),
           userConfRoot: join(options.userDataRoot, "conf"),
           systemPluginRoot: join(options.userDataRoot, "plugins"),
-        });
+        }),
+  });
   const testStore = makeTestStateStore();
   const stateStore = options.stateStore?.(testStore.service) ?? testStore.service;
   const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, suppliedStore = stateStore) =>
@@ -173,8 +172,6 @@ export const activation = (
       Effect.provideService(CommandWarnings, warnings),
       // The real event service is the invocation's only admission point.
       Effect.provide(Events.layerRuntime),
-      (effect) =>
-        options.privateFileAccess ? Effect.provide(effect, PrivateFileAccessService.layer) : effect,
     );
   const makeWorker = (
     previousPlan: AppPlan | undefined,

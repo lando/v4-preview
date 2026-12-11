@@ -17,7 +17,6 @@ import {
   listServices,
   renderAppsListResult,
 } from "../../src/cli/commands/list.ts";
-import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 let userDataRoot: string;
 let isolatedCacheRoot: string;
@@ -34,11 +33,10 @@ const fakeConfigService = (dataRoot: string) =>
 
 const registryForUserData = (dataRoot: string) => {
   const paths = makeLandoPaths({ userDataRoot: dataRoot });
-  const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const store = makeStateStore();
   const landoState = makePluginStateStore(
     store,
     AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando")),
-    ownerOnlyFileAccess,
   );
   const appliedPlans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
   return Layer.succeed(

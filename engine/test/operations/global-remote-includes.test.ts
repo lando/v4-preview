@@ -28,9 +28,7 @@ const pin = {
 let directory = "";
 let fixture: ReturnType<typeof makeGlobalLifecycleFixture>;
 let acquisitions: Array<string | undefined> = [];
-let store = makeStateStore({
-  privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-});
+let store = makeStateStore();
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof fixture.layer>>) =>
   Effect.runPromise(effect.pipe(Effect.provideService(StateStore, store), Effect.provide(fixture.layer)));
 
@@ -38,7 +36,6 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "lando-global-remote-"));
   const cacheRoot = join(directory, "cache");
   store = makeStateStore({
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     roots: {
       userConfRoot: cacheRoot,
       userCacheRoot: cacheRoot,

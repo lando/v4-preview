@@ -2,7 +2,6 @@ import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppLockTimeoutError, GlobalAppError, StateStoreError } from "@lando/sdk/errors";
 import { GlobalAppService, type PathsService, type StateStore } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, type Scope } from "effect";
 
 import {
@@ -14,7 +13,7 @@ import {
 import { withGlobalActivationScope } from "./activation-scope.ts";
 import { globalPolicyBucket } from "./enablement.ts";
 
-export type GlobalMutationServices = GlobalAppService | PathsService | StateStore | PrivateFileAccessService;
+export type GlobalMutationServices = GlobalAppService | PathsService | StateStore;
 
 const HeldGlobalPolicy = Context.Reference<{ readonly policy: string; readonly root: string } | undefined>(
   "@lando/engine/HeldGlobalPolicy",

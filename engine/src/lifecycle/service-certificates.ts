@@ -30,7 +30,6 @@ import { CaError, isErrnoCode } from "@lando/sdk/errors";
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import type { CertificateAuthorityShape } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Redacted } from "effect";
 
 import {
@@ -146,7 +145,6 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
     );
   }
   const resolver = yield* Effect.serviceOption(CertificateAuthorityResolver);
-  const privateFiles = yield* Effect.serviceOption(PrivateFileAccessService);
   const resolve: Effect.Effect<CertificateAuthorityShape, CaError | CertificateAuthorityResolutionError> =
     Option.isSome(resolver)
       ? resolver.value.resolve
@@ -222,14 +220,7 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
         break;
       case "issued": {
         const write = (target: string, content: string, mode: number) =>
-          Effect.tryPromise(() =>
-            writeFileAtomic(target, content, {
-              mode,
-              ...(mode === 0o600 && Option.isSome(privateFiles)
-                ? { privateFileAccess: privateFiles.value.enforce }
-                : { ownerOnly: "best-effort" as const }),
-            }),
-          );
+          Effect.tryPromise(() => writeFileAtomic(target, content, { mode }));
         // Key first, then certificate; an interrupt waits for both. A pair a failed write leaves
         // mixed no longer verifies, so the next apply replaces it.
         yield* Effect.gen(function* () {

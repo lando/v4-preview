@@ -30,7 +30,6 @@ import {
   type ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
@@ -94,7 +93,6 @@ type RunToolingServices =
   | AppPlanner
   | ConfigService
   | LandofileService
-  | PrivateFileAccessService
   | RuntimeProviderRegistry
   | ToolingEngine;
 

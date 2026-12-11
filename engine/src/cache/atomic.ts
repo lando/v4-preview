@@ -1,12 +1,10 @@
 import type { FileHandle } from "node:fs/promises";
 import { CacheError } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import type { OwnerOnlyFileAccess } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 
 export interface AtomicWriteOptions {
   readonly mode?: number;
-  readonly privateFileAccess?: OwnerOnlyFileAccess;
   readonly randomId?: () => string;
   readonly renameFile?: (from: string, to: string) => Promise<void>;
   readonly syncFile?: (handle: FileHandle) => Promise<void>;
@@ -18,23 +16,14 @@ export const writeFileAtomicViaRename = async (
   path: string,
   content: string | Uint8Array,
   options: AtomicWriteOptions = {},
-): Promise<void> =>
-  writeFileAtomic(path, content, {
-    ...options,
-    ...(options.privateFileAccess === undefined ? { ownerOnly: "best-effort" as const } : {}),
-  });
+): Promise<void> => writeFileAtomic(path, content, options);
 
 export const writeAtomicCacheFile = (
   path: string,
   content: string | Uint8Array,
-  privateFileAccess?: OwnerOnlyFileAccess,
 ): Effect.Effect<void, CacheError> =>
   Effect.tryPromise({
-    try: () =>
-      writeFileAtomicViaRename(path, content, {
-        mode: 0o600,
-        ...(privateFileAccess === undefined ? {} : { privateFileAccess }),
-      }),
+    try: () => writeFileAtomicViaRename(path, content, { mode: 0o600 }),
     catch: (cause) =>
       new CacheError({
         message: `Failed to atomically write cache file at ${path}.`,

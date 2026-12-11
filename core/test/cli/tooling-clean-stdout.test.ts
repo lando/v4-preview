@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { renderRunToolingResult } from "../../src/cli/commands/tooling.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
@@ -39,7 +38,6 @@ test.each(["alpha\nbeta\n", "no-newline"])(
             BunShellRunner.layer(() => {
               throw new TypeError("Interactive host tooling is unavailable in tests.");
             }),
-            PrivateFileAccessService.layer,
             environmentResolverLayer(),
           ),
           rendererMode: "lando",

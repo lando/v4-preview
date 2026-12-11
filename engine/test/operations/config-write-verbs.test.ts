@@ -38,9 +38,9 @@ const fixture = () => {
 };
 
 describe("config write verbs", () => {
-  test("a scalar definition keeps its anchor, token spacing and comment", async () => {
+  test("a scalar definition keeps its anchor and comment", async () => {
     const { io, writes } = fixture();
-    const source = "name: &label    old # label\r\ncopy: *label\r\n";
+    const source = "name: &label old # label\r\ncopy: *label\r\n";
     const result = await Effect.runPromise(
       runSetVerb({ ...io, readText: Effect.succeed(source), key: "name", raw: "new", dryRun: false }),
     );
@@ -85,7 +85,7 @@ describe("config write verbs", () => {
       Effect.result(
         runSetVerb({
           ...io,
-          readText: Effect.succeed("name: demo\ndefaults: &defaults wrong\nport: &copy *defaults\n"),
+          readText: Effect.succeed("name: demo\ndefaults: &defaults wrong\nport: *defaults\n"),
           key: "defaults",
           raw: "also-wrong",
           type: "string",

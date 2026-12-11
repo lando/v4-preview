@@ -8,7 +8,6 @@ import {
   assertDestroyCommandsPairProviders,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import { validateForgetEngines } from "../../src/operations/uninstall-purge-claims.ts";
@@ -82,7 +81,6 @@ const layerFor = () => {
       }),
     ),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp", env: {}, platform: "linux" })),
-    PrivateFileAccessService.layer,
   );
 };
 

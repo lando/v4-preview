@@ -10,7 +10,6 @@ import type {
 import { AbsolutePath } from "@lando/sdk/schema";
 import { type EventService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -75,7 +74,7 @@ for (const kind of ["ssh", "gpg"] as const) {
       const operation: Effect.Effect<
         never,
         SshAgentTransportError | SshAgentUnavailableError | GpgAgentTransportError | GpgAgentUnavailableError,
-        PathsService | PrivateFileAccessService | EventService
+        PathsService | EventService
       > =
         kind === "ssh"
           ? withStartedSshAgent(
@@ -105,7 +104,6 @@ for (const kind of ["ssh", "gpg"] as const) {
       const fiber = Effect.runFork(
         operation.pipe(
           Effect.provideService(PathsService, makeLandoPaths()),
-          Effect.provide(PrivateFileAccessService.layer),
           Effect.provide(EventServiceImplementation.layer),
         ),
       );

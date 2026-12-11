@@ -24,7 +24,6 @@ const prepare = (stdin: Stream.Stream<Uint8Array, CommandStdioError>, stagingDir
     stagingDir,
     stdin,
     completeness: undefined,
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   });
 
 const stdioFailure = () =>

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Fiber, Schema } from "effect";
 import { startDetachedAgentRelayWorker } from "../../../src/subsystems/ssh-agent/detached-worker.ts";
+import { sshAgentSessionPaths } from "../../../src/subsystems/ssh-agent/session.ts";
 import {
   AgentRelayWorkerInput,
   type AgentRelayWorkerReady,
@@ -23,7 +24,6 @@ test("writes the worker record from the ready frame", async () => {
     socketName: "agent.sock",
     delivery: "bind-directory" as const,
     upstream: { _tag: "unix" as const, path: "/upstream/agent" },
-    privateFileAccess: { enforce: async (path: string) => chmod(path, 0o600), verify: async () => undefined },
   };
   const ready: AgentRelayWorkerReady = {
     _tag: "ready",
@@ -111,7 +111,6 @@ test.each(["readiness", "identity"] as const)("terminates a worker when %s fails
           socketName: "agent.sock",
           delivery: "bind-directory",
           upstream: { _tag: "unix", path: "/agent" },
-          privateFileAccess: { enforce: async (path) => chmod(path, 0o600), verify: async () => undefined },
           spawnWorker: (spec) => ({
             pid: 876543,
             logPath: join(root, "worker.log"),
@@ -169,7 +168,6 @@ test("keeps a published worker owned when cancellation lands at publication", as
         socketName: "agent.sock",
         delivery: "bind-directory",
         upstream: { _tag: "unix", path: "/agent" },
-        privateFileAccess: { enforce: async (path) => chmod(path, 0o600), verify: async () => undefined },
         publish: (session) =>
           Effect.sync(() => {
             published.push(session.sessionId);
@@ -213,7 +211,6 @@ test("keeps a published worker owned when cancellation lands at publication", as
         readAgentRelayWorkerRecord(app, {
           paths: { userDataRoot: root },
           kind: "ssh",
-          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
         }),
       ),
     ).toMatchObject({
@@ -224,85 +221,71 @@ test("keeps a published worker owned when cancellation lands at publication", as
   }
 });
 
-test.each(["interruption", "failure"] as const)(
-  "ownership record write %s preserves worker ownership semantics",
-  async (outcome) => {
-    const root = await mkdtemp(join(tmpdir(), "agent-detached-record-"));
-    const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(root) };
-    const published: string[] = [];
-    let payload = "";
-    let terminated = 0;
-    try {
-      const fiber = Effect.runFork(
-        startDetachedAgentRelayWorker({
-          app,
-          plan: { id: AppId.make(app.id), provider: ProviderId.make("lando") },
-          paths: { userDataRoot: root },
-          kind: "ssh",
-          socketName: "agent.sock",
-          delivery: "bind-directory",
-          upstream: { _tag: "unix", path: "/agent" },
-          privateFileAccess: {
-            enforce: async (path) => {
-              await chmod(path, 0o600);
-              if (path.includes("worker.json.tmp-")) {
-                if (outcome === "failure") throw new Error("record write denied");
-                fiber.interruptUnsafe();
-              }
-            },
-            verify: async () => undefined,
+test("ownership record write failure terminates worker without publishing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-detached-record-"));
+  const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(root) };
+  const published: string[] = [];
+  let payload = "";
+  let terminated = 0;
+  try {
+    const fiber = Effect.runFork(
+      startDetachedAgentRelayWorker({
+        app,
+        plan: { id: AppId.make(app.id), provider: ProviderId.make("lando") },
+        paths: { userDataRoot: root },
+        kind: "ssh",
+        socketName: "agent.sock",
+        delivery: "bind-directory",
+        upstream: { _tag: "unix", path: "/agent" },
+        publish: (session) =>
+          Effect.sync(() => {
+            published.push(session.sessionId);
+          }),
+        spawnWorker: (spec) => ({
+          pid: 876543,
+          logPath: join(root, "worker.log"),
+          argv: spec.argv,
+          writeStdin: async (value) => {
+            payload = value;
           },
-          publish: (session) =>
-            Effect.sync(() => {
-              published.push(session.sessionId);
-            }),
-          spawnWorker: (spec) => ({
-            pid: 876543,
-            logPath: join(root, "worker.log"),
-            argv: spec.argv,
-            writeStdin: async (value) => {
-              payload = value;
-            },
-            readReady: async () => ({
-              _tag: "ready",
+          readReady: async () => {
+            await mkdir(sshAgentSessionPaths(app, { userDataRoot: root }, "ssh").recordPath, {
+              recursive: true,
+            });
+            return {
+              _tag: "ready" as const,
               appId: app.id,
               appRoot: app.root,
               sessionId: "session",
-              kind: "ssh",
-              protocolVersion: 2,
+              kind: "ssh" as const,
+              protocolVersion: 2 as const,
               configDigest: Schema.decodeUnknownSync(AgentRelayWorkerInput)(JSON.parse(payload)).configDigest,
               pid: 876543,
               controlToken: "control",
               controlPort: 12345,
               socketName: "agent.sock",
-              mount: { _tag: "bind-directory", directory: AbsolutePath.make(join(root, "socket")) },
-            }),
-            terminate: async () => {
-              terminated++;
-            },
-          }),
+              mount: { _tag: "bind-directory" as const, directory: AbsolutePath.make(join(root, "socket")) },
+            };
+          },
+          terminate: async () => {
+            terminated++;
+          },
         }),
-      );
-      const exit = await Effect.runPromise(Fiber.await(fiber));
-      expect(Exit.isFailure(exit)).toBe(true);
-      expect(Exit.hasInterrupts(exit)).toBe(outcome === "interruption");
-      expect(terminated).toBe(outcome === "interruption" ? 0 : 1);
-      expect(published).toEqual(outcome === "interruption" ? ["session"] : []);
-      expect(
-        await Effect.runPromise(
-          readAgentRelayWorkerRecord(app, {
-            paths: { userDataRoot: root },
-            kind: "ssh",
-            privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-          }),
-        ),
-      ).toEqual(
-        outcome === "interruption"
-          ? expect.objectContaining({ sessionId: "session", pid: 876543 })
-          : undefined,
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+      }),
+    );
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(terminated).toBe(1);
+    expect(published).toEqual([]);
+    expect(
+      await Effect.runPromise(
+        readAgentRelayWorkerRecord(app, {
+          paths: { userDataRoot: root },
+          kind: "ssh",
+        }),
+      ),
+    ).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

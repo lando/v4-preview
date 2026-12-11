@@ -30,7 +30,6 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { DateTime, Effect, Option } from "effect";
 
@@ -145,11 +144,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly options: OrphanTeardownOptions;
   readonly ownedCleanup?: Effect.Effect<OwnedResourcesCleanupResult, ProviderError>;
-}): Effect.fn.Return<
-  OrphanTeardownResult,
-  OrphanTeardownError,
-  RuntimeProviderRegistry | PathsService | PrivateFileAccessService
-> {
+}): Effect.fn.Return<OrphanTeardownResult, OrphanTeardownError, RuntimeProviderRegistry | PathsService> {
   return yield* withAppMutationLock(
     { id: input.groups[0]?.appId ?? input.root, root: input.root },
     Effect.gen(function* () {

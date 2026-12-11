@@ -179,7 +179,6 @@ const fixture = async (
       paths,
       stateStore,
       inspect,
-      privateFileAccess: f.deps.privateFileAccess,
       run,
       pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
     },
