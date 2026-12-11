@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { ArtifactBuildError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, AppliedAppPlan } from "@lando/sdk/schema";
 import {
   AbsolutePath,
   PortNumber,
   PortablePath,
   ServiceName,
+  appliedPlanRecord,
   landoNativeAppSlug,
   landoServiceStoreName,
   planAppIdentity,
@@ -90,12 +91,14 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
           origin: "created" as const,
         };
         const calls = { commands: 0, bound: 0 };
-        const providerRecords: (AppPlan | undefined)[] = [];
+        const providerRecords: (AppliedAppPlan | undefined)[] = [];
         const run = yield* globalStart({ loaded: { ...loaded, plan: target } }).pipe(
           Effect.provideService(RuntimeProviderRegistry, {
             ...registry,
             appliedPlansFor: (root) =>
-              root === target.root && prior !== undefined ? Effect.succeed([prior]) : Effect.succeed([]),
+              root === target.root && prior !== undefined
+                ? Effect.succeed([appliedPlanRecord(prior)])
+                : Effect.succeed([]),
             select: (selector) =>
               registry.select(selector).pipe(
                 Effect.map((provider) => ({
@@ -171,7 +174,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         const fixture = RuntimeProviderRegistry.of({
           ...registry,
           appliedPlansFor: (root) =>
-            root === recorded.root ? Effect.succeed([recorded]) : Effect.succeed([]),
+            root === recorded.root ? Effect.succeed([appliedPlanRecord(recorded)]) : Effect.succeed([]),
           select: (target) =>
             registry.select(target).pipe(
               Effect.map((provider) => ({
@@ -238,7 +241,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         ...(kind === "legacy"
           ? [
               {
-                retired: result.recorded,
+                retired: appliedPlanRecord(result.recorded),
                 options: { containers: "remove", removeState: true, volumes: false },
               },
             ]

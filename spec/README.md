@@ -258,7 +258,7 @@ If you are looking for a public surface or policy:
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |
 | MCP `lando://diagnostics` resource, authorization filtering, and repair without reconnecting | 11 | §10.14 |
 | Cache catalog and encodings, including app-plan revisions and scratch desired-plan cache misses | 12 | §12.1 + §12.2 + §12.7 |
-| `CompiledEventStep`, `AppliedAppPlan`, and the no-authored-input payload gate | 05 + 12 + 13 | §5.3.1 + §5.5 + §5.5.2 + §12.1 + §12.7.1 + §13.2 |
+| `AppPlanBase`, `AppPlan`, `AppliedAppPlan`, `AnyAppPlan`, `appliedPlanRecord`, `CompiledEventStep`, and the no-authored-input payload gate | 05 + 12 + 13 | §5.3.1 + §5.5 + §5.5.2 + §12.1 + §12.7.1 + §13.2 |
 | Atomic cache writes and persistent artifacts | 12 | §12.3 + §12.4 |
 | Managed-file transaction journal and recovery | 12 | §12.4.1 |
 | Durable resource-ownership manifest | 12 | §12.4.2 |
@@ -351,7 +351,7 @@ Canonical owners:
 
 - Built-in commands, aliases, flags, args, bootstrap levels, completion policies, template-step eligibility, and command docs metadata: the `LandoCommandSpec` registry (§8.2, §8.3).
 - Plugin command identity, aliases, listing metadata, and MCP eligibility: manifest command descriptors (§9.4); plugin command inputs and execution: the command module's `ExecutableCommandSpec` (§8.3, §9.7).
-- Public schemas, event payload schemas, tagged errors, and plugin-facing contract metadata: the `@lando/sdk` schema, error, and event registries (§7.8, §13.2).
+- Public schemas, event payload schemas, tagged errors, and plugin-facing contract metadata: the `@lando/sdk` schema, error, and event registries (§7.8, §13.2). A composition-only schema is exported and named in its owning part without a JSON Schema artifact; that rule lives in §7.8.
 - Core service tags and public service exports: §3.4 plus `@lando/core/services` (§16.2).
 - Secret and PII redaction: `@lando/sdk/secrets` owns the value layer, pattern-class catalog, `secrets`/`telemetry`/`transcript` profiles, and `[redacted]` sentinel, surfaced through `RedactionService` (§3.7, §3.4). This invariant is non-replaceable, has no `redactors:` plugin surface (§4.2), composes into every sensitive emitter, and is protected by the §13.4 boundary gate.
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).

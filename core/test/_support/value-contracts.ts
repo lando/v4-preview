@@ -3,6 +3,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type AppPlan,
   type CurrentExecutableAppPlan,
   type LandofileShape,
   LoadScopedLandofile,
@@ -12,7 +13,7 @@ import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
 export const currentTestPlan = (
-  input: Omit<CurrentExecutableAppPlan, "valueModel">,
+  input: Omit<AppPlan, "events"> & Partial<Pick<AppPlan, "events">>,
 ): CurrentExecutableAppPlan =>
   makeExecutableAppPlanFixture({ ...input, primaryService: input.primaryService });
 

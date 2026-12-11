@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
@@ -224,7 +231,7 @@ test("recorded advancement preserves sibling volume and network ownership", asyn
   const sibling = plan.services[ServiceName.make("sibling")];
   const mail = plan.services[ServiceName.make("mail")];
   if (sibling === undefined || mail === undefined) throw new Error("Expected service fixtures");
-  const prior: AppPlan = makeAppliedAppPlanFixture({
+  const prior: AppliedAppPlan = makeAppliedAppPlanFixture({
     ...plan,
     services: {
       ...plan.services,

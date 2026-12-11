@@ -1,6 +1,12 @@
 import { causeRemediation } from "@lando/sdk/command-result";
 import { GlobalAppError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceContainerChange, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppPlanBase,
+  ServiceContainerChange,
+  ServiceName,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import { type ApplyOptions, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
@@ -59,12 +65,12 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   apply: {
     readonly provider: PreparedRuntimeProvider;
     readonly services: ReadonlyArray<ServicePlan>;
-    readonly replacement?: AppPlan;
+    readonly replacement?: AppPlanBase;
     readonly options: Pick<ApplyOptions, "complete" | "reconcile" | "signal">;
-    readonly recordedPlan?: AppPlan;
-    readonly previousPlan?: AppPlan;
+    readonly recordedPlan?: AppPlanBase;
+    readonly previousPlan?: AppPlanBase;
     /** The unfiltered record a recreated data volume is judged against. */
-    readonly volumeBaseline?: AppPlan;
+    readonly volumeBaseline?: AppPlanBase;
     readonly recordedDisabledIds?: ReadonlyArray<string>;
     readonly bindings?: ReadonlyArray<ReadonlyArray<string>>;
     readonly removals?: ReadonlyArray<GlobalSiblingRemoval>;

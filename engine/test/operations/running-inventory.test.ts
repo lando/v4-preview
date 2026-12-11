@@ -5,7 +5,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
@@ -64,7 +64,7 @@ test("poweroff inventory keeps only the native container proved by an adoption r
     fileSync: [],
     extensions: {},
     metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  } satisfies AppPlan;
+  } satisfies AppliedAppPlan;
   const unlabeled = {
     app,
     appRoot,
@@ -118,7 +118,7 @@ const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo 
   publications: { status: "unknown" as const },
 });
 
-const appliedApp = (provider: string): AppPlan => {
+const appliedApp = (provider: string): AppliedAppPlan => {
   const appRoot = AbsolutePath.make("/running/app");
   return makeAppliedAppPlanFixture({
     id: AppId.make("app"),

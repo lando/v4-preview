@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ContainerDisposition,
   type VolumeRemovalCounts,
   landoAppNetworkName,
@@ -71,7 +71,7 @@ export interface BringDownOptions {
   readonly purgeCaches?: boolean;
   readonly adoptionReceipts?: readonly AdoptionReceipt[];
   /** Supplies dependency edges only, never extra services. */
-  readonly recordedPlan?: AppPlan;
+  readonly recordedPlan?: AppPlanBase;
 }
 
 interface BringDownDeps {
@@ -99,7 +99,7 @@ const podmanFailure = (deps: BringDownDeps, operation: string, message: string, 
 
 const removeNetwork = Effect.fnUntraced(function* (
   deps: BringDownDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   name: string,
 ): Effect.fn.Return<boolean, BringDownError> {
   if (isSharedNetwork(plan, name)) return false;
@@ -148,7 +148,7 @@ const removeNetwork = Effect.fnUntraced(function* (
  * container is reported twice.
  */
 const bringDownServiceContainers = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   disposition: ContainerDisposition,
   input: {
     readonly api: EngineHttpApi;
@@ -188,7 +188,7 @@ const requireApi = (
  * state are never touched, so the containers stay available to the next apply.
  */
 export const stopAppContainers = Effect.fn("RuntimeProvider.stopAppContainers")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: BringDownOptions,
 ): Effect.fn.Return<ContainersResult, ProviderError> {
   const { api } = yield* requireApi(options);
@@ -201,7 +201,7 @@ export const stopAppContainers = Effect.fn("RuntimeProvider.stopAppContainers")(
 
 /** Removes every container this plan's services own, then its networks and volumes as requested. */
 export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: BringDownOptions,
 ): Effect.fn.Return<RemoveResult, ProviderError> {
   const { api, request } = yield* requireApi(options);

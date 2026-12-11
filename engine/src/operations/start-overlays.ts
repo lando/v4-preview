@@ -1,8 +1,8 @@
 import type { GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import type { GpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { validateGpgAgentOverlay } from "../subsystems/gpg-agent/overlay.ts";
 import type { SshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -28,7 +28,7 @@ export interface PreparedStartOverlays extends PreparedDebuggerOverlay {
 }
 
 export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function* (
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   provider: RuntimeProviderShape,
 ) {
   const debuggerOverlay = yield* prepareDebuggerOverlay(target.plan);
@@ -51,7 +51,7 @@ export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function*
 interface StartOverlayOptions<A, E, R> {
   readonly provider: RuntimeProviderShape;
   readonly managed?: StartManagedScope;
-  readonly workerPlan: AppPlan;
+  readonly workerPlan: AppPlanBase;
   readonly reusePolicy: "exact" | "adopt";
   readonly use: (
     plan: AppPlan,
@@ -61,14 +61,14 @@ interface StartOverlayOptions<A, E, R> {
 
 /** A launch's start overlays; it adopts relays an ephemeral `pre-start` step started for it. */
 export const withAcquiredStartOverlays = <A, E, R>(
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   prepared: PreparedStartOverlays,
   options: StartOverlayOptions<A, E, R>,
 ) => adoptStepRelays.pipe(Effect.andThen(withStartOverlays(target, prepared, options)));
 
 /** GPG agent, SSH agent, and host-proxy overlays from the app's own relay workers. */
 export const withStartOverlays = <A, E, R>(
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   prepared: PreparedStartOverlays,
   options: StartOverlayOptions<A, E, R>,
 ) => {

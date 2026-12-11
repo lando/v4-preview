@@ -9,7 +9,7 @@ import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/error
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -35,7 +35,7 @@ const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "busybox:1.37" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",

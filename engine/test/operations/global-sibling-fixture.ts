@@ -4,6 +4,7 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   PluginManifest,
   ProviderId,
   ServiceName,
@@ -34,7 +35,7 @@ export const desired: AppPlan = makeAppPlanFixture({
   networking: { perAppBridge: null },
   primaryService: base.primaryService,
 });
-export const oldBridge: AppPlan = makeAppliedAppPlanFixture({
+export const oldBridge: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...base,
   routes: [],
   networking: {
@@ -56,7 +57,7 @@ export const observation = (status: ServiceRunStatus = "running", id = "sibling"
 
 export const fixture = (
   options: {
-    readonly prior?: AppPlan;
+    readonly prior?: AppliedAppPlan;
     readonly desired?: AppPlan;
     readonly observed?: readonly ServiceRuntimeInfo[];
     readonly disabled?: boolean;

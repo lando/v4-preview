@@ -6,7 +6,7 @@ import { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type InlineMountPlan,
   PortablePath,
   ProviderId,
@@ -43,7 +43,7 @@ const servicePlan = (name: string, mount: InlineMountPlan): ServicePlan =>
     mounts: [mount],
   });
 
-const appPlan = (root: string, ...services: ReadonlyArray<ServicePlan>): AppPlan =>
+const appPlan = (root: string, ...services: ReadonlyArray<ServicePlan>): AppPlanBase =>
   makeExecutableAppPlanFixture({
     id: AppId.make("inline"),
     name: "inline",
@@ -57,20 +57,20 @@ const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-inline-mount-"));
   const data = join(root, "data");
   const plan = (mount = inline()) => appPlan(root, servicePlan("web", mount));
-  const prepare = (input: AppPlan) => Effect.runPromise(preparePrivateFileMounts(input, ctx, data));
-  const service = (prepared: AppPlan, name = "web"): ServicePlan => {
+  const prepare = (input: AppPlanBase) => Effect.runPromise(preparePrivateFileMounts(input, ctx, data));
+  const service = (prepared: AppPlanBase, name = "web"): ServicePlan => {
     const value = prepared.services[ServiceName.make(name)];
     if (value === undefined) throw new TypeError(`Missing fixture service ${name}`);
     return value;
   };
-  const copy = (prepared: AppPlan, name = "web"): string => {
+  const copy = (prepared: AppPlanBase, name = "web"): string => {
     const mount = Result.getOrThrow(containerMountIntent(prepared, service(prepared, name))).mounts.find(
       (entry) => entry.Target === TARGET,
     );
     if (mount === undefined) throw new TypeError("Missing rendered inline mount");
     return mount.Source;
   };
-  const fingerprint = (input: AppPlan) =>
+  const fingerprint = (input: AppPlanBase) =>
     Result.getOrThrow(createConfigFingerprint(input, service(input), {}));
   return {
     root,

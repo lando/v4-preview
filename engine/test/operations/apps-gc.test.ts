@@ -7,11 +7,12 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   FileSystem,
@@ -38,9 +39,9 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
-const at = (name: string): AppPlan => {
+const at = (name: string): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-${name}`);
-  const { events: _events, ...recordedBase } = plan;
+  const recordedBase = appliedPlanRecord(plan);
   return makeAppliedAppPlanFixture({
     ...recordedBase,
     id: AppId.make(name),

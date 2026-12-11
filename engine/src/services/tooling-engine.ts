@@ -1,5 +1,5 @@
 import { ToolingExecError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
@@ -22,7 +22,7 @@ import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
 
-const availableServiceList = (services: AppPlan["services"]) =>
+const availableServiceList = (services: AppPlanBase["services"]) =>
   Object.values(services)
     .map((service) => service.name)
     .sort()
@@ -35,7 +35,7 @@ export const noCommandsError = (tool: string): ToolingExecError =>
     remediation: `Add at least one command under tooling.${tool}.`,
   });
 
-const noPrimaryServiceError = (tool: string, services: AppPlan["services"]) => {
+const noPrimaryServiceError = (tool: string, services: AppPlanBase["services"]) => {
   const available = availableServiceList(services);
   return new ToolingExecError({
     message: `Tooling task ${tool} did not declare service: and the app has no primary service. Set service: on the task or mark one of the available services as primary${available.length === 0 ? "." : `: ${available}.`}`,
@@ -47,7 +47,7 @@ const noPrimaryServiceError = (tool: string, services: AppPlan["services"]) => {
   });
 };
 
-const unknownServiceError = (tool: string, requested: string, services: AppPlan["services"]) => {
+const unknownServiceError = (tool: string, requested: string, services: AppPlanBase["services"]) => {
   const available = availableServiceList(services);
   return new ToolingExecError({
     message: `Tooling task ${tool} declared service: ${requested} but no such service exists in the app plan${available.length === 0 ? "." : ` (available: ${available}).`}`,
@@ -61,7 +61,7 @@ const unknownServiceError = (tool: string, requested: string, services: AppPlan[
 
 const resolveService = (
   invocation: ToolingInvocation,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ToolingExecError> => {
   if (invocation.service !== undefined) {
     const matching = Object.values(plan.services).find((service) => service.name === invocation.service);
@@ -127,14 +127,14 @@ const execSpec = (input: {
 };
 
 type OpenCommand = (
-  target: ExecTarget & { readonly plan: AppPlan },
+  target: ExecTarget & { readonly plan: AppPlanBase },
   spec: CommandSpec,
   session: EnvironmentValueResolverSession,
 ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
 
 const runCommands = Effect.fnUntraced(function* (
   invocation: ToolingInvocation,
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "id">,
   open: OpenCommand,
 ) {
@@ -200,7 +200,7 @@ const runCommands = Effect.fnUntraced(function* (
 }, Effect.scoped);
 
 const providerExecRun = Effect.fn("ToolingEngine.run")(
-  (invocation: ToolingInvocation, plan: AppPlan, provider: RuntimeProviderShape) =>
+  (invocation: ToolingInvocation, plan: AppPlanBase, provider: RuntimeProviderShape) =>
     runCommands(invocation, plan, provider, (target, spec) => provider.execStream(target, spec)),
 );
 
@@ -212,7 +212,7 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(
 export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemeral")(
   (
     invocation: ToolingInvocation,
-    plan: AppPlan,
+    plan: AppPlanBase,
     provider: RuntimeProviderShape,
     runEphemeralService: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
     onVolumeCreated?: EphemeralServiceTarget["onVolumeCreated"],

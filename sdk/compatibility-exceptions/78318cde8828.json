@@ -1,0 +1,93 @@
+{
+  "justification": "Separates the plan an authored Landofile produces from the record a provider keeps after applying it. `AppPlan.events` becomes required, so a desired plan that declares no hooks says so with `{}`; the value was already optional in the schema and every existing plan decodes once that key is added; authored hooks stay authored input, while desired-plan caches continue to store compiled intent, including compiled expression ASTs, under their own cache versions. The new `AppPlanBase` carries no event steps because they are invocation-time input: `DatasetContext.plan` therefore loses `$.plan.events`, and read-back applied plans (`AppliedAppPlan`) never offer steps they did not store. `PreScratchDestroyEvent.plan`, `PostScratchDestroyEvent.plan` and `TunnelStartRequest.plan` widen to `AnyAppPlan`, which accepts either applied or desired provenance at those boundaries; that union is the `anyOf` change reported here and in `LandoEvent` and `RendererPanelContext`, which embed the scratch events.",
+  "changes": [
+    {
+      "fingerprint": "sha256:30938fca855f35fe2377b9628e44716bae9e1ed3d6c2eca2925555c06348e742",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.anyOf"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.anyOf"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:42a889e80763ea3bab5a44d64d3aa54e06eede66dba66c2dafd4734ff1dfce44",
+      "changeKind": "property-required",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9efd2b3c09e46de6fa45945778c3d1ea9e99325315f6dac8c6cd721c2526d1d3",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:a0edf54d3706f598ba43e11ec81b1e284388bdce01419de1cb542ad4ec68d4f7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

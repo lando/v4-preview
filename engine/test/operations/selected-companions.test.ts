@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   FileSyncSessionRef,
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
 import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -244,8 +246,8 @@ test("selected rebuild refuses a new accelerated session before stopping", async
     mountKey: "app-mount",
     excludes: [],
   });
-  const { events: _events, ...recordedAccelerated } = accelerated;
-  const applied: AppPlan = {
+  const recordedAccelerated = appliedPlanRecord(accelerated);
+  const applied: AppliedAppPlan = {
     ...recordedAccelerated,
     fileSync: [],
     services: plannedApp.services,

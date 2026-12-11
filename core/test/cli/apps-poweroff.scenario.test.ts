@@ -8,7 +8,7 @@ import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -22,7 +22,7 @@ import { makePoweroffFixture } from "./poweroff-support";
 const providerId = ProviderId.make("lando");
 let dataRoot: string;
 
-const planAt = (root: string): AppPlan =>
+const planAt = (root: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("user-app"),
     name: "user-app",

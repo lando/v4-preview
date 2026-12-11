@@ -8,11 +8,13 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   PortablePath,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -52,7 +54,7 @@ const canary = "registry-environment-private";
 const registryLayer = (
   provider: RuntimeProviderShape,
   redaction = makeRedactionService(),
-  appliedPlans: ReadonlyArray<AppPlan> = [plan],
+  appliedPlans: ReadonlyArray<AppliedAppPlan> = [appliedPlanRecord(plan)],
 ) => {
   const id = ProviderId.make(provider.id);
   const manifest = Schema.decodeUnknownSync(PluginManifest)({
@@ -123,7 +125,7 @@ const registryLayer = (
           makeLandoPaths({ userDataRoot: `/tmp/output-boundary-${crypto.randomUUID()}` }),
         ),
         Layer.succeed(StateStore, makeTestStateStore().service),
-        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => value }),
+        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -243,7 +245,7 @@ test("output registration retains readable plan secrets beside unrelated protect
             readAppEnvironment: () => Effect.succeed([]),
           },
           redaction,
-          [recorded],
+          [appliedPlanRecord(recorded)],
         ),
       ),
     ),

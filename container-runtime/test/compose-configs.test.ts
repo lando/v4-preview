@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
   PortablePath,
   ProviderId,
@@ -41,7 +41,7 @@ const fixture = async () => {
     artifact: { kind: "ref", ref: "alpine:3.21" },
     mounts: [mount],
   });
-  const plan: AppPlan = makeExecutableAppPlanFixture({
+  const plan: AppPlanBase = makeExecutableAppPlanFixture({
     id: AppId.make("file-mode"),
     name: "file-mode",
     slug: "file-mode",
@@ -61,17 +61,17 @@ const fixture = async () => {
       ctx,
       join(root, "data"),
     );
-  const preparedService = (prepared: AppPlan) => {
+  const preparedService = (prepared: AppPlanBase) => {
     const value = prepared.services[service.name];
     if (value === undefined) throw new TypeError("Missing fixture service");
     return value;
   };
-  const copy = (prepared: AppPlan) => {
+  const copy = (prepared: AppPlanBase) => {
     const value = preparedService(prepared).mounts[0];
     if (value?.type !== "bind") throw new TypeError("Missing fixture bind");
     return value.source;
   };
-  const fingerprint = (prepared: AppPlan) =>
+  const fingerprint = (prepared: AppPlanBase) =>
     Result.getOrThrow(createConfigFingerprint(prepared, preparedService(prepared), {}));
   return {
     root,

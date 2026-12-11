@@ -1,5 +1,5 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, landoNetworkNames } from "@lando/sdk/schema";
+import { type AppPlanBase, landoNetworkNames } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
@@ -8,8 +8,8 @@ import { type makeResourceOwnershipStore, ownershipFailure } from "./resource-ow
 
 /** Run only after bring-up has detached replaced containers from their old networks. */
 export const removeOrphanedNetworks = Effect.fn("RuntimeProvider.removeOrphanedNetworks")(function* (
-  plan: AppPlan,
-  previous: AppPlan | undefined,
+  plan: AppPlanBase,
+  previous: AppPlanBase | undefined,
   options: {
     readonly api?: {
       readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;

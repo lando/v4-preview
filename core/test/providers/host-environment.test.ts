@@ -23,6 +23,7 @@ import {
   PluginManifest,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -124,7 +125,10 @@ const makeDependencyLayer = (
   return makeRuntimeProviderRegistry(modules, ownerOnlyFileAccess).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+        Layer.succeed(
+          AppPlanSanitizer,
+          AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+        ),
         Layer.succeed(ConfigService, configService),
         Layer.succeed(Downloader, Downloader.of(downloader.service)),
         Layer.succeed(HttpClient.HttpClient, httpClient),

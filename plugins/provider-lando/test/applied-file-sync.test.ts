@@ -7,7 +7,7 @@ import { persistAppliedPlan } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type FileSyncSessionSpec,
   PortablePath,
   ProviderId,
@@ -107,7 +107,7 @@ describe("verifiedFileSyncSessions", () => {
     if (service === undefined) throw new Error("Expected service");
     const appBind = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
     if (appBind === undefined || appBind.type !== "bind") throw new Error("Expected app mount");
-    const stored: AppPlan = makeAppliedAppPlanFixture({
+    const stored: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...prior,
       services: {
         [web.name]: makeServicePlanFixture({
@@ -203,7 +203,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     const session = base.fileSync[0]?.session;
     if (session === undefined) throw new Error("expected session");
 
-    const withSession = (next: FileSyncSessionSpec): AppPlan =>
+    const withSession = (next: FileSyncSessionSpec): AppliedAppPlan =>
       makeAppliedAppPlanFixture({
         ...base,
         fileSync: [
@@ -257,7 +257,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     await symlink(canonical, legacy);
     try {
       const patterns = acceleratedPlan(canonical, legacy);
-      const unfiltered: AppPlan = makeAppliedAppPlanFixture({
+      const unfiltered: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...patterns,
         fileSync: patterns.fileSync.map((entry) => ({
           ...entry,

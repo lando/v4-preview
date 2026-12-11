@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CREATE_CONFIG_LABEL } from "@lando/container-runtime/create-fingerprint";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
-import { PortablePath } from "@lando/sdk/schema";
+import { PortablePath, appliedPlanRecord } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
@@ -72,7 +72,7 @@ for (const mode of ["host", "sidecar"] as const) {
             return (yield* AppPlanSanitizer).sanitizeForPersistence(result);
           }).pipe(Effect.provide(sanitizerLayer)),
         );
-        expect(persisted).toEqual(input);
+        expect(persisted).toEqual(appliedPlanRecord(input));
         const appliedService = result.services[web.name];
         const plannedService = input.services[web.name];
         if (appliedService === undefined || plannedService === undefined)

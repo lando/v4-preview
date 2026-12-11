@@ -1,7 +1,7 @@
 import { isProviderError, redactProviderError } from "@lando/redaction/provider-error";
 import { mapDefectCause, mapStreamFailures } from "@lando/sdk/command-result";
 import type { SecretStoreError, ServiceExecError } from "@lando/sdk/errors";
-import type { AppPlan, BuildStep } from "@lando/sdk/schema";
+import type { AppPlanBase, BuildStep } from "@lando/sdk/schema";
 import type {
   EventService,
   PathsService,
@@ -21,7 +21,7 @@ export interface AppBuildInput {
   readonly hostProbeRunners?: HostProbeRunners;
   readonly events: Context.Service.Shape<typeof EventService>;
   readonly paths: Context.Service.Shape<typeof PathsService>;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly provider: RuntimeProviderShape;
   readonly redaction: BuildRedaction;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;

@@ -8,7 +8,12 @@ import {
   ToolingCompileError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, Environment, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  Environment,
+  ToolingInputRevision,
+  ToolingInvocationInput,
+} from "@lando/sdk/schema";
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
@@ -48,13 +53,13 @@ interface BunShellScriptOptions {
   readonly hostIo?: "stdin" | "terminal";
   readonly signal?: AbortSignal;
   /** The caller's plan, so route-fact env values resolve without planning the app again. */
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }
 
 const withRouteEnv = Effect.fnUntraced(function* (
   prepared: PreparedBunShellScript,
   appRoot: string,
-  plan: AppPlan | undefined,
+  plan: AppPlanBase | undefined,
 ) {
   const routeEnv = yield* resolveBunShellScriptEnv({
     task: prepared.metadata,
@@ -151,7 +156,7 @@ export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(func
     readonly hostIo?: "stdin" | "terminal";
     readonly signal?: AbortSignal;
     readonly relativePath?: string;
-    readonly plan?: AppPlan;
+    readonly plan?: AppPlanBase;
   },
   appRoot: string,
 ) {

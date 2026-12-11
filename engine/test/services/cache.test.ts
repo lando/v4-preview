@@ -9,7 +9,6 @@ import { CacheError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   type LandofileShape,
   LogSourceId,
   PluginName,
@@ -52,7 +51,7 @@ const expectExitFailure = <A, E>(exit: Exit.Exit<A, E>) => {
   return failure.value;
 };
 
-const appPlanFixture: AppPlan = makeExecutableAppPlanFixture({
+const appPlanFixture = makeExecutableAppPlanFixture({
   id: AppId.make("cache-plan"),
   name: "cache-plan",
   slug: "cache-plan",

@@ -4,7 +4,13 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openLandoRuntime } from "@lando/core";
-import { AbsolutePath, AppId, type AppPlan, type BringDownOutcome, ProviderId } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  type BringDownOutcome,
+  ProviderId,
+} from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import type { BringDownOptions } from "@lando/sdk/services";
@@ -19,7 +25,7 @@ const providerId = ProviderId.make(TestRuntimeProvider.id);
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const appliedPlanAt = (root: string): AppPlan =>
+const appliedPlanAt = (root: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("library-applied-teardown"),
     name: "library-applied-teardown",
@@ -43,7 +49,7 @@ const withEmptyAppRoot = async <A>(use: (root: string) => Promise<A>): Promise<A
 };
 
 const makeHarness = (root: string) => {
-  let appliedPlan: AppPlan | undefined = appliedPlanAt(root);
+  let appliedPlan: AppliedAppPlan | undefined = appliedPlanAt(root);
   const destroyCalls: BringDownOptions[] = [];
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,

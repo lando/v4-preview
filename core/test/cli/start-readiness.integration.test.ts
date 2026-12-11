@@ -150,7 +150,7 @@ const withReadinessApp = async <E>(
   check: (
     app: App,
     provider: RuntimeProviderShape,
-    plan: import("@lando/sdk/schema").AppPlan,
+    plan: import("@lando/sdk/schema").AppPlanBase,
   ) => Effect.Effect<void, E>,
   socketPath = socket?.socketPath,
 ) => {

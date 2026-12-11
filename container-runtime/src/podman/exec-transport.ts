@@ -6,7 +6,7 @@ import {
   type ServiceNotFoundError,
 } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Ref, type Scope, Stream } from "effect";
 import {
@@ -61,7 +61,7 @@ interface ExecSession {
   readonly containerId?: string;
 }
 
-const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
+const containerName = (plan: AppPlanBase, service: ServicePlan) => serviceContainerName(plan, service.name);
 
 const execFailure = (
   session: ExecSession,
@@ -127,7 +127,7 @@ const stream = (session: ExecSession, input: EngineHttpRequest): Stream.Stream<U
 
 const createExec = Effect.fnUntraced(function* (
   session: ExecSession,
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
 ): Effect.fn.Return<string, ExecError> {
@@ -330,7 +330,7 @@ export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effec
       });
 
 export const execStream = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,
@@ -557,7 +557,7 @@ export const execStream = (
   );
 
 export const exec = Effect.fn("RuntimeProvider.exec")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,

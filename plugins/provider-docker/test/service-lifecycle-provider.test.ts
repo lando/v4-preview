@@ -12,7 +12,7 @@ import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/error
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -34,7 +34,7 @@ const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "node:22-alpine" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
@@ -58,7 +58,7 @@ const makeFakeApi = (response: DockerHttpResponse) => {
   return { api, calls };
 };
 
-const makeProvider = async (api: DockerApiClient, appliedPlan?: AppPlan) => {
+const makeProvider = async (api: DockerApiClient, appliedPlan?: AppliedAppPlan) => {
   if (appliedPlan === undefined) {
     return Effect.runPromise(makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }));
   }

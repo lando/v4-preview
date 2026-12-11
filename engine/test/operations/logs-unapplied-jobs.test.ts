@@ -6,13 +6,14 @@ import {
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { LogTarget } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { logsApp } from "../../src/operations/logs.ts";
-import { plan as applied, appliedPlanRecord, makeHarness, web } from "./start-progress-topology-support.ts";
+import { plan as applied, makeHarness, web } from "./start-progress-topology-support.ts";
 
 // The Landofile now also plans a dependency-environment job and a worker; neither apply is recorded.
 const job: ServicePlan = makeServicePlanFixture({

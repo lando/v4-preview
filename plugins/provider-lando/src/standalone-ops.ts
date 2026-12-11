@@ -30,7 +30,7 @@ import {
   type WaitForExitOptions,
   waitForExit as runtimeWaitForExit,
 } from "@lando/container-runtime/wait-for-exit";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Stream } from "effect";
 import { withContainerHelper } from "./convenience-helper.ts";
 import { providerContextForEnv } from "./provider-context.ts";
@@ -39,7 +39,10 @@ import { landoStartFailureRemediation } from "./start-remediation.ts";
 export const makePodmanApiClient = (socketPath: string): PodmanApiClient =>
   makeRuntimePodmanApiClient(socketPath, providerContextForEnv({ ...process.env }));
 
-export const bringUp = (plan: AppPlan, options: Omit<BringUpOptions, "ctx" | "startFailureRemediation">) =>
+export const bringUp = (
+  plan: AppPlanBase,
+  options: Omit<BringUpOptions, "ctx" | "startFailureRemediation">,
+) =>
   Effect.flatMap(withContainerHelper(options), (resolved) =>
     runtimeBringUp(plan, {
       ...resolved,
@@ -49,13 +52,13 @@ export const bringUp = (plan: AppPlan, options: Omit<BringUpOptions, "ctx" | "st
   );
 
 export const bringDown = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: Omit<BringDownOptions, "ctx">,
 ): ReturnType<typeof runtimeBringDown> =>
   runtimeBringDown(plan, { ...options, ctx: providerContextForEnv({ ...process.env }) });
 
 export const exec = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimeExec>[1],
   command: Parameters<typeof runtimeExec>[2],
   options: Omit<ExecOptions, "ctx">,
@@ -67,7 +70,7 @@ export const exec = (
   );
 
 export const execStream = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimeExecStream>[1],
   command: Parameters<typeof runtimeExecStream>[2],
   options: Omit<ExecOptions, "ctx">,
@@ -84,20 +87,20 @@ export const execStream = (
   );
 
 export const inspect = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimeInspect>[1],
   options: Omit<InspectOptions, "ctx">,
 ) => runtimeInspect(plan, target, { ...options, ctx: providerContextForEnv({ ...process.env }) });
 
 export const logs = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimeLogs>[1],
   options: Parameters<typeof runtimeLogs>[2],
   runtime: Omit<LogsOptions, "ctx">,
 ) => runtimeLogs(plan, target, options, { ...runtime, ctx: providerContextForEnv({ ...process.env }) });
 
 export const waitForExit = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimeWaitForExit>[1],
   options: Omit<WaitForExitOptions, "ctx" | "dialect">,
 ) =>
@@ -108,7 +111,7 @@ export const waitForExit = (
   });
 
 export const postServiceLifecycle = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: Parameters<typeof runtimePostServiceLifecycle>[1],
   action: Parameters<typeof runtimePostServiceLifecycle>[2],
   options: Omit<ServiceLifecycleOptions, "ctx">,

@@ -6,8 +6,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
@@ -184,7 +187,10 @@ const paths = PathsService.of({
 });
 const resolveContainerHelper: typeof ContainerHelperAssets.Service.resolve = () =>
   Effect.die("helper resolution must stay lazy");
-const sanitizeForPersistence = (value: AppPlan) => ({ ...value, name: "sanitized" });
+const sanitizeForPersistence = (value: AppPlanBase): AppliedAppPlan => ({
+  ...appliedPlanRecord(value),
+  name: "sanitized",
+});
 const hostLayer = Layer.mergeAll(
   Layer.succeed(PathsService, paths),
   Layer.succeed(ContainerHelperAssets, { resolve: resolveContainerHelper }),
@@ -197,7 +203,7 @@ describe("provider assembly", () => {
       test(`remembers the selected plan with complete=${complete} when recorded=${recordedPlan !== undefined}`, async () => {
         const calls: unknown[] = [];
         const cache = {
-          rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+          rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
             Effect.sync(() => {
               calls.push([value, options]);
             }),
@@ -215,7 +221,7 @@ describe("provider assembly", () => {
   test("recording ignores reconcile, which only forces recreation", async () => {
     const calls: unknown[] = [];
     const cache = {
-      rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+      rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
         Effect.sync(() => {
           calls.push([value, options]);
         }),

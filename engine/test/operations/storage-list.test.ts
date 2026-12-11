@@ -12,6 +12,7 @@ import {
   PortNumber,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { ManagedFileTransactionGuard, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -20,7 +21,7 @@ import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
-import { appliedPlanRecord, web } from "./start-progress-topology-support.ts";
+import { web } from "./start-progress-topology-support.ts";
 import {
   db,
   dbStore,

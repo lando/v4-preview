@@ -4,7 +4,7 @@ import {
   type LandofileLoadExpressionError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, HostTerminal, LoadScopedLandofile, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, HostTerminal, LoadScopedLandofile, ServicePlan } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type CommandSpec,
@@ -66,7 +66,7 @@ export type ExecAppServices =
   | RuntimeProviderRegistry
   | EnvironmentValueResolver;
 
-const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError => {
+const noPrimaryServiceError = (services: AppPlanBase["services"]): ToolingExecError => {
   const list = availableServiceList(services);
   const first = list.split(", ")[0];
   return new ToolingExecError({
@@ -83,7 +83,7 @@ const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError 
 };
 
 export const splitExecServiceCommand = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: Pick<ExecAppRuntimeOptions, "service" | "command" | "cliSeparatorAt">,
 ): { readonly service: string | undefined; readonly command: ReadonlyArray<string> } => {
   const { service: explicitService, command, cliSeparatorAt } = options;
@@ -101,7 +101,7 @@ export const splitExecServiceCommand = (
 
 const resolveService = (
   requested: string | undefined,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ToolingExecError> => {
   if (requested !== undefined && requested.length > 0) {
     const match = Object.values(plan.services).find((service) => String(service.name) === requested);
@@ -178,7 +178,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
 
-  let plan: AppPlan;
+  let plan: AppPlanBase;
   let landofile: LoadScopedLandofile;
   if (appTarget?.plan !== undefined) {
     plan = appTarget.plan;

@@ -11,6 +11,7 @@ import { Effect, Schema } from "effect";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
   APP_PLAN_CACHE_MAGIC,
+  APP_PLAN_CACHE_SCHEMA_VERSION,
   readCachedAppPlan,
   writeCachedAppPlan,
 } from "../../src/cache/app-plan.ts";
@@ -26,7 +27,7 @@ const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   environment: { TOKEN: { _tag: "SecretRef", reference: "TEST" } },
 });
-const plan: AppPlan = makeExecutableAppPlanFixture({
+const plan = makeExecutableAppPlanFixture({
   id: AppId.make("identity"),
   name: "identity",
   slug: "identity",
@@ -124,17 +125,25 @@ test("roundtrips bindings through applied state", async () => {
 test("misses an unmarked plan even in the current cache revision", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-unmarked-cache-"));
-  const { valueModel: _marker, ...historical } = plan;
+  const { valueModel: _marker, ...historical } = Schema.encodeSync(AppPlan)(plan);
   try {
-    await Effect.runPromise(
-      writeCachedAppPlan({
-        cacheRoot: root,
-        appName: "historical",
-        appRoot: plan.root,
-        key: "same",
-        plan: historical,
-      }).pipe(Effect.provide(AppCacheService.layer)),
-    );
+    const body = serialize({
+      schemaVersion: Number(APP_PLAN_CACHE_SCHEMA_VERSION),
+      landoVersion: CORE_VERSION,
+      key: "same",
+      versionConstraints: [],
+      shadowHostChecks: [],
+      gitHostChecks: [],
+      generatedAtMs: 1,
+      plan: historical,
+    });
+    const header = Buffer.alloc(APP_PLAN_CACHE_HEADER_BYTES);
+    APP_PLAN_CACHE_MAGIC.copy(header, 0);
+    header.writeBigUInt64BE(APP_PLAN_CACHE_SCHEMA_VERSION, 4);
+    createHash("sha256").update(body).digest().copy(header, 12);
+    const path = appPlanCachePath(root, "historical", plan.root);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, Buffer.concat([header, body]));
     // When
     const loaded = await Effect.runPromise(
       readCachedAppPlan({ cacheRoot: root, appName: "historical", appRoot: plan.root, key: "same" }),

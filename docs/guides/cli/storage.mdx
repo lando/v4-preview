@@ -471,7 +471,8 @@ expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts)
   ]),
 );
 const boundary: Array<"notice" | "delete"> = [];
-const applied = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const applied = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const cwd = join(context.testDir, "storage-reset");
 let applyFault: "typed" | "defect" | undefined;
 // The planner canonicalizes the app root (on Windows it can differ from the temp path), so fault the root the app reports.
@@ -497,7 +498,7 @@ const provider = LandoCore.RuntimeProvider.of({
         return Effect.die(new Error("Fixture apply defect."));
       case undefined:
         return memory.apply(plan, options).pipe(
-          Effect.tap(() => Effect.sync(() => applied.set(plan.root, plan))),
+          Effect.tap(() => Effect.sync(() => applied.set(plan.root, appliedPlanRecord(plan)))),
         );
     }
   },

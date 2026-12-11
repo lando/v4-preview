@@ -7,7 +7,7 @@ import {
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
 } from "@lando/container-runtime/labels";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { type AppPlan, PortablePath, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlanBase, PortablePath, type ServicePlan } from "@lando/sdk/schema";
 
 import { HOST_PROXY_CONTAINER_DIRECTORY_NAME, HOST_PROXY_SOCKET_NAME } from "./run-directory.ts";
 import { isHostProxyRunLandoEnvName } from "./session-env.ts";
@@ -133,7 +133,7 @@ const stripHostProxyService = (service: ServicePlan): ServicePlan => ({
  * session-scoped env, directory/socket/shim mounts, and transport extension so a plan
  * can be persisted or cached without live authentication material.
  */
-export const stripHostProxyRunLando = (plan: AppPlan): AppPlan => ({
+export const stripHostProxyRunLando = (plan: AppPlanBase): AppPlanBase => ({
   ...plan,
   services: Object.fromEntries(
     Object.values(plan.services).map((service) => [service.name, stripHostProxyService(service)]),

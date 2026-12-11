@@ -3,7 +3,7 @@ import {
   CONTAINER_HELPER_COMMAND_TARGETS,
   helperBindCoveredBy,
 } from "@lando/container-runtime/container-helper";
-import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { HOST_PROXY_COMMAND_TARGETS } from "../subsystems/host-proxy/transport-feature.ts";
 import { serviceHasHostProxyFeature } from "../subsystems/host-proxy/worker-service-plan.ts";
 
@@ -14,7 +14,7 @@ type HelperWarning = Extract<LandoCommandWarning, { code: "LANDO_HELPER_COMMANDS
  * commands. The provider and host-proxy overlay skip those binds rather than create
  * mountpoint files in that mount's source, so the commands are missing in the service.
  */
-export const selectHelperCommandWarnings = (plan: AppPlan): readonly HelperWarning[] =>
+export const selectHelperCommandWarnings = (plan: AppPlanBase): readonly HelperWarning[] =>
   Object.values(plan.services).flatMap((service) => {
     const targets = [
       ...(serviceHasHostProxyFeature(service) ? HOST_PROXY_COMMAND_TARGETS : []),

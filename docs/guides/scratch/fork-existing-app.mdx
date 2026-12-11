@@ -867,12 +867,13 @@ const app = join(context.testDir, "app");
 const packageName = "lando-guide-linked-dependency";
 const link = join(app, "node_modules", packageName);
 const variant = (name: string) => join(context.testDir, "packages", name);
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const providerLayers = [

@@ -50,10 +50,12 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   GlobalConfig,
   HostChangeId,
   ProviderId,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type CaSetupOptions, FileSystem, type HostChangeProposal, PathsService } from "@lando/sdk/services";
 import {
@@ -1525,7 +1527,7 @@ describe("meta:setup command", () => {
       const oldProvider = {
         ...TestRuntimeProvider,
         id: "podman",
-        appliedPlans: Effect.succeed([globalPlan, userPlan]),
+        appliedPlans: Effect.succeed([globalPlan, userPlan].map(appliedPlanRecord)),
         list: () => Effect.succeed([]),
         bringDown: () =>
           Effect.sync(() => {
@@ -1536,7 +1538,7 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-        appliedPlansFor: () => Effect.succeed(globalApplied ? [globalPlan] : []),
+        appliedPlansFor: () => Effect.succeed(globalApplied ? [appliedPlanRecord(globalPlan)] : []),
         readAppliedPlanStrict: ({ provider }) =>
           provider !== globalPlan.provider || !globalApplied
             ? Effect.succeed(undefined)
@@ -1549,13 +1551,13 @@ describe("meta:setup command", () => {
                     remediation: "Restore the previous applied receipt.",
                   }),
                 )
-              : Effect.succeed(globalPlan),
+              : Effect.succeed(appliedPlanRecord(globalPlan)),
         appliedStateInventory: (provider) =>
           Effect.succeed({
-            plans: provider === globalPlan.provider ? [globalPlan, userPlan] : [],
+            plans: provider === globalPlan.provider ? [globalPlan, userPlan].map(appliedPlanRecord) : [],
             unreadable: [],
           }),
-        select: (target?: AppPlan | ProviderId) =>
+        select: (target?: AppPlanBase | ProviderId) =>
           Effect.succeed(
             (typeof target === "string" ? target : target?.provider) === "podman"
               ? oldProvider
@@ -3345,7 +3347,7 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-      select: (plan?: AppPlan | ProviderId) => {
+      select: (plan?: AppPlanBase | ProviderId) => {
         selectedProvider = typeof plan === "string" ? plan : plan?.provider;
         return Effect.succeed(provider);
       },
@@ -3802,7 +3804,7 @@ describe("meta:setup command", () => {
           ProviderId.make("docker"),
           ProviderId.make("podman"),
         ]),
-        select: (plan?: AppPlan | ProviderId) => {
+        select: (plan?: AppPlanBase | ProviderId) => {
           observed.providerId = typeof plan === "string" ? plan : plan?.provider;
           return Effect.succeed(provider);
         },

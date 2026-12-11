@@ -7,6 +7,7 @@ import {
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { CommandSpec, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { PathsService } from "@lando/sdk/services";
@@ -15,7 +16,7 @@ import { Effect, Layer, Stream } from "effect";
 import { connectionChanged } from "../../src/operations/database-credentials.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
-import { appliedPlanRecord, makeHarness, plan, runStart } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, runStart } from "./start-progress-topology-support.ts";
 
 const dbName = ServiceName.make("db");
 

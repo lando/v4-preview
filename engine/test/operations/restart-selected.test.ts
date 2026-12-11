@@ -3,6 +3,8 @@ import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } fr
 import {
   AbsolutePath,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   BUILD_PREPARE_EXTENSION_KEY,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
@@ -11,6 +13,7 @@ import {
   ServiceName,
   type ServicePlan,
   type ServiceRunObservation,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
@@ -123,13 +126,13 @@ const runSelected = (
     readonly services?: ReadonlyArray<ServiceName>;
     readonly signal?: AbortSignal;
     readonly afterApply?: (applied: AppPlan, runtimes: Map<string, ServiceRuntimeInfo>) => void;
-    readonly buildResult?: (selected: AppPlan) => AppPlan;
+    readonly buildResult?: <P extends AppPlanBase>(selected: P) => P;
     readonly containerChanges?: (applied: AppPlan) => Readonly<Record<string, ServiceContainerChange>>;
   } = {},
 ) => {
   const applyCalls: Array<{ readonly plan: AppPlan; readonly options: ApplyOptions }> = [];
-  const buildCalls: Array<{ readonly plan: AppPlan; readonly refresh?: boolean }> = [];
-  const appBuildCalls: Array<{ readonly plan: AppPlan; readonly force: boolean | undefined }> = [];
+  const buildCalls: Array<{ readonly plan: AppPlanBase; readonly refresh?: boolean }> = [];
+  const appBuildCalls: Array<{ readonly plan: AppPlanBase; readonly force: boolean | undefined }> = [];
   const stopCalls: ServiceName[] = [];
   const calls: string[] = [];
   const applyRoutes: string[] = [];
@@ -382,8 +385,8 @@ describe("selected service restart", () => {
     };
     const plannedApp = withAcceleratedBind(twoServicePlan(), redis.name, mount);
     const previous = withAcceleratedBind(twoServicePlan(), redis.name, mount);
-    const { events: _events, ...recordedPrevious } = previous;
-    const applied: AppPlan = {
+    const recordedPrevious = appliedPlanRecord(previous);
+    const applied: AppliedAppPlan = {
       ...recordedPrevious,
       fileSync: previous.fileSync.map((entry) => ({ ...entry, engineId: "other-engine" })),
     };

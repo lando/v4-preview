@@ -19,7 +19,7 @@ import {
   ShellRequiresTtyError,
   type ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
@@ -166,7 +166,10 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const resolveService = (serviceName: string, plan: AppPlan): Effect.Effect<ServicePlan, ToolingExecError> => {
+const resolveService = (
+  serviceName: string,
+  plan: AppPlanBase,
+): Effect.Effect<ServicePlan, ToolingExecError> => {
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(

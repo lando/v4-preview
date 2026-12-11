@@ -95,7 +95,7 @@ const fixtureAt = (directory: string) => {
 };
 
 export const webFor = (plan: AppPlan): AppPlan => {
-  const { events: _events, ...webPlan } = makeAppPlanFixture({
+  const webPlan = makeAppPlanFixture({
     ...plan,
     services: {
       [ServiceName.make("web")]: makeServicePlanFixture({

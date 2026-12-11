@@ -1,7 +1,7 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type BringDownOptions,
   type BringDownOutcome,
   type ContainerDisposition,
@@ -85,17 +85,17 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
     options.appliedPlanState,
     options.engineIdentity,
   );
-  const receiptsAt = (root: AppPlan["root"]) =>
+  const receiptsAt = (root: AppPlanBase["root"]) =>
     store
       .loadOwned(root)
       .pipe(Effect.map((inventory) => inventory?.adoptions.flatMap((batch) => batch.receipts) ?? []));
-  const receiptsFor = Effect.fnUntraced(function* (plan: AppPlan) {
+  const receiptsFor = Effect.fnUntraced(function* (plan: AppPlanBase) {
     if (plan.identity?.dataRoot === undefined) return [];
     return yield* receiptsAt(planAppIdentity(plan).appRoot);
   });
   const adopt = Effect.fn("ProviderOwnership.adopt")(function* (
-    plan: AppPlan,
-    previous: AppPlan | undefined,
+    plan: AppPlanBase,
+    previous: AppPlanBase | undefined,
     witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
   ) {
     const api = options.api;
@@ -114,7 +114,7 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
     adopt,
     receiptsFor,
     receiptsAt,
-    prepare: Effect.fn("ProviderOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
+    prepare: Effect.fn("ProviderOwnership.prepare")(function* (plan: AppPlanBase, previous?: AppPlanBase) {
       yield* refuseOtherAppsResources(plan, previous, {
         ctx: options.ctx,
         ...(options.api === undefined ? {} : { api: options.api }),
@@ -169,10 +169,10 @@ const makeProviderBringDown =
     app: Effect.fn("RuntimeProvider.bringDownApp")(function* (
       request: {
         readonly app: AppId;
-        readonly plan: AppPlan;
+        readonly plan: AppPlanBase;
         readonly options: BringDownOptions;
         /** The same app's recorded plan; it supplies dependency edges only, never extra services. */
-        readonly recordedPlan?: AppPlan;
+        readonly recordedPlan?: AppPlanBase;
       },
       /** Runs after the containers were brought down, before applied state is forgotten. */
       afterContainers: Effect.Effect<unknown> = Effect.void,
@@ -242,7 +242,7 @@ const makeProviderResources = (options: ProviderPlanStateOptions) => {
   const store = () =>
     makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState, options.engineIdentity);
   return {
-    removeOrphanedNetworks: (plan: AppPlan, previous: AppPlan | undefined) =>
+    removeOrphanedNetworks: (plan: AppPlanBase, previous: AppPlanBase | undefined) =>
       removeOrphanedNetworks(plan, previous, {
         ctx: options.ctx,
         ...(options.api === undefined ? {} : { api: options.api }),
@@ -297,7 +297,7 @@ export const bindResolvedProviderOps = (
 
 export const rememberAppliedPlan = (
   appliedPlans: Pick<ReturnType<typeof makeAppliedPlanCache>, "rememberPlan">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   applyOptions: Pick<ApplyOptions, "recordedPlan" | "complete">,
 ) =>
   appliedPlans.rememberPlan(applyOptions.recordedPlan ?? plan, {

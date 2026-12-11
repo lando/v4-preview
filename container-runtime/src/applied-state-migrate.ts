@@ -268,7 +268,7 @@ const isAppId = Schema.is(Schema.toEncoded(AppId));
 const decodePlan = Schema.decodeUnknownOption(AppliedAppPlan);
 
 /**
- * State-store `onVersionMismatch` migrator for a single applied `AppPlan`.
+ * State-store `onVersionMismatch` migrator for a single applied `AppPlanBase`.
  * Receives the raw frame payload and stamped version; returns a decoded plan or
  * null when the shape cannot be converted (bucket treats null as absent).
  */

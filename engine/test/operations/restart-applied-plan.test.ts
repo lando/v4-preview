@@ -9,6 +9,7 @@ import {
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
@@ -25,7 +26,7 @@ const cache = {
 
 test("records selected runtime metadata, carries unselected services, and keeps removed ones", async () => {
   // Given an applied three-service app and newer, unrealized intent for the selected and unselected ones.
-  const { events: _events, ...realized } = plan;
+  const realized = appliedPlanRecord(plan);
   const applied: AppliedAppPlan = {
     ...realized,
     services: {

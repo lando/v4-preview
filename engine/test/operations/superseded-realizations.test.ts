@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, LoadScopedLandofile, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  LoadScopedLandofile,
+  ServiceName,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { openJournal } from "../../src/operations/accelerated-start-journal.ts";
@@ -12,8 +20,8 @@ import { startApp } from "../../src/operations/start.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
 import { stoppedProviderFixtures, stoppedProviderInspection } from "./stopped-provider-support.ts";
 
-const { events: _events, ...recordedBase } = plan;
-const old: AppPlan = makeAppliedAppPlanFixture({
+const recordedBase = appliedPlanRecord(plan);
+const old: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...recordedBase,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
   stores: [
@@ -100,7 +108,7 @@ test.each(stoppedProviderFixtures)(
 );
 
 test("destroy --volumes after rename reaches old and new names through root ownership", async () => {
-  const applied: AppPlan[] = [old];
+  const applied: AppliedAppPlan[] = [old];
   const data = new Map([[old.id, "old-data"]]);
   const ownership = {
     appRoot: old.root,
@@ -118,7 +126,7 @@ test("destroy --volumes after rename reaches old and new names through root owne
       if (options?.volumes === true) data.delete(ref.app);
     },
     onApply: (plan) => {
-      applied.push(plan);
+      applied.push(appliedPlanRecord(plan));
       data.set(plan.id, "new-data");
     },
     providerOverrides: {
@@ -160,7 +168,7 @@ test.each(
 )(
   "$operation replaces the old realization and retains its data (legacy double: $legacyDouble)",
   async ({ operation, legacyDouble }) => {
-    const applied: AppPlan[] = legacyDouble ? [old, desired] : [old];
+    const applied: AppliedAppPlan[] = legacyDouble ? [old, appliedPlanRecord(desired)] : [old];
     const containers = new Set(applied.map((plan) => plan.id));
     const volumes = new Set(["old-data"]);
     let retired = 0;
@@ -184,7 +192,7 @@ test.each(
       },
       onApply: (plan) => {
         containers.add(plan.id);
-        applied.splice(0, applied.length, plan);
+        applied.splice(0, applied.length, appliedPlanRecord(plan));
         volumes.add("new-data");
       },
     });
@@ -303,7 +311,7 @@ test.each(
 test.each(stoppedProviderFixtures)(
   "destroy after rename prepares $fixture before checking superseded file sync",
   async (fixture) => {
-    const applied: AppPlan[] = [old];
+    const applied: AppliedAppPlan[] = [old];
     let running = true;
     let preparations = 0;
     // Stops the flow at the first live check once the runtime is prepared.
@@ -318,7 +326,7 @@ test.each(stoppedProviderFixtures)(
       providerCanInspectFileSync: false,
       appliedPlans: applied,
       onApply: (plan) => {
-        applied.push(plan);
+        applied.push(appliedPlanRecord(plan));
       },
       providerOverrides: {
         getStatus: Effect.sync(() => ({ state: running ? ("running" as const) : ("idle" as const) })),

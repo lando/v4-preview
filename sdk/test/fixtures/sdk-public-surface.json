@@ -139,10 +139,10 @@
     "AppPlanner": [
       "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
-    "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlan) => AppPlan"],
+    "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
-      "build:(plan:AppPlan,options?:BuildOptions) => Effect.Effect<AppPlan,BuildError>",
-      "buildApp:(plan:AppPlan,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
+      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<P,BuildError>",
+      "buildApp:<P extends AppPlanBase>(plan:P,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
     ],
     "CacheService": [
       "invalidate:(key:string) => Effect.Effect<void,CacheError>",
@@ -228,7 +228,7 @@
     ],
     "FileSyncEngine": [
       "appLifecycle?:{ invalidateDrain:(app:AppRef) => Effect.Effect<void,FileSyncStartError>;drain:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;dispose:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;completeDisposal:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;disposalPhase:(app:AppRef) => Effect.Effect<FileSyncDisposalPhase,FileSyncStopError>;}",
-      "bindPreparedTargets?:(plan:AppPlan,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
+      "bindPreparedTargets?:(plan:AppPlanBase,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
       "capabilities:FileSyncEngineCapabilities",
       "createSession:(spec:FileSyncSessionSpec) => Effect.Effect<FileSyncSessionRef,FileSyncError,Scope.Scope>",
       "displayName:string",
@@ -278,7 +278,7 @@
     ],
     "HealthcheckRunner": [
       "id:string",
-      "run:(plan:HealthcheckPlan,appId:AppId,service:ServiceName,appPlan?:AppPlan) => Effect.Effect<HealthcheckResult,HealthcheckRunError>"
+      "run:(plan:HealthcheckPlan,appId:AppId,service:ServiceName,appPlan?:AppPlanBase) => Effect.Effect<HealthcheckResult,HealthcheckRunError>"
     ],
     "InteractionService": [
       "confirm:(spec:ConfirmSpec) => Effect.Effect<boolean,InteractionError,Scope.Scope>",
@@ -422,7 +422,7 @@
     "RuntimeProvider": [
       "adoptVolume?:(target:ServiceSelector,destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
       "advisories?:ReadonlyArray<CommandWarning>",
-      "appliedPlans?:Effect.Effect<ReadonlyArray<AppPlan>,ProviderError>",
+      "appliedPlans?:Effect.Effect<ReadonlyArray<AppliedAppPlan>,ProviderError>",
       "apply:(plan:AppPlan,options:ApplyOptions) => Effect.Effect<ApplyResult,ProviderError,Scope.Scope>",
       "bringDown:(target:AppSelector,options:BringDownOptions) => Effect.Effect<BringDownOutcome,ProviderError>",
       "bringDownObserved:(observed:ServiceRuntimeInfo,containers:ContainerDisposition) => Effect.Effect<ObservedBringDown,ProviderError>",
@@ -433,7 +433,7 @@
       "copyToService:(target:ExecTarget,spec:ServiceCopyInSpec) => Effect.Effect<void,ProviderError,Scope.Scope>",
       "describeCreateConfig?:(plan:AppPlan,service:ServicePlan) => ProviderServiceCreateConfig",
       "displayName:string",
-      "disposeFileSyncTargets?:(plan:AppPlan) => Effect.Effect<void,ProviderError>",
+      "disposeFileSyncTargets?:(plan:AppPlanBase) => Effect.Effect<void,ProviderError>",
       "ensureReady?:Effect.Effect<void,ProviderError>",
       "exec:(target:ExecTarget,command:CommandSpec) => Effect.Effect<ExecResult,ProviderError>",
       "execStream:(target:ExecTarget,command:CommandSpec) => Stream.Stream<ExecChunk,ProviderError,Scope.Scope>",
@@ -446,7 +446,7 @@
       "importArtifact:(data:Stream.Stream<Uint8Array,ProviderError>) => Effect.Effect<ProviderArtifactRef,ProviderError,Scope.Scope>",
       "importVolume:<E,R>(spec:VolumeArchiveImportSpec<E,R>) => Effect.Effect<void,ProviderError|E,Scope.Scope|R>",
       "inspect:(target:ServiceSelector) => Effect.Effect<ServiceRuntimeInfo,ProviderError>",
-      "inspectAppliedFileSync?:(plan:AppPlan) => Effect.Effect<AppliedFileSyncInspection,ProviderError>",
+      "inspectAppliedFileSync?:(plan:AppPlanBase) => Effect.Effect<AppliedFileSyncInspection,ProviderError>",
       "inspectResourceNames?:(query:DoctorResourceNameQuery) => Effect.Effect<ReadonlyArray<string>,ProviderError>",
       "isAvailable:Effect.Effect<boolean,ProviderUnavailableError>",
       "list:(filter:ListFilter) => Effect.Effect<ReadonlyArray<ServiceRuntimeInfo>,ProviderError>",
@@ -455,7 +455,7 @@
       "listVolumes:(filter:VolumeFilter,options?:{ readonly requireComplete?:true }) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
       "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true }>,ProviderError>",
-      "adoptDataRoot?:(plan:AppPlan,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
+      "adoptDataRoot?:(plan:AppPlanBase,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
       "logs:(target:LogTarget,options:LogOptions) => Stream.Stream<LogChunk,ProviderError>",
       "matchingPublishPorts?:(containerId:string,ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,ProviderError>",
       "observeBoundVolume?:(target:ServiceSelector & { expectedContainerId:string },destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
@@ -465,12 +465,12 @@
       "openHostProxyBridge?:(input:HostProxyBridgeInput) => Effect.Effect<HostProxyBridgeResult & { readonly exited: Promise<number> },ProviderError,Scope.Scope>",
       "planHostChanges?:(options:ProviderSetupInspectOptions) => Effect.Effect<ReadonlyArray<HostChangeProposal>,ProviderError>",
       "platform:HostPlatform",
-      "prepareFileSyncTargets?:(plan:AppPlan) => Effect.Effect<{ targets:ReadonlyArray<PreparedFileSyncTarget>;},ProviderError>",
+      "prepareFileSyncTargets?:(plan:AppPlanBase) => Effect.Effect<{ targets:ReadonlyArray<PreparedFileSyncTarget>;},ProviderError>",
       "pullArtifact:(spec:ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef,ProviderError>",
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
-      "quiesceRetainedFileSync?:(plan:AppPlan) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
+      "quiesceRetainedFileSync?:(plan:AppPlanBase) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
       "readAppEnvironment:(target:AppSelector,names:Readonly<Record<string,ReadonlyArray<string>>>) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>,ProviderError>",
-      "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlan>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
+      "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<void,ProviderError>",
       "removeVolumeSnapshot:(snapshot:VolumeSnapshotRef,options?:{ readonly startRuntime?:boolean }) => Effect.Effect<void,ProviderError,Scope.Scope>",
@@ -489,18 +489,18 @@
       "waitForExit:(target:ServiceSelector,options?:WaitForExitOptions) => Effect.Effect<ServiceExitResult,ProviderError,Scope.Scope>"
     ],
     "RuntimeProviderRegistry": [
-      "appliedPlansFor:(root:AbsolutePath,options?:{ readonly providerId?:ProviderId; readonly observe?:true; readonly appId?:AppId }) => Effect.Effect<ReadonlyArray<AppPlan>,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
+      "appliedPlansFor:(root:AbsolutePath,options?:{ readonly providerId?:ProviderId; readonly observe?:true; readonly appId?:AppId }) => Effect.Effect<ReadonlyArray<AppliedAppPlan>,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
       "appliedStateInventory:(providerId:ProviderId) => Effect.Effect<AppliedStateInventory,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
       "hasRecordedOwnership?:(providerId:ProviderId) => Effect.Effect<boolean,ProviderUnavailableError|NoProviderInstalledError>",
       "list:Effect.Effect<ReadonlyArray<ProviderId>,ProviderUnavailableError>",
       "listResourceOwnership?:(providerId:ProviderId) => Effect.Effect<ReadonlyArray<ResourceOwnership>,ProviderUnavailableError|NoProviderInstalledError>",
       "observeRuntime?:Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshot>,AppResolveError|ProviderError|NoProviderInstalledError>",
       "pruneAppliedPlan?:(providerId:ProviderId,target:PruneAppliedPlanTarget) => Effect.Effect<PruneAppliedPlanOutcome,ProviderError|StateStoreError|NoProviderInstalledError>",
-      "readAppliedPlanStrict:(target:Pick<AppPlan,\"id\"|\"provider\">) => Effect.Effect<AppPlan|undefined,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
-      "resolveAppliedPlan:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">,lookup?:AppliedPlanLookup) => Effect.Effect<AppPlan|undefined,AppResolveError|ProviderError|NoProviderInstalledError>",
+      "readAppliedPlanStrict:(target:Pick<AppPlanBase,\"id\"|\"provider\">) => Effect.Effect<AppliedAppPlan|undefined,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
+      "resolveAppliedPlan:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">,lookup?:AppliedPlanLookup) => Effect.Effect<AppliedAppPlan|undefined,AppResolveError|ProviderError|NoProviderInstalledError>",
       "resolveTeardownEvidence:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">) => Effect.Effect<AppliedTeardownEvidence,AppResolveError|ProviderError|NoProviderInstalledError>",
       "resourceOwnership?:(providerId:ProviderId,root:AbsolutePath) => Effect.Effect<ResourceOwnership|undefined,ProviderUnavailableError|NoProviderInstalledError>",
-      "select:(target?:AppPlan|ProviderId) => Effect.Effect<RuntimeProviderShape,ProviderSelectionError>"
+      "select:(target?:AppPlanBase|ProviderId) => Effect.Effect<RuntimeProviderShape,ProviderSelectionError>"
     ],
     "SchemaValidator": ["id:string"],
     "ScratchAppService": [
@@ -526,7 +526,7 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlan;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError>"
     ],
     "ShellRunner": [
       "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
@@ -550,7 +550,7 @@
     ],
     "ToolingEngine": [
       "id:string",
-      "run:(invocation:ToolingInvocation,plan:AppPlan,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ProviderError|ToolingCompileError|ToolingExecError>"
+      "run:(invocation:ToolingInvocation,plan:AppPlanBase,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ProviderError|ToolingCompileError|ToolingExecError>"
     ],
     "TunnelService": [
       "capabilities:TunnelCapabilities",
@@ -563,7 +563,7 @@
     "UpdateService": ["id:string"],
     "UrlScanner": [
       "id:string",
-      "scan:(appId:AppId,options:{ plan?:AppPlan;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
@@ -1413,6 +1413,7 @@
       "AgentSocketKind",
       "AgentSocketProviderCapabilities",
       "AgentSocketUpstream",
+      "AnyAppPlan",
       "AppEnvironmentDefaults",
       "AppId",
       "AppIdentity",
@@ -1420,6 +1421,7 @@
       "AppLifecycleEventName",
       "AppMountInput",
       "AppPlan",
+      "AppPlanBase",
       "AppRef",
       "AppRemoteEntry",
       "AppRemoteMutationResult",
@@ -2189,6 +2191,7 @@
       "VolumeSnapshotSpec",
       "addVolumeRemovalCounts",
       "appIdentityKey",
+      "appliedPlanRecord",
       "assertJsonSchemaDeprecationsValid",
       "assertPublicSchemaAnnotations",
       "authoredProbeTargetError",

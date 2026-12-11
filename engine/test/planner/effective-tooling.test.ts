@@ -15,8 +15,8 @@ import { compileEffectiveTooling } from "../../src/planner/effective-tooling.ts"
 import { validEventNames } from "../../src/planner/event-names.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
-const eventPlan = (): AppPlan => {
-  const { events: _events, ...plan } = makeAppPlanFixture({
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("same-app"),
     name: "same-app",
     slug: "same-app",
@@ -24,8 +24,6 @@ const eventPlan = (): AppPlan => {
     provider: ProviderId.make("lando"),
     services: {},
   });
-  return plan;
-};
 
 describe("compileEffectiveTooling", () => {
   test.each([
@@ -344,7 +342,7 @@ describe("compileEffectiveEvents", () => {
     });
   });
 
-  test("events are a plan value: a spread keeps them and a plan built without them has none", () => {
+  test("events are a plan value: a spread keeps them and a plan declaring none runs no steps", () => {
     // Given
     const first = withProjectEvents(eventPlan(), { "pre-start": ["echo first"] });
 
@@ -354,7 +352,7 @@ describe("compileEffectiveEvents", () => {
 
     // Then
     expect(effectiveEventsForPlan(spread)?.["pre-start"]).toEqual(["echo first"]);
-    expect(effectiveEventsForPlan(second)).toBeUndefined();
+    expect(effectiveEventsForPlan(second)).toEqual({});
   });
 
   test("a plan without event steps runs without event runtime services", async () => {

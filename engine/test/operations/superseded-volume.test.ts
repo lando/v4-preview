@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { AppId, type AppPlan, PortablePath, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -15,8 +22,8 @@ test.each(
 )(
   "$operation names previous home and data volumes once after retiring $count previous names (current applied: $withCurrent)",
   async ({ operation, count, withCurrent }) => {
-    const { events: _events, ...recordedBase } = plan;
-    const old: AppPlan = makeAppliedAppPlanFixture({
+    const recordedBase = appliedPlanRecord(plan);
+    const old: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...recordedBase,
       id: AppId.make("previous"),
       name: "previous",

@@ -15,7 +15,7 @@ import {
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -38,7 +38,7 @@ const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "node:22-alpine" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Exec Stdin App",
   slug: "exec-stdin-app",

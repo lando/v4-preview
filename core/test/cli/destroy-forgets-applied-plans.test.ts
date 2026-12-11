@@ -10,7 +10,7 @@ import { layer as makeProviderLayer, persistAppliedPlan } from "@lando/provider-
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   ProviderId,
   type ServicePlan,
@@ -37,7 +37,7 @@ const web: ServicePlan = makeServicePlanFixture({
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "http" }],
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "us586-verify-lando",
   slug: "us586-verify-lando",

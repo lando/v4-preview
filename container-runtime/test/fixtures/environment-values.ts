@@ -1,4 +1,11 @@
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppPlanBase,
+  ProviderId,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
@@ -17,7 +24,7 @@ export const service: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
   metadata,
 });
-const { events: _events, ...plan } = makeExecutableAppPlanFixture({
+const plan = makeExecutableAppPlanFixture({
   id: AppId.make("values"),
   name: "values",
   slug: "values",
@@ -41,7 +48,7 @@ export const legacyPlan = (): AppPlan => {
 };
 export const ctx = { providerId: "docker", remediation: "Retry.", env: {} };
 
-export const fakeEngine = (existing?: AppPlan, initiallyRunning = true) => {
+export const fakeEngine = (existing?: AppPlanBase, initiallyRunning = true) => {
   const calls: EngineHttpRequest[] = [];
   let exists = existing !== undefined;
   let running = initiallyRunning;

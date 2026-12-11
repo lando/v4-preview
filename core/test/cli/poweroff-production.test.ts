@@ -6,7 +6,7 @@ import { encodeCommandResult, taggedErrorJson } from "@lando/sdk/command-result"
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -26,7 +26,7 @@ import { makePoweroffFixture } from "./poweroff-support";
 
 const providerId = ProviderId.make("lando");
 
-const planAt = (root: string): AppPlan =>
+const planAt = (root: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("poweroff-app"),
     name: "poweroff-app",

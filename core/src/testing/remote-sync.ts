@@ -12,7 +12,7 @@ import {
   SnapshotNotFoundError,
 } from "@lando/sdk/errors";
 import type {
-  AppPlan,
+  AppPlanBase,
   CommandSpec,
   DataEndpoint,
   DataTransferProgress,
@@ -62,7 +62,7 @@ const artifact: DataEndpoint = {
 };
 const localStore: VolumeRef = { app, store: "database", scope: "app" };
 
-const plan: AppPlan = makeAppPlanFixture({
+const plan: AppPlanBase = makeAppPlanFixture({
   id: app,
   name: "Remote Contract App",
   slug: "remote-contract-app",

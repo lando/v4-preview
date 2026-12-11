@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, type AppPlan, appIdentityKey, landoCacheStoreName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppliedAppPlan,
+  appIdentityKey,
+  appliedPlanRecord,
+  landoCacheStoreName,
+} from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
@@ -80,15 +86,15 @@ test("idle stop uses the same status observation for coordination and provider a
 
 test("halt does not look up a retained global cache", async () => {
   const cache = landoCacheStoreName("composer");
-  const { events: _events, ...recordedBase } = plan;
-  const applied: AppPlan = makeAppliedAppPlanFixture({
+  const recordedBase = appliedPlanRecord(plan);
+  const applied: AppliedAppPlan = makeAppliedAppPlanFixture({
     ...recordedBase,
     stores: [...plan.stores, { name: cache, scope: "global", kind: "cache" }],
     primaryService: plan.primaryService,
   });
   const located: string[] = [];
   const harness = makeHarness({
-    plannedApp: applied,
+    plannedApp: { ...applied, events: {} },
     appliedPlans: [applied],
     providerOverrides: {
       locateVolume: ({ store }) =>
@@ -99,6 +105,7 @@ test("halt does not look up a retained global cache", async () => {
     },
   });
   const target = {
+    phase: "applied" as const,
     plan: applied,
     root: applied.root,
     app: { kind: "user" as const, id: applied.id, root: applied.root },

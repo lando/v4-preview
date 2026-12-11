@@ -9,11 +9,12 @@ import type { LandoPluginModule, PluginStateStore } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   ProviderId,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -53,7 +54,7 @@ export const discardScratchRoots = async () => {
   await Promise.all(scratchRoots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 };
 
-const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppPlan =>
+const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make(id),
     name: id,
@@ -88,7 +89,7 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
   const appliedDir = (provider: TestProvider) =>
     join(paths.pluginStateDir(pluginName(provider)), "applied-plans");
 
-  const seeded: ReadonlyArray<readonly [TestProvider, AppPlan]> = [
+  const seeded: ReadonlyArray<readonly [TestProvider, AppliedAppPlan]> = [
     ["lando", appPlan("shop", AbsolutePath.make("/srv/shop"), "lando")],
     ["lando", appPlan("blog", AbsolutePath.make("/srv/blog"), "lando")],
     ["docker", appPlan("docs", AbsolutePath.make("/srv/docs"), "docker")],
@@ -190,7 +191,10 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, paths),
     Layer.succeed(StateStore, store),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
     BunFileSystem.layer,
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.die("placement must not plan") })),
     Layer.succeed(

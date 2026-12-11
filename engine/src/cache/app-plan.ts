@@ -18,12 +18,12 @@ import {
 import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
 import {
-  AppPlan,
   CurrentExecutableAppPlan,
   type LandofileShape,
   type PluginManifest,
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
+
 import { CacheService, type FileSystem } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { Clock, Effect, Schema } from "effect";
@@ -35,10 +35,13 @@ import { canonicalCacheJson, compareFingerprintText } from "./canonical.ts";
 import { appPlanCachePath } from "./paths.ts";
 import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
 
+/** The schema this cache decodes; the compiled-decoder targets must include its AST. */
+export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
+
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 81n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 82n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -336,7 +339,7 @@ export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
     if (!sameGitDirectories(current, check.directories)) return null;
   }
   return yield* Effect.try({
-    try: () => Schema.decodeUnknownSync(CurrentExecutableAppPlan)(payload.plan),
+    try: () => Schema.decodeUnknownSync(AppPlanCachePayloadPlan)(payload.plan),
     catch: (cause) =>
       new CacheError({
         message: `Cached app plan at ${path} failed schema decode.`,
@@ -353,7 +356,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
   readonly appName: string;
   readonly appRoot: string;
   readonly key: string;
-  readonly plan: AppPlan;
+  readonly plan: CurrentExecutableAppPlan;
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly now?: () => number;
   readonly shadowHostChecks?: readonly ShadowHostCheck[];
@@ -372,7 +375,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
       shadowHostChecks: input.shadowHostChecks ?? [],
       gitHostChecks: input.gitHostChecks ?? [],
       generatedAtMs,
-      plan: Schema.encodeSync(AppPlan)(input.plan),
+      plan: Schema.encodeSync(CurrentExecutableAppPlan)(input.plan),
     }),
   );
   return path;

@@ -1,4 +1,4 @@
-import type { AppPlan, EndpointPlan, PublishedEndpoint, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, EndpointPlan, PublishedEndpoint, ServicePlan } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { materializeServiceProcess } from "./command-supervision.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -45,7 +45,7 @@ export const containerPortBindings = (
 ): Record<string, ReadonlyArray<Record<string, string>>> => portBindings(physicalPublications(endpoints));
 
 const fingerprintedLabels = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   planned: Readonly<Record<string, string>>,
 ): Result.Result<Record<string, string>, ServiceLoweringError> =>
@@ -55,7 +55,7 @@ const fingerprintedLabels = (
   }));
 
 export const commonContainerLabels = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   extra: Readonly<Record<string, string>> = {},
 ): Result.Result<Record<string, string>, ServiceLoweringError> =>
@@ -77,7 +77,7 @@ const createHostConfig = (lowered: ServiceCreateLowering): Record<string, unknow
 };
 
 const lowerPrepared = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: LifecycleDialect,
   endpoints?: ReadonlyArray<EndpointPlan>,
@@ -93,7 +93,7 @@ interface ContainerHostConfigOptions {
 }
 
 export const containerHostConfigFragment = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   options: ContainerHostConfigOptions = {},
 ): Result.Result<Record<string, unknown>, ServiceLoweringError> =>
@@ -128,7 +128,7 @@ const missingArtifact = (artifact: ServicePlan["artifact"]): never => {
 };
 
 const createBody = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   lowered: ServiceCreateLowering,
   options: ContainerCreateBodyOptions,
@@ -161,7 +161,7 @@ const createBody = (
   });
 
 export const containerCreateBodyFragment = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   options: ContainerCreateBodyOptions = {},
 ): Result.Result<Record<string, unknown>, ServiceLoweringError> =>
@@ -191,7 +191,7 @@ export interface ServiceCreateRequest {
 }
 
 export const buildServiceCreateRequest = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   lowered: ServiceCreateLowering,
   materials: CreateMaterials & { readonly name: string },

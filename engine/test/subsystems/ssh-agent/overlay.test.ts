@@ -191,7 +191,10 @@ for (const target of [
       createHostPath: false,
       realization: "passthrough",
     };
-    const input = { ...plan, services: { ...plan.services, [web.name]: { ...web, mounts: [authored] } } };
+    const input: AppPlan = {
+      ...plan,
+      services: { ...plan.services, [web.name]: { ...web, mounts: [authored] } },
+    };
     Effect.runSync(validateSshAgentOverlay(input));
     const result = Effect.runSync(
       withSshAgentOverlay(

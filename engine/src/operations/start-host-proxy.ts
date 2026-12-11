@@ -5,6 +5,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { type ContainerHelperUnavailableError, HostProxyTransportUnavailableError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type HostPlatform,
   type ProviderCapabilities,
@@ -76,12 +77,12 @@ const hostProxyShimTargetFor = (
   return Effect.succeed(target);
 };
 
-export const withHostProxyRunLando = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const withHostProxyRunLando = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   session: HostProxyRunLandoSession,
-): Effect.fn.Return<AppPlan, HostProxyTransportUnavailableError> {
+): Effect.fn.Return<P, HostProxyTransportUnavailableError> {
   const feature = hostProxyRunLandoFeature(session);
-  const services: AppPlan["services"] = Object.fromEntries(
+  const services: AppPlanBase["services"] = Object.fromEntries(
     Object.values(plan.services).map((service) => {
       if (!serviceHasHostProxyFeature(service)) return [service.name, service];
       const environment = Object.entries(service.environment).filter(
@@ -143,7 +144,7 @@ const validateHostProxyTransportCapability = (
 };
 
 export const validateHostProxyOverlay = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   capabilities: ProviderCapabilities,
   platform: HostPlatform,
 ) {
@@ -177,7 +178,7 @@ export const validateHostProxyOverlay = Effect.fnUntraced(function* (
   }
 });
 
-const hostProxyWorkerNeeded = (plan: AppPlan, capabilities: ProviderCapabilities): boolean =>
+const hostProxyWorkerNeeded = (plan: AppPlanBase, capabilities: ProviderCapabilities): boolean =>
   capabilities.hostReachability !== "none" &&
   hostProxyEligibleServices(plan).length > 0 &&
   (capabilities.hostProxy?.containerTargets.length ?? 0) > 0;
@@ -188,7 +189,7 @@ export const startHostProxyRunLandoSession = Effect.fnUntraced(function* (
   capabilities: ProviderCapabilities,
   options: RootOverrides & {
     readonly transportPlatform?: HostPlatform;
-    readonly workerPlan?: AppPlan;
+    readonly workerPlan?: AppPlanBase;
     readonly reusePolicy?: "exact" | "adopt";
     readonly managed?: { readonly scope: Scope.Scope };
   } = {},
@@ -260,7 +261,7 @@ export const withStartedHostProxy = Effect.fnUntraced(function* <A, E, R>(
   options: {
     readonly platform?: HostPlatform;
     readonly managed?: { readonly scope: Scope.Scope };
-    readonly workerPlan?: AppPlan;
+    readonly workerPlan?: AppPlanBase;
     readonly reusePolicy?: "exact" | "adopt";
     readonly use: (plan: AppPlan) => Effect.Effect<A, E, R>;
   },
@@ -286,7 +287,7 @@ export const withStartedHostProxy = Effect.fnUntraced(function* <A, E, R>(
  * plan dropped host-proxy, `stop` when a selected stop left no running service using it.
  */
 export const retireUnusedHostProxyWorker = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   capabilities: ProviderCapabilities,
   intent: "stop" | "retire",

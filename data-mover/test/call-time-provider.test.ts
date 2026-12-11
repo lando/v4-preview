@@ -15,9 +15,12 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type VolumeSnapshotArtifact,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -153,7 +156,7 @@ describe("BunDataMover.layer call-time provider", () => {
   test("a snapshot refuses an app recorded on another engine before reading the volume", async () => {
     const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-foreign-"));
     const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
-    const plan: AppPlan & { readonly engineIdentity: { fingerprint: string; endpoint: string } } = {
+    const plan: AppliedAppPlan & { readonly engineIdentity: { fingerprint: string; endpoint: string } } = {
       valueModel: 1,
       id: AppId.make("foreign"),
       name: "Foreign app",
@@ -236,7 +239,7 @@ describe("BunDataMover.layer call-time provider", () => {
     async (broken) => {
       const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-selected-"));
       const target = resolve(dir, "selected.txt");
-      const plan: AppPlan = makeAppliedAppPlanFixture({
+      const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
         valueModel: 1,
         id: broken === "data-id" || broken === "stale-service-id" ? AppId.make("renamed") : app,
         name: "Data app",
@@ -251,7 +254,7 @@ describe("BunDataMover.layer call-time provider", () => {
       const selected = RuntimeProvider.of({
         ...TestRuntimeProvider,
         id: "selected",
-        appliedPlans: Effect.succeed([plan]),
+        appliedPlans: Effect.succeed([appliedPlanRecord(plan)]),
         capabilities: { ...TestRuntimeProvider.capabilities, ephemeralMounts: true, artifactPull: false },
         exportVolume: (ref) => {
           expect(ref.app).toBe(AppId.make("data-app"));
@@ -263,7 +266,7 @@ describe("BunDataMover.layer call-time provider", () => {
             { exitCode: 0 },
           ),
       });
-      const targets: Array<AppPlan | ProviderId | undefined> = [];
+      const targets: Array<AppPlanBase | ProviderId | undefined> = [];
       const inventories: ProviderId[] = [];
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed(
@@ -336,7 +339,7 @@ describe("BunDataMover.layer call-time provider", () => {
             _tag: "Failure",
             failure: { _tag: "DataTransferError", operation: "select" },
           });
-          expect(targets).not.toContain(plan);
+          expect(targets.some((target) => typeof target !== "string" && target?.id === plan.id)).toBe(false);
           return;
         }
         expect(result._tag).toBe("Success");
@@ -344,7 +347,8 @@ describe("BunDataMover.layer call-time provider", () => {
         if (broken === "bound-volume") {
           expect([...new Set(inventories)]).toEqual([plan.provider]);
           expect(targets).toEqual([]);
-        } else expect(targets).toContain(plan);
+        } else
+          expect(targets.some((target) => typeof target !== "string" && target?.id === plan.id)).toBe(true);
         expect(targets).not.toContain(undefined);
       } finally {
         await rm(dir, { recursive: true, force: true });

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
@@ -27,7 +27,7 @@ const webPlan: ServicePlan = makeServicePlanFixture({
   command: ["node"],
 });
 
-const basePlan = (): AppPlan =>
+const basePlan = (): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: app,
     name: "demo",

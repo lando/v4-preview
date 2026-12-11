@@ -50,6 +50,7 @@ const planFor = async (): Promise<{ plan: AppPlan; root: string }> => {
   return {
     root,
     plan: {
+      events: {},
       valueModel: 1,
       id: AppId.make("creds-demo"),
       name: "creds-demo",

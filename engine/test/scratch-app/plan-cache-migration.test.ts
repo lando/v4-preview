@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { AppPlan, PortablePath } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { AppliedAppPlan, PortablePath, appliedPlanRecord } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { decodeScratchPlan } from "../../src/scratch-app/service.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 
 /** Scratch cache bytes from before endpoint/filter `kind` used `_tag` / `type`. */
-const asPreKindWire = (wire: typeof AppPlan.Encoded) => ({
+const asPreKindWire = (wire: typeof AppliedAppPlan.Encoded) => ({
   ...wire,
   services: Object.fromEntries(
     Object.entries(wire.services).map(([name, service]) => [
@@ -23,7 +23,7 @@ const asPreKindWire = (wire: typeof AppPlan.Encoded) => ({
 });
 
 test("scratch cache migration preserves the legacy app, storage, and raw volume mounts", () => {
-  const wire = asPreKindWire(Schema.encodeSync(AppPlan)(plan));
+  const wire = asPreKindWire(Schema.encodeSync(AppliedAppPlan)(appliedPlanRecord(plan)));
   const legacy = {
     ...wire,
     services: {
@@ -69,7 +69,7 @@ test("scratch cache migration preserves the legacy app, storage, and raw volume 
 });
 
 test("scratch cache migration fails closed for an ambiguous legacy target", () => {
-  const wire = asPreKindWire(Schema.encodeSync(AppPlan)(plan));
+  const wire = asPreKindWire(Schema.encodeSync(AppliedAppPlan)(appliedPlanRecord(plan)));
   const legacy = {
     ...wire,
     services: {
@@ -87,8 +87,8 @@ test("scratch cache migration fails closed for an ambiguous legacy target", () =
 });
 
 test("scratch cache decoding preserves current mount identities", () => {
-  const current: AppPlan = makeAppPlanFixture({
-    ...plan,
+  const current = makeAppliedAppPlanFixture({
+    ...appliedPlanRecord(plan),
     services: {
       [web.name]: makeServicePlanFixture({
         ...web,
@@ -106,5 +106,5 @@ test("scratch cache decoding preserves current mount identities", () => {
     },
     primaryService: plan.primaryService,
   });
-  expect(decodeScratchPlan(Schema.encodeSync(AppPlan)(current))).toEqual(current);
+  expect(decodeScratchPlan(Schema.encodeSync(AppliedAppPlan)(current))).toEqual(current);
 });

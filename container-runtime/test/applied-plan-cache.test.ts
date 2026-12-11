@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, StateStoreError, appliedStateVersionError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AppId, type AppPlan, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
@@ -10,7 +17,7 @@ import { plan as valuePlan, service as valueService } from "./fixtures/environme
 const appId = AppId.make("app");
 
 const appPlan = (name: string, services: ReadonlyArray<string>): AppliedAppPlan => ({
-  ...valuePlan,
+  ...appliedPlanRecord(valuePlan),
   id: appId,
   name,
   slug: "app",
@@ -77,7 +84,7 @@ describe("applied plan cache", () => {
         extensions: { eventSites: ["stale"], retainedTooling: { task: "cleanup" } },
         primaryService: valuePlan.primaryService,
       });
-      const written: AppPlan[] = [];
+      const written: AppliedAppPlan[] = [];
       let stored: AppliedAppPlan | undefined;
       const cache = makeAppliedPlanCache({
         providerId: desired.provider,
@@ -97,7 +104,7 @@ describe("applied plan cache", () => {
       });
       await Effect.runPromise(cache.rememberPlan(desired, { complete: true }));
       const observed = await Effect.runPromise(cache.resolvePlan(desired.id));
-      const { events: _events, ...record } = desired;
+      const record = appliedPlanRecord(desired);
       const expected = { ...record, extensions: { retainedTooling: { task: "cleanup" } } };
       expect(observed).toEqual(expected);
       expect(written).toEqual(persistent ? [expected] : []);
@@ -132,7 +139,7 @@ describe("applied plan cache", () => {
 
   test("merges and persists the sanitized plan when it does not name every service", async () => {
     const stored = new Map([[appId, appPlan("stored", ["db"])]]);
-    const persisted: AppPlan[] = [];
+    const persisted: AppliedAppPlan[] = [];
     let loads = 0;
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("docker"),
@@ -162,7 +169,7 @@ describe("applied plan cache", () => {
 
   test("verifies the previous plan even when the incoming plan is complete", async () => {
     const stored = new Map([[appId, appPlan("stored", ["db"])]]);
-    const persisted: AppPlan[] = [];
+    const persisted: AppliedAppPlan[] = [];
     let loads = 0;
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("docker"),

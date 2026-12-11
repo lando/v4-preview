@@ -5,9 +5,12 @@ import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } fr
 import {
   AbsolutePath,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   hasStructuralFileSyncCoverage,
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ListFilter, ServiceRuntimeFields, ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -141,7 +144,7 @@ const runStart = (
   const applyCalls: Array<{ readonly plan: AppPlan; readonly options: ApplyOptions }> = [];
   const stopCalls: ServiceName[] = [];
   const removed: string[] = [];
-  const prepared: AppPlan[] = [];
+  const prepared: AppPlanBase[] = [];
   const runtimes = new Map<string, ServiceRuntimeInfo>();
   const containers: ServiceRuntimeInfo[] = [];
   const { services, park, afterApply, router, ...harnessOptions } = options;
@@ -210,8 +213,8 @@ describe("selected service start route URLs", () => {
   const publicUrl = {
     PUBLIC_URL: { _tag: "RouteText" as const, parts: [{ service: web.name, encoding: "raw" as const }] },
   };
-  const { events: _events, ...recordedBase } = plan;
-  const appliedApp = (consumer: ServicePlan = redis): AppPlan =>
+  const recordedBase = appliedPlanRecord(plan);
+  const appliedApp = (consumer: ServicePlan = redis): AppliedAppPlan =>
     makeAppliedAppPlanFixture({
       ...recordedBase,
       routes: [route],
@@ -409,12 +412,12 @@ describe("selected service start", () => {
 
   test("a later whole-app start creates the rest without touching running services", async () => {
     const plannedApp = threeServicePlan();
-    let applied: AppPlan | undefined;
+    let applied: AppliedAppPlan | undefined;
     const selected = runStart(plannedApp, {
       services: [web.name],
       resolveAppliedPlan: () => Effect.succeed(applied),
       afterApply: (_plan, applyOptions) => {
-        applied = applyOptions?.recordedPlan ?? _plan;
+        applied = applyOptions?.recordedPlan ?? appliedPlanRecord(_plan);
       },
     });
 
@@ -501,13 +504,13 @@ describe("selected service start", () => {
 
   test("first selected start with an unselected accelerated sibling keeps coverage, stop, and later bare start", async () => {
     const plannedApp = acceleratedSiblingPlan();
-    let applied: AppPlan | undefined;
+    let applied: AppliedAppPlan | undefined;
     const stateRetirements: Array<boolean | undefined> = [];
     const selected = runStart(plannedApp, {
       services: [web.name],
       resolveAppliedPlan: () => Effect.succeed(applied),
       afterApply: (_plan, applyOptions) => {
-        applied = applyOptions?.recordedPlan ?? _plan;
+        applied = applyOptions?.recordedPlan ?? appliedPlanRecord(_plan);
       },
       fileSync: durableMutagenEngine(),
       onDestroy: (_target, options) => {
@@ -719,12 +722,12 @@ describe("selected service start", () => {
       const firstPlan = await Effect.runPromise(selectRebuildPlan(desired, [web.name]));
       const engine = durableMutagenEngine();
       const created: string[] = [];
-      let applied: AppPlan | undefined;
+      let applied: AppliedAppPlan | undefined;
       let interruptFlush = false;
       const selected = runStart(desired, {
         resolveAppliedPlan: () => Effect.succeed(applied),
         afterApply: (plan, options) => {
-          applied = options?.recordedPlan ?? plan;
+          applied = options?.recordedPlan ?? appliedPlanRecord(plan);
         },
         fileSync: {
           ...engine,
@@ -784,7 +787,7 @@ describe("selected service start", () => {
       const engine = durableMutagenEngine();
       const quiesced: string[][] = [];
       const disposed: string[][] = [];
-      let applied = appliedSibling;
+      let applied = appliedPlanRecord(appliedSibling);
       const harness = runStart(desired, {
         resolveAppliedPlan: () => Effect.succeed(applied),
         afterApply: (plan, options) => {
@@ -860,7 +863,7 @@ describe("selected service start", () => {
 
   test("restart can create a desired-only sibling after a partial first start", async () => {
     const plannedApp = threeServicePlan();
-    let applied: AppPlan | undefined;
+    let applied: AppliedAppPlan | undefined;
     const selected = runStart(plannedApp, {
       services: [web.name],
       resolveAppliedPlan: () => Effect.succeed(applied),
@@ -914,12 +917,12 @@ describe("selected service start", () => {
 
   test("info after a partial first start includes desired-only services", async () => {
     const plannedApp = threeServicePlan();
-    let applied: AppPlan | undefined;
+    let applied: AppliedAppPlan | undefined;
     const selected = runStart(plannedApp, {
       services: [web.name],
       resolveAppliedPlan: () => Effect.succeed(applied),
       afterApply: (_plan, applyOptions) => {
-        applied = applyOptions?.recordedPlan ?? _plan;
+        applied = applyOptions?.recordedPlan ?? appliedPlanRecord(_plan);
       },
     });
 

@@ -13,6 +13,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -170,13 +171,13 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
 
 const makeRestartLayer = (
   options: {
-    readonly buildEffect?: Effect.Effect<AppPlan, ProviderUnavailableError>;
+    readonly buildEffect?: Effect.Effect<never, ProviderUnavailableError>;
     readonly plannedApp?: AppPlan;
   } = {},
 ) => {
   const plannedApp = options.plannedApp ?? plan;
   // A started app as a provider reports it: every lookup answers the same record, without Landofile events.
-  const { events: _events, ...appliedRecord } = currentTestPlan(plannedApp);
+  const appliedRecord = appliedPlanRecord(currentTestPlan(plannedApp));
   const events: string[] = [];
   const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const applyCalls: Array<{

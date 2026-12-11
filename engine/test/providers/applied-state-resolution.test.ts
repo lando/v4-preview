@@ -6,14 +6,16 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   type ResourceOwnershipMember,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
-import type { ListFilter, RuntimeProviderShape } from "@lando/sdk/services";
+import type { ListFilter, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Result } from "effect";
 
@@ -614,7 +616,7 @@ test.each([
 const provider = (
   id: string,
   options: {
-    readonly appliedPlans?: RuntimeProviderShape["appliedPlans"];
+    readonly appliedPlans?: Effect.Effect<ReadonlyArray<AppPlanBase>, ProviderError>;
     readonly isAvailable?: RuntimeProviderShape["isAvailable"];
     readonly list?: RuntimeProviderShape["list"];
     readonly listVolumes?: RuntimeProviderShape["listVolumes"];
@@ -622,7 +624,9 @@ const provider = (
 ): RuntimeProviderShape => ({
   ...TestRuntimeProvider,
   id,
-  appliedPlans: options.appliedPlans ?? Effect.succeed([]),
+  appliedPlans: (options.appliedPlans ?? Effect.succeed([])).pipe(
+    Effect.map((plans) => plans.map(appliedPlanRecord)),
+  ),
   ...(options.isAvailable === undefined ? {} : { isAvailable: options.isAvailable }),
   list: options.list ?? (() => Effect.succeed([])),
   listVolumes: options.listVolumes ?? (() => Effect.succeed([])),
@@ -636,7 +640,7 @@ const unavailable = (providerId: string, operation: string) =>
     remediation: "Install or start the selected runtime provider, then re-run the failed command.",
   });
 
-const planFor = (providerId: string): AppPlan =>
+const planFor = (providerId: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("supplier-mismatch"),
     name: "supplier-mismatch",

@@ -1,8 +1,7 @@
 import {
   type AbsolutePath,
   AppId,
-  AppPlan,
-  type AppliedAppPlan,
+  AppliedAppPlan,
   CLONED_SERVICE_PROVENANCE_KEY,
   type EngineIdentity,
   type MountPlan,
@@ -85,8 +84,8 @@ export const scheduleAppPlan = (input: {
   readonly services: ReadonlyArray<PlannedService>;
   readonly recordedRoot?: AbsolutePath;
   readonly recordedEngine?: EngineIdentity;
-}): AppPlan & Pick<AppliedAppPlan, "engineIdentity"> => ({
-  ...AppPlan.make({
+}): AppliedAppPlan => ({
+  ...AppliedAppPlan.make({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",

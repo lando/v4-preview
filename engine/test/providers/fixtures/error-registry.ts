@@ -10,6 +10,7 @@ import {
   PluginManifest,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -107,7 +108,7 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
       makeLandoPaths({ userDataRoot: `/tmp/error-boundary-${crypto.randomUUID()}` }),
     ),
     Layer.succeed(StateStore, makeTestStateStore().service),
-    Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => value }),
+    Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))),

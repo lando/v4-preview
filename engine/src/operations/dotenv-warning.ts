@@ -1,4 +1,4 @@
-import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { buildAppKind } from "../services/build-app-kind.ts";
 
 /**
@@ -8,7 +8,7 @@ import { buildAppKind } from "../services/build-app-kind.ts";
  */
 type DotenvWarning = Extract<LandoCommandWarning, { code: "LANDO_DOTENV_NOT_WRITTEN" }>;
 
-export const selectDotenvWarnings = (plan: AppPlan): readonly DotenvWarning[] => {
+export const selectDotenvWarnings = (plan: AppPlanBase): readonly DotenvWarning[] => {
   if (buildAppKind(plan) === "user") return [];
   return Object.values(plan.services).flatMap((service) => {
     const dotenv = service.dotenv;

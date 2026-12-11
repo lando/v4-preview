@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  PortablePath,
+  type VolumeIdentity,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Result } from "effect";
@@ -110,7 +116,7 @@ test("internal selected stop preserves unrelated ownership hints", async () => {
     ...TestRuntimeProvider,
     id: "lando",
     isAvailable: Effect.succeed(true),
-    appliedPlans: Effect.succeed([plannedApp]),
+    appliedPlans: Effect.succeed([appliedPlanRecord(plannedApp)]),
     canCleanupOwnedResources: Effect.succeed(true),
     resourceOwnership: () =>
       Effect.succeed({ ...plannedApp.identity, providerId: plannedApp.provider, appIds: [plannedApp.id] }),

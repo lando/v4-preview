@@ -10,7 +10,7 @@ import {
   databaseLocalCheck,
 } from "@lando/sdk/database-creds";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EnvironmentValue,
   LANDO_DOCS_URL,
   ServiceName,
@@ -35,11 +35,11 @@ export interface DatabaseCredentialOutcome {
 
 export interface DatabaseCredentialCheckInput {
   readonly provider: Pick<RuntimeProviderShape, "execStream">;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<{ readonly name: string; readonly state: ServiceState }>;
   readonly session: EnvironmentValueResolverSession;
   /** The plan the provider had applied before this operation, when one exists. */
-  readonly previousPlan?: AppPlan;
+  readonly previousPlan?: AppPlanBase;
   /**
    * Whole-check budget. Checks that finish keep their verdict; checks still running when it
    * expires are reported as `unverified` with the expiry as their reason.
@@ -103,7 +103,7 @@ interface CapturedCheck {
   readonly stderr: string;
 }
 
-const loginChecks = (service: ServicePlan, previousPlan: AppPlan | undefined): readonly LoginCheck[] => {
+const loginChecks = (service: ServicePlan, previousPlan: AppPlanBase | undefined): readonly LoginCheck[] => {
   const connection = service.connection;
   if (connection === undefined) return [];
   const identity = {
@@ -162,7 +162,7 @@ const rawDiagnosticTail = () => {
 };
 
 const registerCredentialRedaction = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   password: EnvironmentValue,
   session: EnvironmentValueResolverSession,
 ) {

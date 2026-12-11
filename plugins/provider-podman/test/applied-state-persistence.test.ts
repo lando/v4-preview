@@ -6,7 +6,14 @@ import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  AppliedAppPlan,
+  ProviderId,
+  ServiceName,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
@@ -23,7 +30,7 @@ const providerId = ProviderId.make("podman");
 const serviceName = ServiceName.make("web");
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
 
-const planFor = (id: string, proxy?: string): AppPlan => {
+const planFor = (id: string, proxy?: string): AppliedAppPlan => {
   const appId = AppId.make(id);
   return makeAppliedAppPlanFixture({
     id: appId,
@@ -89,11 +96,11 @@ describe("provider-podman applied state", () => {
         const plan = planFor("init-migration");
         const sibling = planFor("sibling");
         const path = await Effect.runPromise(persistAppliedPlan(state, plan));
-        const encoded = Schema.encodeSync(AppPlan)(plan);
+        const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
         const bytes = JSON.stringify({
           version: 2,
           data: {
-            [sibling.id]: Schema.encodeSync(AppPlan)(sibling),
+            [sibling.id]: Schema.encodeSync(AppliedAppPlan)(sibling),
             [plan.id]: {
               ...encoded,
               services: {
@@ -163,7 +170,7 @@ describe("provider-podman applied state", () => {
           );
           await Effect.runPromise(provider.restart({ app: plan.id, service: serviceName, plan }));
           requests.length = 0;
-          const encoded = Schema.encodeSync(AppPlan)(plan);
+          const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
           const broken = {
             ...encoded,
             services: {
@@ -189,7 +196,7 @@ describe("provider-podman applied state", () => {
           const target = { app: plan.id, service: serviceName };
           const action =
             operation === "apply" || operation === "reconcile"
-              ? provider.apply(plan, { reconcile: operation === "reconcile" })
+              ? provider.apply({ ...plan, events: {} }, { reconcile: operation === "reconcile" })
               : operation === "stop"
                 ? provider.bringDown({ app: plan.id }, { containers: "stop" })
                 : operation === "stop-supplied"
@@ -215,7 +222,7 @@ describe("provider-podman applied state", () => {
         const state = stateFor(root);
         const plan = planFor("guarded-app");
         const path = await Effect.runPromise(persistAppliedPlan(state, plan));
-        const encoded = Schema.encodeSync(AppPlan)(plan);
+        const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
         await writeFile(
           path,
           damage === "corrupt"
@@ -396,9 +403,9 @@ describe("provider-podman applied state", () => {
       expect(failure?.operation).toBe("applied-state.remove");
       expect(failure?.cause).toBeInstanceOf(StateStoreError);
       expect((failure?.cause as StateStoreError | undefined)?.operation).toBe("mutate");
-      expect<AppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toEqual(
-        plan,
-      );
+      expect<AppliedAppPlan | undefined>(
+        await Effect.runPromise(loadAppliedPlanStrict(state, plan.id)),
+      ).toEqual(plan);
     });
   });
 

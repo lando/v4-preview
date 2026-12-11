@@ -1,7 +1,7 @@
 import { type OutputRedactionScope, redactLineText } from "@lando/redaction/line-stream";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService, createPayloadValues, createStandaloneRedactor } from "@lando/redaction/service";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 
 /**
@@ -9,7 +9,7 @@ import { Effect, Option } from "effect";
  * `secrets` patterns, plus the runtime's registered values and the applied
  * plan's sensitive values as exact matches.
  */
-export const makeTailRedaction = Effect.fnUntraced(function* (plan: AppPlan) {
+export const makeTailRedaction = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const service = yield* Effect.serviceOption(RedactionService);
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets")

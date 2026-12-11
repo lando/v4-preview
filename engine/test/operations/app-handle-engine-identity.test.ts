@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { AppPlacementError } from "@lando/sdk/errors";
-import { type AppPlan, type EngineIdentity, appIdentityKey } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type EngineIdentity,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, type Layer, Result, Stream } from "effect";
@@ -63,7 +69,7 @@ const recording = (base: RuntimeProviderShape) => {
 };
 
 const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) => {
-  const { events: _events, ...recordedPlan } = plan;
+  const recordedPlan = appliedPlanRecord(plan);
   const recorded = { ...recordedPlan, engineIdentity: identity("first") };
   const { provider, calls } = recording(selected ?? testProvider(current));
   const harness = makeHarness({
@@ -130,7 +136,7 @@ describe("App handle operations judge the applied record, not the desired plan",
   });
 
   test("logs streams from the record that names the connected engine", async () => {
-    const seen: Array<AppPlan | undefined> = [];
+    const seen: Array<AppPlanBase | undefined> = [];
     const withLogs: RuntimeProviderShape = {
       ...testProvider(identity("first")),
       logs: (logTarget) => {

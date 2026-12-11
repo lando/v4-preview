@@ -2,10 +2,13 @@ import { FileSyncStartError, FileSyncStopError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   ServiceName,
+  appliedPlanRecord,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
 import {
@@ -130,9 +133,11 @@ export const rotationHarness = Effect.fnUntraced(function* (
 ) {
   const desired = options.desired ?? changedPlan;
   const previous = options.previous ?? oldPlan;
+  // The record a provider keeps for the previous plan: same topology, no invocation-time steps.
+  const previousRecord = appliedPlanRecord(previous);
   const calls: string[] = [];
-  const cleanedPlans: AppPlan[] = [];
-  let applied: AppPlan | undefined = options.fresh ? undefined : previous;
+  const cleanedPlans: AppPlanBase[] = [];
+  let applied: AppliedAppPlan | undefined = options.fresh ? undefined : previousRecord;
   const disposal = disposalPhaseTracker("active");
   let failure = options.failAt;
   const trip = (point: FailurePoint) =>
@@ -251,14 +256,14 @@ export const rotationHarness = Effect.fnUntraced(function* (
                   sessions: applied.fileSync.map(({ session }) => session),
                 },
       ),
-    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlan }) =>
+    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlanBase }) =>
       Effect.gen(function* () {
         calls.push("quiesce");
-        if (plan !== previous) return yield* Effect.die("quiesced desired plan");
+        if (plan !== previousRecord) return yield* Effect.die("quiesced desired plan");
         yield* trip("quiesce");
         return {};
       }),
-    disposeFileSyncTargets: (plan: AppPlan) =>
+    disposeFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("targets");
         cleanedPlans.push(plan);
@@ -267,14 +272,14 @@ export const rotationHarness = Effect.fnUntraced(function* (
     bringDown: (selector: Parameters<typeof base.bringDown>[0], opts: Parameters<typeof base.bringDown>[1]) =>
       Effect.gen(function* () {
         calls.push("retire");
-        if (selector.plan !== previous || opts.volumes || opts.purgeCaches || opts.removeState !== true)
+        if (selector.plan !== previousRecord || opts.volumes || opts.purgeCaches || opts.removeState !== true)
           return yield* Effect.die("unsafe retirement");
         yield* trip("retire");
         applied = undefined;
         yield* trip("retire-after");
         return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
-    prepareFileSyncTargets: (plan: AppPlan) =>
+    prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("prepare");
         yield* trip("prepare");
@@ -286,7 +291,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
         Effect.tap(() =>
           Effect.sync(() => {
             calls.push("apply");
-            applied = plan;
+            applied = appliedPlanRecord(plan);
           }),
         ),
       ),

@@ -26,7 +26,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  AppPlan,
+  AppliedAppPlan,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -92,7 +92,7 @@ const plan = makeAppliedAppPlanFixture({
 });
 
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
-const proxyPlan: AppPlan = makeAppliedAppPlanFixture({
+const proxyPlan: AppliedAppPlan = makeAppliedAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
@@ -134,7 +134,7 @@ describe("provider-lando applied state persistence", () => {
         await withStateDir(async (stateDir) => {
           const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
           const path = await Effect.runPromise(persistAppliedPlan(state, plan));
-          const encoded = Schema.encodeSync(AppPlan)(plan);
+          const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
           const bytes =
             damage === "corrupt"
               ? "not json"
@@ -183,7 +183,7 @@ describe("provider-lando applied state persistence", () => {
           const target = { app: plan.id, service: web.name, plan };
           const action =
             operation === "apply" || operation === "reconcile"
-              ? provider.apply(plan, { reconcile: operation === "reconcile" })
+              ? provider.apply({ ...plan, events: {} }, { reconcile: operation === "reconcile" })
               : operation === "stop"
                 ? provider.bringDown(target, { containers: "stop" })
                 : operation === "restart"
@@ -205,14 +205,14 @@ describe("provider-lando applied state persistence", () => {
   test("list inspects only applied plans for the requested app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const first: AppPlan = makeAppliedAppPlanFixture({
+      const first: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("first-app"),
         name: "first-app",
         slug: "first-app",
         primaryService: plan.primaryService,
       });
-      const second: AppPlan = makeAppliedAppPlanFixture({
+      const second: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("second-app"),
         name: "second-app",
@@ -374,7 +374,7 @@ describe("provider-lando applied state persistence", () => {
   test("file-sync inspection fails closed on foreign names, API errors, and malformed responses", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const planned: AppPlan = makeAppliedAppPlanFixture({
+      const planned: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...plan,
         services: {
           ...plan.services,
@@ -536,7 +536,7 @@ describe("provider-lando applied state persistence", () => {
   test("listAppliedPlans enumerates persisted plans including the global app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const globalPlan: AppPlan = makeAppliedAppPlanFixture({
+      const globalPlan: AppliedAppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("global"),
         name: "global",

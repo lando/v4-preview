@@ -1,5 +1,5 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse } from "./engine-api.ts";
@@ -24,8 +24,8 @@ type AdoptionInput = {
 
 /** Only a prior applied plan supplies candidates; inventory intent never does. */
 export const adoptLegacyDataRoot = Effect.fn("DataRootAdoption.adopt")(function* (
-  plan: AppPlan,
-  previous: AppPlan | undefined,
+  plan: AppPlanBase,
+  previous: AppPlanBase | undefined,
   input: AdoptionInput,
 ) {
   const owner = planAppIdentity(plan);

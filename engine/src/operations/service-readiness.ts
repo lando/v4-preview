@@ -1,5 +1,5 @@
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { HealthcheckRunnerShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { ServiceReadiness } from "@lando/sdk/services";
 import { Duration, Effect, Fiber, Layer, Ref, Result } from "effect";
@@ -15,7 +15,7 @@ export { inspectAppliedService, inspectServiceRunning } from "./service-readines
 
 export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(function* (options: {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
   readonly runner?: HealthcheckRunnerShape;

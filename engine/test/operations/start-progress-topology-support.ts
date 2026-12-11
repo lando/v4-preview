@@ -11,19 +11,21 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  AppPlan as AppPlanSchema,
+  type AppPlanBase,
   type AppRef,
-  type AppliedAppPlan,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
   type ApplyOptions,
+  type BuildAppOptions,
+  type BuildOptions,
   BuildOrchestrator,
   type DataMover,
   EventService,
@@ -38,8 +40,10 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import {
+  type AppliedStateSource,
   TestRouterService,
   TestRuntimeProvider,
+  type TestRuntimeProviderRegistryOverrides,
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
@@ -58,6 +62,13 @@ import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
 const providerId = ProviderId.make("lando");
+
+type RegistryMember<K extends keyof RuntimeProviderRegistry["Service"]> =
+  RuntimeProviderRegistry["Service"][K];
+/** Applied-state overrides accept any plan a test holds; the registry double records its applied view. */
+type AppliedStateOverride<K extends keyof TestRuntimeProviderRegistryOverrides> = NonNullable<
+  TestRuntimeProviderRegistryOverrides[K]
+>;
 
 const capabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
@@ -89,7 +100,7 @@ export const web: ServicePlan = makeServicePlanFixture({
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
 process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const { events: _events, ...planWithoutEvents } = makeExecutableAppPlanFixture({
+export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),
   name: "test-start",
   slug: "test-start",
@@ -103,7 +114,6 @@ const { events: _events, ...planWithoutEvents } = makeExecutableAppPlanFixture({
   primaryService: web.name,
   services: { [web.name]: web },
 });
-export const plan: AppPlan = planWithoutEvents;
 
 export const byTag = <T extends LandoEvent["_tag"]>(events: ReadonlyArray<LandoEvent>, tag: T) =>
   events.filter((event): event is Extract<LandoEvent, { readonly _tag: T }> => event._tag === tag);
@@ -113,10 +123,6 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
     .map((event) => event.parentId)
     .filter((parentId) => parentId.startsWith("start-"));
 
-/** Round-trips a plan through JSON the way provider applied state does, dropping Landofile events. */
-export const appliedPlanRecord = ({ events: _events, ...plan }: AppPlan): AppPlan =>
-  Schema.decodeUnknownSync(AppPlanSchema)(JSON.parse(JSON.stringify(Schema.encodeSync(AppPlanSchema)(plan))));
-
 export const makeHarness = (
   options: {
     readonly plannedApp?: AppPlan;
@@ -125,13 +131,13 @@ export const makeHarness = (
     /**
      * When omitted, placement uses `resolveAppliedPlan`. Pass `[]` to model no applied user app.
      */
-    readonly appliedPlans?: ReadonlyArray<AppPlan & Pick<AppliedAppPlan, "engineIdentity">>;
+    readonly appliedPlans?: ReadonlyArray<AppliedStateSource>;
     readonly providerOverrides?: Partial<RuntimeProviderShape>;
-    readonly selectProvider?: (target?: AppPlan | ProviderId) => Effect.Effect<RuntimeProviderShape>;
-    readonly resolveAppliedPlan?: typeof RuntimeProviderRegistry.Service.resolveAppliedPlan;
-    readonly resolveTeardownEvidence?: typeof RuntimeProviderRegistry.Service.resolveTeardownEvidence;
-    readonly resourceOwnership?: typeof RuntimeProviderRegistry.Service.resourceOwnership;
-    readonly readAppliedPlanStrict?: typeof RuntimeProviderRegistry.Service.readAppliedPlanStrict;
+    readonly selectProvider?: (target?: AppPlanBase | ProviderId) => Effect.Effect<RuntimeProviderShape>;
+    readonly resolveAppliedPlan?: AppliedStateOverride<"resolveAppliedPlan">;
+    readonly resolveTeardownEvidence?: AppliedStateOverride<"resolveTeardownEvidence">;
+    readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
+    readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
     readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderUnavailableError>;
     /** Container-level outcome a fake apply reports; absent means the provider cannot report one. */
@@ -143,13 +149,13 @@ export const makeHarness = (
     readonly destroyEffect?: Effect.Effect<void, ProviderUnavailableError>;
     readonly onRemoveRoutes?: () => void;
     readonly afterApplyRoutes?: Effect.Effect<void>;
-    readonly onPrepareFileSync?: (plan: AppPlan) => void;
+    readonly onPrepareFileSync?: (plan: AppPlanBase) => void;
     readonly preparedFileSyncTargets?: (
-      plan: AppPlan,
+      plan: AppPlanBase,
     ) => ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>;
-    readonly onBuild?: (plan: AppPlan, options?: { readonly refresh?: boolean }) => void;
-    readonly buildResult?: (plan: AppPlan) => AppPlan;
-    readonly onBuildApp?: (plan: AppPlan, options?: { readonly force?: boolean }) => void;
+    readonly onBuild?: (plan: AppPlanBase, options?: { readonly refresh?: boolean }) => void;
+    readonly buildResult?: <P extends AppPlanBase>(plan: P) => P;
+    readonly onBuildApp?: (plan: AppPlanBase, options?: { readonly force?: boolean }) => void;
     readonly onPublish?: (event: LandoEvent) => Effect.Effect<void, EventError>;
     readonly providerCanPrepareFileSync?: boolean;
     readonly providerCanInspectFileSync?: boolean;
@@ -258,7 +264,7 @@ export const makeHarness = (
     ...(options.providerCanPrepareFileSync === false
       ? {}
       : {
-          prepareFileSyncTargets: (syncPlan: AppPlan) =>
+          prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
             Effect.sync(() => {
               options.onPrepareFileSync?.(syncPlan);
               return {
@@ -378,7 +384,7 @@ export const makeHarness = (
   // What a provider really hands back: a decoded record, never the planner's object, with no events.
   const resolveUserAppliedPlan =
     options.resolveAppliedPlan ?? (() => Effect.succeed(appliedPlanRecord(plannedApp)));
-  const selectProvider = (target?: AppPlan | ProviderId) => {
+  const selectProvider = (target?: AppPlanBase | ProviderId) => {
     const select = options.selectProvider;
     return select === undefined
       ? Effect.succeed(provider)
@@ -517,12 +523,14 @@ export const makeHarness = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (appPlan, buildOptions) =>
+        // The orchestrator contract is generic over the plan it is handed; this double returns the
+        // same plan kind it received so a desired plan stays desired through a build.
+        build: <P extends AppPlanBase>(appPlan: P, buildOptions?: BuildOptions) =>
           Effect.sync(() => {
             options.onBuild?.(appPlan, buildOptions);
             return options.buildResult?.(appPlan) ?? appPlan;
           }),
-        buildApp: (appPlan, buildAppOptions) =>
+        buildApp: <P extends AppPlanBase>(appPlan: P, buildAppOptions?: BuildAppOptions) =>
           Effect.sync(() => {
             options.onBuildApp?.(appPlan, buildAppOptions);
           }),

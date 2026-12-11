@@ -11,9 +11,9 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-
 import { globalObserveProviderId } from "../global-app/placement.ts";
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { routeOwnerFromGlobalTeardown, routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import {
   republishRetainedRoutes,
@@ -271,7 +271,8 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
         volumesRemoved: { ...noVolumesRemoved },
         containers: [],
       });
-    const target = {
+    const target: ResolvedAppTarget = {
+      phase: "applied",
       plan: resolved.evidence.plan,
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),

@@ -15,7 +15,7 @@ import {
   definePlugin,
 } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncEngineCapabilities as FileSyncEngineCapabilitiesType,
   type FileSyncEventChunk,
   type FileSyncSessionFilter,
@@ -96,7 +96,7 @@ export interface MakeFileSyncEngineOptions {
     | undefined;
   readonly availability?: Effect.Effect<boolean, FileSyncError>;
   readonly bindPreparedTargets?: (
-    plan: AppPlan,
+    plan: AppPlanBase,
     targets: ReadonlyArray<PreparedFileSyncTarget>,
   ) => Effect.Effect<
     FileSyncEngineShape & { readonly boundApp: FileSyncSessionSpec["app"] },

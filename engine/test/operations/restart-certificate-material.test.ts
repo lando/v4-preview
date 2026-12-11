@@ -14,9 +14,11 @@ import { makeLandoPaths } from "@lando/paths";
 import type { CertificatePair } from "@lando/sdk/certificates";
 import {
   type AppPlan,
+  type AppliedAppPlan,
   CertificateName,
   PortablePath,
   type ServicePlan,
+  appliedPlanRecord,
   landoAppNetworkName,
   landoSharedNetworkName,
 } from "@lando/sdk/schema";
@@ -93,15 +95,15 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
       primaryService: plan.primaryService,
     });
     const realized = serviceWithArtifact(declared, { providerId: plan.provider, ref: "node:22-alpine" });
-    const { events: _events, ...recordedDesired } = desired;
-    const applied: AppPlan = {
+    const recordedDesired = appliedPlanRecord(desired);
+    const applied: AppliedAppPlan = {
       ...recordedDesired,
       services: { [web.name]: realized },
     };
 
     // Given: the running container was created from the plan start stamped with the rootA pair
     const started = await Effect.runPromise(
-      prepareServiceCertificates(applied).pipe(
+      prepareServiceCertificates({ ...desired, services: applied.services }).pipe(
         Effect.map((prepared) => prepared.plan),
         Effect.provide(certificates),
       ),

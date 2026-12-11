@@ -4,7 +4,7 @@ import { FileIoError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
@@ -37,7 +37,7 @@ const plan = makeAppliedAppPlanFixture({
   services: {},
 });
 /** A plan recorded at `at`, the way every current build records it. */
-const planAt = (at: string): AppPlan =>
+const planAt = (at: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     ...plan,
     root: AbsolutePath.make(at),

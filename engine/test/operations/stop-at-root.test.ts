@@ -10,6 +10,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type BringDownOutcome,
   type ContainerDisposition,
   FileSyncSessionRef,
@@ -21,6 +23,7 @@ import {
   type VolumeInfo,
   type VolumeRef,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   AppliedOrphanGroup,
@@ -81,7 +84,7 @@ const planAt = (root: string, provider = providerId) =>
   });
 
 const acceleratedPlanAt = (root: string): AppPlan =>
-  withAcceleratedBind({ ...planAt(root), services: { [web.name]: web } }, web.name, {
+  withAcceleratedBind({ ...planAt(root), events: {}, services: { [web.name]: web } }, web.name, {
     type: "bind",
     source: AbsolutePath.make(root),
     target: PortablePath.make("/app"),
@@ -125,13 +128,13 @@ const invalidLandofile = new LandofileValidationError({
 });
 
 const makeHarness = (input: {
-  readonly appliedPlan?: AppPlan;
+  readonly appliedPlan?: AppliedAppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly ownership?: ReadonlyArray<ResourceOwnership>;
   readonly volumes?: readonly VolumeInfo[];
   readonly shutdownObservation?: ServiceShutdownObservation;
 }) => {
-  const destroyCalls: AppPlan[] = [];
+  const destroyCalls: AppPlanBase[] = [];
   const calls: string[] = [];
   const removalAttempts: Array<{ readonly service: string; readonly containerId: string | undefined }> = [];
   const removedVolumes: string[] = [];
@@ -152,7 +155,7 @@ const makeHarness = (input: {
     }),
     list: (_filter: ListFilter) => Effect.succeed([]),
     listVolumes: () => Effect.sync(() => [...volumes.values()]),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.sync((): BringDownOutcome => {
         if (target.plan !== undefined) destroyCalls.push(target.plan);
         const observations =
@@ -221,7 +224,7 @@ const makeHarness = (input: {
       );
     },
     list: Effect.succeed([providerId, otherProviderId]),
-    select: (target?: AppPlan | ProviderId) =>
+    select: (target?: AppPlanBase | ProviderId) =>
       Effect.succeed({
         ...provider,
         id: typeof target === "string" ? target : (target?.provider ?? provider.id),
@@ -558,7 +561,7 @@ describe("stopAppAtRoot", () => {
         }));
         const harness = makeHarness({
           volumes,
-          ...(applied ? { appliedPlan: plan } : {}),
+          ...(applied ? { appliedPlan: appliedPlanRecord(plan) } : {}),
           ...(observation === undefined ? {} : { shutdownObservation: observation }),
           ...(kind === "orphans" ? { orphans: [{ ...orphanGroup(root, ["web"], app.id), volumes }] } : {}),
           ...(kind === "owned" ? { ownership: [{ ...ownershipAt(root), appIds: [app.id] }] } : {}),
@@ -668,7 +671,7 @@ describe("stopAppAtRoot", () => {
           `withdrawOwnerRoutes:${app.id}`,
           "terminate:web-app-mount",
         ]);
-        expect(harness.destroyCalls).toEqual(kind === "applied" ? [plan] : []);
+        expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
           await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
@@ -677,7 +680,7 @@ describe("stopAppAtRoot", () => {
         expect(await Effect.runPromise(harness.listVolumes())).toEqual(volumes);
         expect(harness.removedVolumes).toEqual([]);
         expect(await Effect.runPromise(harness.readAppliedPlan())).toEqual(
-          kind === "applied" ? plan : undefined,
+          kind === "applied" ? appliedPlanRecord(plan) : undefined,
         );
       });
     },
@@ -694,7 +697,7 @@ describe("stopAppAtRoot", () => {
         const plan = acceleratedPlanAt(root);
         const app = { kind: "user" as const, id: plan.id, root: plan.root };
         const harness = makeHarness({
-          ...(kind === "applied" ? { appliedPlan: plan } : {}),
+          ...(kind === "applied" ? { appliedPlan: appliedPlanRecord(plan) } : {}),
           ...(kind === "orphans" ? { orphans: [orphanGroup(root, ["web"], app.id)] } : {}),
           ...(kind === "owned" ? { ownership: [{ ...ownershipAt(root), appIds: [app.id] }] } : {}),
         });

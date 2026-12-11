@@ -16,6 +16,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   PortablePath,
@@ -427,7 +428,7 @@ describe("@lando/core App-handle library contract", () => {
         ...baseProvider,
         capabilities: { ...baseProvider.capabilities, fileSyncTargets: "prepared-volume" },
         inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-        prepareFileSyncTargets: (syncPlan: AppPlan) =>
+        prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
           Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       });
       const activeSessions = await Effect.runPromise(

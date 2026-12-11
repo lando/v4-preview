@@ -7,7 +7,7 @@ import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podma
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -29,7 +29,7 @@ const servicePlan: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "busybox:1.37" },
 });
 
-const plan: AppPlan = makeAppliedAppPlanFixture({
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Podman Wait App",
   slug: "podman-wait-app",

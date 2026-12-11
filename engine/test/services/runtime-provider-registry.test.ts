@@ -6,7 +6,7 @@ import * as VerifiedDownloader from "@lando/http-client/downloader";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { NoProviderInstalledError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, GlobalConfig, ProviderId, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -76,7 +76,10 @@ const registryLayer = (
       Layer.succeed(GlobalConfigSources, { env: { ...process.env }, sources: { user: false, env: true } }),
     ),
     Layer.provideMerge(
-      Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+      Layer.succeed(
+        AppPlanSanitizer,
+        AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+      ),
     ),
     Layer.provideMerge(
       Layer.succeed(

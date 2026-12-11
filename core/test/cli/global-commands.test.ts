@@ -19,6 +19,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   LandofileShape,
   PluginManifest,
   PluginName,
@@ -27,6 +29,7 @@ import {
   type ServiceConfig,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   type AppPlanner,
@@ -115,7 +118,7 @@ interface InspectCall {
 interface ProviderCalls {
   readonly actions: Array<"apply" | "build">;
   readonly apply: Array<ApplyCall>;
-  readonly build: Array<AppPlan>;
+  readonly build: Array<AppPlanBase>;
   readonly buildOptions: Array<BuildOptions | undefined>;
   readonly destroy: Array<DestroyCall>;
   readonly removed: string[];
@@ -190,7 +193,7 @@ interface Harness {
   readonly events: Array<LandoEvent>;
 }
 
-const artifactRefs = (plan: AppPlan): ReadonlyArray<string> =>
+const artifactRefs = (plan: AppPlanBase): ReadonlyArray<string> =>
   Object.values(plan.services).flatMap((service) =>
     service.artifact?.kind === "ref" ? [service.artifact.ref] : [],
   );
@@ -313,7 +316,7 @@ const makeHarness = async (
     routesRemoved: [],
   };
   const events: Array<LandoEvent> = [];
-  let appliedPlan: AppPlan | undefined;
+  let appliedPlan: AppliedAppPlan | undefined;
   const runningServices = new Set<ServiceName>();
   const providerId = options.providerId ?? ProviderId.make("lando");
   const provider: RuntimeProviderShape = {
@@ -402,10 +405,12 @@ const makeHarness = async (
           return failed === undefined
             ? Effect.sync(() => {
                 for (const service of Object.values(plan.services)) runningServices.add(service.name);
-                appliedPlan = applyOptions.recordedPlan ?? {
-                  ...plan,
-                  services: { ...appliedPlan?.services, ...plan.services },
-                };
+                appliedPlan = appliedPlanRecord(
+                  applyOptions.recordedPlan ?? {
+                    ...plan,
+                    services: { ...appliedPlan?.services, ...plan.services },
+                  },
+                );
                 if (options.legacyBridge)
                   appliedPlan = {
                     ...appliedPlan,
@@ -535,7 +540,7 @@ const makeHarness = async (
     loadAppFeature: () => Effect.die("not used"),
   });
   const buildOrchestrator = BuildOrchestrator.of({
-    build: (plan: AppPlan, options?: BuildOptions) =>
+    build: <P extends AppPlanBase>(plan: P, options?: BuildOptions) =>
       Effect.sync(() => {
         calls.actions.push("build");
         calls.build.push(plan);
@@ -827,7 +832,7 @@ const applyGlobalDist = async (
       const registry = yield* RuntimeProviderRegistry;
       const provider = yield* registry.select(loaded.plan);
       yield* provider.apply(loaded.plan, { reconcile: false });
-      return loaded.plan;
+      return appliedPlanRecord(loaded.plan);
     }).pipe(Effect.scoped, Effect.provide(harness.layer)),
   );
   harness.calls.apply.length = 0;

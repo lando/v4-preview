@@ -1,4 +1,4 @@
-import { type AppPlan, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
 import { Result } from "effect";
 import type { ProcessStage, ServiceProcessIntent } from "./command-supervision.ts";
 import { CONTAINER_HELPER_PARK_EXECUTABLE, hasContainerHelperBind } from "./container-helper.ts";
@@ -48,7 +48,7 @@ export const parkedProcessIntent = (
  * would record a new data series and skip credential convergence without its server ever running.
  */
 export const parkRefusal = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   service: ServicePlan,
 ): "companion" | "completion-intent" | "database" | undefined => {
   if (clonedServiceParent(service) !== undefined) return "companion";

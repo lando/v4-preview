@@ -149,8 +149,8 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           events.publish(
             PostGlobalRebuildEvent.make({
               scope: "global",
-              app: globalAppRef(builtPlan),
-              plan: builtPlan,
+              app: globalAppRef(loaded.plan),
+              plan: loaded.plan,
               services: servicesRebuilt.map((service) => service.name),
               timestamp: now(),
             }),

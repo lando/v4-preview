@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { AppId, type AppPlan, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
-import { makeAppliedAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import {
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -20,25 +27,25 @@ import {
 } from "../../src/providers/applied-state-resolution.ts";
 import { plan as basePlan, makeHarness } from "./start-progress-topology-support.ts";
 
-const { events: _events, ...recordedBase } = basePlan;
-const plan = makeAppliedAppPlanFixture({
-  ...recordedBase,
+const plan: AppPlan = makeAppPlanFixture({
+  ...basePlan,
   identity: { appRoot: basePlan.root, ownerKey: appIdentityKey("owner", basePlan.root) },
   primaryService: basePlan.primaryService,
 });
 const user = { kind: "user" as const, id: plan.id, root: plan.root };
 const scratchId = "scratch-placement-test";
-const scratch: AppPlan = makeAppliedAppPlanFixture({
+const scratch: AppPlan = makeAppPlanFixture({
   ...plan,
   id: AppId.make(scratchId),
   extensions: { "@lando/core/scratch": { id: scratchId } },
   primaryService: plan.primaryService,
 });
+const appliedScratch = appliedPlanRecord(scratch);
 
 test.each(["start", "info", "logs", "stop", "destroy"] as const)(
   "%s keeps a user app independent from a mount-cwd scratch realization",
   async (operation) => {
-    const applied = [plan, scratch];
+    const applied = [appliedPlanRecord(plan), appliedScratch];
     const evidenceProviders = [
       { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed(applied) },
     ];
@@ -105,7 +112,11 @@ test.each(["start", "info", "logs", "stop", "destroy"] as const)(
 test("scratch teardown evidence selects only its own colocated applied plan", async () => {
   const other = { ...scratch, id: AppId.make("scratch-other") };
   const providers = [
-    { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed([plan, scratch, other]) },
+    {
+      ...makeTestRuntimeProvider(),
+      id: "lando",
+      appliedPlans: Effect.succeed([plan, scratch, other].map(appliedPlanRecord)),
+    },
   ];
   const evidence = await Effect.runPromise(
     resolveTeardownEvidence(plan.root, providers, {
@@ -113,7 +124,7 @@ test("scratch teardown evidence selects only its own colocated applied plan", as
       id: scratchId,
     }),
   );
-  expect(evidence).toEqual({ kind: "applied", plan: scratch });
+  expect(evidence).toEqual({ kind: "applied", plan: appliedScratch });
 });
 
 test("scratch-only evidence is not observed or torn down as a user app", async () => {
@@ -121,7 +132,7 @@ test("scratch-only evidence is not observed or torn down as a user app", async (
     {
       ...makeTestRuntimeProvider(),
       id: "lando",
-      appliedPlans: Effect.succeed([scratch]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(scratch)]),
     },
   ];
   expect(await Effect.runPromise(resolveAppliedPlanEvidence(plan.root, providers))).toBeUndefined();
@@ -133,7 +144,7 @@ test("user cleanup evidence excludes colocated scratch inventory and orphan reso
     {
       ...makeTestRuntimeProvider(),
       id: "lando",
-      appliedPlans: Effect.succeed([scratch]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(scratch)]),
       isAvailable: Effect.succeed(true),
       canCleanupOwnedResources: Effect.succeed(true),
       resourceOwnership: () =>
@@ -218,7 +229,14 @@ test.each([false, true])(
       expect(result).toMatchObject(
         crossProvider
           ? { _tag: "Failure", failure: { _tag: "AppPlacementError", realizedProviderId: "docker" } }
-          : { _tag: "Success", success: { plan, superseded: [old], realized: plan.provider } },
+          : {
+              _tag: "Success",
+              success: {
+                plan: appliedPlanRecord(plan),
+                superseded: [appliedPlanRecord(old)],
+                realized: plan.provider,
+              },
+            },
       );
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

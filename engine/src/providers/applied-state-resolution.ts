@@ -8,8 +8,8 @@ import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } f
 import {
   AbsolutePath,
   type AppId,
-  type AppPlan,
   type AppRef,
+  type AppliedAppPlan,
   type AppliedStateInventory,
   type EngineIdentity,
   ProviderId,
@@ -39,7 +39,7 @@ export type AppliedStateProvider = Pick<
 > & {
   readonly isAvailable: Effect.Effect<boolean, ProviderError>;
   readonly appliedStateInventory?: Effect.Effect<AppliedStateInventory, ProviderError>;
-  readonly readAppliedPlanStrict?: (id: AppId) => Effect.Effect<AppPlan | undefined, ProviderError>;
+  readonly readAppliedPlanStrict?: (id: AppId) => Effect.Effect<AppliedAppPlan | undefined, ProviderError>;
   readonly journalSlots?: (
     root: AbsolutePath,
   ) => Effect.Effect<readonly { readonly provider: string; readonly id: AppId }[]>;
@@ -257,7 +257,7 @@ const providerRecordEvidence = (
   provider: AppliedStateProvider,
   root: AbsolutePath,
   runtimeObserved: boolean,
-  plans: ReadonlyArray<AppPlan>,
+  plans: ReadonlyArray<AppliedAppPlan>,
 ) =>
   Effect.gen(function* () {
     const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
@@ -570,7 +570,7 @@ export const resolveAppliedPlanEvidence = (
   app?: Pick<AppRef, "kind" | "id">,
   lookup: AppliedPlanLookup = "ancestor",
   dataRoot?: string,
-): Effect.Effect<AppPlan | undefined, AppResolveError | ProviderError> =>
+): Effect.Effect<AppliedAppPlan | undefined, AppResolveError | ProviderError> =>
   collectEvidence(root, providers, lookup, app, false, dataRoot).pipe(
     Effect.map((evidence) => {
       switch (evidence.kind) {

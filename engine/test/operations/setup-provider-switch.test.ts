@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -51,7 +51,7 @@ const withSwitch = async (
     readonly destroys: BringDownOptions[];
     readonly globalApplied: () => boolean;
     readonly routeFile: string;
-    readonly user: AppPlan;
+    readonly user: AppliedAppPlan;
   }) => Promise<void>,
 ) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-"));
@@ -62,7 +62,7 @@ const withSwitch = async (
     await writeFile(routeFile, "retained dynamic configuration");
     const global = planAt(root, "global");
     const baseUser = planAt(AbsolutePath.make(join(dataRoot, "user")), "user-app");
-    const user: AppPlan = makeAppliedAppPlanFixture({
+    const user: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...baseUser,
       ...(input.scratch ? { extensions: { "@lando/core/scratch": { id: baseUser.id } } } : {}),
       routes:

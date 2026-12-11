@@ -58,7 +58,7 @@ export type SqlCommandDeps = SqlMover &
     readonly findAppliedSource?: (
       selector: { readonly id: string } | { readonly root: AbsolutePath },
     ) => Effect.Effect<
-      import("@lando/sdk/schema").AppPlan | undefined,
+      import("@lando/sdk/schema").AppPlanBase | undefined,
       import("@lando/sdk/services").ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
     >;
     readonly inspectSource: RuntimeProvider["Service"]["inspect"];

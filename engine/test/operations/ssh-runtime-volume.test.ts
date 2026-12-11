@@ -3,7 +3,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
 import type { MessageWarnEvent } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   EventService,
@@ -85,7 +85,7 @@ const registry = (state: "running" | "exited", selected: string[], providerId = 
     readAppliedPlanStrict: () => Effect.succeed(appliedGlobal),
     resolveAppliedPlan: () => Effect.succeed({ ...appliedGlobal, provider: providerId }),
     list: Effect.succeed([providerId]),
-    select: (selectedPlan?: AppPlan | ProviderId) => {
+    select: (selectedPlan?: AppPlanBase | ProviderId) => {
       selected.push(String(typeof selectedPlan === "string" ? selectedPlan : selectedPlan?.provider));
       return Effect.succeed({
         ...TestRuntimeProvider,
