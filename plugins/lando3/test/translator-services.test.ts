@@ -263,7 +263,7 @@ test("blocks an unknown type when it has no image", async () => {
   ]);
 });
 
-test("orders root hooks before user hooks when both are authored", async () => {
+test("sends root build hooks to the image and user build hooks to the prepare job", async () => {
   // Given / When
   const result = await translate(
     'services: {node: {type: "node:22", build: ["npm install"], build_as_root: ["mkdir /cache"]}}',
@@ -274,14 +274,34 @@ test("orders root hooks before user hooks when both are authored", async () => {
       services: {
         node: {
           type: "node:22",
-          build: { artifact: [{ run: "mkdir /cache", user: "root" }, { run: "npm install" }] },
+          build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "rewritten", keyPath: ["services", "node", "build"] },
+    { kind: "needs-review", keyPath: ["services", "node", "build"] },
   ]);
+});
+
+test("keeps build and run hooks beside a Lando 3 Dockerfile build", async () => {
+  // Given / When
+  const result = await translate(
+    "services:\n  appserver:\n    type: lando\n    meUser: www-data\n    services:\n      command: sleep infinity\n    overrides:\n      build: ./php\n    build_as_root:\n      - apt-get -y update\n    build:\n      - composer install\n    run:\n      - php artisan migrate\n",
+  );
+  // Then
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.appserver.build", {
+    context: "./php",
+    artifact: [{ run: "apt-get -y update", user: "root" }],
+    prepare: [{ run: "composer install", user: "www-data" }],
+    app: [{ run: "php artisan migrate", user: "www-data" }],
+  });
+  Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "needs-review", keyPath: ["services", "appserver", "build"] }),
+  );
 });
 
 test("resets a removed service when a higher layer disables it", async () => {
@@ -492,8 +512,8 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
                 user: "root",
                 run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
               },
-              { run: "echo user" },
             ],
+            prepare: [{ run: "echo user" }],
           },
         },
       },
@@ -501,7 +521,7 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["services", "database", "authentication"] },
-    { kind: "rewritten", keyPath: ["services", "database", "build"] },
+    { kind: "needs-review", keyPath: ["services", "database", "build"] },
   ]);
 });
 

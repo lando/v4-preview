@@ -1,0 +1,10 @@
+name: build-steps-prepare-mixed-users
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      prepare:
+        - run: apt-get update -y
+          user: root
+        - npm ci

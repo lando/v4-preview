@@ -1,24 +1,27 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, DEBUGGER_HOST_ALIAS, GlobalConfig, HOST_GATEWAY_TARGET } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { makeHarness, plan, runStart, web } from "./start-progress-topology-support.ts";
 
-const debuggerConsumer = (): AppPlan => ({
-  ...plan,
-  services: {
-    [web.name]: {
-      ...web,
-      hostAliases: [
-        { hostname: "host.lando.internal", ip: HOST_GATEWAY_TARGET },
-        { hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET },
-      ],
+const debuggerConsumer = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        hostAliases: [
+          { hostname: "host.lando.internal", ip: HOST_GATEWAY_TARGET },
+          { hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET },
+        ],
+      }),
     },
-  },
-});
+    primaryService: plan.primaryService,
+  });
 
 const withDebuggerConfig = <E, R>(layer: Layer.Layer<R, E>, host: string) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({ debugger: { host } });

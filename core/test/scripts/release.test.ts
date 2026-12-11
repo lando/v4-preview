@@ -2640,7 +2640,7 @@ describe("release orchestrator", () => {
       now: () => 0,
     });
 
-    // Then: dependency installation, compilation, and sanitization run normally.
+    // Then: dependency installation and compilation run normally.
     expect(commands).toEqual([
       ["bun", "install", "--frozen-lockfile", "--os=*", "--cpu=*"],
       ["bun", "run", "check:compiled-binary-notices"],
@@ -2655,7 +2655,6 @@ describe("release orchestrator", () => {
         "--minify",
         "--sourcemap=external",
       ],
-      ["bun", "run", "scripts/sanitize-compiled-binary.ts", "./dist/lando-linux-x64"],
     ]);
   });
 
@@ -2687,7 +2686,7 @@ describe("release orchestrator", () => {
       "6-schema-artifacts",
       "8-compile",
     ]);
-    expect(spawnStages.at(-2)?.cmd).toEqual([
+    expect(spawnStages.at(-1)?.cmd).toEqual([
       "bun",
       "run",
       "scripts/build-compiled-binary.ts",
@@ -2697,12 +2696,6 @@ describe("release orchestrator", () => {
       "./dist/lando-windows-x64.exe",
       "--minify",
       "--sourcemap=external",
-    ]);
-    expect(spawnStages.at(-1)?.cmd).toEqual([
-      "bun",
-      "run",
-      "scripts/sanitize-compiled-binary.ts",
-      "./dist/lando-windows-x64.exe",
     ]);
     expect(spawnStages.some(({ cmd }) => cmd.includes("linux-x64"))).toBe(false);
     expect(logs.some((line) => line.includes("10-sign"))).toBe(false);
@@ -2733,21 +2726,18 @@ describe("release orchestrator", () => {
     expect(compileCommands.map(({ cmd }) => cmd)).toEqual([
       ["bun", "install", "--frozen-lockfile", "--os=*", "--cpu=*"],
       ["bun", "run", "check:compiled-binary-notices"],
-      ...CI_PLATFORMS.flatMap((platform) => {
+      ...CI_PLATFORMS.map((platform) => {
         const outfile = `./dist/lando-${platform.id}${platform.id.startsWith("windows-") ? ".exe" : ""}`;
         return [
-          [
-            "bun",
-            "run",
-            "scripts/build-compiled-binary.ts",
-            "--target",
-            platform.bunTarget,
-            "--outfile",
-            outfile,
-            "--minify",
-            "--sourcemap=external",
-          ],
-          ["bun", "run", "scripts/sanitize-compiled-binary.ts", outfile],
+          "bun",
+          "run",
+          "scripts/build-compiled-binary.ts",
+          "--target",
+          platform.bunTarget,
+          "--outfile",
+          outfile,
+          "--minify",
+          "--sourcemap=external",
         ];
       }),
     ]);

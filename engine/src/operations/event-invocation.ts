@@ -3,7 +3,7 @@ import {
   LandofileEventLifecycleReentryError,
   ToolingCompileError,
 } from "@lando/sdk/errors";
-import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
+import type { AppId, AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Context, Effect, Option } from "effect";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../tooling/step-runner.ts";
@@ -12,7 +12,7 @@ import { eventStepFile } from "./event-step-identity.ts";
 export const MAX_EVENT_INVOCATION_DEPTH = 16;
 
 interface ActiveEventFrame {
-  readonly app: AppPlan["id"];
+  readonly app: AppId;
   readonly event: LandofileEventName;
   readonly file: string;
   readonly command?: string;

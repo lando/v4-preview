@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { AppResolveError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import { AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { AppId, ProviderId, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import type { AppliedStateProvider } from "../../src/providers/applied-state-resolution.ts";
@@ -11,7 +11,10 @@ import {
 } from "../../src/providers/applied-state-resolution.ts";
 import { plan } from "../operations/start-progress-topology-support.ts";
 
-const old = { ...plan, identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) } };
+const old = appliedPlanRecord({
+  ...plan,
+  identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
+});
 const renamed = { ...old, id: AppId.make("new-name"), name: "new-name" };
 const resolvers = [
   (root: AbsolutePath, providers: readonly AppliedStateProvider[]) =>
@@ -54,7 +57,9 @@ test.each([
       {
         ...TestRuntimeProvider,
         id: "docker",
-        appliedPlans: Effect.succeed([{ ...renamed, provider: ProviderId.make("docker") }]),
+        appliedPlans: Effect.succeed([
+          appliedPlanRecord({ ...renamed, provider: ProviderId.make("docker") }),
+        ]),
       },
     ]).pipe(Effect.flip),
   );

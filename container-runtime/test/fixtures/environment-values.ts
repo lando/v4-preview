@@ -2,11 +2,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type AppliedAppPlan,
+  type AppPlanBase,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
 import { ownedNetworkInspection } from "../network-inspection-fixture.ts";
@@ -17,42 +17,38 @@ const metadata = {
   source: "test",
   runtime: 4 as const,
 };
-export const service: ServicePlan = {
-  name: ServiceName.make("web"),
+
+export const service: ServicePlan = makeServicePlanFixture({
   type: "web",
   provider: ProviderId.make("docker"),
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata,
-  extensions: {},
-};
-export const plan: AppliedAppPlan = {
-  valueModel: 1,
+});
+const plan = makeExecutableAppPlanFixture({
   id: AppId.make("values"),
   name: "values",
   slug: "values",
   root: AbsolutePath.make("/tmp/lando-values"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
-export const withService = (value: ServicePlan): AppPlan => ({ ...plan, services: { [value.name]: value } });
+  primaryService: undefined,
+});
+
+export { plan };
+export const withService = (value: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    ...plan,
+    services: { [value.name]: value },
+    primaryService: plan.primaryService,
+  });
 export const legacyPlan = (): AppPlan => {
   const { valueModel: _marker, ...legacy } = plan;
   return legacy;
 };
 export const ctx = { providerId: "docker", remediation: "Retry.", env: {} };
 
-export const fakeEngine = (existing?: AppPlan, initiallyRunning = true) => {
+export const fakeEngine = (existing?: AppPlanBase, initiallyRunning = true) => {
   const calls: EngineHttpRequest[] = [];
   let exists = existing !== undefined;
   let running = initiallyRunning;

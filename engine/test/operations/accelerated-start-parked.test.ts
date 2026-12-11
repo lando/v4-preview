@@ -5,7 +5,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   beginOrResumeAcceleratedStart,
@@ -39,24 +39,28 @@ const plain = (name: ServiceName, extras: Pick<Partial<ServicePlan>, "dependsOn"
 const acceleratedWeb = acceleratedPlan.services[web.name];
 if (acceleratedWeb === undefined) throw new TypeError("fixture requires web");
 /** web waits for db and has a generated schedule companion. */
-const fullPlan = (withCompanion: boolean): AppPlan => ({
-  ...acceleratedPlan,
-  services: {
-    [db]: plain(db),
-    [web.name]: {
-      ...acceleratedWeb,
-      dependsOn: [{ service: db, condition: "service_started", required: true }],
+const fullPlan = (withCompanion: boolean): AppPlan =>
+  makeAppPlanFixture({
+    ...acceleratedPlan,
+    services: {
+      [db]: plain(db),
+      [web.name]: makeServicePlanFixture({
+        ...acceleratedWeb,
+        dependsOn: [{ service: db, condition: "service_started", required: true }],
+      }),
+      ...(withCompanion
+        ? {
+            [scheduler]: plain(scheduler, {
+              dependsOn: [{ service: web.name, condition: "service_started", required: true }],
+              provenance: {
+                [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "schedule", from: String(web.name) },
+              },
+            }),
+          }
+        : {}),
     },
-    ...(withCompanion
-      ? {
-          [scheduler]: plain(scheduler, {
-            dependsOn: [{ service: web.name, condition: "service_started", required: true }],
-            provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "schedule", from: String(web.name) } },
-          }),
-        }
-      : {}),
-  },
-});
+    primaryService: acceleratedPlan.primaryService,
+  });
 
 /** Records the journal a `lando start -s web --park` attempt writes, then stops before applying. */
 const pendingParkedAttempt = (desired: AppPlan) =>

@@ -33,6 +33,7 @@ describe("check-boundaries CLI", () => {
       "effect-idioms",
       "env-helper",
       "import-cycle",
+      "invocation-cwd",
       "machine-output",
       "managed-file",
       "network",

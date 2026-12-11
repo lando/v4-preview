@@ -1,17 +1,22 @@
 import { expect, test } from "bun:test";
 import { ArtifactBuildError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, AppliedAppPlan } from "@lando/sdk/schema";
 import {
   AbsolutePath,
   PortNumber,
   PortablePath,
   ServiceName,
+  appliedPlanRecord,
   landoNativeAppSlug,
   landoServiceStoreName,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { type ApplyOptions, BuildOrchestrator, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Result, Stream } from "effect";
 import { installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
 import { globalRebuild } from "../../src/operations/global-rebuild.ts";
@@ -32,7 +37,7 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
         if (base === undefined || siblingPlan === undefined) throw new TypeError("Missing fixture services");
         const store = "fixture-global-pg";
         const { sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...plain } = base;
-        const dbPlan = {
+        const dbPlan = makeServicePlanFixture({
           ...plain,
           type: "postgres",
           serviceTypeId: "postgres",
@@ -51,12 +56,14 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
               readOnly: false,
             },
           ],
-        } satisfies ServicePlan;
-        const target = {
+        });
+        if (dbPlan.connection === undefined) throw new TypeError("Missing fixture connection");
+        const target = makeExecutableAppPlanFixture({
           ...loaded.plan,
           services: { [db]: dbPlan },
           stores: [{ name: store, kind: "data", scope: "service" }],
-        } satisfies AppPlan;
+          primaryService: loaded.plan.primaryService,
+        });
         const prior =
           placement === "unrecorded"
             ? undefined
@@ -84,12 +91,14 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
           origin: "created" as const,
         };
         const calls = { commands: 0, bound: 0 };
-        const providerRecords: (AppPlan | undefined)[] = [];
+        const providerRecords: (AppliedAppPlan | undefined)[] = [];
         const run = yield* globalStart({ loaded: { ...loaded, plan: target } }).pipe(
           Effect.provideService(RuntimeProviderRegistry, {
             ...registry,
             appliedPlansFor: (root) =>
-              root === target.root && prior !== undefined ? Effect.succeed([prior]) : Effect.succeed([]),
+              root === target.root && prior !== undefined
+                ? Effect.succeed([appliedPlanRecord(prior)])
+                : Effect.succeed([]),
             select: (selector) =>
               registry.select(selector).pipe(
                 Effect.map((provider) => ({
@@ -165,7 +174,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         const fixture = RuntimeProviderRegistry.of({
           ...registry,
           appliedPlansFor: (root) =>
-            root === recorded.root ? Effect.succeed([recorded]) : Effect.succeed([]),
+            root === recorded.root ? Effect.succeed([appliedPlanRecord(recorded)]) : Effect.succeed([]),
           select: (target) =>
             registry.select(target).pipe(
               Effect.map((provider) => ({
@@ -232,7 +241,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         ...(kind === "legacy"
           ? [
               {
-                retired: result.recorded,
+                retired: appliedPlanRecord(result.recorded),
                 options: { containers: "remove", removeState: true, volumes: false },
               },
             ]

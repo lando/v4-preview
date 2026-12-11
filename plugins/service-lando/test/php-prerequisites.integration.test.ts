@@ -14,8 +14,8 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
-
 import { PHP_COMMON_EXTENSIONS, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import { PHP_COMPOSER } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
@@ -74,19 +74,15 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
       metadata,
       featureOverrides: new Map([[phpServiceFeature.id, phpServiceFeature]]),
     });
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: appId,
       name: String(appId),
       slug: String(appId),
       root: appRoot,
       provider: providerId,
       services: { [serviceName]: service },
-      routes: [],
-      stores: [],
-      fileSync: [],
       metadata: planMetadata,
-      extensions: {},
-    };
+    });
     const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
     const artifact = await buildArtifactWithSources(provider, {
       labels: { "dev.lando.test": crypto.randomUUID() },

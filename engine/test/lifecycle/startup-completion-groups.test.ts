@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ServiceStartError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRouterService, TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Deferred, Effect, Fiber } from "effect";
 import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
@@ -23,7 +23,7 @@ test.each([false, true])(
         timeoutSeconds: 10,
       },
     }));
-    const builtPlan: AppPlan = {
+    const builtPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: Object.fromEntries(services.map((s) => [s.name, s])),
       routes: [
@@ -31,11 +31,12 @@ test.each([false, true])(
           hostname: "one.test",
           service: ServiceName.make("one"),
           scheme: "http",
-          priority: 1,
+          priority: 2,
           backend: { service: ServiceName.make("one"), port: 3000, protocol: "http" },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     const entered = services.map(() => Deferred.makeUnsafe<void>());
     const gates = services.map(() => Deferred.makeUnsafe<void>());

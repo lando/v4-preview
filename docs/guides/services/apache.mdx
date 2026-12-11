@@ -67,6 +67,77 @@ services:
 
 An explicit `environment.APACHE_DOCUMENT_ROOT` still wins for custom setups. If you replace `command:` or `entrypoint:`, your launcher owns the Apache config too, and Lando generates no TLS listener or certificate request.
 
+## Enable `.htaccess` overrides
+
+Apache starts with `AllowOverride None` by default. Set `allowOverride: true` when your site uses `.htaccess` files or rewrite rules:
+
+```yaml
+services:
+  web:
+    type: apache
+    allowOverride: true
+```
+
+On the stock `httpd:2.4-alpine` image, Lando switches the generated directory block to `AllowOverride All` and loads `mod_rewrite` during the image build. Leave `allowOverride` out (or `false`) and Lando adds no rewrite build step. A custom `image:`, `build.context`, `command:`, or `entrypoint:` owns Apache's modules and configuration, so Lando rejects `allowOverride:` there during planning and lint.
+
+  <Scenario id="allow-override" render={false} reason="allowOverride enables AllowOverride All and mod_rewrite on stock Apache and is rejected with an authored command">
+    <Step name="plan-allow-override">
+      <UseFixture name="apache-demo" />
+      <Run runtime="library" displayCode="# Verify allowOverride planning and authored-command rejection" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = join(context.testDir, "apache-demo");
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: apache-allow-override",
+  "services:",
+  "  web:",
+  "    type: apache",
+  "    allowOverride: true",
+  "",
+].join("\n")));
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: appRoot,
+    plugins: { policy: "bundled-only" },
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const web = plan.services[ServiceName.make("web")];
+expect(web?.command).toContain("AllowOverride All");
+const steps = (web?.extensions["@lando/core/service-features"] as { readonly buildSteps?: ReadonlyArray<{ readonly id: string }> } | undefined)?.buildSteps ?? [];
+expect(steps.map((step) => step.id)).toContain("service-lando.apache:rewrite-module");
+
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: apache-allow-override",
+  "services:",
+  "  web:",
+  "    type: apache",
+  "    command: httpd-foreground",
+  "    allowOverride: true",
+  "",
+].join("\n")));
+const rejected = yield* context.runCli("lando app:config:lint --format=json");
+expect(rejected.exitCode).toBe(1);
+const lint = JSON.parse(rejected.stdout).result;
+expect(lint.valid).toBe(false);
+expect(lint.violations).toContainEqual(expect.objectContaining({
+  path: ["services", "web", "allowOverride"],
+}));
+}`} />
+    </Step>
+    <Step name="cleanup-allow-override">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Serve HTTPS from Apache
 
 A plain `type: apache` service with an HTTPS route gets a generated certificate and a TLS listener. Lando asks for the certificate because the route needs it, so the service needs no `certs:` key and adds no certificate-authority dependency to an HTTP-only service or an app with the router disabled. An explicit `certs: true` keeps its usual meaning and configures the TLS listener even without a route; `certs: false` or custom certificate material keeps plain Apache, with the router terminating TLS.

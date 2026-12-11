@@ -91,7 +91,7 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
         remediation: "Restore the original applied plan before retrying rotation.",
       }),
     );
-  const oldTarget = { plan: old, app: target.app, root: old.root };
+  const oldTarget: ResolvedAppTarget = { phase: "applied", plan: old, app: target.app, root: old.root };
   const disposal = yield* prepareDestroyFileSync(oldTarget, oldProvider).pipe(
     Effect.provideService(FileSyncEngine, oldEngine),
   );

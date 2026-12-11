@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import type { WaitDialect } from "../src/dialect.ts";
 import { dockerWaitDialect, libpodWaitDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
@@ -17,38 +18,20 @@ import { waitForExit, waitNativeContainer } from "../src/wait-for-exit.ts";
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("wait-for-exit-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00Z"),
-  source: "container-runtime/wait-for-exit.test.ts",
-  runtime: 4 as const,
-};
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Wait For Exit App",
   slug: "wait-for-exit-app",
   root: AbsolutePath.make("/tmp/wait-for-exit-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const target = { app: appId, service: serviceName };
 const ctx = { providerId: "docker", remediation: "Inspect the engine and retry.", env: {} } as const;
 

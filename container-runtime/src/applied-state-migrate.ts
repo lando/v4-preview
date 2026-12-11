@@ -21,8 +21,10 @@ import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
  * v17 replaces per-service primary flags with one optional plan-level service name.
  * v18 adds inline mounts: read-only files whose content the plan carries.
  * v19 adds optional parked services.
+ * v20 adds an optional bind syncOwner (a generated job's bind realized by another service's sync volume)
+ * and the generated-job file-sync policy reason.
  */
-export const APPLIED_STATE_VERSION = 19;
+export const APPLIED_STATE_VERSION = 20;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -266,7 +268,7 @@ const isAppId = Schema.is(Schema.toEncoded(AppId));
 const decodePlan = Schema.decodeUnknownOption(AppliedAppPlan);
 
 /**
- * State-store `onVersionMismatch` migrator for a single applied `AppPlan`.
+ * State-store `onVersionMismatch` migrator for a single applied `AppPlanBase`.
  * Receives the raw frame payload and stamped version; returns a decoded plan or
  * null when the shape cannot be converted (bucket treats null as absent).
  */
@@ -280,8 +282,8 @@ export const migrateAppliedPlanWithCoordinate = (
   // intent, v8 and v9 predate RouteText environment values, v11 predates the optional
   // plannedPort, v12 predates the optional RouteText part member, and v13 predates optional
   // service dataVersion. v14 predates the publicPort and scheme members, v15 predates the optional
-  // service dotenv, v17 predates inline mounts, and v18 predates parked services. These additions
-  // need no rewrite.
+  // service dotenv, v17 predates inline mounts, v18 predates parked services, and v19 predates bind
+  // sync owners and the generated-job reason. These additions need no rewrite.
   // No v5 record holds a Compose pull_policy knob, because no provider ever declared it.
   const initialized =
     fromVersion >= 3 ? raw : migrateAppliedInit(fromVersion === 1 ? migrateV1PlanRaw(raw) : raw);

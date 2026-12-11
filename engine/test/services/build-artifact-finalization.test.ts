@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   BuildOrchestrator,
   EventService,
@@ -13,8 +13,13 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Exit, Layer, Queue, Schema } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Exit, Layer, Queue } from "effect";
 import * as Builder from "../../src/services/build-orchestrator.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -28,36 +33,22 @@ test("queued skip publication defects remain cleanup diagnostics after task sett
     remediation: "Fix the image build.",
   });
   const defect = { operation: "publish-build-skip", detail: "event publisher failed" };
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "artifact-finalization",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("artifact-finalization"),
     name: "Artifact finalization",
     slug: "artifact-finalization",
-    root,
-    provider: "test",
+    root: AbsolutePath.make(root),
     services: Object.fromEntries(
       ["web", "queued"].map((name) => [
         name,
-        {
-          name,
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
           type: "test",
-          provider: "test",
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata: { resolvedAt: "2026-11-14T00:00:00Z", source: "artifact-finalization", runtime: 4 },
           ...(name === "queued" ? { provenance: { clonedBy: { feature: "test.clone", from: "web" } } } : {}),
-        },
+        }),
       ]),
     ),
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: "2026-11-14T00:00:00Z", source: "artifact-finalization", runtime: 4 },
+    primaryService: undefined,
   });
   const provider = { ...TestRuntimeProvider, buildArtifact: () => Effect.fail(failure) };
   const eventLayer = Layer.effect(

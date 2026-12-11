@@ -1,7 +1,7 @@
 import { raceJoined } from "@lando/sdk/command-result";
 import { HealthcheckTargetUnsupportedError, ProviderConfigError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HealthcheckPlan,
   type ServiceName,
   effectiveReadiness,
@@ -29,7 +29,7 @@ export const validateProbeTarget = (probe: HealthcheckPlan, service: ServiceName
 };
 
 export const validateHealthcheckExecution = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   executeReadinessAttempt?: ApplyOptions["executeReadinessAttempt"],
 ) {
   for (const service of Object.values(plan.services)) {

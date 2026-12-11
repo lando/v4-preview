@@ -4,7 +4,14 @@ import {
   type LandofileParseError,
   type LandofileVersionConstraintError,
 } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan, AppRef, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
+import type {
+  AbsolutePath,
+  AppPlan,
+  AppRef,
+  AppliedAppPlan,
+  LandofileShape,
+  LoadScopedLandofile,
+} from "@lando/sdk/schema";
 import { isLandoGlobalNativeSlug, normalizeAppSlug } from "@lando/sdk/schema";
 import type { LandofileService, UserLandofileError } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
@@ -20,18 +27,61 @@ import { loadLandofileLayers } from "./service.ts";
 
 const RESERVED_APP_IDS: ReadonlySet<string> = new Set(["global"]);
 
-export interface ResolvedAppTarget {
+export interface ResolvedAppTargetBase {
   /** Explicit selectors must never fall back to directory discovery during revalidation. */
   readonly source?: { readonly kind: "file"; readonly name: string } | { readonly kind: "inline" };
-  readonly plan: AppPlan;
   readonly root: AbsolutePath;
   readonly app: AppRef;
-  readonly landofile?: LoadScopedLandofile;
-  /** Set when `plan` was planned against its provider's live capabilities, which activation needs. */
+  /**
+   * Set when `plan` was planned against its provider's live capabilities for creation, which is
+   * what activation trusts.
+   */
   readonly capabilities?: "live";
 }
 
-export const userAppRef = (plan: AppPlan): AppRef => ({ kind: "user", id: plan.id, root: plan.root });
+/**
+ * A target whose plan was planned from a Landofile this invocation can still read. Its
+ * `events` and tooling are what lifecycle hooks run, so only this phase may run them.
+ */
+export interface DesiredAppTarget extends ResolvedAppTargetBase {
+  /**
+   * Never set. A desired target is the only arm without the discriminant, so callers ask
+   * `target.phase === "applied"` and every other comparison is a type error: a target built
+   * from a plan this invocation made is desired because it does not say otherwise.
+   */
+  readonly phase?: never;
+  readonly plan: AppPlan;
+  readonly landofile?: LoadScopedLandofile;
+}
+
+/**
+ * A target whose plan is the record a provider kept of realizing the app. The record
+ * describes topology for teardown; it never carries invocation-time event steps.
+ */
+export interface AppliedAppTarget extends ResolvedAppTargetBase {
+  readonly phase: "applied";
+  readonly plan: AppliedAppPlan;
+  /** A Landofile loaded at this root that is not the source of `plan`, when the caller read one. */
+  readonly landofile?: LoadScopedLandofile;
+}
+
+export type ResolvedAppTarget = DesiredAppTarget | AppliedAppTarget;
+
+export const userAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
+  kind: "user",
+  id: plan.id,
+  root: plan.root,
+});
+
+/**
+ * The same target carrying a plan derived from it (a selection slice, a build-stamped copy),
+ * keeping the phase and Landofile the caller resolved. Only a desired target has plans to
+ * derive, so rewriting an applied record's plan makes the result desired.
+ */
+export const withTargetPlan = (target: ResolvedAppTarget, plan: AppPlan): DesiredAppTarget => {
+  const { phase: _phase, ...base } = target;
+  return { ...base, plan };
+};
 
 export const assertUserAppIdNotReserved = (
   landofile: Pick<LandofileShape, "name">,

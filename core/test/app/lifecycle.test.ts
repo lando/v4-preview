@@ -8,6 +8,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
@@ -15,6 +17,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -31,7 +34,12 @@ import * as hostProxyWorker from "@lando/engine/subsystems/host-proxy/worker";
 import { stubContainerHelper } from "@lando/engine/testing/container-helper";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import type { BringDownOptions, FileSyncEngineShape } from "@lando/sdk/services";
-import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
@@ -39,73 +47,57 @@ import { lifecycleFileSyncPlugin } from "./lifecycle-file-sync-plugin.ts";
 
 const fixedDateTime = DateTime.makeUnsafe("2026-06-22T00:00:00Z");
 
-const metadata = {
-  resolvedAt: fixedDateTime,
-  source: "lifecycle.test",
-  runtime: 4 as const,
-};
-
-const webService: ServicePlan = {
-  name: ServiceName.make("web"),
+const webService: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make(TestRuntimeProvider.id),
   artifact: { kind: "ref", ref: "node:lts" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-
-const planWithFileSync = (root: string): AppPlan => ({
-  id: AppId.make("embedded-app"),
-  name: "embedded-app",
-  slug: "embedded-app",
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make(TestRuntimeProvider.id),
-  services: {
-    [webService.name]: {
-      ...webService,
-      mounts: [
-        {
-          type: "bind",
-          source: AbsolutePath.make(root),
-          target: PortablePath.make("/app"),
-          readOnly: false,
-          realization: "accelerated",
-          role: "app",
-          excludes: [],
-          includes: [],
-          mountKey: "app-mount",
-        },
-      ],
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [
-    {
-      engineId: "test",
-      session: {
-        app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
-        service: ServiceName.make("web"),
-        mountKey: "app-mount",
-        source: AbsolutePath.make(root),
-        target: { _tag: "volume", name: "embedded-app-web-app-mount", path: PortablePath.make("/app") },
-        mode: "two-way-safe",
-        excludes: [".git"],
-      },
-    },
-  ],
-  metadata,
-  extensions: {},
 });
+
+const planWithFileSync = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("embedded-app"),
+    name: "embedded-app",
+    slug: "embedded-app",
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make(TestRuntimeProvider.id),
+    services: {
+      [webService.name]: makeServicePlanFixture({
+        ...webService,
+        mounts: [
+          {
+            type: "bind",
+            source: AbsolutePath.make(root),
+            target: PortablePath.make("/app"),
+            readOnly: false,
+            realization: "accelerated",
+            role: "app",
+            excludes: [],
+            includes: [],
+            mountKey: "app-mount",
+          },
+        ],
+      }),
+    },
+    fileSync: [
+      {
+        engineId: "test",
+        session: {
+          app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
+          service: ServiceName.make("web"),
+          mountKey: "app-mount",
+          source: AbsolutePath.make(root),
+          target: { _tag: "volume", name: "embedded-app-web-app-mount", path: PortablePath.make("/app") },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+    primaryService: undefined,
+  });
 
 const planWithTwoFileSyncEntries = (root: string): AppPlan => {
   const plan = planWithFileSync(root);
@@ -114,10 +106,10 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
   if (first === undefined || service === undefined) {
     throw new Error("File-sync lifecycle fixture is missing its web service or app-mount session");
   }
-  return {
+  return makeAppPlanFixture({
     ...plan,
     services: {
-      [webService.name]: {
+      [webService.name]: makeServicePlanFixture({
         ...service,
         mounts: [
           ...service.mounts,
@@ -130,7 +122,7 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
             mountKey: "mount-0",
           },
         ],
-      },
+      }),
     },
     fileSync: [
       first,
@@ -144,7 +136,8 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
         },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 type SessionFilter = Parameters<FileSyncEngineShape["listSessions"]>[0];
@@ -184,12 +177,12 @@ const matchingStoredSessions = (
   );
 
 const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape => {
-  let appliedPlan: AppPlan | undefined;
+  let appliedPlan: AppliedAppPlan | undefined;
   return RuntimeProvider.of({
     ...provider,
     capabilities: { ...provider.capabilities, fileSyncTargets: "prepared-volume" },
     appliedPlans: Effect.sync(() => (appliedPlan === undefined ? [] : [appliedPlan])),
-    prepareFileSyncTargets: (syncPlan: AppPlan) =>
+    prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
       Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
     inspectAppliedFileSync: () =>
       Effect.succeed(
@@ -208,7 +201,7 @@ const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape
       provider.apply(plan, options).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            appliedPlan = plan;
+            appliedPlan = appliedPlanRecord(options?.recordedPlan ?? plan);
           }),
         ),
       ),
@@ -767,7 +760,11 @@ describe("App handle managed lifecycle scopes", () => {
       const tracking = makeTrackingEngine();
       const base = planWithFileSync(dir);
       const worker = { ...webService, name: ServiceName.make("worker"), primary: false, endpoints: [] };
-      const plan: AppPlan = { ...base, services: { ...base.services, [worker.name]: worker } };
+      const plan: AppPlan = makeAppPlanFixture({
+        ...base,
+        services: { ...base.services, [worker.name]: worker },
+        primaryService: base.primaryService,
+      });
       const sizes = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {

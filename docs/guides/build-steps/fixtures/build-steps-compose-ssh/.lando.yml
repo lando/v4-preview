@@ -1,0 +1,12 @@
+# lando-lint: expect-invalid deliberate Compose build.ssh for build-steps guide
+name: build-steps-compose-ssh
+primary: app
+services:
+  app:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.20
+        RUN --mount=type=ssh git clone git@github.com:acme/private.git /opt/private
+      ssh:
+        - default

@@ -364,6 +364,11 @@ describe("AppPlanner home persistence and host reachability", () => {
           target: PortablePath.make(home.target),
           readOnly: false,
         },
+        expect.objectContaining({
+          type: "bind",
+          origin: "derived",
+          target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
       ]);
       expect(next.stores).toEqual([{ name: home.store, scope: "service", kind: "data" }]);
     });

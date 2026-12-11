@@ -1,7 +1,7 @@
 import { GpgAgentTransportError } from "@lando/sdk/errors";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   GPG_AGENT_SOCKET_NAME,
   type MountPlan,
   PortablePath,
@@ -23,10 +23,10 @@ const ownedTargets: ReadonlyArray<string> = [target, keyringTarget];
 
 export const serviceHasGpgAgentFeature = (service: ServicePlan): boolean =>
   Schema.is(Intent)(service.extensions[GPG_AGENT_PLAN_EXTENSION_KEY]);
-export const gpgAgentEligibleServices = (plan: AppPlan) =>
+export const gpgAgentEligibleServices = (plan: AppPlanBase) =>
   Object.values(plan.services).filter(serviceHasGpgAgentFeature);
 
-export const validateGpgAgentOverlay = (plan: AppPlan) =>
+export const validateGpgAgentOverlay = (plan: AppPlanBase) =>
   Effect.forEach(
     gpgAgentEligibleServices(plan),
     (service) => {
@@ -83,18 +83,18 @@ const stripService = (service: ServicePlan): ServicePlan => ({
   ),
 });
 
-export const stripGpgAgentOverlay = (plan: AppPlan): AppPlan => ({
+export const stripGpgAgentOverlay = (plan: AppPlanBase): AppPlanBase => ({
   ...plan,
   services: Object.fromEntries(
     Object.values(plan.services).map((service) => [service.name, stripService(service)]),
   ),
 });
 
-export const withGpgAgentOverlay = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const withGpgAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   session: OverlaySession,
   keyringDir: string,
-): Effect.fn.Return<AppPlan, GpgAgentTransportError> {
+): Effect.fn.Return<P, GpgAgentTransportError> {
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {
     if (!serviceHasGpgAgentFeature(service)) continue;

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { identityRedactor } from "@lando/sdk/command-result";
-import { AbsolutePath, AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 import { FakeEngineContractError } from "./support/fake-engine-state.ts";
@@ -21,18 +22,12 @@ test.each(["/unsupported", "/containers/helper/unsupported", "/volumes/data/unsu
 
 test("copying a file into a fake container makes its archive readable by the data plane", async () => {
   const engine = new FakeEngine().seedContainer("lando-parity--web");
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "parity",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("parity"),
     name: "parity",
     slug: "parity",
-    root: "/parity",
-    provider: "test",
+    root: AbsolutePath.make("/parity"),
     services: {},
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/parity/.lando.yml", runtime: 4 },
   });
   const target = { app: plan.id, service: ServiceName.make("web"), plan };
   const plane = makeProviderDataPlane({

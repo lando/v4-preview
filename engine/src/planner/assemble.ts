@@ -16,6 +16,7 @@ import {
   normalizeAppSlug,
 } from "@lando/sdk/schema";
 import {
+  type AppPlanPurpose,
   type AppPlannerError,
   CacheService,
   type PluginRegistry,
@@ -38,32 +39,18 @@ import { validateServiceDependencies } from "../services/dependency-validation.t
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
 import { resolveSecurityFeature } from "../services/network-inject.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
-import { GPG_AGENT_PLAN_EXTENSION_KEY, resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
-import {
-  HOST_PROXY_PLAN_EXTENSION_KEY,
-  hostProxyExtensionForCapabilities,
-} from "../subsystems/host-proxy/plan-extension.ts";
+import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
-import {
-  SSH_AGENT_PLAN_EXTENSION_KEY,
-  resolveSshAgentIntent,
-  sshAgentExtensionForIntent,
-} from "../subsystems/ssh/intent.ts";
+import { resolveSshAgentIntent, sshAgentExtensionForIntent } from "../subsystems/ssh/intent.ts";
 import { CORE_VERSION } from "../version.ts";
 import * as AppDefaults from "./app-defaults.ts";
+import { appPlanExtensions } from "./app-extensions.ts";
 import { appFeatureError } from "./app-feature-error.ts";
 import { planServiceDrafts } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
 import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
-import {
-  appFeatureCapabilityError,
-  assertAuthoredNetworksSupported,
-  assertComposeFieldsSupported,
-  assertComposeKnobsSupported,
-  providerAlternatives,
-  providerSatisfiesCapability,
-} from "./compose-capabilities.ts";
+import { providerAlternatives } from "./compose-capabilities.ts";
 import { loadComposeConfigFiles } from "./config-files.ts";
 import { validateConnectionValues } from "./connection-values.ts";
 import { adoptDotenvFiles } from "./dotenv.ts";
@@ -84,15 +71,11 @@ import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
 import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
+import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
+import { assertAgentSocketsCreateAdmission, assertPlanCreateAdmission } from "./plan-admission.ts";
 import { assertRoutesCertificateCoverable, decodeAppPlan } from "./plan-decode.ts";
 import { attachProjectFileSnapshot } from "./project-file-snapshot.ts";
-import {
-  agentSocketCapabilityErrors,
-  assertProjectUserSupported,
-  assertRouteNetworkingSupported,
-  assertServiceInitSupported,
-} from "./resource-capabilities.ts";
 import { validateRouteUrls } from "./route-url-validation.ts";
 import { resolvePlanRouter } from "./router-plan.ts";
 import { attachScanPlans } from "./scanner-plan.ts";
@@ -111,6 +94,8 @@ interface AssembleInput {
   readonly appRoot: string;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
+  /** Defaults to `create`. */
+  readonly purpose?: AppPlanPurpose;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -126,6 +111,7 @@ function* assemblePlan(
   known: KnownEventSetResolution,
 ): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
   const { landofile: authoredLandofile, kind, mode } = input;
+  const purpose = input.purpose ?? "create";
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
@@ -232,6 +218,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
+  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -270,6 +257,7 @@ function* assemblePlan(
             globalCas,
             fileSystem,
             paths: pathsService,
+            routeTrust: trust,
           })
         : undefined;
     const certsFeature =
@@ -300,14 +288,16 @@ function* assemblePlan(
       if (replacement !== undefined)
         applicationConfigs.set(feature.index, { _tag: "Materialized", config: replacement.config ?? {} });
     }
-    for (const error of agentSocketCapabilityErrors(provider, providerCapabilities, {
-      name,
+    yield* assertAgentSocketsCreateAdmission({
+      purpose,
+      provider,
+      capabilities: providerCapabilities,
+      service: name,
       hostSsh:
         sshAgentIntent.mode === "host" &&
         prepared.features.some((feature) => feature.id === SSH_AGENT_FEATURE_ID),
       gpgForward: gpgAgentIntent.forward && resolution.base === "lando",
-    }))
-      yield* Effect.fail(error);
+    });
     resolvedServices.push({
       routes,
       name,
@@ -403,18 +393,23 @@ function* assemblePlan(
       yield* assertRoutesCertificateCoverable(appRoot, cached.routes);
       yield* validateServiceProbes(cached);
       if (cached.fileSync.length > 0) yield* selectFileSyncEngine;
-      yield* assertAuthoredNetworksSupported(provider, providerCapabilities, cached.networking);
       yield* validateServiceDependencies(appRoot, cached.services);
-      yield* assertComposeKnobsSupported(capabilityContext, cached.services);
-      yield* assertServiceInitSupported(provider, providerCapabilities, cached.services);
-      yield* assertComposeFieldsSupported(capabilityContext, cached);
-      yield* assertProjectUserSupported(provider, providerCapabilities, cached.services);
+      // An entry is purpose-free because planning derives the same fields for either purpose: the
+      // reading caller's purpose decides which capability refusals this plan must pass.
+      const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
+      yield* assertPlanCreateAdmission({
+        purpose,
+        capabilityContext,
+        plan: { ...cached, events: cachedEvents },
+        activations: preparedApp.activations,
+        routerEnabled,
+      });
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
           attachResolutionTooling(proven, toolingResolution),
           executableSites,
-          compileEffectiveEvents({ ...eventContext, services: cached.services }),
+          cachedEvents,
         ),
         resolvedServices,
       );
@@ -445,16 +440,6 @@ function* assemblePlan(
     appRoot,
     appSlug,
   });
-  const activatedFeatureIds = new Set(appFeatureResult.activatedFeatures.map((entry) => entry.id));
-  for (const capability of appFeatureResult.requires.providerCapabilities) {
-    if (providerSatisfiesCapability(providerCapabilities, capability)) continue;
-    const offending = appFeatures.find(
-      (entry) =>
-        activatedFeatureIds.has(entry.id) &&
-        (entry.definition.requires?.providerCapabilities ?? []).includes(capability),
-    );
-    yield* Effect.fail(appFeatureCapabilityError(provider, offending?.id ?? "appFeatures", capability));
-  }
   const finalized = yield* finalizeServices({
     manifests,
     configs: landofile.configs,
@@ -478,17 +463,13 @@ function* assemblePlan(
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),
     fileSystem,
+    localCaSource: localCaSource(trust, leafLocation),
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
       new Error(`Elected primary service ${primary} is missing from the assembled plan.`),
     );
   yield* router.requireRoutable(finalized.routes.length, provider, hostProvider);
-  yield* assertRouteNetworkingSupported(
-    provider,
-    providerCapabilities,
-    routerEnabled && finalized.routes.length > 0,
-  );
   const networking = yield* planNetworking({
     landofile,
     provenance: landofileProvenance,
@@ -501,19 +482,17 @@ function* assemblePlan(
     resolvedServices,
     clones: cloned,
   });
-  const hostProxyExtension = hostProxyExtensionForCapabilities(providerCapabilities);
-  const composeProjectExtension = {
-    ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    ...(landofile.secrets === undefined ? {} : { secrets: landofile.secrets }),
-    ...Object.fromEntries(Object.entries(landofile).filter(([key]) => key.startsWith("x-"))),
-  };
   const requiredGlobalServices = [
     ...router.globalServices(finalized.routes.length),
     ...appFeatureResult.requires.globalServices,
   ];
+  // Events are part of a desired plan, so they are compiled before the strict decode rather than
+  // grafted onto the decoded result: `CurrentExecutableAppPlan` must see them in the plan it parses.
+  const compiledEvents = compileEffectiveEvents({ ...eventContext, services: finalized.services });
   const plan = attachCompiledInvocationPlan(
     attachResolutionTooling(
       yield* decodeAppPlan(appRoot, {
+        events: compiledEvents,
         id: appId,
         valueModel: 1,
         name: appName,
@@ -530,14 +509,12 @@ function* assemblePlan(
         fileSync: finalized.fileSync,
         fileSyncPolicy: finalized.fileSyncPolicy,
         metadata: encodedMetadata,
-        extensions: {
-          [SSH_AGENT_PLAN_EXTENSION_KEY]: sshAgentExtension,
-          [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: gpgAgentIntent.forward },
-          ...(hostProxyExtension === undefined
-            ? {}
-            : { [HOST_PROXY_PLAN_EXTENSION_KEY]: hostProxyExtension }),
-          ...(Object.keys(composeProjectExtension).length === 0 ? {} : { compose: composeProjectExtension }),
-        },
+        extensions: appPlanExtensions({
+          landofile,
+          sshAgent: sshAgentExtension,
+          gpgForward: gpgAgentIntent.forward,
+          capabilities: providerCapabilities,
+        }),
         ...(requiredGlobalServices.length === 0
           ? {}
           : { requires: { globalServices: [...new Set(requiredGlobalServices)] } }),
@@ -550,16 +527,18 @@ function* assemblePlan(
       toolingResolution,
     ),
     executableSites,
-    compileEffectiveEvents({ ...eventContext, services: finalized.services }),
+    compiledEvents,
   );
-  yield* assertComposeKnobsSupported(capabilityContext, plan.services);
+  yield* assertPlanCreateAdmission({
+    purpose,
+    capabilityContext,
+    plan,
+    activations: preparedApp.activations,
+    routerEnabled,
+  });
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
-  yield* assertServiceInitSupported(provider, providerCapabilities, plan.services);
-  yield* assertAuthoredNetworksSupported(provider, providerCapabilities, plan.networking);
   yield* validateServiceProbes(plan);
-  yield* assertComposeFieldsSupported(capabilityContext, plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
-  yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
   if (
     planCache !== undefined &&
     input.readOnly !== true &&

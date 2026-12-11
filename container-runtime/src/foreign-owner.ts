@@ -1,4 +1,4 @@
-import { type AppPlan, landoOwnedNetworkNames } from "@lando/sdk/schema";
+import { type AppPlanBase, landoOwnedNetworkNames } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
@@ -16,8 +16,8 @@ import { serviceContainerName } from "./plan.ts";
  * another app's ownership fails with the refusal naming that app's root, before any mutation.
  */
 export const refuseOtherAppsResources = Effect.fn("RuntimeProvider.refuseOtherAppsResources")(function* (
-  plan: AppPlan,
-  previous: AppPlan | undefined,
+  plan: AppPlanBase,
+  previous: AppPlanBase | undefined,
   options: {
     readonly api?: {
       readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;

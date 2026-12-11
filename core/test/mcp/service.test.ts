@@ -9,6 +9,7 @@ import type { McpServeOptions } from "@lando/sdk/schema";
 import {
   EventService,
   type EventServiceShape,
+  HostEnvironment,
   type LandoEvent,
   RuntimeCwd,
   StreamFrameSink,
@@ -632,12 +633,16 @@ describe("McpService.serve", () => {
     expect(replies[0]).toMatchObject({ ok: true, result: { ok: false } });
   });
 
-  test("resolves command runtime cwd from per-call appPath", async () => {
-    const command = spec("app:info", () => RuntimeCwd.pipe(Effect.map((cwd) => ({ cwd }))));
+  test("resolves command runtime cwd from per-call appPath and captures session environment", async () => {
+    const command = spec("app:info", () =>
+      Effect.gen(function* () {
+        return { cwd: yield* RuntimeCwd, marker: (yield* HostEnvironment)?.LANDO_PATH_PROBE };
+      }),
+    );
     const config: McpRuntimeConfigShape = {
       builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       cwd: process.cwd(),
-      env: { ...process.env },
+      env: { ...process.env, LANDO_PATH_PROBE: "captured" },
       commandEntries: [{ kind: "command" as const, spec: command } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
       apps: testAppGenerations(Layer.succeed(RuntimeCwd, "/session-root")),
@@ -661,7 +666,7 @@ describe("McpService.serve", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({
       ok: true,
-      result: { envelope: { ok: true, result: { cwd: "/per-call-root" } } },
+      result: { envelope: { ok: true, result: { cwd: "/per-call-root", marker: "captured" } } },
     });
   });
 

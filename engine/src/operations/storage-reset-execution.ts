@@ -1,6 +1,6 @@
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type ServiceName,
   type VolumeCreationFact,
@@ -22,14 +22,14 @@ import {
 import type { PrepareUpgrade } from "./upgrade-restore-points.ts";
 
 export type ResetApplyOptions = {
-  readonly volumeBaseline?: AppPlan;
+  readonly volumeBaseline?: AppPlanBase;
   readonly onVolumeCreated: (fact: VolumeCreationFact) => Effect.Effect<void>;
 };
 
 type StorageResetExecution<A, E, R> = {
   readonly storageReset: AdmittedStorageReset;
-  readonly plan: AppPlan;
-  readonly appliedPlan: AppPlan | undefined;
+  readonly plan: AppPlanBase;
+  readonly appliedPlan: AppPlanBase | undefined;
   readonly services: ReadonlyArray<ServiceName>;
   readonly app: AppRef;
   readonly signal: AbortSignal | undefined;

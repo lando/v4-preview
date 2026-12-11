@@ -14,14 +14,21 @@ import { makeLandoPaths } from "@lando/paths";
 import type { CertificatePair } from "@lando/sdk/certificates";
 import {
   type AppPlan,
+  type AppliedAppPlan,
   CertificateName,
   PortablePath,
   type ServicePlan,
+  appliedPlanRecord,
   landoAppNetworkName,
   landoSharedNetworkName,
 } from "@lando/sdk/schema";
 import { CertificateAuthority, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TEST_CERTIFICATES, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TEST_CERTIFICATES,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
@@ -74,21 +81,29 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
       realization: "passthrough" as const,
       origin: "service" as const,
     });
-    const declared: ServicePlan = {
+    const declared: ServicePlan = makeServicePlanFixture({
       ...web,
       certs: { cn: CertificateName.make("web.app.internal"), sans: [], caId: "fake" },
       mounts: [
         bind(leaf.certPath, "/etc/lando/certs/leaf/web.crt"),
         bind(leaf.keyPath, "/etc/lando/certs/leaf/web.key"),
       ],
-    };
-    const desired: AppPlan = { ...plan, services: { [web.name]: declared } };
+    });
+    const desired: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: declared },
+      primaryService: plan.primaryService,
+    });
     const realized = serviceWithArtifact(declared, { providerId: plan.provider, ref: "node:22-alpine" });
-    const applied: AppPlan = { ...desired, services: { [web.name]: realized } };
+    const recordedDesired = appliedPlanRecord(desired);
+    const applied: AppliedAppPlan = {
+      ...recordedDesired,
+      services: { [web.name]: realized },
+    };
 
     // Given: the running container was created from the plan start stamped with the rootA pair
     const started = await Effect.runPromise(
-      prepareServiceCertificates(applied).pipe(
+      prepareServiceCertificates({ ...desired, services: applied.services }).pipe(
         Effect.map((prepared) => prepared.plan),
         Effect.provide(certificates),
       ),

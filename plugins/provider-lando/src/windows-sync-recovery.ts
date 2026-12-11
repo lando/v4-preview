@@ -4,7 +4,7 @@ import { bringDownObservedContainer } from "@lando/container-runtime/service-lif
 import { sameRealpath } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ProviderError, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
@@ -57,7 +57,7 @@ const decode = <A, I>(schema: Schema.Codec<A, I>, body: string) =>
 export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesceRetainedWindowsSyncWriters")(
   function* (
     api: Api,
-    plan: AppPlan,
+    plan: AppPlanBase,
     targets: ReadonlyArray<RetainedWindowsSyncTarget>,
   ): Effect.fn.Return<void, ProviderError> {
     const ctx = { ...context, env: { ...process.env } };

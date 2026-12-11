@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ServiceNotReadyError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName, type ServiceRunObservation } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeFields, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Clock, DateTime, Deferred, Effect, Exit, Scope, Stream } from "effect";
 import { withRetainedSession } from "../../src/operations/retained-session.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
@@ -30,7 +30,12 @@ const health = {
   retries: 1,
   startPeriodSeconds: 30,
 } as const;
-const withHealth = (): AppPlan => ({ ...plan, services: { [web.name]: { ...web, healthcheck: health } } });
+const withHealth = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: makeServicePlanFixture({ ...web, healthcheck: health }) },
+    primaryService: plan.primaryService,
+  });
 const logs: RuntimeProviderShape["logs"] = () =>
   Stream.make({ service: web.name, stream: "stderr", line: "fatal startup problem" });
 const readinessError = (exit: Exit.Exit<unknown, unknown>): ServiceNotReadyError => {
@@ -41,7 +46,7 @@ const readinessError = (exit: Exit.Exit<unknown, unknown>): ServiceNotReadyError
 };
 
 test("delayed exit without a healthcheck fails start with evidence and retains the applied app", async () => {
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     routes: [
       {
@@ -53,7 +58,8 @@ test("delayed exit without a healthcheck fails start with evidence and retains t
         backend: { service: web.name, protocol: "http", port: 3000 },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   let destroyed = 0;
   let routesRemoved = 0;
   const inspected = Deferred.makeUnsafe<void>();

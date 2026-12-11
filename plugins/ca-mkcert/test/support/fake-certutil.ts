@@ -62,7 +62,8 @@ export const makeFakeCertutil = (
   return {
     service: {
       run: (input) => {
-        if (basename(input.cmd) !== "certutil") {
+        const tool = basename(input.cmd);
+        if (tool !== "certutil" && !(process.platform === "win32" && tool === "certutil.cmd")) {
           return options.fallback?.run(input) ?? Effect.die(new Error(`unexpected run: ${input.cmd}`));
         }
         if (input.timeoutMs === undefined) return Effect.die(new Error("certutil ran without a timeout"));

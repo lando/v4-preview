@@ -62,6 +62,10 @@ for (const fixture of fixtures) {
       return { lint, declaration: declarations[0] };
     }).pipe(Effect.provide(catalog), Effect.provide(testStateStoreLayer)),
   );
+  if (Result.isFailure(lint) && lint.failure._tag === "NotImplementedError") {
+    test.skip(`${fixture}: the planner refuses this configuration with NotImplementedError, which app:config:lint surfaces as a command failure, not a finding; the guide scenario share-storage-refused pins that refusal: ${lint.failure.message}`, () => {});
+    continue;
+  }
   if (Result.isSuccess(lint) && !lint.success.valid) {
     const reasons = lint.success.violations
       .filter((issue) => issue.severity === "error")

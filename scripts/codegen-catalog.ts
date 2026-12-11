@@ -162,6 +162,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "sdk-declarations",
+    ownership: "derived",
+    script: "build-sdk-declarations.ts",
+    workspace: "repo",
+  },
+  {
     id: "command-registry-manifest",
     ownership: "derived",
     script: "build-command-registry-manifest.ts",

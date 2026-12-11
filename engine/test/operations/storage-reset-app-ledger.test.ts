@@ -6,6 +6,7 @@ import {
 } from "@lando/sdk/command-result";
 import { EventError, VolumeOperationError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { RECREATED_DATA_VOLUME_CODE } from "../../src/lifecycle/recreated-volumes.ts";
 import { appLockTarget, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
@@ -183,16 +184,17 @@ test("aborting a reset waiting for its app lock leaves the existing volume and c
 
 test("a later generation change after one delete advises only inspection and ordinary start", async () => {
   const provider = resetProvider();
-  const wanted: AppPlan = {
+  const wanted: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: {
+      [db]: makeServicePlanFixture({
         ...database,
         mounts: [...database.mounts, volumeMount(webStore, "/extra")],
-      },
+      }),
     },
-  };
+    primaryService: desired.primaryService,
+  });
   const app = fixture({
     wanted,
     provider,
@@ -350,22 +352,24 @@ test("a reset warns about recreated kept storage, not the reset store even when 
   const provider = resetProvider();
   const kept = "shared-missing";
   const shared = volumeMount(kept, "/shared");
-  const prior: AppPlan = {
+  const prior: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: { ...database, mounts: [...database.mounts, shared] },
-      [queue]: { ...prerequisite, mounts: [...prerequisite.mounts, shared] },
+      [db]: makeServicePlanFixture({ ...database, mounts: [...database.mounts, shared] }),
+      [queue]: makeServicePlanFixture({ ...prerequisite, mounts: [...prerequisite.mounts, shared] }),
     },
     stores: [...desired.stores, { name: kept, kind: "data", scope: "service" }],
-  };
-  const wanted: AppPlan = {
+    primaryService: desired.primaryService,
+  });
+  const wanted: AppPlan = makeAppPlanFixture({
     ...prior,
     services: {
       ...prior.services,
-      [db]: { ...database, mounts: [volumeMount(dbStore, "/new-db"), shared] },
+      [db]: makeServicePlanFixture({ ...database, mounts: [volumeMount(dbStore, "/new-db"), shared] }),
     },
-  };
+    primaryService: prior.primaryService,
+  });
   const app = fixture({ wanted, prior, provider });
   await Effect.runPromise(Effect.scoped(provider.apply(desired, { reconcile: false })));
   expect(await app.generation(kept)).toBeUndefined();

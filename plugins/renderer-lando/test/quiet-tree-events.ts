@@ -27,6 +27,7 @@ const globalPlan = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata,
   extensions: {},
 };

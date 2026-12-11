@@ -1,7 +1,7 @@
 import { AppResolveError, FileSyncStopError } from "@lando/sdk/errors";
 import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type ContainerBringDownReceipt,
   type ServiceName,
@@ -77,7 +77,7 @@ export const selectedStopRefusal = (
 
 /** Containers of this app on this provider, matched by the plan's identity. */
 /** Observed containers of this app at its root on its provider, each addressable by native id. */
-export const ownedContainers = (plan: AppPlan, observed: ReadonlyArray<ServiceRuntimeInfo>) =>
+export const ownedContainers = (plan: AppPlanBase, observed: ReadonlyArray<ServiceRuntimeInfo>) =>
   observed.filter(
     (service) =>
       service.app === plan.id &&
@@ -91,7 +91,7 @@ export const ownedContainers = (plan: AppPlan, observed: ReadonlyArray<ServiceRu
  * A paused, restarting, departing, or unreadable container may still write, so it is not absent.
  */
 export const absentPlannedServices = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   observed: ReadonlyArray<ServiceRuntimeInfo>,
 ): ReadonlySet<string> => {
   const present = new Set(
@@ -109,7 +109,7 @@ const joinNames = (names: ReadonlyArray<string>): string => {
 };
 
 const warnRunningDependents = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   stopped: ReadonlySet<string>,
   running: ReadonlySet<string>,
 ) {
@@ -135,12 +135,12 @@ const warnRunningDependents = Effect.fnUntraced(function* (
 });
 
 const retireWorkersForRemaining = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   remaining: ReadonlySet<string>,
   provider: RuntimeProviderShape,
 ) {
-  const remainingPlan: AppPlan = {
+  const remainingPlan: AppPlanBase = {
     ...plan,
     services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => remaining.has(name))),
   };

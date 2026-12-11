@@ -144,6 +144,11 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "compose preserved path support uses published keys",
     provider.capabilities,
   );
+  yield* requireContract(
+    provider.capabilities.appNetworkAttach !== true || typeof provider.reconcileAppNetworks === "function",
+    "appNetworkAttach requires reconcileAppNetworks",
+    provider.capabilities,
+  );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
     yield* requireContract(
       (provider.capabilities as Readonly<Record<string, unknown>>)[key] !== undefined,
@@ -186,6 +191,21 @@ export const runProviderContract = Effect.fnUntraced(function* (
     isStream(provider.runStream({ image: "node:22-alpine", command: ["tar", "c"] })),
     "runStream is Stream-typed",
   );
+  yield* requireContract(
+    (provider.capabilities.ephemeralServiceRun === true) === (provider.runEphemeralService !== undefined),
+    "runEphemeralService is present exactly when capabilities.ephemeralServiceRun is true",
+    provider.capabilities.ephemeralServiceRun,
+  );
+  if (provider.runEphemeralService !== undefined)
+    yield* requireContract(
+      isStream(
+        provider.runEphemeralService(
+          { app: TEST_APP_ID, service: TEST_SERVICE_NAME, plan: testAppPlan },
+          { command: ["echo", "ok"] },
+        ),
+      ),
+      "runEphemeralService returns a Stream of stdio chunks",
+    );
   yield* requireContract(
     Effect.isEffect(provider.bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: true })),
     "bringDown is Effect-typed",

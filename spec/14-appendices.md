@@ -22,7 +22,7 @@ This part is reference material, not workflow. Keep it open while reading the ot
 | Exposed port | Endpoint |
 | Traefik middleware | Route filter |
 | Docker labels | Provider metadata |
-| Dockerfile | Sourcefile, or Containerfile in container-specific docs |
+| Dockerfile | Build specification (`ArtifactBuildSpec`) in core plans; `Dockerfile` in Compose authoring and container-provider docs |
 | Mutagen | File-sync engine; use the product name only in `@lando/file-sync-mutagen` docs and §10.6.2 |
 | Mutagen session | File-sync session |
 | Mutagen daemon | File-sync daemon; §10.6.2 alone uses “Mutagen daemon” canonically |

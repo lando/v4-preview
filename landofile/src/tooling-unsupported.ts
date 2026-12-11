@@ -50,6 +50,7 @@ const SUPPORTED_FLAG_KEYS = new Set([
   "description",
   "deprecated",
   "sensitive",
+  "prompt",
 ]);
 
 const SUPPORTED_ARG_KEYS = new Set([
@@ -60,6 +61,7 @@ const SUPPORTED_ARG_KEYS = new Set([
   "description",
   "deprecated",
   "sensitive",
+  "prompt",
 ]);
 
 /** A fragment may wrap any mapping in `!override`; the scan reads what it authors. */

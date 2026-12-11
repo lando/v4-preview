@@ -15,6 +15,7 @@ import {
 import { DateTime, Effect, Option, Result } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import type { UnavailableTeardownStep } from "./events.ts";
 
 type LandofileEventSource =
   | { readonly kind: "plan"; readonly plan: AppPlan }
@@ -91,27 +92,36 @@ export interface LandofileEventPlan {
   readonly skipLevel?: "info" | "warn";
 }
 
+/** A resolved event plan whose skip notice, if any, is published only by `announce`. */
+export interface PreparedLandofileEventPlan {
+  readonly resolved: LandofileEventPlan;
+  readonly announce: Effect.Effect<void, never, EventService>;
+}
+
 /**
  * The plan whose Landofile `events:` and `hostEvents` steps a lifecycle operation runs.
  *
- * A desired target (one resolved from a Landofile) already carries them. A target read back
- * from applied state carries none, because Landofile events come from the current Landofile
- * rather than from whatever was applied: this plans the Landofile at the applied root and
- * returns it when it still describes the applied app. Otherwise it publishes one notice and
- * returns the applied plan with no events, so the operation runs its lifecycle without
- * Landofile steps and reports that in its result.
+ * A desired target that still holds its Landofile already carries them. Every other target —
+ * one read back from applied state, or a desired target whose Landofile is no longer attached —
+ * plans the Landofile at its root and runs the resolved steps only when that Landofile still
+ * describes the same app and provider. Otherwise `announce` publishes one notice and the result
+ * is `skipped`, so an operation never claims it ran hooks it could not resolve. Preparing
+ * publishes nothing, so a caller can resolve the plan before it may emit events.
  */
-export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
+export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
 ): Effect.fn.Return<
-  LandofileEventPlan,
+  PreparedLandofileEventPlan,
   never,
-  AppPlanner | EventService | LandofileService | RuntimeProviderRegistry
+  AppPlanner | LandofileService | RuntimeProviderRegistry
 > {
-  if (target.landofile !== undefined) return { plan: target.plan, outcome: { status: "ran" } };
+  // Only a plan that still holds the Landofile it was planned from may claim its steps ran. A
+  // target marked applied keeps that field after teardown repoints its plan at the provider record.
+  if (target.phase !== "applied" && target.landofile !== undefined)
+    return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const source = yield* planLandofileEvents(target);
-  if (source.kind === "plan") return { plan: source.plan, outcome: { status: "ran" } };
-  const events = yield* EventService;
+  if (source.kind === "plan")
+    return { resolved: { plan: source.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const redaction = yield* Effect.serviceOption(RedactionService);
   const values = planRedactionValues(target.plan);
   // Without a redactor the loader text stays out of the notice rather than risk leaking a value.
@@ -127,55 +137,95 @@ export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
         ).redactString(source.detail)}`;
   const reason = `${source.reason}${detail}`;
   const body = `Skipping Landofile events for ${target.plan.name}: ${reason}.`;
-  const timestamp = DateTime.nowUnsafe();
-  if (source.level === "warn") {
-    yield* publishCommandWarnings([
-      {
-        code: "LANDO_EVENTS_SKIPPED",
-        message: body,
-        remediation:
-          "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
-        context: { app: String(target.plan.id), reason },
-      },
-    ]);
-  } else {
-    yield* events.publish(MessageInfoEvent.make({ body, timestamp })).pipe(Effect.ignore);
-  }
+  const announce =
+    source.level === "warn"
+      ? publishCommandWarnings([
+          {
+            code: "LANDO_EVENTS_SKIPPED",
+            message: body,
+            remediation:
+              "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
+            context: { app: String(target.plan.id), reason },
+          },
+        ])
+      : Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* events
+            .publish(MessageInfoEvent.make({ body, timestamp: DateTime.nowUnsafe() }))
+            .pipe(Effect.ignore);
+        });
   return {
-    plan: { ...target.plan, events: {} },
-    outcome: { status: "skipped", reason },
-    skipLevel: source.level,
+    resolved: {
+      plan: { ...target.plan, events: {} },
+      outcome: { status: "skipped", reason },
+      skipLevel: source.level,
+    },
+    announce,
   };
 });
 
-const skippedError = (reason: string, message: string) =>
-  new LandofileEventsSkippedError({
-    message,
-    reason,
-    remediation:
-      "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
-  });
+/** `prepareLandofileEventPlan`, publishing its skip notice right away. */
+export const resolveLandofileEventPlan = Effect.fnUntraced(function* (target: ResolvedAppTarget) {
+  const prepared = yield* prepareLandofileEventPlan(target);
+  yield* prepared.announce;
+  return prepared.resolved;
+});
+
+/** Why a data-removing destroy would run without some of its Landofile steps, and how to keep them. */
+export interface DestroyStepGap {
+  /** Leads the prompt and error, for example "Landofile events cannot run". */
+  readonly summary: string;
+  readonly reason: string;
+  readonly remediation: string;
+}
+
+/** The gap left by a present Landofile that cannot source hooks, which may declare a `pre-destroy` backup step. */
+export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStepGap | undefined =>
+  outcome.status === "skipped"
+    ? {
+        summary: "Landofile events cannot run",
+        reason: outcome.reason,
+        remediation:
+          "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
+      }
+    : undefined;
+
+/** The gap left by teardown steps whose services are already down. */
+export const unavailableTeardownStepsGap = (
+  steps: ReadonlyArray<UnavailableTeardownStep>,
+): DestroyStepGap | undefined =>
+  steps.length === 0
+    ? undefined
+    : {
+        summary: "Some Landofile event steps cannot run",
+        reason: steps
+          .map(
+            ({ event, index, service }) =>
+              `events.${event}[${index}] needs service ${service}, which is not running`,
+          )
+          .join("; "),
+        remediation:
+          "Run `lando start` so those steps can run, or rerun with --yes to remove the data without them.",
+      };
 
 /**
- * A present Landofile that cannot source hooks may declare a `pre-destroy` backup step. When
- * destroy would also remove data, that is a decision for the caller: `--yes` accepts it, an
- * interactive session is asked, and anything else fails closed.
+ * When destroy would also remove data without some of its steps, that is a decision for the
+ * caller: `--yes` accepts it, an interactive session is asked, and anything else fails closed.
  */
-export const confirmDestroyWithoutLandofileEvents = Effect.fnUntraced(function* (
-  outcome: LandofileEventsOutcome,
+export const confirmDestroyWithoutSteps = Effect.fnUntraced(function* (
+  gap: DestroyStepGap | undefined,
   yes: boolean,
 ): Effect.fn.Return<void, LandofileEventsSkippedError> {
-  if (yes || outcome.status !== "skipped") return;
+  if (yes || gap === undefined) return;
+  const skippedError = (message: string) =>
+    new LandofileEventsSkippedError({ message, reason: gap.reason, remediation: gap.remediation });
   const interaction = yield* Effect.serviceOption(InteractionService);
   if (Option.isNone(interaction) || !(yield* interaction.value.isInteractive)) {
-    return yield* skippedError(
-      outcome.reason,
-      `Landofile events cannot run (${outcome.reason}), and this destroy removes data.`,
-    );
+    return yield* skippedError(`${gap.summary} (${gap.reason}), and this destroy removes data.`);
   }
   const confirmed = yield* interaction.value
     .confirm({
-      message: `Landofile events cannot run (${outcome.reason}). Remove this app's data without them?`,
+      message: `${gap.summary} (${gap.reason}). Remove this app's data without them?`,
       default: false,
     })
     .pipe(
@@ -183,6 +233,6 @@ export const confirmDestroyWithoutLandofileEvents = Effect.fnUntraced(function* 
       Effect.catch(() => Effect.succeed(false)),
     );
   if (!confirmed) {
-    return yield* skippedError(outcome.reason, "Destroy cancelled. The app was not changed.");
+    return yield* skippedError("Destroy cancelled. The app was not changed.");
   }
 });

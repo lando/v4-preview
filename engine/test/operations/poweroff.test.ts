@@ -8,7 +8,8 @@ import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/e
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
@@ -29,8 +30,12 @@ import {
   ScratchAppService,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Result } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Result } from "effect";
 import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-record.ts";
 import { PoweroffStopError, poweroff } from "../../src/operations/poweroff.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
@@ -45,24 +50,16 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
-const planAt = (root: string, id = "twin", provider = providerId): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string, id = "twin", provider = providerId): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider,
+    services: {},
+  });
 
 const serviceAt = (root: string, app: string, status: ServiceRuntimeInfo["status"]): ServiceRuntimeInfo => ({
   app: AppId.make(app),
@@ -87,17 +84,17 @@ const fakeConfigService = Layer.succeed(
 const makeHarness = async (input: {
   readonly roots: ReadonlyArray<{
     readonly root: string;
-    readonly plan: AppPlan;
+    readonly plan: AppliedAppPlan;
     readonly status: ServiceRuntimeInfo["status"];
   }>;
-  readonly quiescent?: { readonly root: string; readonly plan: AppPlan };
+  readonly quiescent?: { readonly root: string; readonly plan: AppliedAppPlan };
   readonly failRoot?: string;
   readonly runtimeObserved?: boolean;
   readonly observationFailure?: ProviderUnavailableError;
   readonly statusFailure?: boolean;
   readonly idle?: boolean;
-  readonly holdingPlans?: ReadonlyArray<AppPlan>;
-  readonly globalPlans?: ReadonlyArray<AppPlan>;
+  readonly holdingPlans?: ReadonlyArray<AppliedAppPlan>;
+  readonly globalPlans?: ReadonlyArray<AppliedAppPlan>;
   readonly observedGlobalRoots?: readonly string[];
   readonly legacyRoots?: readonly string[];
   readonly ownershipFailure?: ProviderUnavailableError;
@@ -167,7 +164,7 @@ const makeHarness = async (input: {
         calls.push(`${containers}:${service.appRoot}`);
         return { service: service.service, action: containers === "stop" ? "stopped" : "removed" } as const;
       }),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.gen(function* () {
         const stop = options.containers === "stop";
         calls.push(`${stop ? "stop" : "destroy"}:${target.plan?.root ?? "global"}`);
@@ -205,7 +202,9 @@ const makeHarness = async (input: {
         : Effect.fail(input.observationFailure),
     appliedPlansFor: (root, { providerId: scope } = {}) => {
       const user =
-        (scope === undefined || scope === providerId) && plans.has(root) ? [plans.get(root) as AppPlan] : [];
+        (scope === undefined || scope === providerId) && plans.has(root)
+          ? [plans.get(root) as AppliedAppPlan]
+          : [];
       const global = (input.globalPlans ?? []).filter(
         (plan) =>
           (scope === undefined || plan.provider === scope) &&
@@ -216,7 +215,7 @@ const makeHarness = async (input: {
     resolveTeardownEvidence: (root: AbsolutePath) =>
       Effect.succeed(
         plans.has(root)
-          ? { kind: "applied" as const, plan: plans.get(root) as AppPlan }
+          ? { kind: "applied" as const, plan: plans.get(root) as AppliedAppPlan }
           : { kind: "absent" as const },
       ),
     resourceOwnership: (_id: ProviderId, root: AbsolutePath) =>

@@ -7,17 +7,17 @@ import {
   StreamFrameSink,
   type StreamFrameSinkFrame,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Deferred, Effect, Exit, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, Deferred, Effect, Exit, Layer, Stream } from "effect";
 import { followLogsForPlan } from "../../src/operations/logs.ts";
 
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-21T00:00:00Z"),
-  source: "follow-characterization",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("follow-characterization"),
   name: "Follow App",
   slug: "follow-app",
@@ -28,30 +28,18 @@ const plan: AppPlan = {
       const name = ServiceName.make(id);
       return [
         name,
-        {
+        makeServicePlanFixture({
           name,
           type: "node",
           provider: providerId,
           artifact: { kind: "ref", ref: "node:22-alpine" },
           command: [],
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+        }),
       ];
     }),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 describe("log-follow completion", () => {
   test("follow without a sink collects line metadata until abort and releases the stream", async () => {
@@ -100,10 +88,11 @@ describe("log-follow completion", () => {
     expect(released).toBe(true);
   });
 
-  const webOnly: AppPlan = {
+  const webOnly: AppPlan = makeAppPlanFixture({
     ...plan,
     services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => name === "web")),
-  };
+    primaryService: plan.primaryService,
+  });
   // Follows `webOnly` with a live sink; `stop` receives an effect that completes once the sink
   // has delivered the first line.
   const followUntilStopped = (
@@ -188,6 +177,73 @@ describe("log-follow completion", () => {
     // Then: the follow reports the failed release instead of a normal result.
     expect(streams).toEqual({ opened: 1, released: 1 });
     expect(Exit.isFailure(observed.exit) && Cause.squash(observed.exit.cause)).toBe(failure);
+  });
+
+  const collectFrames = async (
+    provider: RuntimeProviderShape,
+    options: Parameters<typeof followLogsForPlan>[1],
+  ): Promise<ReadonlyArray<StreamFrameSinkFrame>> => {
+    const frames: StreamFrameSinkFrame[] = [];
+    const layer = Layer.merge(
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([providerId]),
+          select: () => Effect.succeed(provider),
+        }),
+      ),
+      Layer.succeed(
+        StreamFrameSink,
+        StreamFrameSink.of({ emit: (frame) => Effect.sync(() => void frames.push(frame)) }),
+      ),
+    );
+    await Effect.runPromise(followLogsForPlan(plan, options).pipe(Effect.provide(layer)));
+    return frames;
+  };
+
+  test("follow streams only the requested services", async () => {
+    // Given a provider that answers for any service it is asked about.
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      logs: (target) =>
+        Stream.make({ service: target.service, stream: "stdout" as const, line: `${target.service} ready` }),
+    };
+
+    // When one of the plan's two services is followed.
+    const frames = await collectFrames(provider, { services: [ServiceName.make("database")] });
+
+    // Then the other service contributes no frame.
+    expect(frames).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "database ready", service: "database" },
+    ]);
+  });
+
+  test("follow sends a line's timestamp to the sink only when timestamps are requested", async () => {
+    // Given one line the provider stamped and one it did not.
+    const timestamp = new Date("2026-08-21T00:00:00.250Z");
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      logs: (target) =>
+        Stream.make(
+          { service: target.service, stream: "stdout" as const, line: "stamped", timestamp },
+          { service: target.service, stream: "stdout" as const, line: "bare" },
+        ),
+    };
+    const services = [ServiceName.make("web")];
+
+    // When the service is followed with and without timestamps.
+    const requested = await collectFrames(provider, { services, timestamps: true });
+    const unrequested = await collectFrames(provider, { services });
+
+    // Then only the stamped line of the requesting follow carries one.
+    expect(requested).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "stamped", service: "web", timestamp: timestamp.getTime() },
+      { kind: "record", _tag: "stdout", chunk: "bare", service: "web" },
+    ]);
+    expect(unrequested).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "stamped", service: "web" },
+      { kind: "record", _tag: "stdout", chunk: "bare", service: "web" },
+    ]);
   });
 
   for (const mode of ["finite", "empty", "abort"] as const) {

@@ -137,6 +137,7 @@ const expectedCatalogRows = [
     ["setup-plugin-flags", "mcp-allowlist"],
   ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
+  ["sdk-declarations", "derived", "build-sdk-declarations.ts", "repo"],
   [
     "command-registry-manifest",
     "derived",

@@ -1,0 +1,15 @@
+name: bracket-starts-target
+primary: web
+services:
+  web:
+    type: node:22
+  worker:
+    type: node:22
+tooling:
+  build:
+    service: ":host"
+    cmd: echo body
+events:
+  post-build:
+    - cmd: echo warm
+      service: worker

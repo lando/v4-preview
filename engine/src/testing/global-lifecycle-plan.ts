@@ -22,6 +22,7 @@ export const globalLifecyclePlan = (root: AbsolutePath, names: ReadonlyArray<str
     slug: "global",
     root,
     provider,
+    events: {},
     metadata,
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     services: Object.fromEntries(

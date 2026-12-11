@@ -5,14 +5,14 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
@@ -35,39 +35,21 @@ const fixture = async () => {
     origin: "authored",
     relativeTo: "app",
   };
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-10-26T00:00:00Z"),
-    source: "file-mode-test",
-    runtime: 4 as const,
-  };
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "web",
     provider: ProviderId.make("podman"),
     artifact: { kind: "ref", ref: "alpine:3.21" },
-    environment: {},
     mounts: [mount],
-    endpoints: [],
-    hostAliases: [],
-    routes: [],
-    dependsOn: [],
-    extensions: {},
-    metadata,
-  };
-  const plan: AppPlan = {
-    valueModel: 1,
+  });
+  const plan: AppPlanBase = makeExecutableAppPlanFixture({
     id: AppId.make("file-mode"),
     name: "file-mode",
     slug: "file-mode",
     root: AbsolutePath.make(root),
     provider: service.provider,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
-  };
+    primaryService: undefined,
+  });
   const prepare = (mode = 0o440) =>
     preparePrivateFileMounts(
       {
@@ -79,17 +61,17 @@ const fixture = async () => {
       ctx,
       join(root, "data"),
     );
-  const preparedService = (prepared: AppPlan) => {
+  const preparedService = (prepared: AppPlanBase) => {
     const value = prepared.services[service.name];
     if (value === undefined) throw new TypeError("Missing fixture service");
     return value;
   };
-  const copy = (prepared: AppPlan) => {
+  const copy = (prepared: AppPlanBase) => {
     const value = preparedService(prepared).mounts[0];
     if (value?.type !== "bind") throw new TypeError("Missing fixture bind");
     return value.source;
   };
-  const fingerprint = (prepared: AppPlan) =>
+  const fingerprint = (prepared: AppPlanBase) =>
     Result.getOrThrow(createConfigFingerprint(prepared, preparedService(prepared), {}));
   return {
     root,

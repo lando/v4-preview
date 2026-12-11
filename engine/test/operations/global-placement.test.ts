@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppliedAppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import {
   globalCreateProviderId,
   globalObserveProviderId,
@@ -18,21 +18,17 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { globalPolicyFixture } from "./global-policy-fixture.ts";
 
 const root = AbsolutePath.make("/tmp/global-placement/global");
-const plan = (provider: string): AppPlan => ({
-  id: AppId.make("global"),
-  name: "global",
-  slug: "global",
-  root,
-  identity: { appRoot: root, ownerKey: "global-owner" },
-  provider: ProviderId.make(provider),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-});
-const layers = (plans: ReadonlyArray<AppPlan>, globalRoot: AbsolutePath = root) => {
+const plan = (provider: string): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make("global"),
+    name: "global",
+    slug: "global",
+    root,
+    identity: { appRoot: root, ownerKey: "global-owner" },
+    provider: ProviderId.make(provider),
+    services: {},
+  });
+const layers = (plans: ReadonlyArray<AppliedAppPlan>, globalRoot: AbsolutePath = root) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "docker" });
   return Layer.mergeAll(
     globalPolicyFixture,

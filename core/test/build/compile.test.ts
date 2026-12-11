@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { providerImages } from "@lando/container-runtime/provider-images";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
+import { compiledBinaryBundleConfig } from "../../../scripts/compiled-binary-bundle.ts";
 import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
 import corePackage from "../../package.json";
 import { compileCliTo } from "../_support/compiled-cli.ts";
@@ -54,12 +56,38 @@ const runCommand = async (cmd: Array<string>, options: RunCommandOptions = {}): 
 };
 
 describe("compiled binary build command", () => {
-  test("uses bytecode for the canonical compiled entry", () => {
-    expect(corePackage.scripts["build:compile"]).toContain(
+  test("compiles through the packaged wrapper without a post-processing step", () => {
+    expect(corePackage.scripts["build:compile"]).toBe(
       "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external",
     );
-    expect(corePackage.scripts["build:compile"]).toContain("bun run ../scripts/sanitize-compiled-binary.ts");
   });
+
+  const hostTarget = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+  test.skipIf(!CI_PLATFORMS.some((platform) => platform.id === hostTarget))(
+    "bundles no tsc build-info artifact into the compiled entry",
+    async () => {
+      // Given: the library entry the compile wrapper bundles.
+      const entry = resolve(coreRoot, "bin", "lando.ts");
+      const outdir = await mkdtemp(resolve(tmpdir(), "lando-compile-inputs-"));
+      try {
+        // When: the entry graph is bundled, with Bun reporting every module it reads.
+        const output = await Bun.build({
+          ...compiledBinaryBundleConfig(hostTarget, "0.0.0-test", [entry]),
+          outdir,
+          metafile: true,
+        });
+
+        // Then: the CLI entry is in the graph and no build-info artifact file is.
+        expect(output.success).toBe(true);
+        const inputs = Object.keys(output.metafile?.inputs ?? {}).map((input) => input.replaceAll("\\", "/"));
+        expect(inputs.some((input) => input.endsWith("/bin/lando.ts"))).toBe(true);
+        expect(inputs.filter((input) => input.endsWith(".tsbuildinfo"))).toEqual([]);
+      } finally {
+        await rm(outdir, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 });
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Linux x64 binary", () => {
@@ -77,7 +105,6 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
     expect(binary.isFile()).toBe(true);
     expect(binary.mode & 0o111).not.toBe(0);
     const binaryText = await Bun.file(binaryPath).text();
-    expect(binaryText).not.toContain(".tsbuildinfo");
     expect(binaryText).toContain("built-in-command-registry");
     const embeddedOpenTuiAssets = new Set(
       binaryText.match(/\/\$bunfs\/root\/libopentui-[a-z0-9]+\.so/gu) ?? [],

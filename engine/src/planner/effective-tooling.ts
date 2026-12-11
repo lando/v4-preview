@@ -1,5 +1,10 @@
 import type { ToolingNormalizationSource } from "@lando/landofile/tooling-normalize";
-import { type AppPlan, CompiledToolingTask, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  CompiledToolingTask,
+  ServiceName,
+  type ValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { LauncherServiceFacts } from "./launchers.ts";
 import type { EffectiveTooling } from "./tooling-composition.ts";
@@ -48,11 +53,11 @@ const LegacyAppliedToolingPlan = Schema.Struct({
 });
 export const EffectiveToolingPlan = Schema.Union([ToolingPlan, LegacyAppliedToolingPlan]);
 const decodeToolingPlan = Schema.decodeUnknownSync(EffectiveToolingPlan);
-const toolingPlanFor = (plan: AppPlan) => {
+const toolingPlanFor = (plan: AppPlanBase) => {
   const value = plan.extensions[TOOLING_PLAN_KEY];
   return value === undefined ? undefined : decodeToolingPlan(value);
 };
-const provenanceForPlan = (plan: AppPlan): ToolingProvenance => {
+const provenanceForPlan = (plan: AppPlanBase): ToolingProvenance => {
   const value = toolingPlanFor(plan);
   return value?.version === 2 ? value.provenance : {};
 };
@@ -65,7 +70,7 @@ export interface ToolingTaskSet {
 }
 
 /** The tooling task set a plan recorded, decoded once. */
-export const toolingTaskSetForPlan = (plan: AppPlan): ToolingTaskSet => {
+export const toolingTaskSetForPlan = (plan: AppPlanBase): ToolingTaskSet => {
   const value = toolingPlanFor(plan);
   return {
     tasks: value?.tasks ?? {},
@@ -92,13 +97,13 @@ export const toolingSourceResolverForResolution = (
 };
 
 /** Capture the extension once for a batch of normalization and source lookups. */
-export const toolingSourceResolverForPlan = (plan: AppPlan) =>
+export const toolingSourceResolverForPlan = (plan: AppPlanBase) =>
   toolingSourceResolverForResolution(toolingTaskSetForPlan(plan), plan.metadata.source);
 
-export const connectionClientsForPlan = (plan: AppPlan): Readonly<Record<string, ServiceName>> =>
+export const connectionClientsForPlan = (plan: AppPlanBase): Readonly<Record<string, ServiceName>> =>
   toolingPlanFor(plan)?.connectionClients ?? {};
 
-export const launcherServicesForPlan = (plan: AppPlan): LauncherServiceFacts => {
+export const launcherServicesForPlan = (plan: AppPlanBase): LauncherServiceFacts => {
   const tooling = toolingPlanFor(plan);
   return tooling?.version === 2 ? (tooling.launcherServices ?? {}) : {};
 };
@@ -110,7 +115,7 @@ export interface ToolingPlanOptions {
   readonly launcherServices?: LauncherServiceFacts;
 }
 
-export const attachEffectiveTooling = <Plan extends AppPlan>(
+export const attachEffectiveTooling = <Plan extends AppPlanBase>(
   plan: Plan,
   tooling: EffectiveTooling,
   options: ToolingPlanOptions = {},
@@ -134,23 +139,26 @@ export const attachEffectiveTooling = <Plan extends AppPlan>(
   },
 });
 
-export const effectiveToolingForPlan = (plan: AppPlan): EffectiveTooling | undefined =>
+export const effectiveToolingForPlan = (plan: AppPlanBase): EffectiveTooling | undefined =>
   toolingPlanFor(plan)?.tasks;
 
-export const attachResolutionTooling = <Plan extends AppPlan>(
+export const attachResolutionTooling = <Plan extends AppPlanBase>(
   plan: Plan,
   resolution: EffectiveToolingResolution,
 ): Plan => attachEffectiveTooling(plan, resolution.tasks, resolution);
 
 /** Tooling task ids Lando generated rather than the author declaring them. */
-export const internalToolingNamesForPlan = (plan: AppPlan): readonly string[] =>
+export const internalToolingNamesForPlan = (plan: AppPlanBase): readonly string[] =>
   toolingPlanFor(plan)?.internalNames ?? [];
 
-export const toolingIssueSourceForPlan = (plan: AppPlan, name: string, relativePath: ValidationIssuePath) =>
-  toolingIssueSource(provenanceForPlan(plan), name, relativePath);
+export const toolingIssueSourceForPlan = (
+  plan: AppPlanBase,
+  name: string,
+  relativePath: ValidationIssuePath,
+) => toolingIssueSource(provenanceForPlan(plan), name, relativePath);
 
 /** Recorded metadata is overall invocation context, not proof of an authored issue location. */
-export const toolingSourcePathForPlan = (plan: AppPlan, name: string): string => {
+export const toolingSourcePathForPlan = (plan: AppPlanBase, name: string): string => {
   const value = toolingPlanFor(plan);
   const source = toolingIssueSource(
     value?.version === 2 ? value.provenance : {},
