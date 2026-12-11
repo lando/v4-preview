@@ -7,6 +7,7 @@ import {
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   PortablePath,
+  type ServiceName,
 } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
 import { TestFileSyncEngine } from "@lando/sdk/test";
@@ -62,6 +63,8 @@ export const recoveryHarness = Effect.fnUntraced(function* (
     readonly engineOverrides?: Partial<FileSyncEngineShape>;
     readonly harnessOptions?: Parameters<typeof makeHarness>[0];
     readonly recoverMissing?: "none" | "history";
+    /** The attempt left unfinished; the default is a whole-app start of `acceleratedPlan`. */
+    readonly attempt?: { readonly plan: AppPlan; readonly services?: readonly ServiceName[] };
   } = {},
 ) {
   const calls: string[] = [];
@@ -252,7 +255,11 @@ export const recoveryHarness = Effect.fnUntraced(function* (
     fileSync: durableEngine,
     ...options.harnessOptions,
   });
-  yield* beginOrResumeAcceleratedStart(acceleratedPlan, app).pipe(
+  yield* beginOrResumeAcceleratedStart(
+    options.attempt?.plan ?? acceleratedPlan,
+    app,
+    options.attempt?.services,
+  ).pipe(
     Effect.flatMap((pending) => {
       const phase = options.phase ?? "apply-intent";
       if (phase === "preparing") return Effect.void;

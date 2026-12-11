@@ -12,6 +12,7 @@ const generatorPath = resolve(repoRoot, "scripts/build-setup-plugin-flags.ts");
 const fixtureFiles = [
   "package.json",
   "biome.jsonc",
+  "scripts/biome/qualified-renderer-timers.grit",
   "core/build.config.ts",
   "scripts/_codegen-output.ts",
   "scripts/build-setup-plugin-flags.ts",

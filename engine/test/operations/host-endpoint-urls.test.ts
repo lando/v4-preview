@@ -42,12 +42,15 @@ test.each([
   },
 );
 
-test.each(["::1"])("brackets %s once in scalar configured URL formatting", (address) => {
-  const url = publishedEndpointUrl({
-    kind: "published",
-    protocol: "http",
-    port: 8080,
-    publication: { bindAddress: BindAddress.make(address), hostPort: 49152 },
-  });
-  expect(url).toBe("http://[::1]:49152");
-});
+test.each(["::1", "0:0:0:0:0:0:0:1", "::", "0:0:0:0:0:0:0:0"])(
+  "brackets %s once, as the IPv6 loopback, in scalar configured URL formatting",
+  (address) => {
+    const url = publishedEndpointUrl({
+      kind: "published",
+      protocol: "http",
+      port: 8080,
+      publication: { bindAddress: BindAddress.make(address), hostPort: 49152 },
+    });
+    expect(url).toBe("http://[::1]:49152");
+  },
+);

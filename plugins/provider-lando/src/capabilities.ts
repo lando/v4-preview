@@ -151,6 +151,9 @@ export const providerLandoCapabilitiesForPlatform = (
     composeKnobs: { supported: withheldResourceComposeKnobs },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    // The Windows machine's published-port recovery proves router ownership from exactly one
+    // network, so the router cannot join app networks there yet.
+    ...(family === "win32" ? {} : { appNetworkAttach: true }),
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(family, containerTargets, "host.containers.internal"),

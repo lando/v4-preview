@@ -27,7 +27,6 @@ test("recipes exports every public helper", () => {
       "renderRecipeSnapshot",
       "sameRecipeFamily",
       "sameRecipeVersion",
-      "secretSinkFailure",
       "selectMigrationPath",
       "validateLandofileRecipeProvenance",
       "validateMigrationChain",

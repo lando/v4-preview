@@ -139,7 +139,6 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: () => Effect.succeed([recorded]),
           readAppliedPlanStrict: () =>
             scenario === "protected receipt" ? Effect.fail(protection) : Effect.succeed(recorded),

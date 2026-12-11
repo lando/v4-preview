@@ -45,7 +45,7 @@ import { publishAndRunAppEvent, publishAndRunPostAppEvent, runAppInitEvents } fr
 import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
-import { resolveLandofileEventPlan } from "./landofile-events.ts";
+import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
 import { idleStopEventPlan, stopIdleApp } from "./stop-idle.ts";
 import { mergeContainerReceipts, servicesTakenDown } from "./stop-receipts.ts";
@@ -223,6 +223,8 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     readonly runInitEvents: boolean;
     readonly prepared: StopAppPreflight;
     readonly beforeStop?: Effect.Effect<void, E, EventService>;
+    /** The Landofile event plan, when the caller resolved it to lock its volumes first. */
+    readonly events?: PreparedLandofileEventPlan;
   },
 ): Effect.fn.Return<
   { readonly result: StopAppResult; readonly plan: AppPlan },
@@ -242,7 +244,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     sessions,
     absentServices,
   } = preflight;
-  const resolvedEvents = yield* resolveLandofileEventPlan(target);
+  const resolvedEvents =
+    execution.events === undefined
+      ? yield* resolveLandofileEventPlan(target)
+      : yield* execution.events.announce.pipe(Effect.as(execution.events.resolved));
   const landofileEvents = resolvedEvents.outcome;
   const eventPlan =
     runtimeState === "idle"

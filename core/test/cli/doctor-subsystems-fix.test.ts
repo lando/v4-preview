@@ -46,7 +46,6 @@ test("doctor --fix skips idle global router and sidecar readiness", async () => 
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: () => Effect.die("not requested"),
           resolveAppliedPlan: () => Effect.die("not requested"),
           resolveTeardownEvidence: () => Effect.die("not requested"),
@@ -94,7 +93,6 @@ for (const fix of [false, true])
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              capabilities: Effect.succeed(provider.capabilities),
               appliedPlansFor: () => Effect.die("not requested"),
               resolveAppliedPlan: () => Effect.die("not requested"),
               resolveTeardownEvidence: () => Effect.die("not requested"),

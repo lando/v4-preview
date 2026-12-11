@@ -30,6 +30,20 @@ The renderer receives the host environment as `env`. It has no planned service o
 
 Lando renders the whole file before parsing it as YAML. It then resolves includes and evaluates ordinary Landofile expressions. In fields that support [Landofile value expressions](./expressions.mdx), write `{{{{` for a literal `{{`. Delimiters in interpolated values stay literal instead of starting a second expression. The [raw config view](./config-views.mdx) shows their escaped spelling before the value pass; the merged and resolved views show the literal text. Without a directive, or with `template: none`, Lando skips the whole-file render.
 
+## Read the syntax in plain text
+
+This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). The `lando create` project-template workflow is not available yet.
+
+```text
+Services: {{ for name, index in ["web", "worker"] }}{{ if index }}, {{ end }}{{ name }}{{ end }}
+Trim: left   {{- " / " -}}   right
+Literal: $NAME ${NAME} $${NAME} {{{{ name }}
+Produced: {{ "{{ another expression }}" }}
+{{# This comment is removed. #}}
+```
+
+The loop writes `Services: web, worker`. The trim markers remove the spaces around the tag, leaving `Trim: left / right`. In a plain-text render, only `{{ }}` tags are active: `$NAME`, `${NAME}`, and `$${NAME}` stay as written. The escaped opener writes `{{ name }}`, and the interpolated string writes `{{ another expression }}` without evaluating it again. For recipe support-file rendering, follow the [recipe guide](../recipes/remote-sources.mdx).
+
 ## Use Mustache
 
 For an existing Mustache template, use `template: mustache`. This bundled engine is logic-less, leaves a missing key empty, and does not HTML-escape values. Both Lando and Mustache work in the compiled binary.

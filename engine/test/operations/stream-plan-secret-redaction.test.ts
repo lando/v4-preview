@@ -100,7 +100,6 @@ const registryLayer = Layer.succeed(
   RuntimeProviderRegistry,
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
   }),
 );
@@ -165,7 +164,6 @@ describe("live plan-secret redaction", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([providerId]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(outputRegisteredTestProvider(workerProvider, plan)),
           }),
         ),
@@ -211,7 +209,6 @@ describe("live plan-secret redaction", () => {
                 RuntimeProviderRegistry,
                 makeTestRuntimeProviderRegistry({
                   list: Effect.succeed([providerId]),
-                  capabilities: Effect.succeed(provider.capabilities),
                   select: () => Effect.succeed(outputRegisteredTestProvider(failedProvider, plan)),
                 }),
               ),

@@ -63,6 +63,10 @@ describe("exec command spec", () => {
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false },
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false, format: "json" },
     { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true },
+    // A person at a terminal attaches the keyboard without naming a flag.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, implicit: true },
+    // The explicit opt-out detaches it and keeps the PTY the terminal output asked for.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, detach: true, keyboard: false },
     { command: "exec", stdinTTY: true, stdoutTTY: false, tty: false },
     // ndjson is the same frame stream as json, so it never allocates a PTY.
     { command: "exec", stdinTTY: true, stdoutTTY: true, tty: false, format: "ndjson", keyboard: false },
@@ -93,7 +97,11 @@ describe("exec command spec", () => {
             hostIo: "cli",
             signal: controller.signal,
             parsedArgv: ["cat"],
-            flags: { interactive: true, format: scenario.format },
+            flags: {
+              ...("implicit" in scenario || "detach" in scenario ? {} : { interactive: true }),
+              ...("detach" in scenario ? { "no-interactive": true } : {}),
+              format: scenario.format,
+            },
           }),
       },
       status: { kind: "implemented" },
@@ -367,7 +375,25 @@ describe("exec command spec", () => {
       stdoutIsTTY: true,
       interactiveFlag: false,
       expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: true,
       expectedStdinStream: false,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
     },
     {
       command: "exec",
@@ -462,6 +488,7 @@ describe("exec command spec", () => {
                   parsedArgv: ["cat"],
                   flags: {
                     interactive: scenario.interactiveFlag,
+                    ...("noInteractiveFlag" in scenario ? { "no-interactive": true } : {}),
                     ...("format" in scenario ? { format: scenario.format } : {}),
                   },
                   args: {},

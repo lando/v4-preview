@@ -297,7 +297,7 @@ export const resolveLandofileLoadExpressions = (
         if (!Predicate.isObjectOrArray(value)) return value;
         if (isLandofileReset(value)) return value;
         if (isLandofileOverride(value)) {
-          const resolved = visit(value.value, path);
+          const resolved = visit(value.value, path, key);
           return resolved === value.value ? value : override(resolved);
         }
         if (options.wholeFileLando && !Array.isArray(value)) {

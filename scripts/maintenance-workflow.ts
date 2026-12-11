@@ -1,5 +1,5 @@
 import { setupBunAction } from "./_bun-workflow.ts";
-import { renderFailureIssueAccess, renderFailureIssueStep } from "./_failure-issue-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 
 type MaintenanceWorkflow = {
@@ -150,13 +150,10 @@ ${indentScript(policy.proposal.checkAndReport)}
             fi
             ${editPr}
           fi${policy.dispatchCi === false ? "" : '\n          gh workflow run ci.yml --ref "$BRANCH"'}
-  report-failure:
-    needs: [bump]
-    if: \${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-${renderFailureIssueAccess()}
-    steps:
-${renderFailureIssueStep({ title: `${policy.name} automation failure` })}
+${renderFailureReportJob({
+  needs: ["bump"],
+  condition: "!cancelled()",
+  issue: { title: `${policy.name} automation failure` },
+})}
 `;
 };

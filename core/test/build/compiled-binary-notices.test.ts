@@ -181,7 +181,7 @@ describe("compiled binary notices", () => {
     expect(() => verifyBunLicensePin(BUN_LICENSE_PIN.version, "fixture")).toThrow("checksum mismatch");
   });
 
-  test.each(["1.4.3", "1.4.3-debug"])("permits pinned Bun %s for native relinking", (version) => {
+  test.each(["1.4.5", "1.4.5-debug"])("permits pinned Bun %s for native relinking", (version) => {
     expect(() => verifyBunCompilerVersion(version)).not.toThrow();
   });
 

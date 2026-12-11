@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { Renderer } from "@lando/sdk/services";
+import { Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { renderInspection } from "./render.ts";
 import { WorkflowInspection } from "./schema.ts";
@@ -17,16 +18,15 @@ export const spec = {
     },
   },
   resultSchema: WorkflowInspection,
-  run: (input) => {
-    const root = input.flags.root === undefined ? process.cwd() : input.flags.root;
-    const options = {
+  run: Effect.fnUntraced(function* (input) {
+    const cwd = yield* RuntimeCwd;
+    const root = typeof input.flags.root === "string" ? resolve(cwd, input.flags.root) : cwd;
+    const module = yield* Effect.promise(() => import("./list.ts"));
+    return yield* module.listWorkflowsFromInput({
       root,
       ...(input.flags.workflow === undefined ? {} : { workflow: input.flags.workflow }),
-    };
-    return Effect.promise(() => import("./list.ts")).pipe(
-      Effect.flatMap((module) => module.listWorkflowsFromInput(options)),
-    );
-  },
+    });
+  }),
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;

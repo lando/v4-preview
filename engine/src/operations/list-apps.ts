@@ -22,13 +22,13 @@ import {
   type LandoPaths,
   PathsService,
   type PruneAppliedPlanOutcome,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Schema, type Scope } from "effect";
 import { cliRuntimeOptions } from "../runtime/cli-options.ts";
-import { RuntimeCwd } from "../runtime/cwd.ts";
 import { RuntimeLayerFactory } from "../runtime/runtime-layer-factory.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSnapshot } from "../services/config.ts";

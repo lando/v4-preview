@@ -260,7 +260,8 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--cwd` | Working directory inside the service. |
-| `--interactive, -i` | Attach your terminal keyboard to the command. Piped stdin is always attached. |
+| `--interactive, -i` | Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached. |
+| `--no-interactive` | Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached. |
 | `--service, -s` | Service to run the command in (default: the primary service). |
 | `--user, -u` | User to run the command as inside the service. |
 
@@ -302,6 +303,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--create-config` | Describe the container the next `lando start` would create for each service, without values. |
 | `--deep` | Include the host agent-context env names actually forwarded. |
 | `--service, -s` | Inspect a specific planned service (repeatable). |
 
@@ -318,10 +320,11 @@ Flags:
 | `--build` | Show saved build output instead of service logs. |
 | `--follow, -f` | Stream new log lines until interrupted. |
 | `--no-viewer` | Reserved for the interactive log viewer; accepted as a no-op until the viewer exists (does not change follow behavior). |
-| `--service, -s` | Filter logs to a single planned service. |
+| `--service, -s` | Filter logs to a specific planned service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--source` | Select a declared source id, or `console` for all container logs. Console aliases and redirects select a native stdout/stderr pipe; aliases on the same pipe share its logs. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando app:open`
 
@@ -605,6 +608,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 
 ## `lando app:stop`
@@ -618,6 +622,25 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
+
+## `lando app:storage:list`
+
+List planned storage and unused volumes without starting the runtime.
+
+Aliases: `lando storage:list`
+
+## `lando app:storage:prune`
+
+Delete this app's volumes that no service in the Landofile mounts.
+
+Aliases: `lando storage:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--approve` | Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate. |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
 ## `lando app:storage:reset`
 
@@ -680,6 +703,7 @@ Flags:
 | `--recipe` | Recipe to apply. |
 | `--registry-url` | Override the registry base URL for --source=registry or --source=npm, including npm recipe parents. |
 | `--source` | Remote recipe source (git, tarball, npm, registry). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--url` | Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA). |
 | `--yes, -y` | Accept every prompt's default without asking. |
 
@@ -780,9 +804,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--service, -s` | Filter logs to a single scratch service. |
+| `--service, -s` | Filter logs to a specific scratch service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando apps:scratch:run`
 
@@ -805,6 +830,7 @@ Flags:
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
 | `--service` | Service to run the command in (default: the app's primary service). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando apps:scratch:start`
 
@@ -832,9 +858,9 @@ Flags:
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |
 | `--no-local-overrides` | Ignore local and user Landofile layers when forking an app. |
 | `--option` | Alias for --answer in key=value form (repeatable). |
-| `--run-post-init` | Run recipe post-init hooks after materialization. |
 | `--share-global-storage` | Join the shared cross-app network and expose the global app's storage scope. |
 | `--source` | Directory to discover the app to fork from. Requires --fork; defaults to the current directory. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--yes, -y` | Accept every recipe prompt's default without asking. |
 
 Examples:
@@ -1022,6 +1048,46 @@ Flags:
 | `--service` | Database service to prune. |
 | `--yes, -y` | Confirm snapshot deletion. |
 
+## `lando github-actions:list`
+
+Inspect local GitHub Actions workflows without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; no glob patterns. |
+
+## `lando github-actions:plan`
+
+Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--activity` | Pull request activity type (default opened). |
+| `--assume` | What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable. |
+| `--base-ref` | Target branch of the pull request. |
+| `--changed-file` | A path the event changed; repeat for each file. |
+| `--diff` | Read a pull request's changed files from local git: committed changes from merge-base(<base>, HEAD) to HEAD. |
+| `--event` | Event to plan for (required). (one of `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`) |
+| `--event-path` | Event payload JSON file, as GitHub would deliver it. |
+| `--input` | Workflow input as name=value; repeatable. |
+| `--job` | Show only this job ID. |
+| `--matrix` | Show only legs whose axis equals value (axis=value); needs --job. |
+| `--no-changed-files` | The event changed no files. |
+| `--ref` | Pushed or dispatched ref: a branch name, refs/heads/<branch>, or refs/tags/<tag>. |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--schedule` | The declared cron expression that fired. |
+| `--var` | vars context value as name=value; repeatable. |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; required for workflow_dispatch and workflow_call. |
+
 ## `lando meta:bun`
 
 Proxy to the embedded Bun CLI using the current executable.
@@ -1069,7 +1135,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
@@ -1253,9 +1319,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--service, -s` | Filter logs to a single global service. |
+| `--service, -s` | Filter logs to a specific global service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando meta:global:rebuild`
 
@@ -1356,8 +1423,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin and save that trust by package name (required for non-interactive installs). |
-| `--yes, -y` | Alias of --trust. |
+| `--trust` | Trust the plugin to run as host code and save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1471,7 +1537,7 @@ Arguments:
 
 ## `lando meta:recipes:describe`
 
-Print a recipe's prompts and metadata without running it.
+Print a recipe's prompts and metadata.
 
 Aliases: `lando recipes:describe`
 
@@ -1481,6 +1547,13 @@ Arguments:
 | --- | --- |
 | `ref` | Recipe ref: a bundled recipe id or a local path. |
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
+
 ## `lando meta:recipes:list`
 
 List canonical recipes shipped with the binary.
@@ -1489,7 +1562,7 @@ Aliases: `lando recipes:list`, `lando recipes`
 
 ## `lando meta:recipes:validate`
 
-Validate a recipe.yml against the published schema.
+Validate a recipe against the published schema.
 
 Aliases: `lando recipes:validate`
 
@@ -1497,7 +1570,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `path` | Path to a recipe.yml or a recipe directory. |
+| `path` | Path to a recipe source or directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando meta:setup`
 
@@ -1533,7 +1613,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--shell` | Defaults to PowerShell on Windows and POSIX on other platforms. (one of `posix`, `powershell`, `pwsh`) |
+| `--shell` | Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
 ## `lando meta:snapshots:gc`
 
@@ -1613,7 +1693,7 @@ Arguments:
 
 ## `lando schedule:list`
 
-List scheduled jobs and their next run times.
+List scheduled jobs with their next run, last run, and scheduler state.
 
 Provided by `@lando/schedule`.
 
@@ -1625,7 +1705,7 @@ Flags:
 
 ## `lando schedule:run`
 
-Run a scheduled job once, now, in the sidecar that schedules it.
+Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.
 
 Provided by `@lando/schedule`.
 

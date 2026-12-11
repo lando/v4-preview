@@ -421,6 +421,7 @@ interface DefaultUpdateSuccess {
 const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
   options: RequiredUpdateOptions,
 ): Effect.fn.Return<DefaultUpdateSuccess, UpdateError, ProcessRunner> {
+  let selfUpdate = yield* withConfigRootResolution(() => resolveSelfUpdateOptions(options.selfUpdate));
   const manifestUrl = resolveUpdateManifestUrl(options.channel);
   const signatureUrl = `${manifestUrl}.sig`;
   const certificateUrl = `${manifestUrl}.crt`;
@@ -449,7 +450,6 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       }),
     );
   }
-  let selfUpdate = resolveSelfUpdateOptions(options.selfUpdate);
   const manifestPlatform = updateManifestPlatform(selfUpdate);
   const binary = manifest.binaries[manifestPlatform];
   if (binary === undefined) {

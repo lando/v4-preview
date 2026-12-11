@@ -120,6 +120,8 @@ export interface ToolingEngineResult {
   readonly stderr: string;
   /** Services this command started, in start order. Absent when it started nothing. */
   readonly started?: readonly [string, ...string[]];
+  /** Services in `started` that it started parked. Absent when it parked nothing. */
+  readonly parked?: readonly [string, ...string[]];
 }
 
 /**

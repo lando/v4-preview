@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains LANDO_SERVICE_CA_TRUST_NOT_INSTALLED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a start whose service could not add the local Lando CA to its system trust store emits the new one, so agents can read that notice from the result envelope.",
+  "changes": [
+    {
+      "fingerprint": "sha256:85e5a3f2d68c4f0283fa2bc543a7bf6334a3110e2cd9715f44d969118a07056a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

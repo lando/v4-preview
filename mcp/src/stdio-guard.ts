@@ -1,7 +1,9 @@
 import { McpTransportError } from "@lando/sdk/errors";
-import { Cause, Clock, Deferred, Duration, Effect, Pull, Semaphore, Stdio, Stream } from "effect";
-import { forEach as forEachChunk } from "effect/Sink";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Pull, Semaphore, Stdio, Stream } from "effect";
+import { forEach as forEachChunk, onExit as onSinkExit } from "effect/Sink";
+import { makeElicitationLedger } from "./stdio-elicitations";
 import {
+  EOF_DRAIN_DEADLINE,
   MAX_FRAME_BYTES,
   OUTBOUND_WRITE_DEADLINE,
   PARTIAL_FRAME_DEADLINE,
@@ -21,24 +23,49 @@ export const guardStdio = Effect.fnUntraced(function* (
   const lane = yield* Semaphore.make(1);
   const fail = (error: McpTransportError) =>
     close.pipe(Effect.andThen(Deferred.fail(terminal, error)), Effect.asVoid);
-  const stdout: Stdio.Stdio["stdout"] = (options) =>
-    forEachChunk((chunk: string | Uint8Array) =>
-      lane.withPermits(1)(
-        Effect.suspend(() =>
-          open
-            ? Stream.run(Stream.make(chunk), stdio.stdout(options)).pipe(
-                Effect.timeoutOrElse({
-                  duration: OUTBOUND_WRITE_DEADLINE,
-                  orElse: () =>
-                    Effect.fail(
-                      stdioTransportError("MCP stdio stdout write exceeded the 5 second deadline."),
-                    ),
-                }),
-                Effect.catch((cause) => fail(stdioTransportError(cause.message, { cause }))),
-              )
-            : Effect.void,
-        ).pipe(Effect.uninterruptible),
+  // Clean stdin EOF only stops reading: requests already read drain, and the server ends stdout
+  // after their last response. That end, not EOF, is the clean terminal outcome. The deadline
+  // starts abandonment; scoped cleanup of abandoned calls may run past it.
+  const inputEnded = yield* Deferred.make<void>();
+  const elicitations = makeElicitationLedger();
+  yield* Deferred.await(inputEnded).pipe(
+    Effect.andThen(Effect.sleep(EOF_DRAIN_DEADLINE)),
+    Effect.andThen(
+      fail(
+        stdioTransportError(
+          `MCP stdio requests did not finish within ${EOF_DRAIN_DEADLINE} after stdin closed.`,
+          {
+            remediation: `Keep stdin open until every response arrives when a call can run longer than ${EOF_DRAIN_DEADLINE}, or cancel it before closing stdin.`,
+          },
+        ),
       ),
+    ),
+    Effect.forkScoped,
+  );
+  const stdout: Stdio.Stdio["stdout"] = (options) =>
+    onSinkExit(
+      forEachChunk((chunk: string | Uint8Array) =>
+        lane.withPermits(1)(
+          Effect.suspend(() =>
+            open
+              ? Effect.sync(() => elicitations.sent(chunk)).pipe(
+                  Effect.andThen(Stream.run(Stream.make(chunk), stdio.stdout(options))),
+                  Effect.timeoutOrElse({
+                    duration: OUTBOUND_WRITE_DEADLINE,
+                    orElse: () =>
+                      Effect.fail(
+                        stdioTransportError("MCP stdio stdout write exceeded the 5 second deadline."),
+                      ),
+                  }),
+                  Effect.catch((cause) => fail(stdioTransportError(cause.message, { cause }))),
+                )
+              : Effect.void,
+          ).pipe(Effect.uninterruptible),
+        ),
+      ),
+      // With `onStdinEnd: "drain"`, Effect ends this sink after the last response; nothing else
+      // reports that a built layerStdio finished draining (Effect-TS/effect#11725).
+      (exit) => (Exit.isSuccess(exit) ? Deferred.succeed(terminal, undefined) : Effect.void),
     );
   const stdin = Stream.transformPull(stdio.stdin, (pull) =>
     Effect.sync(() => {
@@ -46,9 +73,15 @@ export const guardStdio = Effect.fnUntraced(function* (
       let size = 0;
       let startedAt: number | undefined;
       let blank = true;
+      let upstreamEnded = false;
       const next = Effect.fnUntraced(
         function* () {
           while (true) {
+            // Input ends only after the replies EOF gave unanswered elicitations were dispatched.
+            if (upstreamEnded) {
+              yield* Deferred.succeed(inputEnded, undefined);
+              return yield* Cause.done();
+            }
             const read =
               startedAt === undefined
                 ? pull
@@ -77,9 +110,8 @@ export const guardStdio = Effect.fnUntraced(function* (
                     }),
                   );
                 }
-                yield* close;
-                yield* Deferred.succeed(terminal, undefined);
-                return yield* Cause.done();
+                upstreamEnded = true;
+                return elicitations.close();
               }),
             );
             const frames: Uint8Array[] = [];
@@ -140,6 +172,7 @@ export const guardStdio = Effect.fnUntraced(function* (
   );
   return {
     close,
+    inputEnded,
     stdio: Stdio.make({
       ...stdio,
       stdin,

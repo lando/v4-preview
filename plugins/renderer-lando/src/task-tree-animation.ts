@@ -1,5 +1,6 @@
 import type { LandoEvent } from "@lando/sdk/services";
 
+import { repeatPaint, schedulePaint } from "./paint-timer.ts";
 import type { TaskTreeViewModel } from "./task-tree-tail.ts";
 
 const SPINNER_THRESHOLD_MS = 100;
@@ -17,8 +18,8 @@ const taskIdOf = (event: LandoEvent): string | undefined => {
 };
 
 export class TaskTreeAnimationController {
-  private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
-  private frameTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly pending = new Map<string, ReturnType<typeof schedulePaint>>();
+  private frameTimer: ReturnType<typeof repeatPaint> | undefined;
   private liveActive = false;
   private visible = true;
 
@@ -65,7 +66,7 @@ export class TaskTreeAnimationController {
 
   private schedule(taskId: string): void {
     this.clear(taskId);
-    const timer = setTimeout(() => {
+    const timer = schedulePaint(() => {
       this.pending.delete(taskId);
       if (!this.viewModel.isRunningTask(taskId)) return;
       this.viewModel.showSpinner(taskId);
@@ -97,7 +98,7 @@ export class TaskTreeAnimationController {
 
   private startFrames(): void {
     if (this.frameTimer !== undefined) return;
-    this.frameTimer = setInterval(() => {
+    this.frameTimer = repeatPaint(() => {
       this.viewModel.advanceSpinner();
       this.output.render();
     }, SPINNER_FRAME_MS);

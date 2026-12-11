@@ -1,5 +1,11 @@
-import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
-import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
+import {
+  type ConfigLayer,
+  configRecord,
+  mergeGlobalConfigSources,
+  usableRoot,
+} from "@lando/paths/config-sources";
+import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
+import { AgentEnvPatternError, type ConfigError } from "@lando/sdk/errors";
 import {
   COLOR_MODES,
   GlobalConfig,
@@ -9,43 +15,30 @@ import {
   RENDERER_MODES,
   type ValidationIssue,
   formatHostEventsIssueMessage,
-  formatValidationIssuePath,
   hostEventsSemanticIssues,
   suggestionForUnknownKey,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
-import { Result, Schema, type SchemaIssue } from "effect";
+import { Result, Schema } from "effect";
+import type { BuiltInCommandFacts } from "../commands/ownership.ts";
 import { hostEventsShellIssues } from "../planner/host-shell-issues.ts";
 import { findAgentEnvPatternNames } from "./agent-env.ts";
-import { attributeConfigIssue, globalConfigIssuesError } from "./global-config-errors.ts";
-
-const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
-  switch (issue._tag) {
-    case "Pointer":
-      return excessPaths(issue.issue, [...path, ...issue.path]);
-    case "Encoding":
-      return excessPaths(issue.issue, path);
-    case "Composite":
-    case "AnyOf":
-      return issue.issues.flatMap((child) => excessPaths(child, path));
-    case "Filter":
-      return excessPaths(issue.issue, path);
-    case "UnexpectedKey":
-      return [JSON.stringify(path.map((key) => (typeof key === "number" ? key : String(key))))];
-    default:
-      return [];
-  }
-};
-
-const sourceLabel = (layer: ConfigLayer): string =>
-  "file" in layer ? (layer.layer === "config-file" ? "config.yml" : layer.file) : layer.layer;
-
-const sourceContext = (layer: ConfigLayer, path: string) =>
-  "file" in layer ? { path, file: layer.file } : { path, layer: layer.layer };
+import { configFileError } from "./config-file-error.ts";
+import { globalCommandAliasIssues } from "./global-config-aliases.ts";
+import { attributeConfigIssue, globalConfigIssuesError, rejectedEnvIssues } from "./global-config-errors.ts";
+import { controlCharacterWarnings, unknownKeyWarnings } from "./global-config-warnings.ts";
 
 export const decodeGlobalConfigSources = (
   stack: readonly ConfigLayer[],
-  options: { readonly excessKeys: "warn" | "error"; readonly commandIds?: ReadonlySet<string> },
+  options: {
+    readonly excessKeys: "warn" | "error";
+    /** Ids `notify.commands` may name. */
+    readonly commandIds?: ReadonlySet<string>;
+    /** Built-in and plugin ids a global `commandAliases.custom` binding may target. */
+    readonly aliasTargetIds?: ReadonlySet<string>;
+    /** Built-in top-level aliases, whose fixed aliases no global `commandAliases` entry may name. */
+    readonly builtInAliases?: BuiltInCommandFacts["aliases"];
+  },
 ): Result.Result<
   { readonly config: GlobalConfig; readonly warnings: readonly LandoCommandWarning[] },
   ConfigError
@@ -54,39 +47,12 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
-      return Result.fail(new ConfigError(layer.error));
+      return Result.fail(configFileError(layer.error));
     }
   }
   const merged = mergeGlobalConfigSources(stack);
   const tree = merged.tree;
-  const warnings: LandoCommandWarning[] = [];
-  for (const layer of stack) {
-    for (const [key, value] of Object.entries(layer.tree)) {
-      if (
-        typeof value === "string" &&
-        [...value].some((char) => char.charCodeAt(0) < 32) &&
-        (key.endsWith("Root") || /^[A-Za-z]:/.test(value))
-      ) {
-        const path = formatValidationIssuePath([key]);
-        const fileBacked = "file" in layer;
-        const variable = layer.layer === "env" ? layer.variables.get(JSON.stringify([key])) : undefined;
-        warnings.push({
-          code: "LANDO_CONFIG_CONTROL_CHARACTER",
-          message: fileBacked
-            ? `${sourceLabel(layer)} ${path} decoded with control characters. Double-quoted YAML treats \\t and \\n as escapes.`
-            : `${sourceLabel(layer)} ${path} contains control characters.`,
-          remediation: fileBacked
-            ? "Use single quotes or \\\\."
-            : layer.layer === "env"
-              ? `Correct or unset ${variable ?? `the environment setting for ${path}`}.`
-              : layer.layer === "host"
-                ? `Correct ${path} in the host runtime configuration.`
-                : `Check the host environment that supplies the default for ${path}.`,
-          context: sourceContext(layer, path),
-        } satisfies LandoCommandWarning);
-      }
-    }
-  }
+  const warnings = controlCharacterWarnings(stack);
   const hostDecoded = Object.hasOwn(tree, "hostEvents")
     ? Schema.decodeUnknownResult(HostEvents)(tree.hostEvents, {
         errors: "all",
@@ -117,25 +83,31 @@ export const decodeGlobalConfigSources = (
     onExcessProperty: "error",
     reportInput: false,
   });
-  if (options.excessKeys === "warn" && Result.isFailure(strict)) {
-    const paths = new Set(excessPaths(strict.failure.issue));
-    for (const issue of validationIssuesFromCause(strict.failure, { input: schemaTree })) {
-      if (!paths.has(JSON.stringify(issue.path))) continue;
-      const origin = merged.originAt(issue.path).layer;
-      const path = formatValidationIssuePath(issue.path);
-      warnings.push({
-        code: "LANDO_CONFIG_UNKNOWN_KEY",
-        message: `Unknown ${sourceLabel(origin)} key "${path}".`,
-        ...(issue.suggestion === undefined ? {} : { remediation: issue.suggestion }),
-        context: sourceContext(origin, path),
-      } satisfies LandoCommandWarning);
-    }
-  }
+  if (options.excessKeys === "warn" && Result.isFailure(strict))
+    warnings.push(...unknownKeyWarnings(strict.failure, schemaTree, merged));
   const decoded =
     options.excessKeys === "warn" && Result.isFailure(strict)
       ? Schema.decodeUnknownResult(GlobalConfig)(schemaTree, { errors: "all", reportInput: false })
       : strict;
   const issues: ValidationIssue[] = [...hostIssues];
+  const invalidEnvRoots: ValidationIssue[] = [];
+  const env = stack.find((layer) => layer.layer === "env");
+  for (const key of Object.keys(ROOT_ENV_VARIABLES)) {
+    if (env !== undefined && Object.hasOwn(env.tree, key) && !usableRoot(env.tree[key]))
+      invalidEnvRoots.push(
+        attributeConfigIssue(
+          { path: [key], message: "Expected a usable path string.", kind: "value" },
+          { layer: env, path: [key] },
+        ),
+      );
+    if (
+      typeof tree[key] === "string" &&
+      tree[key] !== "" &&
+      !usableRoot(tree[key]) &&
+      merged.originAt([key]).layer !== env
+    )
+      issues.push({ path: [key], message: "Expected a usable path string.", kind: "value" });
+  }
   if (typeof tree.renderer === "string" && !RENDERER_MODES.some((mode) => mode === tree.renderer))
     issues.push({
       path: ["renderer"],
@@ -147,7 +119,14 @@ export const decodeGlobalConfigSources = (
   if (typeof tree.color === "string" && !COLOR_MODES.some((mode) => mode === tree.color))
     issues.push({ path: ["color"], kind: "value", message: `Expected one of ${COLOR_MODES.join(", ")}.` });
   if (Result.isFailure(decoded))
-    issues.push(...validationIssuesFromCause(decoded.failure, { input: schemaTree }));
+    issues.push(
+      ...validationIssuesFromCause(decoded.failure, { input: schemaTree }).filter(
+        (issue) =>
+          !invalidEnvRoots.some(
+            (root) => root.path[0] === issue.path[0] && merged.originAt(issue.path).layer.layer === "env",
+          ),
+      ),
+    );
   else if (decoded.success.hostEvents !== undefined && hostIssues.length === 0)
     issues.push(
       ...hostEventsSemanticIssues(decoded.success.hostEvents),
@@ -167,6 +146,10 @@ export const decodeGlobalConfigSources = (
         });
     });
   }
+  // Authoring check only, like host steps: an alias whose plugin went away must not stop every command
+  // that reads config. Routing refuses that alias with CommandAliasTargetError when it is used.
+  if (options.excessKeys === "error" && Result.isSuccess(decoded))
+    issues.push(...globalCommandAliasIssues(decoded.success.commandAliases, options));
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && decoded.success.agentEnv !== undefined) {
     const agentEnv = decoded.success.agentEnv;
     const patterns = findAgentEnvPatternNames([...(agentEnv.allow ?? []), ...(agentEnv.deny ?? [])]);
@@ -188,10 +171,15 @@ export const decodeGlobalConfigSources = (
       }
     }
   }
-  if (issues.length > 0)
+  const rejected = rejectedEnvIssues(stack);
+  if (issues.length > 0 || rejected.length > 0 || invalidEnvRoots.length > 0)
     return Result.fail(
       globalConfigIssuesError(
-        issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+        [
+          ...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+          ...invalidEnvRoots,
+          ...rejected,
+        ],
         path,
         cause,
       ),
@@ -203,7 +191,11 @@ export const decodeGlobalConfigSources = (
 export const decodeGlobalConfigFile = (
   input: unknown,
   file: string,
-  options?: { readonly commandIds?: ReadonlySet<string> },
+  options?: {
+    readonly commandIds?: ReadonlySet<string>;
+    readonly aliasTargetIds?: ReadonlySet<string>;
+    readonly builtInAliases?: BuiltInCommandFacts["aliases"];
+  },
 ): Result.Result<GlobalConfig, ConfigError> => {
   if (!configRecord(input))
     return Result.fail(

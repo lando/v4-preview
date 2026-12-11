@@ -66,7 +66,11 @@ const touchedFeatures = (
     const guide = registry.guide(entry.guide);
     const guideId = guide?.kind === "parsed" ? guide.guideId : undefined;
     const satisfied = changedPaths.some((path) =>
-      pathTouchesGuide(path, { guidePath: entry.guide, ...(guideId === undefined ? {} : { guideId }) }),
+      pathTouchesGuide(path, {
+        guidePath: entry.guide,
+        ...(guideId === undefined ? {} : { guideId }),
+        ...(guide?.kind === "parsed" ? { sharedFixtureRoots: guide.sharedFixtureRoots ?? [] } : {}),
+      }),
     );
     touched.push({ feature: entry.feature, guide: entry.guide, paths, satisfied });
   }
@@ -76,15 +80,19 @@ const touchedFeatures = (
 const guideNotTouched = (touched: GuideDriftTouched, registry: HomeGuideRegistry): GuideDriftFailure => {
   const guide = registry.guide(touched.guide);
   const guideId = guide?.kind === "parsed" ? guide.guideId : undefined;
-  const fixtures = guideId === undefined ? undefined : guideFixturesRoot(guideId);
+  const roots = [
+    ...(guideId === undefined ? [] : [guideFixturesRoot(guideId)]),
+    ...(guide?.kind === "parsed" ? (guide.sharedFixtureRoots ?? []) : []),
+  ];
+  const fixtures = roots.length === 0 ? undefined : pathList(roots);
   const notTouched =
     fixtures === undefined
       ? `but its home guide "${touched.guide}" was not touched`
-      : `but neither its home guide "${touched.guide}" nor a file under "${fixtures}" was touched`;
+      : `but neither its home guide "${touched.guide}" nor a file under ${fixtures} was touched`;
   const remedy =
     fixtures === undefined
       ? `Update "${touched.guide}"`
-      : `Update "${touched.guide}" or a file under "${fixtures}"`;
+      : `Update "${touched.guide}" or a file under ${fixtures}`;
   return {
     code: "drift.guide-not-touched",
     message: `${pathList(touched.paths)} changed for feature "${touched.feature}", ${notTouched}. ${remedy}, then run \`bun run test:affected --run\`. If no guide change is needed, add \`Guide-Coverage-Skip: <reason of at least ${MIN_SKIP_REASON_LENGTH} characters>\` to the pull request body; preview it locally with \`GUIDE_DRIFT_PR_BODY='Guide-Coverage-Skip: <reason>' bun run check:guide-drift\`.`,
@@ -228,11 +236,11 @@ export const runGuideDriftGate = async (
     root,
     options.entries === undefined ? {} : { entries: options.entries },
   );
-  // The container-command baseline compares the checked-out tree with the base
-  // itself, never the merge base: an older ancestor's allowance cannot excuse growth.
+  // Use the same branch point as the changed paths so upstream baseline removals
+  // do not look like additions on a branch that has not incorporated them yet.
   let baseline: Awaited<ReturnType<typeof checkContainerCommandBaselineOnDisk>>;
   try {
-    baseline = await checkContainerCommandBaselineOnDisk(root, changes.base);
+    baseline = await checkContainerCommandBaselineOnDisk(root, changes.mergeBase);
   } catch (error) {
     if (!(error instanceof GitChangeError)) throw error;
     return gitFailure(error);

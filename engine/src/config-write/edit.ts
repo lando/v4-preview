@@ -36,7 +36,7 @@ export const runEditVerb = Effect.fnUntraced(function* <
         editorFailedError(
           input.file,
           edited.reason,
-          `Resolve the editor error and retry \`${input.editCommand}\`. The file was left unchanged.`,
+          `Resolve the editor error and retry \`${input.configCommand} edit\`. The file was left unchanged.`,
         ),
       );
     case "edited": {
@@ -44,7 +44,7 @@ export const runEditVerb = Effect.fnUntraced(function* <
         Effect.gen(function* () {
           return input.validateText === undefined
             ? yield* resolveDocumentEffect(
-                input.decode(yield* resolveDocumentEffect(input.parse(edited.content))),
+                input.decode(yield* resolveDocumentEffect(input.syntax.parse(edited.content))),
               )
             : yield* resolveDocumentEffect(input.validateText(edited.content));
         }),

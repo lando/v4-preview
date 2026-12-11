@@ -301,6 +301,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   ScheduleJobName: "sdk/test/schema/schedule.test.ts",
   ServiceLauncherMarker: "sdk/test/schema/service-launchers.test.ts",
   ServiceLaunchers: "sdk/test/schema/service-launchers.test.ts",
+  InlineMountPlan: "sdk/test/schema/inline-mount.test.ts",
 } satisfies Partial<Record<JsonSchemaName, PublicSchemaContractFixture["testFile"]>>;
 
 export const publicSchemaContractTestFile = (
@@ -457,6 +458,13 @@ const recipeProvenanceFixture = {
 } as const;
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
+  InlineMountPlan: {
+    type: "inline",
+    target: "/etc/app.ini",
+    content: "a = 1\n",
+    mode: 0o444,
+    readOnly: true,
+  },
   SqliteTargetConfig: { path: "data/site.sqlite" },
   ServiceDotenvConfig: { seed: ".env.example", values: { DB_HOST: "database", DB_PORT: 3306 } },
   ServiceDotenvPlan: { file: ".env", values: { DB_HOST: "database", DB_PORT: "3306" } },

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
 import { GlobalConfig, LandofileShape, ServiceName, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import * as Cache from "../../src/cache/service.ts";
 import { normalizeFileSyncBundle } from "../../src/operations/file-sync-bundle.ts";
@@ -81,7 +81,7 @@ test("plans exact transport filtering while retaining nested includes and tmpfs"
       acquire: () => Effect.die("Planning must not acquire an engine"),
     });
     const result = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(literalTestLandofile(document, root), slow)).pipe(
+      planWithCapabilities(literalTestLandofile(document, root), slow).pipe(
         Effect.provide(
           Planner.layer.pipe(
             Layer.provide(
@@ -174,8 +174,7 @@ test("invalidates cached engine strategy and global passthrough policy", async (
     });
     await Effect.runPromise(
       Effect.gen(function* () {
-        const planner = yield* AppPlanner;
-        const plan = () => planner.plan(literalTestLandofile(document, root), slow);
+        const plan = () => planWithCapabilities(literalTestLandofile(document, root), slow);
         expect((yield* plan()).fileSync).toHaveLength(1);
         const firstCalls = featureCalls;
         expect((yield* plan()).fileSync).toHaveLength(1);
@@ -195,7 +194,7 @@ test("invalidates cached engine strategy and global passthrough policy", async (
           excludes: [],
         });
         const unsupportedBind = yield* Effect.result(
-          planner.plan(literalTestLandofile(document, root), {
+          planWithCapabilities(literalTestLandofile(document, root), {
             ...slow,
             bindMounts: false,
             bindMountPerformance: "none",
@@ -239,7 +238,7 @@ test("records one engine with separate accelerated, opted-out and absent service
       },
     });
     const result = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(literalTestLandofile(document, root), slow)).pipe(
+      planWithCapabilities(literalTestLandofile(document, root), slow).pipe(
         Effect.provide(
           Planner.layer.pipe(
             Layer.provide(
@@ -282,9 +281,7 @@ test.each(["host", "provider"] as const)(
         services: { web: { type: "compose", image: "alpine", home: false } },
       });
       const result = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(literalTestLandofile(document, root), capabilities),
-        ).pipe(
+        planWithCapabilities(literalTestLandofile(document, root), capabilities).pipe(
           Effect.provide(
             Planner.layer.pipe(
               Layer.provide(

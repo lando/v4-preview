@@ -135,7 +135,7 @@ describe("python:3.12 ServiceType", () => {
     });
   });
 
-  test("framework=django sets port 8000 and django env while keeping the service alive", async () => {
+  test("framework=django sets port 8000 without exporting DJANGO_SETTINGS_MODULE", async () => {
     const plan = await composePythonPlan(python312ServiceType, { type: "python:3.12", framework: "django" });
 
     expect(plan.endpoints).toEqual([
@@ -147,7 +147,7 @@ describe("python:3.12 ServiceType", () => {
       framework: "django",
       port: 8000,
     });
-    expect(plan.environment.DJANGO_SETTINGS_MODULE).toBe("config.settings");
+    expect(plan.environment.DJANGO_SETTINGS_MODULE).toBeUndefined();
   });
 
   test("framework=fastapi sets port 8000 while keeping the service alive", async () => {
@@ -165,7 +165,7 @@ describe("python:3.12 ServiceType", () => {
     });
   });
 
-  test("framework=flask sets port 5000 and Flask env while keeping the service alive", async () => {
+  test("framework=flask sets port 5000 and host defaults without exporting FLASK_APP", async () => {
     const plan = await composePythonPlan(python312ServiceType, { type: "python:3.12", framework: "flask" });
 
     expect(plan.endpoints).toEqual([
@@ -177,7 +177,7 @@ describe("python:3.12 ServiceType", () => {
       framework: "flask",
       port: 5000,
     });
-    expect(plan.environment.FLASK_APP).toBe("app");
+    expect(plan.environment.FLASK_APP).toBeUndefined();
     expect(plan.environment.FLASK_RUN_HOST).toBe("0.0.0.0");
   });
 

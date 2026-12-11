@@ -195,7 +195,7 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
         expect(decode(currentAbiBytes(magic, value))).toBeNull();
       },
     );
-    test.each([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 17n])(
+    test.each([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 17n, 19n, 20n])(
       "rejects old header %s with a current body",
       (version) => {
         // Given
@@ -239,6 +239,9 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
       { entries: null },
       { entries: {} },
       { entries: [null] },
+      ...[0, -1, 1.5, "1"].map((column) => ({
+        entries: [unavailableWithIssues([{ path: [], message: "Invalid field.", line: 2, column }])],
+      })),
       { entries: new Array(1) },
       ...["_tag", "id", "summary", "sourceKind", "visibility", "input"].map((key) => ({
         entries: [without(entry, key)],
@@ -288,6 +291,9 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
           { required: 0 },
           { sensitive: null },
           { description: [] },
+          { prompt: "Which environment?" },
+          { prompt: {} },
+          { prompt: { message: 1 } },
           { choices: "dev" },
           { choices: [1] },
           { choices: new Array(1) },
@@ -306,6 +312,8 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
           { required: "true" },
           { sensitive: 0 },
           { description: null },
+          { prompt: null },
+          { prompt: { message: [] } },
           { choices: [null] },
           { default: false },
           { default: null },
@@ -393,6 +401,16 @@ test.each([{ names: ["B", "A"] }, { names: ["A", "A"] }, { names: ["A", "A", "B"
   },
 );
 
+test.each([{}, { enabled: false }, { disabled: [] }, { custom: { ship: "deploy" } }])(
+  "keeps a partial alias policy's absent fields absent %#",
+  (aliasPolicy) => {
+    // An absent field inherits the global policy at use time; a default filled in here would mask it.
+    expect(decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, aliasPolicy }))?.aliasPolicy).toEqual(
+      aliasPolicy,
+    );
+  },
+);
+
 test.each([
   ...["appName", "sourceFile", "sourceMtimeMs", "sourceSize"].map((key) => without(app, key)),
   ...[
@@ -412,7 +430,6 @@ test.each([
     { versionConstraints: [null] },
     { versionConstraints: {} },
     { aliasPolicy: null },
-    { aliasPolicy: {} },
     ...[
       { enabled: "true" },
       { disabled: null },
@@ -421,7 +438,6 @@ test.each([
       { custom: [] },
       { custom: { ship: 0 } },
     ].map((patch) => ({ aliasPolicy: { ...app.aliasPolicy, ...patch } })),
-    ...["enabled", "disabled", "custom"].map((key) => ({ aliasPolicy: without(app.aliasPolicy, key) })),
     ...["absolutePath", "size", "mtimeMs", "sha256"].map((key) => ({
       sourceReferencedFiles: app.sourceReferencedFiles.map((file) => without(file, key)),
     })),

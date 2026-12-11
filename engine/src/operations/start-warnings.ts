@@ -3,7 +3,13 @@ import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
 import { selectDotenvWarnings } from "./dotenv-warning.ts";
+import {
+  planMayHaveFrameworkEnvShadow,
+  readFrameworkEnvConfig,
+  selectFrameworkEnvWarnings,
+} from "./framework-env-shadow.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvWarnings } from "./phpunit-env-shadow.ts";
@@ -18,6 +24,7 @@ export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
+  ...selectBuildPrepareWarnings(plan),
 ];
 
 /**
@@ -35,9 +42,14 @@ export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlan) 
     isUserPlan && planHasRailsService(plan)
       ? yield* readRailsDatabaseConfig(fileSystem, plan.root)
       : undefined;
+  const frameworkEnv =
+    isUserPlan && planMayHaveFrameworkEnvShadow(plan)
+      ? yield* readFrameworkEnvConfig(fileSystem, plan.root, plan)
+      : undefined;
   yield* publishCommandWarnings([
     ...selectStartWarnings(plan),
     ...(phpunit === undefined ? [] : selectPhpunitEnvWarnings(plan, phpunit)),
     ...(railsDatabase === undefined ? [] : selectRailsDatabaseWarnings(plan, railsDatabase)),
+    ...(frameworkEnv === undefined ? [] : selectFrameworkEnvWarnings(plan, frameworkEnv)),
   ]);
 });

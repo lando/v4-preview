@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { classifyDatabaseClientResult } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
-import { Effect, Exit } from "effect";
+import { AppId, ServiceName } from "@lando/sdk/schema";
+import { Effect, Exit, Stream } from "effect";
 
+import { credentialClient } from "../../src/operations/database-convergence/client.ts";
 import { mssql } from "../../src/operations/database-convergence/mssql.ts";
 import type {
   AdapterContext,
@@ -12,6 +13,7 @@ import type {
   ClientResult,
   CredentialStep,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "MssqlDesired1!";
 const ADMIN_SECRET = "MssqlAdmin1!";
@@ -26,6 +28,7 @@ const failure: AdapterContext["failure"] = (message, exitCode, kind) =>
     completed: [],
     message,
     ...(exitCode === undefined ? {} : { exitCode }),
+    ...(kind === undefined ? {} : { kind }),
     ...(kind === "transient" ? { retryable: true } : {}),
     remediation: "Check database authentication and administrator privileges before retrying.",
   });
@@ -93,15 +96,17 @@ const argvJoined = (request: ClientRequest): string => request.argv.join(" ");
 
 const isAdminProof = (request: ClientRequest): boolean =>
   stdinOf(request).includes("ORIGINAL_LOGIN()") && stdinOf(request).includes("IS_SRVROLEMEMBER");
-const isInventory = (request: ClientRequest): boolean =>
-  stdinOf(request).includes("sys.databases") && stdinOf(request).includes("state_desc");
+const isInventory = (request: ClientRequest): boolean => stdinOf(request).includes("lando:database");
+/** The observation's reply: the database's catalog state, or no row when the catalog lacks it. */
+const catalogReply = (state: string | undefined) =>
+  result({ stdout: `lando:database\n${state === undefined ? "" : `${state}\n`}lando:end\n` });
 const isPasswordProbe = (request: ClientRequest): boolean =>
   stdinOf(request).includes("ORIGINAL_LOGIN()") && !stdinOf(request).includes("IS_SRVROLEMEMBER");
 const isCreateDatabase = (request: ClientRequest): boolean => stdinOf(request).includes("CREATE DATABASE");
 const isAlterLogin = (request: ClientRequest): boolean => stdinOf(request).includes("ALTER LOGIN");
 
 const catalogHandler = (options: {
-  readonly inventory?: string;
+  readonly databaseState?: string | null;
   readonly passwordProbe?: ClientResult;
   readonly adminPassword?: string;
 }): Handler => {
@@ -113,7 +118,7 @@ const catalogHandler = (options: {
     }
     if (isInventory(request)) {
       if (options.adminPassword !== undefined && pwd !== options.adminPassword) return rejected();
-      return result({ stdout: options.inventory ?? "appdb\tONLINE\n" });
+      return catalogReply(options.databaseState === null ? undefined : (options.databaseState ?? "ONLINE"));
     }
     if (isPasswordProbe(request)) {
       return options.passwordProbe ?? result({ stdout: "sa\n" });
@@ -128,16 +133,21 @@ const catalogHandler = (options: {
 test.each(["RECOVERING", "ONLINE"])(
   "defers credential changes when a database catalog state is %s but login is unavailable",
   async (state) => {
-    const handle = catalogHandler({ inventory: `appdb\t${state}\n` });
+    const handle = catalogHandler({ databaseState: state });
     const adapter = mssql(
       makeContext({
         handle: (request) =>
           isPasswordProbe(request) && request.argv[request.argv.indexOf("-d") + 1] === "appdb"
-            ? result({ exitCode: 1, stderr: 'Cannot open database "appdb" requested by the login.' })
+            ? result({
+                exitCode: 1,
+                stderr: `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "appdb" requested by the login. The login failed..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..`,
+              })
             : handle(request),
       }),
     );
-    await expect(runAdmin(adapter.delta({ user: "sa", password: ADMIN_SECRET }))).rejects.toMatchObject({
+    await expect(
+      runAdmin(observedDelta(adapter, { user: "sa", password: ADMIN_SECRET })),
+    ).rejects.toMatchObject({
       retryable: true,
     });
   },
@@ -210,12 +220,12 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "appdb\tONLINE\n",
+          databaseState: "ONLINE",
           passwordProbe: result({ stdout: "sa\n" }),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toEqual([]);
   });
 
@@ -223,12 +233,12 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "",
+          databaseState: null,
           passwordProbe: result({ stdout: "sa\n" }),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     expect([...firstStep(steps).members]).toEqual(["database"]);
     expect(isCreateDatabase(firstStep(steps).request)).toBe(true);
@@ -239,12 +249,12 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "appdb\tONLINE\n",
+          databaseState: "ONLINE",
           passwordProbe: rejected(),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     expect([...firstStep(steps).members]).toEqual(["password", "rootPassword"]);
     expect(isAlterLogin(firstStep(steps).request)).toBe(true);
@@ -257,12 +267,12 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "",
+          databaseState: null,
           passwordProbe: rejected(),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps.map((step: CredentialStep) => [...step.members])).toEqual([
       ["database"],
       ["password", "rootPassword"],
@@ -275,12 +285,12 @@ describe("mssql credential adapter delta", () => {
       makeContext({
         desired: { database: "db]y", password, rootPassword: password },
         handle: catalogHandler({
-          inventory: "",
+          databaseState: null,
           passwordProbe: rejected(),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     const sql = steps.map((step) => stdinOf(step.request)).join("\n");
     expect(sql).toContain("CREATE DATABASE [db]]y];");
     expect(sql).toContain("ALTER LOGIN [sa] WITH PASSWORD = N'p''ass]word!';");
@@ -290,11 +300,11 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "appdb\tOFFLINE\n",
+          databaseState: "OFFLINE",
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -304,11 +314,11 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: (request) => {
-          if (isInventory(request)) return result({ stdout: "appdb\tONLINE\n" });
+          if (isInventory(request)) return catalogReply("ONLINE");
           if (isPasswordProbe(request)) {
             return result({
               exitCode: 1,
-              stderr: 'Cannot open database "other" requested by the login.',
+              stderr: `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "other" requested by the login. The login failed..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..`,
             });
           }
           if (isAdminProof(request)) return result({ stdout: "1\n0\n" });
@@ -316,7 +326,7 @@ describe("mssql credential adapter delta", () => {
         },
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     // Password probe unclassified as rejected (database-missing state) is fail-closed, not create.
     expect(Exit.isFailure(exit)).toBe(true);
   });
@@ -325,12 +335,12 @@ describe("mssql credential adapter delta", () => {
     const adapter = mssql(
       makeContext({
         handle: catalogHandler({
-          inventory: "appdb\tONLINE\n",
+          databaseState: "ONLINE",
           passwordProbe: result({ exitCode: 2, stderr: "Sqlcmd: Error: network error" }),
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -339,17 +349,236 @@ describe("mssql credential adapter delta", () => {
       makeContext({
         desired: { password: CANARY, rootPassword: CANARY, database: "freshdb" },
         handle: catalogHandler({
-          inventory: "",
+          databaseState: null,
           passwordProbe: rejected(),
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     for (const step of steps) {
       expect(argvJoined(step.request)).not.toContain(CANARY);
       expect(JSON.stringify(step.request.argv)).not.toContain(CANARY);
     }
     const alter = steps.find((step) => isAlterLogin(step.request));
     expect(alter?.request.stdin).toContain(CANARY);
+  });
+});
+
+describe("mssql catalog observation", () => {
+  const admin: AdminCredential = { user: "sa", password: ADMIN_SECRET };
+
+  test.each([
+    ["no final marker", "lando:database\n"],
+    ["a missing section marker", "lando:end\n"],
+    ["an extra database row", "lando:database\nONLINE\nONLINE\nlando:end\n"],
+    ["a row after the final marker", "lando:database\nlando:end\nONLINE\n"],
+  ])("refuses %s instead of reading an empty inventory", async (_case, stdout) => {
+    const requests: ClientRequest[] = [];
+    const adapter = mssql(
+      makeContext({
+        handle: (request) => {
+          requests.push(request);
+          return isInventory(request) ? result({ stdout }) : result({ stdout: "sa\n" });
+        },
+      }),
+    );
+
+    const exit = await runExit(adapter.observe(admin, {}));
+
+    expect(exit).toMatchObject(
+      Exit.fail(expect.objectContaining({ message: expect.stringContaining("incomplete or malformed") })),
+    );
+    expect(requests.some(isCreateDatabase)).toBe(false);
+  });
+
+  test("reads the identity proof, inventory, reserved login, and siblings in one session", async () => {
+    const requests: ClientRequest[] = [];
+    const adapter = mssql(
+      makeContext({
+        handle: (request) => {
+          requests.push(request);
+          if (isPasswordProbe(request)) return result({ stdout: "sa\n" });
+          return result({
+            stdout:
+              "lando:proof\n1\n0\nlando:database\nlando:reserved\n0\nlando:siblings\nlegacy\nlando:end\n",
+          });
+        },
+      }),
+    );
+    const managed = { user: "lando_admin", password: "ManagedSeed1!" };
+
+    const observation = await runAdmin(
+      adapter.observe(admin, { proof: "administrator", adopt: managed, siblings: true }),
+    );
+
+    expect(observation).toMatchObject({ kind: "observed", siblings: ["legacy"] });
+    if (observation.kind !== "observed") throw new Error("expected an observation");
+    expect(observation.delta.map((step) => [...step.members])).toEqual([["database"]]);
+    expect(stdinOf(observation.adoption ?? { argv: [] })).toContain("CREATE LOGIN [lando_admin]");
+    // One catalog session as sa, then the fresh desired-sa login.
+    expect(requests.map((request) => request.argv[request.argv.indexOf("-U") + 1])).toEqual(["sa", "sa"]);
+    expect(requests.filter(isPasswordProbe)).toHaveLength(1);
+  });
+
+  test.each([
+    ["a rejected login", rejected()],
+    [
+      "a denied privilege",
+      result({ exitCode: 1, stderr: "Msg 229, Level 14: The SELECT permission was denied" }),
+    ],
+    ["a proof that does not hold", result({ stdout: "lando:proof\n0\n0\nlando:database\nlando:end\n" })],
+  ])("reports %s under an identity proof as unproven", async (_case, reply) => {
+    const adapter = mssql(makeContext({ handle: () => reply }));
+
+    expect(await runAdmin(adapter.observe(admin, { proof: "administrator" }))).toEqual({ kind: "unproven" });
+  });
+
+  test("refuses a reserved administrator that already exists", async () => {
+    const adapter = mssql(
+      makeContext({
+        handle: (request) =>
+          isPasswordProbe(request)
+            ? result({ stdout: "sa\n" })
+            : result({ stdout: "lando:database\nONLINE\nlando:reserved\n1\nlando:end\n" }),
+      }),
+    );
+
+    const exit = await runExit(
+      adapter.observe(admin, { adopt: { user: "lando_admin", password: "Seed1!" } }),
+    );
+
+    expect(exit).toMatchObject(
+      Exit.fail(
+        expect.objectContaining({ message: expect.stringContaining("reserved SQL Server administrator") }),
+      ),
+    );
+  });
+});
+
+describe("mssql boot recovery", () => {
+  const reply = (clientResult: ClientResult) => {
+    const encoder = new TextEncoder();
+    return Stream.make(
+      ...(clientResult.stdout
+        ? [{ kind: "stdout" as const, chunk: encoder.encode(clientResult.stdout) }]
+        : []),
+      ...(clientResult.stderr
+        ? [{ kind: "stderr" as const, chunk: encoder.encode(clientResult.stderr) }]
+        : []),
+      { exitCode: clientResult.exitCode },
+    );
+  };
+  const loginRefused =
+    "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..";
+  const refused = result({ exitCode: 1, stderr: loginRefused });
+  const accepted = result({ stdout: "1\n" });
+  const login = {
+    argv: ["/opt/mssql-tools18/bin/sqlcmd", "-S", "127.0.0.1,1433", "-U", "sa", "-d", "master"],
+    env: { SQLCMDPASSWORD: SECRET },
+    stdin: "SET NOCOUNT ON;\nSELECT 1;\nGO\n",
+  };
+  /**
+   * A client whose `sqlcmd` answer is fixed and whose boot log reads are simulated. Each call is one
+   * provider exec: the wrapper's shell runs the client and, only when that answer refuses a login,
+   * reports the fragment's verdict through the nonce line.
+   */
+  const session = (options: { readonly sqlcmd: ClientResult; readonly recovered?: boolean }) => {
+    const reads = { count: 0 };
+    const execs = { count: 0 };
+    const nonces: string[] = [];
+    const run = credentialClient({
+      provider: {
+        execStream: (_target, command) => {
+          execs.count++;
+          const nonce = command.command[4];
+          if (command.command[3] !== "lando-mssql-client" || nonce === undefined)
+            return reply(options.sqlcmd);
+          nonces.push(nonce);
+          if (!options.sqlcmd.stderr.includes("Login failed for user '")) return reply(options.sqlcmd);
+          reads.count++;
+          return reply({
+            ...options.sqlcmd,
+            stderr: `${options.sqlcmd.stderr}\n${nonce}=${options.recovered === true ? 1 : 0}\n`,
+          });
+        },
+      },
+      target: { app: AppId.make("app"), service: ServiceName.make("database") },
+      family: "mssql",
+      failure,
+    });
+    return { run, reads, execs, nonces };
+  };
+
+  test("a login refused before this boot recovered is a server still starting", async () => {
+    const client = session({ sqlcmd: refused });
+    const error = await Effect.runPromise(Effect.flip(client.run(login)));
+
+    expect({
+      message: error.message,
+      phase: error.phase,
+      kind: error.kind,
+      retryable: error.retryable,
+    }).toEqual({
+      message: "The database server is still starting up or recovering.",
+      phase: "preflight",
+      kind: "transient",
+      retryable: true,
+    });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(1);
+  });
+
+  test("the same refusal is a real rejection once this boot recovered", async () => {
+    const client = session({ sqlcmd: refused, recovered: true });
+    const answered = await Effect.runPromise(client.run(login));
+    const [nonce] = client.nonces;
+    if (nonce === undefined) throw new TypeError("expected one wrapped client session");
+
+    expect(answered).toMatchObject({ state: "rejected" });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(1);
+    expect(answered.stderr).toContain(loginRefused);
+    expect(answered.stderr).not.toContain(`${nonce}=`);
+  });
+
+  test("a log read that fails closed is not proof of recovery", async () => {
+    const client = session({ sqlcmd: refused, recovered: false });
+    const error = await Effect.runPromise(Effect.flip(client.run(login)));
+    const [nonce] = client.nonces;
+    if (nonce === undefined) throw new TypeError("expected one wrapped client session");
+
+    expect({ kind: error.kind, retryable: error.retryable }).toEqual({
+      kind: "transient",
+      retryable: true,
+    });
+    expect(client.execs.count).toBe(1);
+    expect(error.message).not.toContain(nonce);
+  });
+
+  test("a helper batch that reports a refused login stays that refusal", async () => {
+    const client = session({
+      sqlcmd: result({
+        exitCode: 1,
+        stderr:
+          "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'lando_admin'..",
+      }),
+    });
+    const answered = await Effect.runPromise(
+      client.run({ argv: ["sh", "-ec", "printf 'lando-matched\\n'"], helper: true }),
+    );
+
+    expect(answered).toMatchObject({ state: "rejected", exitCode: 1 });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(0);
+    expect(client.nonces).toEqual([]);
+  });
+
+  test("a successful client session never reads the boot log", async () => {
+    const client = session({ sqlcmd: accepted });
+    const answered = await Effect.runPromise(client.run(login));
+
+    expect(answered).toMatchObject({ state: "accepted" });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(0);
   });
 });

@@ -2,8 +2,8 @@ import { buildContextContentDigest } from "@lando/container-runtime/image-build"
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import type { Environment, ServicePlan } from "@lando/sdk/schema";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect, Predicate } from "effect";
+import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/services";
+import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
 import { CORE_VERSION } from "../version.ts";
@@ -19,12 +19,7 @@ interface StableBuildInput {
     readonly name: string;
     readonly type: string;
     readonly artifact: unknown;
-    readonly command: unknown;
-    readonly entrypoint: unknown;
-    readonly environment: ReadonlyArray<readonly [string, unknown]>;
     readonly user: string | undefined;
-    readonly workingDirectory: string | undefined;
-    readonly mounts: ReadonlyArray<unknown>;
     readonly buildSteps: ReadonlyArray<unknown>;
     readonly configSources: ReadonlyArray<unknown>;
   };
@@ -127,6 +122,50 @@ export const buildStepsFor = (service: ServicePlan): ReadonlyArray<unknown> => {
   return Array.isArray(buildSteps) ? [...buildSteps] : [];
 };
 
+const FULL_COMMIT = /^[a-f\d]{40}$/iu;
+
+// A file is identified by its bytes: its URL is a location, so a mirror change never rebuilds. A git
+// source pinned to a full commit is identified by that commit alone; a tag, branch, or default branch
+// names no content, so its URL and ref name enter the key and the tree is resolved again on a rebuild.
+const acquisitionInput = (value: unknown): unknown => {
+  if (!Schema.is(ServiceBuildAcquisition)(value)) return undefined;
+  switch (value.kind) {
+    case "npm":
+      return {
+        kind: value.kind,
+        name: value.name,
+        version: value.version,
+        contextName: value.contextName,
+        destination: value.destination,
+        integrity:
+          value.integrity === undefined
+            ? undefined
+            : { algorithm: value.integrity.algorithm, hex: value.integrity.hex, file: value.integrity.file },
+      };
+    case "file":
+      return {
+        kind: value.kind,
+        sha256: value.sha256,
+        contextName: value.contextName,
+        path: value.path,
+        executable: value.executable,
+      };
+    case "git":
+      return {
+        kind: value.kind,
+        ...(value.ref !== undefined && FULL_COMMIT.test(value.ref)
+          ? { commit: value.ref.toLowerCase() }
+          : { url: value.url, ref: value.ref ?? "HEAD" }),
+        contextName: value.contextName,
+        destination: value.destination,
+      };
+    default: {
+      const exhaustive: never = value;
+      return exhaustive;
+    }
+  }
+};
+
 const artifactBuildStepInput = (step: unknown): unknown => {
   if (!Predicate.isObject(step)) return step;
   return {
@@ -136,26 +175,7 @@ const artifactBuildStepInput = (step: unknown): unknown => {
     user: typeof step.user === "string" ? step.user : undefined,
     dependsOn: step.dependsOn,
     buildKeyInputs: step.buildKeyInputs,
-    acquisitions: Array.isArray(step.acquisitions)
-      ? step.acquisitions.map((value) => {
-          if (!Predicate.isObject(value)) return undefined;
-          const integrity = Predicate.isObject(value.integrity)
-            ? {
-                algorithm: value.integrity.algorithm,
-                hex: value.integrity.hex,
-                file: value.integrity.file,
-              }
-            : undefined;
-          return {
-            kind: value.kind,
-            name: value.name,
-            version: value.version,
-            contextName: value.contextName,
-            destination: value.destination,
-            integrity,
-          };
-        })
-      : undefined,
+    acquisitions: Array.isArray(step.acquisitions) ? step.acquisitions.map(acquisitionInput) : undefined,
     caFiles: Array.isArray(step.caFiles)
       ? step.caFiles
           .map((descriptor) =>
@@ -189,6 +209,9 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
+// Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
+// directory, and mounts are applied when the container is created, so two apps that differ only there
+// share one image.
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
@@ -201,13 +224,7 @@ const stableBuildInput = (
         name: String(service.name),
         type: service.type,
         artifact,
-        command: service.command,
-        entrypoint: service.entrypoint,
-        environment: providerEnvironment(service.environment),
         user: service.user,
-        workingDirectory:
-          service.workingDirectory === undefined ? undefined : String(service.workingDirectory),
-        mounts: service.mounts.filter((mount) => mount.type === "bind").map(mountBuildInput),
         buildSteps: artifactBuildStepsFor(service),
         configSources: configSourcesFor(service),
       },

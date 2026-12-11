@@ -1,0 +1,15 @@
+{
+  "justification": "CommandWarningCode gains LANDO_BUILD_PREPARE_NOT_RUN, which a scratch or global app's start returns for each service that declares build.prepare steps Lando does not run there. Warning codes are an open, documented set: consumers read the code and fall back to the message and remediation for a code they do not know. No existing code changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:fa36dd6cdfc47421888f12687e3cd5e4a55b65d6991e1e9f643536af859b0f47",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -18,6 +18,9 @@ import {
   CONTAINER_HELPER_COMMANDS,
   CONTAINER_HELPER_PROFILE_HOOK,
   CONTAINER_HELPER_PROFILE_STUB,
+  CONTAINER_HELPER_SCHEDULER,
+  CONTAINER_HELPER_SCHEDULER_EXECUTABLE,
+  CONTAINER_HELPER_SERVICE_RUN,
   containerHelperCommandShim,
 } from "../../src/container-helper.ts";
 
@@ -186,6 +189,27 @@ describe("resolveContainerHelper", () => {
     expect((await readdir(join(arch, "engines"))).filter((name) => name.includes(".lando-stage"))).toEqual(
       [],
     );
+  });
+
+  test("publishes the role links for an override helper, which must carry their contracts", async () => {
+    // Given an override directory whose helper is a stub without any role, as test builds use
+    const root = await tempRoot();
+    await mkdir(join(root, "linux-x64"), { recursive: true });
+    const stub = "#!/bin/sh\nexit 0\n";
+    await writeFile(join(root, "linux-x64", "lando-container-helper"), stub);
+    const cacheRoot = await tempRoot();
+    // When
+    await Effect.runPromise(
+      resolveContainerHelper(target, { env: { LANDO_CONTAINER_HELPER_DIR: root }, cacheRoot }),
+    );
+    // Then each role link names that helper: publication never probes the binary, so the
+    // sidecar's own start (`schedule-serve`) is what proves the contract.
+    for (const name of [CONTAINER_HELPER_SERVICE_RUN, CONTAINER_HELPER_SCHEDULER]) {
+      const engine = join(cacheRoot, "linux-x64", "engines", name);
+      expect(await readFile(engine, "utf8")).toBe(stub);
+      expect((await stat(engine)).mode & 0o777).toBe(0o755);
+    }
+    expect(CONTAINER_HELPER_SCHEDULER_EXECUTABLE).toBe("/run/lando/helper/engines/lando-scheduler");
   });
 
   test("publishes the profile stub and replaces a stale hook body at its stable path", async () => {

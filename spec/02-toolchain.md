@@ -84,7 +84,7 @@ Every meaningful core operation returns `Effect.Effect<A, E, R>`.
 - Effect code MUST use `Clock` for current/elapsed milliseconds and `DateTime` for instants and formatting; native `Date` conversions belong only at host boundaries, preserving wire formats.
 - Services are provided by `Layer`s. Resource-bearing services MUST use `Layer.effect`, which is scoped by construction, and cancellation MUST propagate to provider operations. `Effect.uninterruptible` is allowed only for narrowly bounded critical sections.
 - Core selects one statically declared Layer composition per `BootstrapLevel` (§3.2, §17.2); runtime Layer composition belongs in the owning runtime modules, test helpers, and embedding-host opt-ins. Bundled plugin registration is generated separately.
-- A service not always needed at its declared level MUST use `Layer.suspend`; always-required services MAY initialize eagerly. `Logger` and `Renderer` are lazy, with only the first-paint and level-`none` direct-write carve-outs below.
+- A service not always needed at its declared level MUST use `Layer.suspend`; always-required services MAY initialize eagerly. `Logger` and `Renderer` are lazy, with the level-`none` native output path below.
 - Fiber-local state uses `Context.Reference` values bound with `Effect.provideService`; there is no `FiberRef`.
 - Shells run effects with `Effect.runPromiseExit` (or `runPromiseExitWith`) and inspect the `Exit`, rendering its `Cause`; they never catch rejected promises.
 - Errors are `Schema.TaggedError` values. `throw` is forbidden except inside adapter `Effect.try` boundaries, and in pure synchronous helpers that detect a violated program or schema-declaration invariant; such a throw is a defect, never a user-configuration failure.
@@ -99,7 +99,7 @@ Effect Schema is the single contract language for Landofiles, manifests, service
 
 The documentation site is authored in Astro Starlight Markdown/MDX. Schema ASTs generate schema reference and JSON Schema, TypeDoc or an equivalent extractor generates API reference, command metadata generates CLI reference, and tagged errors plus event schemas generate catalogs. `@effect/docgen` is not the primary documentation system.
 
-Core logging flows through Effect logging and the active `Logger`/`Renderer`; direct console or stdio writes are forbidden except the level-`none` entry and the pre-renderer first-paint adapter. The latter MUST NOT import Effect, `@oclif/core`, `Renderer`, or plugins. Boundary gates enforce both carve-outs (§13.4).
+Core logging flows through Effect logging and the active `Logger`/`Renderer`. Native level-`none` output uses the dependency-light renderer-owned stdio adapter; direct console or stdio writes outside the renderer owner are forbidden (§13.4).
 
 ### 2.5 Schema validation: Effect Schema
 

@@ -42,7 +42,7 @@ const validationErrorFrom = (exit: Exit.Exit<unknown, unknown>): LandofileValida
 };
 
 describe("LandofileService layer — build shape discrimination boundary", () => {
-  test("a supported Compose build key mixed with scripts reaches mixed-family remediation at the loader boundary", async () => {
+  test("a supported Compose build key mixed with scripts loads successfully", async () => {
     await withTempCwd(async (dir) => {
       // Given: a service build block that mixes supported keys from both families
       await writeFile(
@@ -61,17 +61,10 @@ describe("LandofileService layer — build shape discrimination boundary", () =>
       process.chdir(dir);
 
       // When
-      const error = validationErrorFrom(await discoverExit());
+      const result = await discoverExit();
 
-      // Then: validationIssues keeps the schema remediation, not the dotted path
-      expect(error._tag).toBe("LandofileValidationError");
-      const mixedIssue = error.issues.find((issue) => issue.reason === "build.mixed-families");
-      expect(mixedIssue?.path).toEqual(["services", "web", "build"]);
-      expect(mixedIssue?.message).toContain("Compose");
-      expect(mixedIssue?.message).toContain("Lando build-script");
-      expect(mixedIssue?.message).toContain("image:");
-      expect(mixedIssue?.message).not.toContain("build.dockerfile");
-      expect(mixedIssue?.message).not.toBe("services.web.build");
+      // Then
+      expect(Exit.isSuccess(result)).toBe(true);
     });
   });
 

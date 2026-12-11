@@ -1,6 +1,14 @@
 import { FileSyncStartError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import type { AppPlan, AppRef, FileSyncSessionSpec, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppRef,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BuildPrepareStamp,
+  type FileSyncSessionSpec,
+  type ProviderId,
+  type ServiceName,
+} from "@lando/sdk/schema";
 import type { EventServiceShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
@@ -9,7 +17,7 @@ import {
   type RuntimeProviderShape,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
@@ -27,9 +35,10 @@ import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
+import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
-import type { StartManagedScope } from "./start-file-sync.ts";
+import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { ownedContainers } from "./stop-selection.ts";
@@ -103,13 +112,18 @@ const requireUnchangedAcceleratedSessions = Effect.fnUntraced(function* (
  * Resolves the applied plan a selected relaunch writes against, before init hooks run. Restart
  * requires one; rebuild may run without it. Admission reads placement before an accelerated-start
  * resume, so this reads it again. Placement consults applied plans only: named volumes that a
- * destroy kept are not an applied app, and the remedy for both is `lando start`.
+ * destroy kept are not an applied app, and the remedy for both is `lando start`. A parked
+ * dependency outside the selection is refused here too, before anything stops.
  */
 export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   selectedPlan: AppPlan,
-  operation: SelectedRelaunchOperation,
+  request: {
+    readonly operation: SelectedRelaunchOperation;
+    readonly provider: Pick<RuntimeProviderShape, "inspect">;
+  },
 ) {
+  const { operation, provider } = request;
   const appliedPlan = (yield* resolveAppPlacement(target.app, target.plan.provider)).plan;
   if (operation === "restart" && appliedPlan === undefined) {
     return yield* Effect.fail(
@@ -122,6 +136,7 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
     );
   }
   yield* requireUnchangedAcceleratedSessions(selectedPlan, appliedPlan, operation);
+  yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
   return appliedPlan;
 });
 
@@ -184,6 +199,14 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
             const environment = yield* openDatabaseCredentialSession(runtimePlan);
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
+            // A build.prepare job writes through its service's sync volume during apply, so the
+            // session must be running and settled before the job can run.
+            if (
+              Object.values(runtimePlan.services).some((service) =>
+                Schema.is(BuildPrepareStamp)(service.extensions[BUILD_PREPARE_EXTENSION_KEY]),
+              )
+            )
+              yield* startFileSyncSessions(runtimePlan, events);
             yield* bringDownSelectedServices({
               app: target.app,
               services: services.map(({ name }) => name),

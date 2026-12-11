@@ -5,19 +5,11 @@ import {
   RecipeMigrationChainError,
   RecipeProvenanceError,
   RecipeSecretDispositionError,
-  RecipeSecretSinkError,
   RecipeSnapshotError,
 } from "@lando/sdk/errors";
 import { Result, Schema } from "effect";
 
 describe("recipe provenance errors", () => {
-  test("RecipeSecretSinkError carries only structural fields", () => {
-    expect(Object.keys(RecipeSecretSinkError.fields).sort()).toEqual(
-      ["_tag", "message", "remediation", "recipeId", "promptName", "sink", "sinkName", "stage"].sort(),
-    );
-    expect("cause" in RecipeSecretSinkError.fields).toBe(false);
-  });
-
   test("every new recipe error exposes a machine tag and remediation", () => {
     const errors = [
       [
@@ -63,17 +55,6 @@ describe("recipe provenance errors", () => {
           recipeId: "example",
           promptName: "token",
           reason: "missing",
-        }),
-      ],
-      [
-        "RecipeSecretSinkError",
-        new RecipeSecretSinkError({
-          message: "Secret delivery failed.",
-          remediation: "Check the post-init sink configuration.",
-          recipeId: "example",
-          promptName: "token",
-          sink: "postInit.stdin",
-          stage: "deliver",
         }),
       ],
     ] as const;

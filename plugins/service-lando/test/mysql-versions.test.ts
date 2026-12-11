@@ -1,22 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
+import { LandofileValidationError } from "@lando/sdk/errors";
 import { ServiceName, landoServiceHomeStoreName as homeStoreName } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 import { mysqlServiceType } from "../src/services/mysql.ts";
 import { planMysqlApp } from "./support/mysql-planner.ts";
-
-const expectRejects = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
-  let rejected = false;
-  await promise.then(
-    () => undefined,
-    (error: unknown) => {
-      rejected = true;
-      expect(error instanceof Error ? error.message : String(error)).toMatch(pattern);
-    },
-  );
-  expect(rejected).toBe(true);
-};
 
 describe("MySQL managed versions", () => {
   test.each([
@@ -39,7 +28,15 @@ describe("MySQL managed versions", () => {
   test("Given an unsupported MySQL suffix, when planning, then it fails closed", async () => {
     const planned = planMysqlApp({ [ServiceName.make("db")]: { type: "mysql:5.7" } });
 
-    await expectRejects(planned, /unsupported version 5\.7.*8\.0, 8\.4, 9\.7/i);
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "db", "type"],
+          message: expect.stringMatching(/unsupported version 5\.7.*8\.0, 8\.4, 9\.7/i),
+        }),
+      ],
+    });
   });
 
   test("Given a versioned MySQL type and image, when planning, then it rejects conflicting intent", async () => {
@@ -47,7 +44,14 @@ describe("MySQL managed versions", () => {
       [ServiceName.make("db")]: { type: "mysql:8.4", image: "mysql:9.7" },
     });
 
-    await expectRejects(planned, /versioned MySQL type.*image/);
+    const failure = await planned.catch((error: unknown) => {
+      if (!(error instanceof LandofileValidationError)) throw error;
+      return error;
+    });
+    if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
+    expect(failure.issues[0]?.path).toEqual(["services", "db", "image"]);
+    expect(failure.issues[0]?.message).toMatch(/versioned MySQL type.*image/);
+    expect(failure.issues[0]?.suggestion).toContain("Remove image or use unversioned type: mysql");
   });
 
   test("Given two MySQL services, when planning, then their stores are isolated and version-independent", async () => {

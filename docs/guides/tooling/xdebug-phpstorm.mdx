@@ -25,6 +25,8 @@ lando xdebug status
 
 `xdebug: true` works on every PHP version Lando ships. Each PHP version builds one pinned Xdebug release: the newest stable release that supports it, or the newest compatible pre-release if no stable release supports it yet.
 
+Lando downloads that release's source on your host, through the proxy and certificate authorities configured for Lando, and checks it against a pinned SHA-256 before the image build compiles it. The verified source is cached, so only the first build with a given release needs the network. [Where Composer comes from](./php-composer-workflows.mdx#where-composer-comes-from) covers the cache and what a failed download looks like.
+
 The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug off` shows the loaded Xdebug version and whether it is enabled, such as `Xdebug <version> enabled (debug)`. A pre-release version ends in `alpha`, `beta`, or `RC` and a number. `lando xdebug status` shows `Service: <name>` on line two.
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
@@ -41,7 +43,7 @@ Start listening from `Run > Start Listening for PHP Debug Connections` (or the p
 
 A browser extension or `XDEBUG_SESSION=PHPSTORM` cookie/query param triggers the debug connection per request. For CLI scripts, set `XDEBUG_TRIGGER=1` as a one-off env var.
 
-Add a server in `Settings > PHP > Servers` whose name matches the value your app sends (or use the "absolute path on server" mapping without a name), and map `/app` to your project's local root so breakpoints land on the file you edit. On the first accepted debug connection, PhpStorm offers to auto-create the server entry and path mapping.
+Add a server in `Settings > PHP > Servers` whose name matches the value your app sends (or use the "absolute path on server" mapping without a name), and map the service's actual project mount to your local root (usually `/app`) so breakpoints land on the file you edit. On the first accepted debug connection, PhpStorm offers to auto-create the server entry and path mapping.
 
 Xdebug's default `client_host` is `debugger.lando.internal`. That alias follows global `debugger.host` and defaults to the provider's host gateway, the same target `host.lando.internal` uses for ordinary host reachability. You don't need a manual `extra_hosts` entry. Keep `host.lando.internal` for host HTTP and published ports; do not repoint it for the IDE.
 
@@ -50,6 +52,34 @@ Allow connections to port `9003` through the firewall on the machine where the I
 Explicit `lando xdebug status` also attempts a TCP connection from the PHP service and closes it immediately. The connection timeout is one second; a hostname not found in the service's local hosts file gets at most one second for DNS resolution first. `Listener: TCP listener reachable` means a TCP listener accepted the connection, not that it accepted Xdebug's DBGp protocol or that a breakpoint will work. Trigger a PHP request with a breakpoint to verify the debug session.
 
 `Listener: TCP connection failed (<reason>)` reports a refused connection, timeout, or unresolved host without failing the status command. Check the address, IDE listener, and firewall before trying again. The `on` and `off` commands still print the current mode and client settings, but do not run this connection diagnostic. Neither ordinary PHP execution nor app lifecycle commands run it.
+
+## Map an extension checkout
+
+For the Drupal contrib and WordPress plugin/theme recipes, the IDE project is
+the extension checkout, not the whole CMS. Enable Xdebug on the recipe's
+`appserver` service. In PhpStorm's server path mappings, map that local
+checkout root to the correct remote path:
+
+| Recipe and extension type | Remote path for local checkout |
+| --- | --- |
+| `drupal-contrib` module | `/app/web/modules/custom/<project>` |
+| `drupal-contrib` theme | `/app/web/themes/custom/<project>` |
+| `drupal-contrib` profile | `/app/web/profiles/custom/<project>` |
+| `wordpress-plugin` plugin | `/app/wp-content/plugins/<slug>` |
+| `wordpress-plugin` theme | `/app/wp-content/themes/<slug>` |
+
+Replace `<project>` or `<slug>` with the actual recipe option. Do not map
+the checkout to `/app`: that path is the CMS volume, not the host project.
+The remote paths remain the same on Linux, macOS, Windows, and WSL; select the
+local checkout path as the IDE sees it.
+
+This lets the IDE open the correct edited extension file when its breakpoint
+hits. It does not make volume-only CMS sources visible on the host. To step
+into those files or index them locally, the IDE needs a separate matching
+source copy and additional path mappings. The recipe does not manage an IDE
+index or synchronize such a copy. Drupal's in-container tools continue to
+resolve the volume's core and vendor dependencies even without local copies.
+See [Run the Drupal contrib recipe](../recipes/drupal-contrib-workflow.mdx#work-in-your-ide).
 
 ## Toggle Xdebug in a second PHP service
 

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { serverLayer, startServer } from "./server";
 

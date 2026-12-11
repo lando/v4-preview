@@ -25,7 +25,7 @@ const translateInput = Schema.decodeUnknownSync(ConfigTranslateInput)({
   sourceId: `recipe:${ISOLATED_RECIPE_ID}:init`,
   answers: { php: "8.4", webroot: "public" },
   secretAnswers: {
-    apiToken: { disposition: "postInit.secretEnv", name: "ISOLATED_API_TOKEN" },
+    apiToken: { disposition: "secret-store", reference: "${secret:isolated/token}" },
   },
 });
 

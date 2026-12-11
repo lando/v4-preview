@@ -34,18 +34,22 @@ export const propertyNameCheckedRecord = <A, I>(
           return Effect.matchEffect(decode(input, options), {
             onFailure: (bodyIssue) => {
               const children = bodyIssue._tag === "Composite" ? bodyIssue.issues : [bodyIssue];
+              const failsCheck = (entry: object) =>
+                checks.some((check) => check.run(entry, body, options) !== undefined);
               const independent = children.filter((issue) => {
-                if (
-                  issue._tag !== "Pointer" ||
-                  issue.issue._tag !== "UnexpectedKey" ||
-                  issue.path.length !== 1
-                )
-                  return true;
+                if (issue._tag !== "Pointer") return true;
                 const [key] = issue.path;
-                return (
-                  key === undefined ||
-                  !checks.some((check) => check.run({ [key]: undefined }, body, options) !== undefined)
-                );
+                if (key === undefined) return true;
+                // A check that already judged this entry's value reports it once.
+                if (
+                  Predicate.isObject(input) &&
+                  Object.hasOwn(input, key) &&
+                  !failsCheck({ [key]: undefined }) &&
+                  failsCheck({ [key]: Reflect.get(input, key) })
+                )
+                  return false;
+                if (issue.issue._tag !== "UnexpectedKey" || issue.path.length !== 1) return true;
+                return !failsCheck({ [key]: undefined });
               });
               return Effect.fail(new SchemaIssue.Composite(body, [first, ...rest, ...independent]));
             },

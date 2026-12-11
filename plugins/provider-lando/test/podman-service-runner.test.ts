@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
 import { Effect } from "effect";
 
 import {
@@ -259,7 +260,7 @@ describe("PodmanServiceRunner", () => {
       );
       expect((await readFile(ready, "utf8")).trim()).toBe("ready");
 
-      // Then: the launcher is the outer argv, `env` restores the private dir, then the exact argv.
+      // Then: the launcher is the outer argv, `/bin/sh` restores the private dir, then the exact argv.
       expect(launchedArgv).toEqual([
         launcher,
         "--user",
@@ -271,8 +272,11 @@ describe("PodmanServiceRunner", () => {
         "--expand-environment=no",
         "--description=Lando managed Podman runtime",
         "--",
-        "/usr/bin/env",
-        "XDG_RUNTIME_DIR=/private/scope-runtime",
+        "/bin/sh",
+        "-c",
+        'export XDG_RUNTIME_DIR="$1"; shift; exec "$@"',
+        "lando-podman-scope",
+        "/private/scope-runtime",
         spec.command,
         ...spec.args,
       ]);
@@ -293,6 +297,115 @@ describe("PodmanServiceRunner", () => {
     } finally {
       if (previousBus === undefined) Reflect.deleteProperty(process.env, "DBUS_SESSION_BUS_ADDRESS");
       else process.env.DBUS_SESSION_BUS_ADDRESS = previousBus;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a delegated launch handles '=' in the managed Podman binary and runtime paths", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-podman-scope-eq-"));
+    const launcher = join(dir, "systemd-run");
+    await writeFile(launcher, '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
+    await chmod(launcher, 0o755);
+    const dataRoot = join(dir, "root=with=equals");
+    const binDir = join(dataRoot, "runtime", "bin");
+    const runRoot = join(dataRoot, "runtime", "run");
+    await mkdir(binDir, { recursive: true });
+    await mkdir(runRoot, { recursive: true });
+    const ready = join(dir, "ready.fifo");
+    await Bun.$`mkfifo ${ready}`;
+    // Symlink an ELF executable whose path contains '=' so `/proc/<pid>/cmdline` keeps argv[0] intact
+    // (a '#!' script would be rewritten by the kernel to `/bin/sh <script>`).
+    const podmanLink = join(binDir, "podman=stub");
+    await symlink("/bin/sh", podmanLink);
+    const spec = {
+      command: podmanLink,
+      args: [
+        "-c",
+        'printf "%s" "$XDG_RUNTIME_DIR" > "$1"; trap \'kill $p 2>/dev/null; exit 0\' TERM; sleep 60 & p=$!; wait $p',
+        "sh",
+        ready,
+        "--runroot",
+        runRoot,
+      ],
+      env: { XDG_RUNTIME_DIR: "/private/dir=with=equals", DISABLE_HC_SYSTEMD: "true" },
+      socketPath: join(runRoot, "podman.sock"),
+    };
+    const runner = makeSystemPodmanServiceRunner(
+      (argv, options) => Bun.spawn([...argv], options),
+      (_runtimeDir, resolved) => Effect.succeed(resolved.privateRuntimeDir ?? "/wrong"),
+      () => Effect.succeed(255),
+    );
+    try {
+      const pid = await Effect.runPromise(
+        runner.launch(spec, { systemdRun: launcher, userRuntimeDir: "/run/user/4242" }),
+      );
+      expect(await readFile(ready, "utf8")).toBe("/private/dir=with=equals");
+      expect(await Effect.runPromise(runner.isServiceProcess?.(pid, spec) ?? Effect.succeed(false))).toBe(
+        true,
+      );
+      await Effect.runPromise(runner.terminate(pid));
+      await Effect.runPromise(runner.waitForExit?.(pid) ?? Effect.die("exit observer missing"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("encodes %, %20, # and spaces in socket URLs and recognizes both encoded and pre-fix raw daemons", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-podman-socket-encode-"));
+    try {
+      const socketPath = "/tmp/lando%zz%20# root/runtime/run/podman.sock";
+      const spec = buildPodmanServiceArgs({
+        podmanBin: "/tmp/lando%zz%20# root/runtime/bin/podman",
+        storageDir: "/tmp/lando%zz%20# root/runtime/storage",
+        runRoot: "/tmp/lando%zz%20# root/runtime/run",
+        configDir: "/tmp/lando%zz%20# root/runtime/config",
+        socketPath,
+        privateRuntimeDir: "/private/encoded-runtime",
+      });
+
+      expect(spec.args.at(-1)).toBe("unix:///tmp/lando%25zz%2520%23%20root/runtime/run/podman.sock");
+      expect(spec.socketPath).toBe(socketPath);
+
+      const encodedArgv = [spec.command, ...spec.args];
+      const rawLegacyArgv = [spec.command, ...spec.args.slice(0, -1), `unix://${socketPath}`];
+      const otherSocketArgv = [spec.command, ...spec.args.slice(0, -1), "unix:///tmp/other/podman.sock"];
+
+      expect(isManagedPodmanServiceArgv(encodedArgv, spec)).toBe(true);
+      expect(isManagedPodmanServiceArgv(rawLegacyArgv, spec)).toBe(true);
+      expect(isManagedPodmanServiceArgv(otherSocketArgv, spec)).toBe(false);
+
+      // Verify live process check recognizes a pre-fix raw unix:// cmdline as our service process.
+      const ready = join(dir, "ready.fifo");
+      await Bun.$`mkfifo ${ready}`;
+      const podmanLink = join(dir, "podman");
+      await symlink("/bin/sh", podmanLink);
+      const liveSpec = {
+        command: podmanLink,
+        args: ["-c", 'echo ok > "$1"; read _', "sh", ready, managedPodmanSocketUrl(socketPath)],
+        env: { XDG_RUNTIME_DIR: "/private/encoded-runtime" },
+        socketPath,
+      };
+      const legacyProc = Bun.spawn(
+        [liveSpec.command, ...liveSpec.args.slice(0, -1), `unix://${socketPath}`],
+        {
+          stdin: "pipe",
+          stdout: "ignore",
+          stderr: "ignore",
+        },
+      );
+      try {
+        expect((await readFile(ready, "utf8")).trim()).toBe("ok");
+        const runner = makeSystemPodmanServiceRunner();
+        expect(
+          await Effect.runPromise(
+            runner.isServiceProcess?.(legacyProc.pid, liveSpec) ?? Effect.succeed(false),
+          ),
+        ).toBe(true);
+      } finally {
+        legacyProc.kill("SIGKILL");
+        await legacyProc.exited;
+      }
+    } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });

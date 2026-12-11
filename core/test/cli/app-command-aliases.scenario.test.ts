@@ -96,7 +96,7 @@ const makeEntryFixture = async (commandAliases: {
 
 test("shipping entry root help lists active app aliases", async () => {
   const fixture = await makeEntryFixture({
-    disabled: ["start"],
+    disabled: ["version"],
     custom: { hi: "app:greet" },
   });
   try {
@@ -107,7 +107,7 @@ test("shipping entry root help lists active app aliases", async () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("THIS APP");
     expect(result.stdout).toContain("hi");
-    expect(result.stdout).not.toContain("start -> app:start");
+    expect(result.stdout).not.toContain("version -> meta:version");
   } finally {
     await fixture.cleanup();
   }
@@ -129,7 +129,7 @@ test("custom aliases preserve resolved canonical JSON identity in shipping and p
     await mkdir(join(appRoot, ".lando", "scripts"), { recursive: true });
     await writeFile(
       join(appRoot, ".lando.yml"),
-      ["name: alias-scenario", "commandAliases:", "  custom:", "    start: app:greet", ""].join("\n"),
+      ["name: alias-scenario", "commandAliases:", "  custom:", "    version: app:greet", ""].join("\n"),
     );
     await writeFile(
       join(appRoot, ".lando", "scripts", "greet.bun.sh"),
@@ -138,7 +138,7 @@ test("custom aliases preserve resolved canonical JSON identity in shipping and p
     await Effect.runPromise(
       writeAppCommandCacheStrict({
         env,
-        landofile: { name: "alias-scenario", commandAliases: { custom: { start: "app:greet" } } },
+        landofile: { name: "alias-scenario", commandAliases: { custom: { version: "app:greet" } } },
         entries: [
           {
             id: "app:greet",
@@ -165,8 +165,8 @@ test("custom aliases preserve resolved canonical JSON identity in shipping and p
 
     // When
     const [shipping, programmatic] = await Promise.all([
-      run([process.execPath, sourceCli, "start", "--format=json"], appRoot, env),
-      run([process.execPath, runner, "start", "--format=json"], appRoot, env),
+      run([process.execPath, sourceCli, "version", "--format=json"], appRoot, env),
+      run([process.execPath, runner, "version", "--format=json"], appRoot, env),
     ]);
 
     // Then
@@ -221,43 +221,45 @@ test("shipping entry aliases honor app disablement before fast paths", async () 
   }
 }, 30_000);
 
-test("registered scratch alias honors an app custom remap while its canonical command remains callable", async () => {
-  const fixture = await makeEntryFixture({ custom: { scratch: "app:greet" } });
-  try {
-    // Given / When
-    const [aliasResult, canonicalResult] = await Promise.all([
-      run([process.execPath, sourceCli, "scratch", "--format=json"], fixture.appRoot, fixture.env),
-      run([process.execPath, sourceCli, "apps:scratch:start", "--help"], fixture.appRoot, fixture.env),
-    ]);
+test.each([
+  {
+    label: "custom remap",
+    token: "scratch",
+    id: "apps:scratch:start",
+    policy: { custom: { scratch: "app:greet" } },
+  },
+  { label: "disablement", token: "scratch", id: "apps:scratch:start", policy: { disabled: ["scratch"] } },
+  {
+    label: "custom remap",
+    token: "destroy",
+    id: "app:destroy",
+    policy: { custom: { destroy: "app:greet" } },
+  },
+  { label: "disablement", token: "destroy", id: "app:destroy", policy: { disabled: ["destroy"] } },
+  { label: "enabled: false", token: "share:list", id: "app:share:list", policy: { enabled: false } },
+])(
+  "the $token alias ignores an app $label and still runs its built-in",
+  async ({ token, id, policy }) => {
+    const fixture = await makeEntryFixture(policy);
+    try {
+      // Given / When
+      const [aliasResult, canonicalResult] = await Promise.all([
+        run([process.execPath, sourceCli, token, "--help"], fixture.appRoot, fixture.env),
+        run([process.execPath, sourceCli, id, "--help"], fixture.appRoot, fixture.env),
+      ]);
 
-    // Then
-    expect(aliasResult.exitCode).toBe(0);
-    expect(envelope(aliasResult.stdout)).toMatchObject({ command: "app:greet", ok: true });
-    expect(canonicalResult.exitCode).toBe(0);
-    expect(canonicalResult.stdout).toContain("apps:scratch:start");
-  } finally {
-    await fixture.cleanup();
-  }
-}, 30_000);
-
-test("registered scratch alias honors app disablement while its canonical command remains callable", async () => {
-  const fixture = await makeEntryFixture({ disabled: ["scratch"] });
-  try {
-    // Given / When
-    const [aliasResult, canonicalResult] = await Promise.all([
-      run([process.execPath, sourceCli, "scratch"], fixture.appRoot, fixture.env),
-      run([process.execPath, sourceCli, "apps:scratch:start", "--help"], fixture.appRoot, fixture.env),
-    ]);
-
-    // Then
-    expect(aliasResult.exitCode).toBe(2);
-    expect(aliasResult.stderr).toContain("UnknownCommandError");
-    expect(canonicalResult.exitCode).toBe(0);
-    expect(canonicalResult.stdout).toContain("apps:scratch:start");
-  } finally {
-    await fixture.cleanup();
-  }
-}, 30_000);
+      // Then
+      expect(aliasResult.exitCode, aliasResult.stderr).toBe(0);
+      expect(aliasResult.stdout).toContain(id);
+      expect(aliasResult.stdout).not.toContain("app:greet");
+      expect(canonicalResult.exitCode).toBe(0);
+      expect(canonicalResult.stdout).toContain(id);
+    } finally {
+      await fixture.cleanup();
+    }
+  },
+  30_000,
+);
 
 test("shipping entry classifies passthrough from the app alias target", async () => {
   const fixture = await makeEntryFixture({

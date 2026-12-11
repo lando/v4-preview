@@ -8,9 +8,11 @@ import {
   makeManagedFileTransactionGuard,
   makeManagedFileTransactions,
 } from "@lando/managed-file/transaction";
+import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
@@ -21,7 +23,13 @@ import { failure, originals, snapshot, withFixture } from "./translate-lando3-fi
 test("full write folds recipe content and backs up every overwritten or removed source", () =>
   withFixture(async ({ root, run }) => {
     // Given / When
-    const result = await Effect.runPromise(run({ write: true }));
+    const invocation = processInvocationContext();
+    const { coldConfig } = acquireColdConfig({
+      env: { ...invocation.env, LANDO_USER_DATA_ROOT: join(root, ".lando.yml") },
+    });
+    const result = await Effect.runPromise(
+      run({ write: true }).pipe(Effect.provideService(CliInvocation, { ...invocation, coldConfig })),
+    );
     // Then
     expect(result.mode).toBe("write");
     if (result.mode !== "write") throw new Error("expected write");

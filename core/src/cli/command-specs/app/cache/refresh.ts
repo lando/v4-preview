@@ -12,6 +12,6 @@ export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {
   summary: "Rebuild the app plan, tooling graph, and command index without starting services.",
   namespace: "app",
   bootstrap: "app",
-  run: () => refreshAppCache(),
+  run: () => refreshAppCache({ capabilities: "declared-first" }),
   render: (result) => renderAppCacheRefreshResult(result),
 };

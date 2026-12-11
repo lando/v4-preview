@@ -1,14 +1,43 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { HostPlatform } from "@lando/sdk/schema";
+import type { HostPlatform, ValidationIssue } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
-import { ROOT_ENV_VARIABLES, envOverlayWithVariables } from "./overlay.ts";
-import { nonEmpty, normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
+import type { ConfigOrigin } from "./config-view.ts";
+import { configReferenceLocation } from "./config-yaml-reference.ts";
+import { type RejectedEnvSetting, envOverlayWithVariables, rejectedEnvSettingAffects } from "./overlay.ts";
+import { normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
 import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
+
+export type { ColdSetting, ConfigOrigin, MergedConfigSources } from "./config-view.ts";
+export { coldSettings, configRecord, mergeGlobalConfigSources } from "./config-view.ts";
+export { configReferenceLocation };
+
+export const rejectedEnvSettingIssue = ({
+  variable,
+  path,
+  message,
+  suggestion,
+  reason,
+  related,
+}: RejectedEnvSetting): ValidationIssue => ({
+  path,
+  message,
+  suggestion,
+  source: { layer: "env", variable, path },
+  ...(reason === undefined ? {} : { reason }),
+  ...(related === undefined
+    ? {}
+    : {
+        related: related.map(({ variable, path }) => ({ path, source: { layer: "env", variable, path } })),
+      }),
+});
 
 /** Effect-free diagnostic for consumers that have to select state before runtime bootstrap. */
 export class InvalidConfigFile extends Error {
+  readonly _tag = "ConfigError";
   readonly remediation: string;
+  readonly line: number | undefined;
+  readonly column: number | undefined;
   constructor(
     readonly path: string,
     override readonly cause: Error,
@@ -20,12 +49,83 @@ export class InvalidConfigFile extends Error {
       cause instanceof MinimalYamlError
         ? `Edit ${path}. ${cause.remediation}`
         : `Fix permissions on ${path} or restore it, then retry the config command.`;
+    this.line = cause instanceof MinimalYamlError ? cause.line : undefined;
+    this.column = cause instanceof MinimalYamlError ? cause.column : undefined;
   }
 
   override toString(): string {
     return `${this.message} ${this.remediation}`;
   }
 }
+
+/** A root cannot be selected without trusting an ambiguous environment setting. */
+export class RejectedEnvRoot extends Error {
+  readonly _tag = "ConfigError";
+  readonly remediation = "Resolve the reported configuration issues and retry.";
+  readonly issues: readonly ValidationIssue[];
+  constructor(rejected: readonly RejectedEnvSetting[]) {
+    super("Invalid global configuration: conflicting root environment settings.");
+    this.issues = rejected.map(rejectedEnvSettingIssue);
+  }
+}
+
+/** A configured root is present but cannot identify a filesystem path. */
+export class InvalidConfigRoot extends Error {
+  readonly _tag = "ConfigError";
+  readonly remediation = "Resolve the reported configuration issues and retry.";
+  readonly issues: readonly ValidationIssue[];
+  constructor(origin: ConfigOrigin) {
+    super(`Invalid root setting ${origin.path.join(".")}. Expected a non-empty path string.`);
+    const { layer, path } = origin;
+    const key = path.join(".");
+    const message = "Expected a non-empty path string.";
+    switch (layer.layer) {
+      case "env": {
+        const variable = layer.variables.get(JSON.stringify(path)) ?? "LANDO_CONFIG__";
+        this.issues = [
+          {
+            path,
+            message,
+            source: { layer: "env", variable, path },
+            suggestion: `Unset ${variable} or set it to a valid value.`,
+          },
+        ];
+        break;
+      }
+      case "config-file":
+      case "config-drop-in": {
+        const definition = configReferenceLocation(layer.tree, path);
+        this.issues = [
+          {
+            path,
+            message,
+            source: { layer: layer.layer, file: layer.file, path },
+            suggestion: definition
+              ? `Edit the YAML anchor or merge definition at line ${definition.line} of ${layer.file} directly.`
+              : layer.layer === "config-file"
+                ? `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`
+                : `Edit ${layer.file}.`,
+          },
+        ];
+        break;
+      }
+      case "host":
+      case "default":
+        this.issues = [
+          {
+            path,
+            message,
+            source: { layer: layer.layer, path },
+            suggestion: `Fix the \`${key}\` ${layer.layer} config option.`,
+          },
+        ];
+        break;
+    }
+  }
+}
+
+export const usableRoot = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "" && !value.includes("\0");
 
 export interface ConfigSourcePolicy {
   readonly user: boolean;
@@ -41,11 +141,17 @@ export interface ConfigSourceInputs {
 }
 
 export type ConfigLayer =
-  | { readonly layer: "default" | "host"; readonly tree: Record<string, unknown> }
+  | {
+      readonly layer: "default" | "host";
+      readonly tree: Record<string, unknown>;
+      readonly discoveryError?: RejectedEnvRoot | InvalidConfigRoot;
+    }
   | {
       readonly layer: "env";
       readonly tree: Record<string, unknown>;
       readonly variables: ReadonlyMap<string, string>;
+      /** Variables the overlay refused; config decoding reports each one. */
+      readonly rejected: ReadonlyArray<RejectedEnvSetting>;
     }
   | {
       readonly layer: "config-file" | "config-drop-in";
@@ -53,9 +159,6 @@ export type ConfigLayer =
       readonly tree: Record<string, unknown>;
       readonly error?: InvalidConfigFile;
     };
-
-export const configRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const readLayer = (file: string, layer: "config-file" | "config-drop-in"): ConfigLayer => {
   try {
@@ -93,12 +196,36 @@ export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly Co
     const value = overrides[key];
     if (value !== undefined && value !== "") host[key] = value;
   }
-  const hostConf = typeof host.userConfRoot === "string" ? nonEmpty(host.userConfRoot) : undefined;
-  const envConf =
-    typeof environment.tree.userConfRoot === "string" ? nonEmpty(environment.tree.userConfRoot) : undefined;
-  const userConfRoot = hostConf ?? envConf ?? defaults.userConfRoot;
-  const layers: ConfigLayer[] = [{ layer: "default", tree: { ...defaults, userConfRoot } }];
-  if (inputs.sources.user) {
+  const hostLayer: ConfigLayer = { layer: "host", tree: host };
+  const envLayer: ConfigLayer = { layer: "env", ...environment };
+  const hostConf = host.userConfRoot === "" ? undefined : host.userConfRoot;
+  const envConf = environment.tree.userConfRoot;
+  const discoveryRejected = environment.rejected.filter((setting) =>
+    rejectedEnvSettingAffects(setting, ["userConfRoot"]),
+  );
+  const discoveryError =
+    hostConf !== undefined
+      ? usableRoot(hostConf)
+        ? undefined
+        : new InvalidConfigRoot({ layer: hostLayer, path: ["userConfRoot"] })
+      : discoveryRejected.length > 0
+        ? new RejectedEnvRoot(discoveryRejected)
+        : envConf !== undefined && !usableRoot(envConf)
+          ? new InvalidConfigRoot({ layer: envLayer, path: ["userConfRoot"] })
+          : undefined;
+  const userConfRoot = usableRoot(hostConf)
+    ? hostConf
+    : usableRoot(envConf)
+      ? envConf
+      : defaults.userConfRoot;
+  const layers: ConfigLayer[] = [
+    {
+      layer: "default",
+      tree: { ...defaults, userConfRoot },
+      ...(inputs.sources.user && discoveryError !== undefined ? { discoveryError } : {}),
+    },
+  ];
+  if (inputs.sources.user && discoveryError === undefined) {
     const fileLayer = readLayer(join(userConfRoot, "config.yml"), "config-file");
     layers.push(fileLayer);
     let names: string[] = [];
@@ -119,81 +246,7 @@ export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly Co
     }
     for (const name of names) layers.push(readLayer(join(userConfRoot, "config.d", name), "config-drop-in"));
   }
-  if (inputs.sources.env) layers.push({ layer: "env", ...environment });
-  layers.push({ layer: "host", tree: host });
+  if (inputs.sources.env) layers.push(envLayer);
+  layers.push(hostLayer);
   return layers;
-};
-
-export interface ConfigOrigin {
-  readonly layer: ConfigLayer;
-  readonly path: readonly (string | number)[];
-}
-
-export interface MergedConfigSources {
-  readonly tree: Record<string, unknown>;
-  readonly originAt: (path: readonly (string | number)[]) => ConfigOrigin;
-}
-
-/** Segment-array keys preserve literal dots. Replacement clears all old descendants. */
-export const mergeGlobalConfigSources = (layers: readonly ConfigLayer[]): MergedConfigSources => {
-  const origins = new Map<string, ConfigOrigin>();
-  const discoveryRootFixed = layers.some((layer) => layer.layer === "default");
-  let tree: Record<string, unknown> = {};
-  const fold = (
-    base: Record<string, unknown>,
-    value: Record<string, unknown>,
-    origin: ConfigOrigin,
-  ): Record<string, unknown> => {
-    const result = { ...base };
-    origins.set(JSON.stringify(origin.path), origin);
-    for (const [key, entry] of Object.entries(value)) {
-      if (
-        discoveryRootFixed &&
-        origin.path.length === 0 &&
-        Object.hasOwn(ROOT_ENV_VARIABLES, key) &&
-        entry === ""
-      )
-        continue;
-      if (
-        discoveryRootFixed &&
-        origin.path.length === 0 &&
-        key === "userConfRoot" &&
-        (origin.layer.layer === "config-file" || origin.layer.layer === "config-drop-in")
-      )
-        continue;
-      const path = [...origin.path, key];
-      const previous = result[key];
-      const whole =
-        path.length === 2 && path[0] === "serviceDefaults" && (key === "environment" || key === "labels");
-      if (!whole && configRecord(previous) && configRecord(entry)) {
-        result[key] = fold(previous, entry, { layer: origin.layer, path });
-      } else {
-        for (const [id, old] of origins) {
-          if (path.every((segment, index) => old.path[index] === segment)) origins.delete(id);
-        }
-        const capture = (input: unknown, at: readonly (string | number)[]): void => {
-          origins.set(JSON.stringify(at), { layer: origin.layer, path: at });
-          if (configRecord(input)) for (const [child, v] of Object.entries(input)) capture(v, [...at, child]);
-          else if (Array.isArray(input))
-            input.forEach((v, index) => {
-              capture(v, [...at, index]);
-            });
-        };
-        capture(entry, path);
-        result[key] = entry;
-      }
-    }
-    return result;
-  };
-  for (const layer of layers) tree = fold(tree, layer.tree, { layer, path: [] });
-  return {
-    tree,
-    originAt: (path) => {
-      for (let length = path.length; length >= 0; length -= 1) {
-        const origin = origins.get(JSON.stringify(path.slice(0, length)));
-        if (origin !== undefined) return origin;
-      }
-      return { layer: { layer: "default", tree: {} }, path: [] };
-    },
-  };
 };

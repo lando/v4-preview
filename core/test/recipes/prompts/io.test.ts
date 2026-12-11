@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
 
 import { PromptCancelledError } from "../../../src/recipes/prompts/driver.ts";
-import { createLineReader } from "../../../src/recipes/prompts/io.ts";
+import { createLineReader, createStdioPromptIO } from "../../../src/recipes/prompts/io.ts";
 
 const expectReleased = (stream: PassThrough): void => {
   expect(stream.listenerCount("data")).toBe(0);
@@ -120,5 +120,130 @@ describe("createLineReader", () => {
     const cause = await linePromise.catch((caught: unknown) => caught);
     expect(cause).toBe(failure);
     expectReleased(stream);
+  });
+});
+
+describe("createStdioPromptIO on a terminal", () => {
+  /** stdin as a terminal reports it: a TTY that switches raw mode; stderr captures the transcript. */
+  const terminal = (chunks: ReadonlyArray<string> = []) => {
+    const rawModes: boolean[] = [];
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(mode: boolean) {
+        stdin.isRaw = mode;
+        rawModes.push(mode);
+        return stdin;
+      },
+    });
+    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    for (const chunk of chunks) stdin.write(chunk);
+    const io = createStdioPromptIO({ stdin, stderr, lineReader: createLineReader(stdin) });
+    return { io, stdin, rawModes };
+  };
+  const ask = (io: ReturnType<typeof terminal>["io"], kinds: ReadonlyArray<"text" | "secret">) =>
+    kinds.reduce<Promise<string[]>>(
+      async (answers, kind) => [...(await answers), await io.readLine({ secret: kind === "secret" })],
+      Promise.resolve([]),
+    );
+
+  test("a secret answer typed ahead after a text answer reaches the masked question", async () => {
+    // Given: both answers arrive in one chunk before either question reads.
+    const { io, rawModes } = terminal(["bird\ns3cr3t\r"]);
+
+    // When
+    const answers = await ask(io, ["text", "secret"]);
+
+    // Then: the secret was read with echo off, and the terminal is back in line mode.
+    expect(answers).toEqual(["bird", "s3cr3t"]);
+    expect(rawModes).toEqual([true, false]);
+  });
+
+  test("a pasted run of answers answers each question in turn", async () => {
+    // Given
+    const { io } = terminal(["bird\ns3cr3t\ryes\n2\n"]);
+
+    // When
+    const answers = await ask(io, ["text", "secret", "text", "text"]);
+
+    // Then
+    expect(answers).toEqual(["bird", "s3cr3t", "yes", "2"]);
+  });
+
+  test.each([
+    ["\\r\\n in one chunk", ["s3cr3t\r\n", "yes\n"]],
+    ["\\r\\n split across chunks", ["s3cr3t\r", "\n", "yes\n"]],
+  ])("the \\n of an Enter sent as %s does not answer the next question", async (_label, chunks) => {
+    // Given
+    const { io } = terminal(chunks);
+
+    // When
+    const answers = await ask(io, ["secret", "text"]);
+
+    // Then
+    expect(answers).toEqual(["s3cr3t", "yes"]);
+  });
+
+  test("a blank answer typed after the secret is read is still an answer", async () => {
+    // Given
+    const { io, stdin } = terminal(["s3cr3t\r"]);
+    const secret = await io.readLine({ secret: true });
+
+    // When: the next question's Enter arrives on its own.
+    stdin.write("\n");
+    const answer = await io.readLine();
+
+    // Then
+    expect({ secret, answer }).toEqual({ secret: "s3cr3t", answer: "" });
+  });
+
+  test("an answer typed with a raw Enter during the secret ends the next question's line", async () => {
+    // Given: raw mode delivers Enter as a bare \r, for the secret and for the answer typed after it.
+    const { io } = terminal(["s3cret\rnext-answer\r"]);
+
+    // When
+    const answers = await ask(io, ["secret", "text"]);
+
+    // Then
+    expect(answers).toEqual(["s3cret", "next-answer"]);
+  });
+
+  test("a pasted \\r\\n run on line questions gives one answer per line", async () => {
+    // Given
+    const { io } = terminal(["bird\r\nowl\r\n"]);
+
+    // When
+    const answers = await ask(io, ["text", "text"]);
+
+    // Then
+    expect(answers).toEqual(["bird", "owl"]);
+  });
+
+  test("backspace removes one whole character from a secret, astral characters included", async () => {
+    // Given: an emoji and a non-BMP letter, each erased by one backspace.
+    const { io } = terminal(["pa\u{1F600}\x7fss\u{10400}\bword\r"]);
+
+    // When
+    const secret = await io.readLine({ secret: true });
+
+    // Then
+    expect(secret).toBe("password");
+  });
+
+  test("backspace edits a secret and Ctrl-C cancels it, restoring line mode", async () => {
+    // Given
+    const { io, rawModes } = terminal(["s3cx\x7fr3t\r", "abc\x03"]);
+
+    // When
+    const secret = await io.readLine({ secret: true });
+    const cancelled = await io.readLine({ secret: true }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Then
+    expect(secret).toBe("s3cr3t");
+    expect(cancelled).toBeInstanceOf(PromptCancelledError);
+    expect(rawModes).toEqual([true, false, true, false]);
   });
 });

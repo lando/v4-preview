@@ -95,7 +95,6 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.sync(() => listed),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((plan) => plan.root === root)),
     resolveAppliedPlan: (root) => Effect.sync(() => plans.find((plan) => plan.root === root)),

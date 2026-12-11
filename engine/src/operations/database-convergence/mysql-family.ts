@@ -8,6 +8,9 @@ import {
 import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
+import { type UserRow, lines, lit, mysqlCatalogScript, parseMysqlCatalog } from "./mysql-catalog.ts";
+import { type MysqlTestSchemaGrant, mysqlTestSchemaGrants } from "./mysql-test-grants.ts";
+import { createsDatabase, proveThenObserve } from "./observation.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -15,6 +18,7 @@ import type {
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const NATIVE_PLUGINS = new Set([
@@ -26,7 +30,6 @@ const NATIVE_PLUGINS = new Set([
 const USER_MAX = 32;
 const DATABASE_MAX = 64;
 
-const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 const account = (user: string, host: string): string =>
   `${quoteMysqlIdentifier(user)}@${quoteMysqlIdentifier(host)}`;
 
@@ -83,21 +86,6 @@ const firstLine = (stdout: string): string => {
   return line ?? "";
 };
 
-const lines = (stdout: string): string[] =>
-  stdout
-    .split(/\r?\n/u)
-    .map((entry) => entry.trimEnd())
-    .filter((entry) => entry.length > 0);
-
-type UserRow = { readonly user: string; readonly host: string; readonly plugin: string };
-
-const parseUserRows = (stdout: string): readonly UserRow[] =>
-  lines(stdout).flatMap((line) => {
-    const [user, host, plugin] = line.split("\t");
-    if (user === undefined || host === undefined) return [];
-    return [{ user, host, plugin: plugin ?? "" }];
-  });
-
 const isLoopback = (host: string): boolean =>
   host === "127.0.0.1" || host === "::1" || host === "localhost" || /^127\./u.test(host);
 
@@ -106,24 +94,28 @@ const grantPattern = (database: string, partialRevokes: boolean): string =>
     ? `${quoteMysqlIdentifier(database)}.*`
     : `${quoteMysqlIdentifier(database.replaceAll("_", "\\_"))}.*`;
 
-const hasDirectDatabaseGrant = (
-  grants: readonly string[],
-  database: string,
-  partialRevokes: boolean,
-): boolean => {
-  const scopes = [
-    `${quoteMysqlIdentifier(database)}.*`,
-    `${database}.*`,
-    grantPattern(database, partialRevokes),
-  ];
-  return grants.some((grant) => {
+const hasGrantOnScopes = (grants: readonly string[], scopes: readonly string[]): boolean =>
+  grants.some((grant) => {
     if (!/GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+/iu.test(grant)) return false;
     return scopes.some((scope) => {
       const escaped = scope.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
       return new RegExp(`\\sON\\s+${escaped}\\s+TO\\s`, "iu").test(grant);
     });
   });
-};
+
+const hasDirectDatabaseGrant = (
+  grants: readonly string[],
+  database: string,
+  partialRevokes: boolean,
+): boolean =>
+  hasGrantOnScopes(grants, [
+    `${quoteMysqlIdentifier(database)}.*`,
+    `${database}.*`,
+    grantPattern(database, partialRevokes),
+  ]);
+
+const hasTestDatabaseGrant = (grants: readonly string[], testGrant: MysqlTestSchemaGrant): boolean =>
+  hasGrantOnScopes(grants, testGrant.acceptedScopes);
 
 const privilegeDenied = (result: ClientResult): boolean =>
   /ERROR\s+1227\b/u.test(result.stderr) ||
@@ -151,50 +143,48 @@ const readCatalog = Effect.fnUntraced(function* (
   runAdmin: (sql: string) => Effect.Effect<ClientResult, ReturnType<AdapterContext["failure"]>>,
   desired: AdapterContext["desired"],
 ) {
-  const users = yield* runAdmin(
-    `SELECT User, Host, plugin FROM mysql.user WHERE (User = ${lit(desired.user)} AND Host = '%') OR (User = 'root' AND Host IN ('%', 'localhost')) ORDER BY User, FIELD(Host, '%', 'localhost');`,
-  );
-  if (users.state === "rejected") {
+  const read = yield* runAdmin(mysqlCatalogScript(desired));
+  if (read.state === "rejected") {
     return yield* Effect.fail(
       context.failure(
         "Administrator authentication failed while reading the catalog.",
-        users.exitCode,
+        read.exitCode,
         "transient",
       ),
     );
   }
-  if (users.exitCode !== 0) {
-    if (privilegeDenied(users)) {
+  const parsed = parseMysqlCatalog(desired.database, read);
+  switch (parsed.kind) {
+    case "read":
+      return parsed.catalog;
+    case "failed":
+      if (parsed.at === "partial-revokes")
+        return yield* Effect.fail(
+          context.failure("Could not read @@partial_revokes.", read.exitCode, "transient"),
+        );
+      if (parsed.at === "schemas")
+        return yield* Effect.fail(
+          context.failure("Could not inspect information_schema.SCHEMATA.", read.exitCode),
+        );
+      if (privilegeDenied(read)) {
+        return yield* Effect.fail(
+          context.failure("Administrator lacks privilege to inspect accounts and databases.", read.exitCode),
+        );
+      }
+      return yield* Effect.fail(context.failure("Could not inspect mysql.user.", read.exitCode));
+    case "malformed":
       return yield* Effect.fail(
-        context.failure("Administrator lacks privilege to inspect accounts and databases.", users.exitCode),
+        context.failure("The MySQL catalog observation was incomplete or malformed.", read.exitCode),
       );
-    }
-    return yield* Effect.fail(context.failure("Could not inspect mysql.user.", users.exitCode));
   }
-
-  const schema = yield* runAdmin(
-    `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ${lit(desired.database)};`,
-  );
-  if (schema.exitCode !== 0) {
-    return yield* Effect.fail(
-      context.failure("Could not inspect information_schema.SCHEMATA.", schema.exitCode),
-    );
-  }
-
-  const partial = yield* runAdmin("SELECT @@partial_revokes;");
-  return {
-    userRows: parseUserRows(users.stdout),
-    schemaPresent: lines(schema.stdout).includes(desired.database),
-    // MariaDB / older MySQL may lack the variable; treat as off rather than guessing ON.
-    partialRevokes: partial.exitCode === 0 && /^(?:1|ON)$/iu.test(firstLine(partial.stdout)),
-  };
 });
 
 export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   if (!isMysqlContext(context)) {
     return {
       admin: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
-      delta: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
+      observe: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
+      verify: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
     };
   }
 
@@ -237,19 +227,35 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   ): Effect.fn.Return<readonly CredentialStep[], ReturnType<AdapterContext["failure"]>> {
     const { desired } = context;
     if (desired.user === "root") {
-      return yield* Effect.fail(context.failure("The application database login cannot be root."));
+      return yield* Effect.fail(
+        context.failure("The application database login cannot be root.", undefined, "credential-config"),
+      );
     }
     if (desired.database.includes("%") || desired.database.includes("\\")) {
-      return yield* Effect.fail(context.failure("The desired database name cannot be granted exactly."));
+      return yield* Effect.fail(
+        context.failure(
+          "The desired database name cannot be granted exactly.",
+          undefined,
+          "credential-config",
+        ),
+      );
     }
     if (!isSafeName(desired.user, USER_MAX) || !isSafeName(desired.database, DATABASE_MAX)) {
       return yield* Effect.fail(
-        context.failure("The desired database or login name cannot be represented safely."),
+        context.failure(
+          "The desired database or login name cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
     if (desired.rootPassword === "") {
       return yield* Effect.fail(
-        context.failure("A root password change was requested without a desired root password."),
+        context.failure(
+          "A root password change was requested without a desired root password.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
 
@@ -272,6 +278,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
+    const testGrants = mysqlTestSchemaGrants(desired.database, catalog.partialRevokes);
+
     if (appRow === undefined) {
       steps.push(
         step(
@@ -293,6 +301,18 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           ),
         ),
       );
+      for (const testGrant of testGrants) {
+        steps.push(
+          step(
+            ["user"],
+            socketRequest(
+              context,
+              adminCredential,
+              `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
+            ),
+          ),
+        );
+      }
     } else {
       yield* requireNativePlugin(context, appRow, "login");
       const login = yield* context.run(
@@ -336,7 +356,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           context.failure("Could not read grants for the application login.", grantsResult.exitCode),
         );
       }
-      if (!hasDirectDatabaseGrant(lines(grantsResult.stdout), desired.database, catalog.partialRevokes)) {
+      const grantLines = lines(grantsResult.stdout);
+      if (!hasDirectDatabaseGrant(grantLines, desired.database, catalog.partialRevokes)) {
         steps.push(
           step(
             ["user"],
@@ -347,6 +368,20 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
             ),
           ),
         );
+      }
+      for (const testGrant of testGrants) {
+        if (!hasTestDatabaseGrant(grantLines, testGrant)) {
+          steps.push(
+            step(
+              ["user"],
+              socketRequest(
+                context,
+                adminCredential,
+                `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
+              ),
+            ),
+          );
+        }
       }
     }
 
@@ -464,5 +499,18 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     if (result.exitCode !== 0) return yield* context.failure("Could not read the MySQL database inventory.");
     return lines(result.stdout);
   });
-  return { admin, delta, listSiblings, managed: { prove, adoption } };
+  const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
+    const steps = yield* delta(adminCredential);
+    const adoptionRequest =
+      request.adopt === undefined ? undefined : yield* adoption(adminCredential, request.adopt);
+    const siblings =
+      request.siblings === true && createsDatabase(steps) ? yield* listSiblings(adminCredential) : undefined;
+    return {
+      delta: steps,
+      ...(adoptionRequest === undefined ? {} : { adoption: adoptionRequest }),
+      ...(siblings === undefined ? {} : { siblings }),
+    };
+  });
+  const access = { admin, managed: { prove } };
+  return { ...access, ...proveThenObserve(access, facts) };
 };

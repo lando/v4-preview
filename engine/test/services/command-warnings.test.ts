@@ -74,6 +74,63 @@ const runInvocation = <A, E>(
 };
 
 describe("one warning publisher", () => {
+  test("deduplicates issue objects by members and retains distinct issue lists", async () => {
+    const collector = makeCommandWarnings();
+    const source = { layer: "env" as const, variable: "LANDO_TEST_SETTING", path: ["setting"] };
+    const issue = { path: ["setting"], message: "Invalid setting.", source };
+    const other = { ...issue, suggestion: "Unset the setting." };
+    const { delivered, recorded } = await runInvocation(collector, (events) =>
+      Effect.gen(function* () {
+        yield* events.publish(
+          MessageWarnEvent.make({
+            body: coded.message,
+            code: coded.code,
+            context: coded.context,
+            issues: [issue],
+            timestamp,
+          }),
+        );
+        yield* events.publish(
+          MessageWarnEvent.make({
+            body: coded.message,
+            code: coded.code,
+            context: coded.context,
+            issues: [{ source, message: issue.message, path: issue.path }],
+            timestamp,
+          }),
+        );
+        yield* events.publish(
+          MessageWarnEvent.make({
+            body: coded.message,
+            code: coded.code,
+            context: coded.context,
+            issues: [other],
+            timestamp,
+          }),
+        );
+        issue.path[0] = "mutated";
+        source.path[0] = "mutated";
+      }),
+    );
+    expect(recorded.map((warning) => warning.issues)).toEqual([
+      [
+        {
+          path: ["setting"],
+          message: "Invalid setting.",
+          source: { layer: "env", variable: "LANDO_TEST_SETTING", path: ["setting"] },
+        },
+      ],
+      [
+        {
+          path: ["setting"],
+          message: "Invalid setting.",
+          source: { layer: "env", variable: "LANDO_TEST_SETTING", path: ["setting"] },
+          suggestion: "Unset the setting.",
+        },
+      ],
+    ]);
+    expect(delivered).toHaveLength(2);
+  });
   test("the helper publishes one coded event and records the warning once", async () => {
     // Given
     const collector = makeCommandWarnings();
@@ -411,6 +468,21 @@ describe("warning identity", () => {
 });
 
 describe("warning bound", () => {
+  test("an oversized issue omits the whole warning", async () => {
+    const collector = makeCommandWarnings();
+    const { delivered, recorded } = await runInvocation(collector, (events) =>
+      events.publish(
+        MessageWarnEvent.make({
+          body: "Invalid setting.",
+          issues: [{ path: ["setting"], message: "x".repeat(64 * 1024) }],
+          timestamp,
+        }),
+      ),
+    );
+    expect(delivered).toEqual([]);
+    expect(recorded).toEqual([]);
+    expect(await Effect.runPromise(collector.omitted)).toBe(1);
+  });
   test("a command reports the cap and one coded omission warning past it", async () => {
     // Given: more distinct warnings than one invocation reports
     const collector = makeCommandWarnings();

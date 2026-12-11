@@ -14,12 +14,14 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "../../logs-input";
 
 export interface GlobalLogsFlags {
-  readonly service?: string;
+  readonly service?: ReadonlyArray<string>;
   readonly follow?: boolean;
+  readonly timestamps?: boolean;
   readonly tail?: number;
   readonly since?: string;
 }
@@ -40,8 +42,13 @@ export const globalLogsSpec: LandoCommandSpec<GlobalLogsResult> = {
   streaming: StreamFrame,
   streamingMode: (input) => (globalLogsFollowFromInput(input) ? "live" : undefined),
   flags: {
-    service: Flags.string({ char: "s", description: "Filter logs to a single global service." }),
+    service: Flags.string({
+      char: "s",
+      description: "Filter logs to a specific global service (repeatable).",
+      multiple: true,
+    }),
     follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+    timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
     tail: Flags.integer({ description: "Show last N lines per service." }),
     since: Flags.string({
       description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -52,8 +59,13 @@ export const globalLogsSpec: LandoCommandSpec<GlobalLogsResult> = {
     if (!globalLogsFollowFromInput(input))
       return globalLogs(options).pipe(Effect.flatMap(redactLogLineStreams));
     const signal = logSignalFromInput(input);
-    return followGlobalLogs({ ...options, follow: true, ...(signal === undefined ? {} : { signal }) });
+    return followGlobalLogs({
+      ...options,
+      follow: true,
+      timestamps: logTimestampsFromInput(input),
+      ...(signal === undefined ? {} : { signal }),
+    });
   },
   streamFrames: logLinesToStreamFrames,
-  render: renderGlobalLogsResult,
+  render: (result, input) => renderGlobalLogsResult(result, { timestamps: logTimestampsFromInput(input) }),
 };

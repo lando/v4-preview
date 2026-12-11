@@ -257,10 +257,10 @@ describe("splitInvocation", () => {
   });
 
   test("an undeclared Lando flag is still read until --", () => {
-    const result = split(["deploy", "--format=json", "--", "--format=text"], toolingPolicy());
+    const result = split(["deploy", "status", "--format=json", "--", "--format=text"], toolingPolicy());
     expect(result.globals).toEqual(["--format=json"]);
-    expect(result.command.argv).toEqual(["--", "--format=text"]);
-    expect(result.command.tailStart).toBe(0);
+    expect(result.command.argv).toEqual(["status", "--", "--format=text"]);
+    expect(result.command.tailStart).toBe(1);
   });
 
   test("a command flag declared under a Lando spelling wins before the tail", () => {
@@ -321,9 +321,13 @@ describe("splitInvocation", () => {
   );
 
   test("a plugin command owns its tail from the first positional", () => {
-    const result = split(["fixture:run", "ls", "--format=json", "--help"], commandPolicy({}));
+    const result = split(
+      ["fixture:run", "ls", "--format=json", "--help", "--", "-dir"],
+      commandPolicy({}, "fixture:run"),
+    );
     expect(result.globals).toEqual([]);
-    expect(result.command.argv).toEqual(["ls", "--format=json", "--help"]);
+    expect(result.controls).toEqual([]);
+    expect(result.command.argv).toEqual(["ls", "--format=json", "--help", "--", "-dir"]);
     expect(result.command.tailStart).toBe(0);
   });
 

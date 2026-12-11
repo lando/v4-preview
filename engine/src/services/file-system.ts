@@ -40,7 +40,7 @@ const notFound = (path: string): FileNotFoundError =>
 const isFileSystemError = (cause: unknown): cause is FileSystemError =>
   cause instanceof FileNotFoundError || cause instanceof FilePermissionError || cause instanceof FileIoError;
 
-const mapFileError =
+export const mapFileError =
   (path: string, fallback: string) =>
   (cause: unknown): FileSystemError =>
     isFileSystemError(cause) ? cause : fileError(path, cause, fallback);

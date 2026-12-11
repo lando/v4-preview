@@ -79,6 +79,12 @@ export const ValidationIssue = Schema.Struct({
   source: Schema.optionalKey(ValidationIssueSource).annotate({
     description: "Physical source of the effective value, when known.",
   }),
+  line: Schema.optionalKey(Schema.Number).annotate({
+    description: "One-based line of the issue in its authored source, when known.",
+  }),
+  column: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+    description: "One-based column of the issue in its authored source, when known.",
+  }),
   related: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

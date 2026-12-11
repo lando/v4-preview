@@ -23,6 +23,8 @@ Values supplied via `--answer` or an `--answers` file are validated and used dir
 
 These controls appear wherever Lando asks for input: recipe prompts during `apps:init`, the provider choice during `lando setup` when you have not pinned it, and the trust confirmation before a plugin runs as trusted host code.
 
+Your own tooling tasks can ask too. A flag or argument that declares `prompt` asks for its value when you leave it out on a terminal. A task has no `--yes` or `--no-interactive` of its own: pass the value to skip its question, and a run without a terminal never asks. See [Ask for a missing value](../tooling/flags-and-args.mdx#ask-for-a-missing-value).
+
 ## How prompts look
 
 Free-text prompts (recipe name, description, path) render as a focused single-line input. Longer answers use a textarea. Choice prompts with more than a few options render as a vertical select list with arrow-key navigation and an explicit indicator on the highlighted row. Multi-choice uses the same list: Space toggles the focused row while the highlighted-row cursor stays independent, and Enter submits every checked choice. Confirmations and two-to-four-option choices render as a horizontal tab-select.

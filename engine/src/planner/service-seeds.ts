@@ -1,4 +1,4 @@
-import type { LandofileLoadFailure, LandofileValidationError } from "@lando/sdk/errors";
+import type { CapabilityError, LandofileLoadFailure, LandofileValidationError } from "@lando/sdk/errors";
 import { type LogSource, type PortNumber, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
@@ -16,6 +16,12 @@ import { type ResolvedServiceSeed, type ServiceSeedInput, resolveSeed } from "./
 
 export type { ResolvedServiceSeed };
 
+/** A service type's capability refusal, typed for planning and as the issue it adds to an aggregate. */
+export interface CapabilityRefusal {
+  readonly error: CapabilityError;
+  readonly issue: PlannerIssue;
+}
+
 export interface PlanningUnavailableSite {
   readonly path: ValidationIssuePath;
   readonly failure: LandofileLoadFailure;
@@ -28,6 +34,10 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const appSlug =
     input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name ?? "app", appRoot);
   const issues: PlannerIssue[] = [];
+  // A service type's capability refusal stays typed for planning, so a caller holding a stricter
+  // capability set can ask a provider that may have the capability. Its issue joins the aggregate
+  // when planning fails for another reason too.
+  const capabilityRefusals = new Map<string, CapabilityRefusal>();
   const record = (error: LandofileValidationError) => {
     const attributed = error.issues.map((issue) =>
       attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
@@ -104,8 +114,8 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       context,
     }).pipe(
       Effect.map((seed) => ({ _tag: "Resolved" as const, seed })),
-      Effect.catchTag(["LandofileValidationError", "ConfigExpressionError"], (error) =>
-        error._tag === "LandofileValidationError" || input.mode === "diagnostic"
+      Effect.catchTag(["LandofileValidationError", "CapabilityError", "ConfigExpressionError"], (error) =>
+        error._tag !== "ConfigExpressionError" || input.mode === "diagnostic"
           ? Effect.succeed({ _tag: "Unavailable" as const, error })
           : Effect.fail(error),
       ),
@@ -121,6 +131,19 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
         case "LandofileValidationError":
           unavailable.set(name, record(resolved.error));
           break;
+        case "CapabilityError": {
+          const { key, message, remediation } = resolved.error;
+          const issue = attributePlannerIssue(input.provenance, {
+            path: ["services", name, ...(key === undefined ? [] : key.split("."))],
+            rule: "landofile.capability",
+            message,
+            suggestion: remediation,
+          });
+          if (input.mode === "diagnostic") issues.push(issue);
+          else capabilityRefusals.set(name, { error: resolved.error, issue });
+          unavailable.set(name, [issue]);
+          break;
+        }
       }
       continue;
     }
@@ -146,6 +169,10 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     topLevelEnvFiles,
     serviceCredsScope,
     issues,
+    capabilityRefusals: Object.keys(landofile.services ?? {}).flatMap((name) => {
+      const refusal = capabilityRefusals.get(name);
+      return refusal === undefined ? [] : [refusal];
+    }),
     unavailable,
     skippedServices,
     document: { ...landofile, services: documents },

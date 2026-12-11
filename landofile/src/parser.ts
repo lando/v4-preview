@@ -5,11 +5,8 @@ import type { LandofileLayer } from "@lando/sdk/schema";
 // Re-export for existing in-tree callers.
 export {
   type ImportRef,
-  type LandofileTag,
-  type LandofileTagOccurrence,
   type LoadHint,
   type ParseOptions,
-  detectLandofileTags,
   parseLandofile,
 } from "@lando/sdk/landofile";
 

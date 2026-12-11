@@ -36,8 +36,12 @@ test.each(["app", "global"] as const)(
       const recorded = await Effect.runPromise(warnings.list);
       expect(recorded).toHaveLength(1);
       expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-      expect(recorded[0]?.message).toContain("runtime");
-      expect(recorded[0]?.message).toContain("Fix or unset runtime");
+      expect(recorded[0]?.issues).toEqual([
+        expect.objectContaining({
+          path: ["runtime"],
+          suggestion: expect.stringContaining("Fix or unset runtime"),
+        }),
+      ]);
       expect(await readFile(file, "utf8")).toBe(
         "# my comment\nname: demo\nruntime: invalid\nrouter:\n  httpPort: 8080\n",
       );

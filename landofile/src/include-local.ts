@@ -8,15 +8,16 @@ import {
 } from "./include-context.ts";
 import { assertUnderRoot, includeError } from "./include-guard.ts";
 import { includeReadError } from "./include-read-error.ts";
+import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
 
 export const fileExists = (path: string): Promise<boolean> =>
   stat(path).then(
     () => true,
     () => false,
   );
-export const readText = async (path: string, source: string): Promise<string> => {
+export const readFragment = async (path: string, source: string): Promise<SourceFileSnapshot> => {
   try {
-    return await Bun.file(path).text();
+    return await readSourceFile(path);
   } catch (cause) {
     throw includeReadError(path, source, cause);
   }
@@ -65,7 +66,7 @@ export const fetchLocal = async (entry: NormalizedInclude, ctx: ResolveContext):
     sourceId: ctx.userOwned ? userId : filePath,
     inventoryId: ctx.userOwned ? userId : `local:${relative(root, filePath).replace(/\\/gu, "/")}`,
     authoredSource: entry.source,
-    content: await readText(filePath, entry.source),
+    ...(await readFragment(filePath, entry.source)),
     filePath,
     root: dirname(filePath),
     userOwned: ctx.userOwned,
@@ -81,7 +82,7 @@ export const fetchUser = async (entry: NormalizedInclude, ctx: ResolveContext): 
     sourceId: entry.source,
     inventoryId: entry.source,
     authoredSource: entry.source,
-    content: await readText(filePath, entry.source),
+    ...(await readFragment(filePath, entry.source)),
     filePath,
     root: dirname(filePath),
     userOwned: true,

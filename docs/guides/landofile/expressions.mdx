@@ -52,7 +52,7 @@ services:
   app:
     type: "node:22"
     packageCache: "{{ recipe.packageCache }}"
-    environment: "{{ { NODE_ENV: recipe.mode } }}"
+    environment: "{{ { APP_MODE: recipe.mode } }}"
   worker:
     type: "node:22"
     packageCache: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"
@@ -61,7 +61,7 @@ router:
   httpsPort: "{{ number(default(env.LANDO_EXPRESSIONS_UNSET_PORT, '8443')) }}"
 ```
 
-`app.packageCache` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ NODE_ENV: development }`. Mix text with an expression and you get text: `"flag={{ recipe.packageCache }}"` is `"flag=false"`.
+`app.packageCache` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ APP_MODE: development }`. Mix text with an expression and you get text: `"flag={{ recipe.packageCache }}"` is `"flag=false"`.
 
 A whole-value result replaces its expression site. If a local layer sets `environment:` to an expression returning an object, that object does not merge back into the inherited environment. Lando does not discover new app fragments or evaluate expression-looking text inside that result a second time.
 
@@ -601,7 +601,7 @@ A real scope or helper can still be off limits at a field. In an `environment` v
     <Step name="read-typed-values">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"packageCache\":\\s*false" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"NODE_ENV\":\\s*\"development\"\\s*\\}" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"APP_MODE\":\\s*\"development\"\\s*\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpPort\":\\s*8088" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*8443" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"packageCache\":\\s*true" } }} />

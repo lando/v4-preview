@@ -1,3 +1,4 @@
+import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
 import {
   type Cause,
   Context,
@@ -15,6 +16,9 @@ import { type McpAppGenerationsSource, singleAppGenerations } from "./apps";
 import type { McpToolCallRequest } from "./dispatch";
 
 type JsonRpcMessage = Schema.JsonObject;
+
+/** Built-in facts for a test host whose only built-ins are the entries it serves. */
+export const TEST_BUILT_IN_COMMANDS: BuiltInCommandFacts = { ids: [], aliases: [], topics: [] };
 
 /**
  * Session generations for tests: one generation per acquisition directory over `runtime`, which

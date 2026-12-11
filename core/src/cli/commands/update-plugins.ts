@@ -120,7 +120,9 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
   const stateStore = options.stateStore;
   let userDataRoot = options.userDataRoot;
   if (userDataRoot === undefined) userDataRoot = yield* config.get("userDataRoot");
-  const paths = makeLandoPaths(userDataRoot === undefined ? {} : { userDataRoot });
+  const paths = makeLandoPaths(
+    userDataRoot === undefined ? {} : { userDataRoot, sources: { user: false, env: false } },
+  );
   const pluginsRoot = options.pluginsRoot ?? paths.pluginsDir;
   const registryUrl = options.registryUrl;
   const registryClient =

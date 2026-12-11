@@ -31,11 +31,6 @@ const registry = Layer.succeed(
   RuntimeProviderRegistry,
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-    capabilities: Effect.succeed({
-      ...TestRuntimeProvider.capabilities,
-      bindMountPerformance: "slow",
-      fileSyncTargets: "prepared-volume",
-    }),
     select: () =>
       Effect.succeed({
         ...TestRuntimeProvider,

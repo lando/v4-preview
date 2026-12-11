@@ -33,7 +33,7 @@ describe.skipIf(host === undefined)("Mounted helper non-TTY exec (Docker-compati
           "exec-run",
           "--nonce",
           expect.stringMatching(/^[a-f0-9]{32}$/u),
-          "--umask",
+          "--umask-if-zero",
           "0022",
           "--",
           "sh",

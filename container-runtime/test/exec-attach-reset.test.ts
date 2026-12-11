@@ -11,7 +11,6 @@ import type { EngineHttpApi } from "../src/engine-api.ts";
 import { engineApiFailure } from "../src/engine-errors.ts";
 import { exec, execStream } from "../src/podman/exec-transport.ts";
 import { makeSocketHttpClient, socketHttpConnection } from "../src/transport.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
 const fixture = () => {
@@ -100,7 +99,6 @@ test("preserves stdout and exit zero when the attach socket resets in the respon
         engineApiFailure(ctx, "podman-api", input, cause),
       ),
   };
-  installNonCompensatingExecUmask(api);
   const stdinStream = {
     async *[Symbol.asyncIterator]() {
       yield new Uint8Array([1]);

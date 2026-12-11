@@ -99,7 +99,7 @@ export const planSocketHelper = Effect.fnUntraced(function* (
       ? previous
       : undefined;
   if (engine?.rootless === false && refusalEvidence === undefined) return undefined;
-  const probed = yield* probeCurrent(dependencies, lists);
+  const probed = yield* probeCurrent(dependencies, lists, { holders: "any-failure" });
   const installed = yield* isSocketProxyInstalled(socketProxy);
   const serving = installed && helperOwnsPreferred(probed);
   if (serving && (yield* usableHelperHopTargets(dependencies, probed, lists.bindAddress)) !== undefined) {

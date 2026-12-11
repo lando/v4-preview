@@ -9,13 +9,16 @@
  * resolved value is returned untyped; callers validate it against the
  * canonical `RecipeManifest` schema.
  */
+import { realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import { importAuthorModule, missingPackageRemediation } from "@lando/landofile/author-modules";
 import { resolveTsModuleResult, sandboxScan } from "@lando/landofile/ts-loader";
 import { mapFailures } from "@lando/sdk/command-result";
-import { RecipeManifestParseError, causeMessage } from "@lando/sdk/errors";
+import { RecipeManifestParseError, type RecipeTrustRequiredError, causeMessage } from "@lando/sdk/errors";
 import type { RecipeContext } from "@lando/sdk/schema";
 import { Clock, Duration, Effect } from "effect";
+import { recipePathEscapes } from "./source-support";
+import { type RecipeTsConsent, requireRecipeTsConsent } from "./ts-consent";
 
 export const DEFAULT_RECIPE_TS_TIMEOUT_MS = 30_000;
 export const RECIPE_TS_TIMEOUT_ENV = "LANDO_RECIPE_TS_TIMEOUT_MS";
@@ -96,17 +99,35 @@ const evaluateImport = Effect.fnUntraced(function* (
   });
 });
 
+export type RecipeTsError = RecipeManifestParseError | RecipeTrustRequiredError;
+
 export interface LoadRecipeTsOptions {
   readonly filePath: string;
   readonly recipeRoot: string;
   readonly content: string;
   readonly timeoutMs?: number;
+  readonly consent: RecipeTsConsent;
 }
 
 export const loadRecipeTs = Effect.fnUntraced(function* (
   options: LoadRecipeTsOptions,
-): Effect.fn.Return<unknown, RecipeManifestParseError> {
-  yield* sandboxScan(options.filePath, options.recipeRoot, options.content).pipe(
+): Effect.fn.Return<unknown, RecipeTsError> {
+  const filePath = yield* Effect.tryPromise({
+    try: async () => {
+      const canonical = await realpath(options.filePath);
+      if (recipePathEscapes(canonical, await realpath(options.recipeRoot)))
+        throw new RangeError("Recipe path escaped its directory.");
+      return canonical;
+    },
+    catch: () =>
+      parseError(
+        options.filePath,
+        "Cannot resolve recipe.ts inside its declaring directory.",
+        undefined,
+        "Use a recipe.ts file stored inside the recipe directory.",
+      ),
+  });
+  const imports = yield* sandboxScan(filePath, options.recipeRoot, options.content).pipe(
     mapFailures((cause) =>
       cause._tag === "LandofileParseError"
         ? parseError(
@@ -123,8 +144,22 @@ export const loadRecipeTs = Effect.fnUntraced(function* (
           ),
     ),
   );
+  yield* requireRecipeTsConsent(options.consent, { path: filePath, imports });
+  yield* Effect.tryPromise({
+    try: async () => {
+      if ((await Bun.file(filePath).text()) !== options.content)
+        throw new Error("Recipe content changed before evaluation.");
+    },
+    catch: () =>
+      parseError(
+        filePath,
+        "Recipe content changed before evaluation.",
+        undefined,
+        "Review the current recipe source and retry.",
+      ),
+  });
   const timeoutMs = options.timeoutMs ?? resolveRecipeTimeoutMs();
-  return yield* Effect.timeoutOrElse(evaluateImport(options.filePath), {
+  return yield* Effect.timeoutOrElse(evaluateImport(filePath), {
     duration: Duration.millis(timeoutMs),
     orElse: () =>
       Effect.fail(

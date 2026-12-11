@@ -6,6 +6,7 @@ import { Effect, Option, Result } from "effect";
 
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
+import { reconcileRouterAppNetworks } from "./router-networks.ts";
 
 /** Whether teardown actually withdrew an owner's routes; only `withdrawn` proves cleanup. */
 export type RouteWithdrawal =
@@ -27,6 +28,9 @@ export const withdrawOwnerRoutes = Effect.fn("Lifecycle.withdrawOwnerRoutes")(fu
   if (Option.isSome(router)) {
     if (unavailable === undefined) {
       yield* router.value.removeRoutes(owner);
+      // A destroyed app's applied plan is gone by now, so the router leaves its network and drops its
+      // names; a stopped app keeps both, and this changes nothing.
+      yield* reconcileRouterAppNetworks(router.value, { owner: String(owner.id) });
       return { kind: "withdrawn" };
     }
     const delegated = yield* Effect.result(router.value.removeRoutes(owner));

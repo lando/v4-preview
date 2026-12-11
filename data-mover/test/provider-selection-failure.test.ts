@@ -17,7 +17,6 @@ import { layer } from "../src/service.ts";
 
 test("missing applied plans preserve the app identity and start remediation", async () => {
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("No provider was selected"),
     select: () => Effect.die("Do not use the host provider for an unknown app"),
   });
   const result = await Effect.runPromise(
@@ -83,7 +82,6 @@ test("an uninspectable provider keeps its own failure tag and remediation", asyn
   });
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("docker")]),
-    capabilities: Effect.die("No provider was selected"),
     appliedStateInventory: () => Effect.fail(original),
   });
   // When a transfer needs that app's provider.

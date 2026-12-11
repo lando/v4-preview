@@ -4,8 +4,13 @@ import { mkdtemp, realpath as realpathNative, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestFileSyncEngine,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { validateResolvedAppTarget } from "../../src/operations/applied-state-target.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
@@ -34,7 +39,7 @@ test("uses the canonical Windows root when planning a teardown target", async ()
   try {
     // When: the real planner produces the root-bound plan consumed by teardown.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, TestRuntimeProvider.capabilities)).pipe(
+      planWithCapabilities(landofile, TestRuntimeProvider.capabilities).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
             Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
@@ -85,7 +90,7 @@ test("plans file-sync sessions and bind mounts on the canonical Windows root", a
   );
   try {
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, slowBindCapabilities)).pipe(
+      planWithCapabilities(landofile, slowBindCapabilities).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
             Layer.provide(

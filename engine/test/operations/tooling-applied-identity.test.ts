@@ -15,7 +15,10 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { executeToolingInvocations } from "../../src/operations/tooling-compile.ts";
+import {
+  type CompiledToolingInvocation,
+  executeToolingInvocations,
+} from "../../src/operations/tooling-compile.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 
@@ -64,7 +67,6 @@ const enclosing = planAt("/tmp/tooling-exact", service({ name: "www-data", uid: 
 test("tooling identity never borrows an enclosing app's project user", async () => {
   const seen: ToolingInvocation[] = [];
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("unused"),
     list: Effect.succeed([nested.provider]),
     readAppliedPlanStrict: () => Effect.succeed(enclosing),
   });
@@ -89,7 +91,9 @@ test("tooling identity never borrows an enclosing app's project user", async () 
         provider: TestRuntimeProvider,
         plan: nested,
         tool: "check",
-        invocations: [{ tool: "check", service: ServiceName.make("web"), commands: [["true"]] }],
+        invocations: [
+          { tool: "check", service: ServiceName.make("web"), commands: [["true"]], whenStopped: "start" },
+        ],
         requiresProvider: true,
       }).pipe(
         Effect.provideService(RuntimeProviderRegistry, registry),
@@ -154,10 +158,11 @@ test.each([
     readAppliedPlanStrict: () => Effect.succeed(applied),
   });
   const warnings = makeCommandWarnings();
-  const invocation: ToolingInvocation = {
+  const invocation: CompiledToolingInvocation = {
     tool: "check",
     service: ServiceName.make("web"),
     commands: [["true"]],
+    whenStopped: "start",
   };
   const result = await Effect.runPromise(
     Effect.scoped(

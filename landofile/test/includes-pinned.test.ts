@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServiceName } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
-import type { GitTransport } from "@lando/source-acquisition";
+import { type GitTransport, SourceAcquisitionError } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import {
   resolveAuthoredDocument,
@@ -120,6 +120,17 @@ test("warm pinned load and verify stay offline without rewriting the lock", asyn
   expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
 });
 
+test("a BOM-prefixed pinned fragment keeps the lock checksum of its decoded content", async () => {
+  const locked = await writeLock("main");
+  await seedCache(`\ufeff${CONTENT}`);
+  const input = { ...options("main"), deps: cloner([]) };
+  const loaded = await Effect.runPromise(resolveAuthoredDocument(input));
+  const verified = await Effect.runPromise(verifyAuthoredIncludes(input));
+  expect(loaded.services?.[ServiceName.make("web")]?.type).toBe("php");
+  expect(verified.ok).toBe(true);
+  expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
+});
+
 for (const returned of [SHA, NEW_SHA]) {
   test(`cold pinned load requests the locked SHA and ${returned === SHA ? "accepts it" : "rejects another SHA"}`, async () => {
     const locked = await writeLock();
@@ -164,26 +175,51 @@ test("selector changes re-resolve the requested ref and replace only its lock en
   });
 });
 
-test("selector changes fail closed when acquisition is offline", async () => {
-  const locked = await writeLock("v1");
-  const calls: Array<string | undefined> = [];
-  const error = await Effect.runPromise(
-    Effect.flip(
-      resolveAuthoredDocument({
-        ...options("v2"),
-        deps: gitDeps({
-          fetch: async ({ ref }) => {
-            calls.push(ref);
-            throw new Error("offline");
-          },
+test.each([
+  { name: "offline", fail: new Error("offline"), kind: "fetch-failed" },
+  {
+    name: "refused sign-in",
+    fail: new SourceAcquisitionError({
+      kind: "auth",
+      source: "https://github.com/acme/shared.git",
+      message: "No stored credentials were accepted.",
+      remediation: "Store Git credentials for github.com and retry.",
+    }),
+    kind: "auth",
+  },
+  {
+    name: "missing host Git",
+    fail: new SourceAcquisitionError({
+      kind: "missing-executable",
+      source: "https://github.com/acme/shared.git",
+      message: "Host Git is required for this source but was not found.",
+      remediation: "Install Git on the host and ensure it is on PATH, then retry.",
+    }),
+    kind: "missing-executable",
+  },
+] as const)(
+  "selector changes fail closed with kind $kind when acquisition is $name",
+  async ({ fail, kind }) => {
+    const locked = await writeLock("v1");
+    const calls: Array<string | undefined> = [];
+    const error = await Effect.runPromise(
+      Effect.flip(
+        resolveAuthoredDocument({
+          ...options("v2"),
+          deps: gitDeps({
+            fetch: async ({ ref }) => {
+              calls.push(ref);
+              throw fail;
+            },
+          }),
         }),
-      }),
-    ),
-  );
-  expect(error).toMatchObject({ _tag: "LandofileIncludeError", kind: "fetch-failed" });
-  expect(calls).toEqual(["v2"]);
-  expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
-});
+      ),
+    );
+    expect(error).toMatchObject({ _tag: "LandofileIncludeError", kind });
+    expect(calls).toEqual(["v2"]);
+    expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
+  },
+);
 
 test("selector changes reject offline update without acquisition or lock writes", async () => {
   const locked = await writeLock("v1");

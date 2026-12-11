@@ -6,6 +6,7 @@ import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { parse } from "yaml";
 import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
 
 test("encodes global dist endpoints and filters as kind and reloads them through the shared loader", async () => {
@@ -108,4 +109,29 @@ test("quotes global dist strings and keys that YAML would type or reject, so the
       },
     },
   });
+});
+
+const oversizedKey = "A".repeat(1025);
+
+test.each([
+  { environment: { [oversizedKey]: "nested", Z: "sibling" } },
+  { "x-items": [{ [oversizedKey]: "list item", Z: "sibling" }] },
+])("round-trips an oversized key in the global dist", async (fields) => {
+  const service = Schema.decodeUnknownSync(ServiceConfig)({
+    type: "compose",
+    image: "busybox:1.37",
+    ...fields,
+  });
+  const document = renderGlobalDist({ tools: service });
+  const expected = {
+    name: "global",
+    runtime: 4,
+    services: { tools: Schema.encodeSync(ServiceConfig)(service) },
+  };
+  expect(parse(document)).toEqual(expected);
+  expect(Bun.YAML.parse(document)).toEqual(expected);
+  const parsed = await Effect.runPromise(
+    parseLandofile({ file: ".lando.dist.yml", cwd: "/", content: document }),
+  );
+  expect(parsed).toEqual(expected);
 });

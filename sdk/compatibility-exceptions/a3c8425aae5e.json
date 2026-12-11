@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains LANDO_SHELL_PROFILE_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only lando setup emits the new one, when it leaves the shell profile unchanged and adds no PATH block.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a9f356b28e53358742541ff474c0436f2f92c5325f6a094975bdf4a275ed35b9",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -13,7 +13,6 @@ import {
   type RecipeInitReceipt,
   runRecipeInitPipeline,
 } from "../../recipes/init-pipeline";
-import { type PostInitOutcome, runPostInit } from "../../recipes/post-init/runtime";
 import type { RecipeInitPreview } from "../../recipes/prepared-init";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
@@ -30,7 +29,7 @@ export interface InitAppResult {
   readonly directory: string;
   /** Collected nonsecret answers only. Secret prompt values are never returned. */
   readonly answers: PromptAnswers;
-  readonly postInit: PostInitOutcome;
+  readonly messages: readonly string[];
   readonly skippedScaffold: ReadonlyArray<string>;
   readonly preview: RecipeInitPreview;
   readonly receipt: RecipeInitReceipt;
@@ -93,27 +92,20 @@ const initAppInContext = async (
     await prepareInitApp(options);
 
   const filesToWrite = prepared.outputs;
-  const postInitActions = prepared.actions;
-
-  const shouldRunPostInit = options.runPostInit !== false && postInitActions.length > 0;
   const initParentId = `init:${manifest.id}`;
   const tree = makeTaskTree(options.events, {
     parentId: initParentId,
     label: `Initialize ${appName}`,
     children: [
       { id: "render", label: `Render recipe files (${filesToWrite.length})` },
-      ...(shouldRunPostInit
-        ? [{ id: "postinit", label: `Run post-init actions (${postInitActions.length})` }]
-        : []),
       ...(options.agentSkills === true ? [{ id: "agentskills", label: "Install agent skills" }] : []),
     ],
     mode: "list",
   });
 
-  let postInit: PostInitOutcome = { executed: [] };
+  let messages: readonly string[] = [];
   const skippedScaffold = prepared.skippedScaffold;
   let receipt: RecipeInitReceipt;
-  let postInitStarted = false;
   let renderStarted = false;
 
   try {
@@ -138,31 +130,8 @@ const initAppInContext = async (
       runRecipeInitPipeline(
         {
           prepared,
-          postInitEnabled: options.runPostInit !== false,
           journalRoot: () => options.userDataRoot,
           privateFileAccess: options.privateFileAccess,
-          runPostInit: async (bound) => {
-            if (!shouldRunPostInit) {
-              return { executed: [] };
-            }
-            if (!postInitStarted) {
-              await run(
-                tree.completeTask(
-                  "render",
-                  `Rendered ${filesToWrite.length} ${filesToWrite.length === 1 ? "file" : "files"}`,
-                ),
-              );
-              await run(tree.startTask("postinit"));
-              postInitStarted = true;
-            }
-            return runPostInit({
-              ...bound,
-              ...(options.postInitIO === undefined ? {} : { io: options.postInitIO }),
-              ...(options.postInitCommandRunner === undefined
-                ? {}
-                : { commandRunner: options.postInitCommandRunner }),
-            });
-          },
         },
         (review) =>
           Effect.gen(function* () {
@@ -185,36 +154,22 @@ const initAppInContext = async (
       ),
       options.signal === undefined ? undefined : { signal: options.signal },
     );
-    postInit = result.postInit;
+    messages = result.messages;
     receipt = result.receipt;
   } catch (cause) {
     if (!renderStarted) throw cause;
 
-    await run(
-      tree.failTask(
-        postInitStarted ? "postinit" : "render",
-        postInitStarted ? "Post-init failed" : "Render failed",
-      ),
-    );
+    await run(tree.failTask("render", "Render failed"));
     await run(tree.close("Initialization failed"));
     throw cause;
   }
 
-  if (postInitStarted) {
-    await run(
-      tree.completeTask(
-        "postinit",
-        `Ran ${postInit.executed.length} ${postInit.executed.length === 1 ? "action" : "actions"}`,
-      ),
-    );
-  } else {
-    await run(
-      tree.completeTask(
-        "render",
-        `Rendered ${filesToWrite.length} ${filesToWrite.length === 1 ? "file" : "files"}`,
-      ),
-    );
-  }
+  await run(
+    tree.completeTask(
+      "render",
+      `Rendered ${filesToWrite.length} ${filesToWrite.length === 1 ? "file" : "files"}`,
+    ),
+  );
 
   if (options.agentSkills !== true) {
     await run(tree.close(`Initialized ${appName}`));
@@ -222,7 +177,7 @@ const initAppInContext = async (
       appName,
       directory,
       answers: publicAnswers,
-      postInit,
+      messages,
       skippedScaffold,
       preview: prepared.preview,
       receipt,
@@ -247,7 +202,7 @@ const initAppInContext = async (
     appName,
     directory,
     answers: publicAnswers,
-    postInit,
+    messages,
     skippedScaffold,
     agentSkills,
     preview: prepared.preview,

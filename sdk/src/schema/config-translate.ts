@@ -84,41 +84,15 @@ const AnswerScalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]
 export const ConfigTranslateAnswerValue = Schema.Union([AnswerScalar, Schema.Array(AnswerScalar)]).annotate(
   metadata("ConfigTranslateAnswerValue", "Nonsecret scalar or scalar-array recipe answer."),
 );
-export const ConfigTranslateSecretReference = Schema.Union([
-  Schema.Struct({
-    disposition: Schema.Literal("secret-store").annotate({ description: "Stored-secret disposition." }),
-    reference: patternString(SECRET_REFERENCE_PATTERN, {
-      toJsonSchema: () => ({ pattern: SECRET_REFERENCE_PATTERN.source }),
-    }).annotate({
-      description: "One canonical ${secret:...} reference, never the secret value.",
-    }),
-  }).annotate({
-    ...metadata("ConfigTranslateStoredSecretReference", "Approved stored-secret reference."),
-    [SchemaNotCredentialAnnotationId]: true,
-  }),
-  Schema.Struct({
-    disposition: Schema.Literal("postInit.stdin").annotate({
-      description: "Init-only standard-input secret sink.",
-    }),
-  }).annotate({
-    ...metadata("ConfigTranslateStdinSecretReference", "Approved standard-input secret sink."),
-    [SchemaNotCredentialAnnotationId]: true,
-  }),
-  Schema.Struct({
-    disposition: Schema.Literal("postInit.secretEnv").annotate({
-      description: "Init-only environment secret sink.",
-    }),
-    name: Schema.String.annotate({ description: "Approved secret environment variable name." }),
-  }).annotate({
-    ...metadata("ConfigTranslateEnvSecretReference", "Approved environment secret sink."),
-    [SchemaNotCredentialAnnotationId]: true,
-  }),
-]).annotate(
-  metadata(
-    "ConfigTranslateSecretReference",
-    "Approved secret reference or init-only sink; contains no raw secret.",
-  ),
-);
+export const ConfigTranslateSecretReference = Schema.Struct({
+  disposition: Schema.Literal("secret-store").annotate({ description: "Stored-secret disposition." }),
+  reference: patternString(SECRET_REFERENCE_PATTERN, {
+    toJsonSchema: () => ({ pattern: SECRET_REFERENCE_PATTERN.source }),
+  }).annotate({ description: "One canonical ${secret:...} reference, never the secret value." }),
+}).annotate({
+  ...metadata("ConfigTranslateSecretReference", "Approved stored-secret reference; contains no raw secret."),
+  [SchemaNotCredentialAnnotationId]: true,
+});
 export const ConfigTranslateRecipeRequestInput = Schema.Struct({
   _tag: Schema.Literal("recipe-request").annotate({ description: "Recipe request discriminator." }),
   recipe: Schema.Struct({

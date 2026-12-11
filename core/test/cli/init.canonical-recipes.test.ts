@@ -173,6 +173,15 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedTooling: ["bee", "composer", "create-project", "php"],
   },
   {
+    recipe: "craft",
+    answers: { name: "craft-app", php: "8.3", database: "mariadb:11.4" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["craft", "craft-install", "composer", "create-project", "php"],
+  },
+  {
     recipe: "joomla",
     answers: { name: "joomla-app", php: "8.3", database: "mariadb:11.4" },
     expectedServices: [
@@ -304,6 +313,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "node-ts",
       "toolbox",
       "backdrop",
+      "craft",
       "joomla",
       "mean",
     ];
@@ -333,7 +343,6 @@ describe("lando init — canonical common-stack recipes", () => {
           recipe: canonical.recipe,
           nonInteractive: true,
           answers: canonical.answers,
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName).toBe(canonical.answers.name as string);
         expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
@@ -392,7 +401,6 @@ describe("lando init — transaction and user-owned scaffolds", () => {
         yes: true,
         answers: { name: "marker-app" },
         userDataRoot: join(dir, "lando-data"),
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const landofile = await Bun.file(join(result.directory, ".lando.yml")).text();

@@ -7,6 +7,18 @@ import { acquireTransport } from "./transport.ts";
 import { containedPath } from "./tree.ts";
 import type { ArchiveAcquisitionOptions, SourceStoreOptions } from "./types.ts";
 
+export const archiveTransport = (options: SourceStoreOptions, url: string) =>
+  options.transports.archive === undefined
+    ? Effect.fail(
+        new SourceAcquisitionError({
+          message: "Archive transport is unavailable.",
+          source: displaySource(url),
+          kind: "fetch-failed",
+          remediation: "Provide an archive transport and retry.",
+        }),
+      )
+    : Effect.succeed(options.transports.archive);
+
 export const archiveAcquisition = (options: SourceStoreOptions, storage: Storage) => {
   const openArchive = (sha256: string) =>
     storage.open({ kind: "archive", sha256 }, { kind: "archive", sha256, url: "" });
@@ -55,16 +67,7 @@ export const archiveAcquisition = (options: SourceStoreOptions, storage: Storage
       );
       if (snapshot !== undefined) return snapshot;
     }
-    const transport = options.transports.archive;
-    if (transport === undefined)
-      return yield* Effect.fail(
-        new SourceAcquisitionError({
-          message: "Archive transport is unavailable.",
-          source: displaySource(locator.url),
-          kind: "fetch-failed",
-          remediation: "Provide an archive transport and retry.",
-        }),
-      );
+    const transport = yield* archiveTransport(options, locator.url);
     const bytes = yield* acquireTransport(locator.url, (signal) => transport.fetch(locator.url, { signal }));
     const sha256 = sha256Hex(bytes);
     if (expected !== undefined && sha256 !== expected)

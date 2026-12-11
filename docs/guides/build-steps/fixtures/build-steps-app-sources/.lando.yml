@@ -1,0 +1,12 @@
+# lando-lint: expect-invalid deliberate sources on a build.app step for build-steps guide
+name: build-steps-app-sources
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      app:
+        - run: make -C /opt/tool install
+          sources:
+            - git: git@github.com:acme/tool.git
+              path: /opt/tool

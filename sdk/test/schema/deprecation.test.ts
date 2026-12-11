@@ -417,6 +417,54 @@ describe("schema deprecation annotations", () => {
     expect(markdown).toContain("| `newField` | Yes | `string` | — | — | — | — | — |");
   });
 
+  test("lists exhaustive literal choices, not one branch of an open union", () => {
+    const finite = Schema.Literals(["small", "large"]);
+    const mixed = Schema.Union([Schema.Literal(false), Schema.String]);
+    const markdown = renderSchemaReferenceMarkdown(
+      "Choices",
+      Schema.Struct({ finite, mixed, optional: Schema.optionalKey(finite) }),
+    );
+    expect(markdown).toContain("| `finite` | Yes | `string` | — | — | `small`, `large` |");
+    expect(markdown).toContain("| `mixed` | Yes | `boolean`, `string` | — | — | — |");
+    expect(markdown).toContain("| `optional` | No | `string` | — | — | `small`, `large` |");
+
+    expect(renderSchemaReferenceMarkdown("Mixed", mixed)).toContain("| `boolean`, `string` | — | — | — |");
+    expect(renderSchemaReferenceMarkdown("Finite", finite)).toContain(
+      "| `string` | — | `small`, `large` | — |",
+    );
+  });
+
+  test("retains literal alternatives beside a boolean branch without listing plain boolean fields", () => {
+    const schema = Schema.Struct({
+      mixed: Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+      plain: Schema.Boolean,
+    });
+    const markdown = renderSchemaReferenceMarkdown("BooleanChoices", schema);
+    expect(markdown).toContain("| `mixed` | Yes | `boolean`, `string` | — | — | `true`, `false`, `auto` |");
+    expect(markdown).toContain("| `plain` | Yes | `boolean` | — | — | — |");
+  });
+
+  test("retains finite choices alongside a forbidden field in an object union", () => {
+    const schema = Schema.Union([
+      Schema.Struct({ mode: Schema.Literals(["small", "large"]) }),
+      Schema.Struct({ mode: Schema.optionalKey(Schema.Never) }),
+    ]);
+    const markdown = renderSchemaReferenceMarkdown("OptionalChoices", schema);
+    expect(markdown).toContain("| `mode` | No | `string` | — | — | `small`, `large` |");
+  });
+
+  test("retains a literal alongside impossible branches in the published artifact", () => {
+    const schema = Schema.Struct({ value: Schema.Literal(true) });
+    const markdown = renderSchemaReferenceMarkdown("ImpossibleChoices", schema, {
+      jsonSchema: {
+        type: "object",
+        properties: { value: { anyOf: [{ const: true }, { not: {} }, false] } },
+        required: ["value"],
+      },
+    });
+    expect(markdown).toContain("| `value` | Yes | `boolean` | — | — | `true` |");
+  });
+
   test("renders generated reference callouts from schema deprecation metadata", () => {
     const markdown = renderSchemaReferenceMarkdown("ExampleDeprecatedSchema", ExampleSchema);
 

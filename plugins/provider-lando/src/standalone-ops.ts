@@ -61,9 +61,7 @@ export const exec = (
   options: Omit<ExecOptions, "ctx">,
 ) =>
   Effect.flatMap(
-    command.tty === true || command.raw === true || options.raw === true
-      ? Effect.succeed(options)
-      : withContainerHelper(options),
+    command.raw === true || options.raw === true ? Effect.succeed(options) : withContainerHelper(options),
     (resolved) =>
       runtimeExec(plan, target, command, { ...resolved, ctx: providerContextForEnv({ ...process.env }) }),
   );
@@ -76,9 +74,7 @@ export const execStream = (
 ) =>
   Stream.unwrap(
     Effect.map(
-      command.tty === true || command.raw === true || options.raw === true
-        ? Effect.succeed(options)
-        : withContainerHelper(options),
+      command.raw === true || options.raw === true ? Effect.succeed(options) : withContainerHelper(options),
       (resolved) =>
         runtimeExecStream(plan, target, command, {
           ...resolved,

@@ -20,6 +20,7 @@ import {
   resolvePhpDbClient,
 } from "../src/services/php-db-client.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { planMysqlApp } from "./support/mysql-planner.ts";
 import { phpResolution } from "./support/php-resolution.ts";
 
 const BuildSteps = Schema.Struct({
@@ -126,11 +127,13 @@ const viewOf = (input: {
   readonly serviceType: string;
   readonly featureIds?: ReadonlyArray<string>;
   readonly image?: string;
+  readonly build?: Record<string, unknown>;
   readonly dbClient?: unknown;
 }): AppFeatureServiceView => {
   const normalizedConfig = Schema.decodeUnknownSync(ServiceConfig)({
     type: input.serviceType,
     ...(input.image === undefined ? {} : { image: input.image }),
+    ...(input.build === undefined ? {} : { build: input.build }),
     ...(input.dbClient === undefined ? {} : { dbClient: input.dbClient }),
   });
   return {
@@ -195,11 +198,21 @@ describe("PHP dbClient option", () => {
       family: "mariadb",
       version: "11.4",
     });
+    expect(resolvePhpDbClient("mariadb:11.8")).toEqual({
+      mode: "explicit",
+      family: "mariadb",
+      version: "11.8",
+    });
     expect(resolvePhpDbClient("mysql:8.0")).toEqual({ mode: "explicit", family: "mysql", version: "8.0" });
     expect(resolvePhpDbClient("postgres:16")).toEqual({
       mode: "explicit",
       family: "postgres",
       version: "16",
+    });
+    expect(resolvePhpDbClient("postgres:19")).toEqual({
+      mode: "explicit",
+      family: "postgres",
+      version: "19",
     });
     expect(resolvePhpDbClient("mongodb:7")).toEqual({ mode: "explicit", family: "mongodb", version: "7" });
   });
@@ -237,6 +250,44 @@ describe("PHP dbClient option", () => {
       viewOf({ serviceName: "new", serviceType: "mariadb:11.4" }),
     ]);
     expect(detected).toEqual([{ family: "mariadb", version: "11.4" }]);
+  });
+
+  test("Given normalized single-id database views, when detecting, then it reads official image versions and falls back for custom images or replacement builds", () => {
+    expect(
+      detectPhpDbClients([
+        viewOf({ serviceName: "pg16", serviceType: "postgres", image: "postgres:16" }),
+        viewOf({ serviceName: "pg19", serviceType: "postgres", image: "postgres:19" }),
+        viewOf({ serviceName: "maria", serviceType: "mariadb", image: "mariadb:10.11" }),
+      ]),
+    ).toEqual([
+      { family: "mariadb", version: "10.11" },
+      { family: "postgres", version: "19" },
+    ]);
+    expect(
+      detectPhpDbClients([
+        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg18" }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "16" }]);
+    expect(
+      detectPhpDbClients([
+        viewOf({
+          serviceName: "pgbuild",
+          serviceType: "postgres",
+          image: "postgres:19",
+          build: { context: "." },
+        }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "16" }]);
+    expect(
+      detectPhpDbClients([
+        viewOf({
+          serviceName: "pgstep",
+          serviceType: "postgres",
+          image: "postgres:19",
+          build: { artifact: ["true"] },
+        }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "19" }]);
   });
 
   test("Given mssql only, when detecting, then it installs nothing", () => {
@@ -356,11 +407,75 @@ describe("PHP dbClient option", () => {
   });
 
   test("Given different requested versions, when building steps, then buildKeyInputs change", () => {
-    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "15" }]);
-    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "16" }]);
+    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "18" }]);
+    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "19" }]);
     expect(left?.buildKeyInputs).not.toEqual(right?.buildKeyInputs);
-    expect(String(left?.command)).toContain("postgresql-client-15");
-    expect(String(right?.command)).toContain("postgresql-client-16");
+    expect(String(left?.command)).toContain("postgresql-client-18");
+    expect(String(right?.command)).toContain("postgresql-client-19");
+  });
+
+  const planPhpDbClientStep = async (
+    db: NonNullable<LandofileShape["services"]>[ServiceName],
+    family: "mariadb" | "postgres",
+  ) => {
+    const appPlan = await planMysqlApp({
+      [ServiceName.make("app")]: { type: "php:8.3" },
+      [ServiceName.make("db")]: db,
+    });
+    const app = appPlan.services[ServiceName.make("app")];
+    if (app === undefined) throw new Error("PHP app service missing");
+    return buildStepsFor(app).find((step) => step.id === `service-lando.php:db-client:${family}`);
+  };
+
+  test("Given postgres:19 and stock PHP auto selection, when planning an app, then it installs postgresql-client-19", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a custom image, when planning an app, then PHP auto selection preserves the authored major", async () => {
+    const step = await planPhpDbClientStep(
+      { type: "postgres:18", image: "pgvector/pgvector:pg18" },
+      "postgres",
+    );
+    expect(String(step?.command)).toContain("postgresql-client-18");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "18", source: { package: "postgresql-client-18" } },
+    });
+  });
+
+  test("Given versioned postgres with a different official image, when planning an app, then PHP auto selection follows the official image series", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:18", image: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a replacement build, when planning an app, then PHP auto selection falls back to default", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19", build: { context: "." } }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-16");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "16", source: { package: "postgresql-client-16" } },
+    });
+  });
+
+  test("Given mariadb:11.8 and stock PHP auto selection, when planning an app, then it installs the 11.8 client", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb:11.8" }, "mariadb");
+    expect(String(step?.command)).toContain("mariadb-server/11.8/repo/debian");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "mariadb", version: "11.8", source: { package: "mariadb-client" } },
+    });
+  });
+
+  test("Given an uncataloged official MariaDB image, when planning an app, then PHP auto selection falls back to default", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb", image: "mariadb:10.3" }, "mariadb");
+    expect(String(step?.command)).toContain("mariadb-server/11.4/repo/debian");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "mariadb", version: "11.4", source: { package: "mariadb-client" } },
+    });
   });
 
   test("Given stock PHP planning without AppFeature, when composing a single service, then it does not invent db-client steps", async () => {

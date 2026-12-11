@@ -152,7 +152,7 @@ Text output prints each finding's path, severity, rule, and message, then where 
     fix: Did you mean "image"?
 ```
 
-That file is wrong on its own (`fragment`) and it breaks the composed app (`effective`), so it's one finding with both scopes. JSON reports it once, with `"scopes": ["fragment", "effective"]`. When the effective path differs from what you wrote, the location line adds `authored as <path>`.
+That file is wrong on its own (`fragment`) and it breaks the composed app (`effective`), so JSON reports one finding with `"scopes": ["fragment", "effective"]`. Its `"line": 3` and `"column": 5` point to the first character of `imagee` in `.lando.local.yml`. Both count from one. When the effective path differs from what you wrote, the location line adds `authored as <path>`.
 
 A key that is not a plain identifier prints in quoted brackets, so an environment variable named `x.dotted` reads `services.web.environment["x.dotted"]` rather than looking like two nested keys. JSON keeps the array, `["services", "web", "environment", "x.dotted"]`. Numeric indexes print as `[0]`; a string key `"0"` prints as `["0"]`. That printed path is the same selector `lando app:config get`, `set`, `unset`, and `describe` accept, so you can paste it into a command. Quote the whole selector in the shell when it contains brackets. See [Select inside a document](./config-views.mdx#select-inside-a-document) and [Set, unset, and edit from the CLI](./your-landofile.mdx#set-unset-and-edit-from-the-cli).
 
@@ -179,7 +179,9 @@ An unknown key gets a `suggestion` naming the closest allowed key when the typo 
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 
-If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
+If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string.
+
+An environment name can't contain `=`, because the container splits each variable at its first `=` and would read a different name. A map key such as `"EXAMPLE=": value` gets `environment.equals-in-name` at that key, and the finding never repeats the value. The same rule covers tooling `env` and [script front-matter `env`](../tooling/bun-shell-scripts.mdx). Names with dots or hyphens, such as `app.mode-name`, are fine, and so are values that contain `=`, such as `app.mode-name: a=b`. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
 
 ## Read rejected Compose keys
 
@@ -190,6 +192,8 @@ A rejected Compose key keeps its full authored path, for example `["services", "
 [`healthcheck.bare-compose-marker`](../../reference/config-lint-rules.mdx#healthcheck-bare-compose-marker) means a bare argv list starts with `CMD`, `CMD-SHELL`, or `NONE`. Bare lists execute literally, including that first item. Remove the marker, or move the list under `test:` in a block YAML healthcheck object.
 
 [`healthcheck.mixed-dialects`](../../reference/config-lint-rules.mdx#healthcheck-mixed-dialects) reports conflicting Lando and Compose fields. It is an error when both fields come from the same source. For example, keep `command:` and change `interval: 1s` to `intervalSeconds: 1`. When the fields come from different sources, lint warns and Lando fields take precedence. Fields discarded during layering and shared `retries` do not trigger the rule.
+
+A native `healthcheck` duration must be 0 or at least 1 ms. Container engines count `interval`, `timeout`, `start_period`, and `start_interval` in whole nanoseconds and refuse a shorter positive value, so `interval: 500us` is a [`landofile.healthcheck`](../../reference/config-lint-rules.mdx#landofile-healthcheck) error with `reason: "duration-out-of-range"` at `["services", "web", "healthcheck", "interval"]`. A duration past the engine's nanosecond range, about 104 days, gets the same reason. The path names the field you wrote, so the Lando spelling reports `intervalSeconds` instead. `lando start` and `lando app:cache:refresh` fail at the same field. `readiness` timing has no such floor, because Lando runs those probes itself.
 
 The same checks apply independently to `readiness`, using [`readiness.bare-compose-marker`](../../reference/config-lint-rules.mdx#readiness-bare-compose-marker) and [`readiness.mixed-dialects`](../../reference/config-lint-rules.mdx#readiness-mixed-dialects). Native `healthcheck` cannot select a host target or an explicit probe user; move that command to `readiness` instead of changing monitoring through execution metadata. Use `lando app:cache:refresh --format=json` to validate the effective plan without starting services. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults and disabling either policy.
 
@@ -209,21 +213,34 @@ When a service type fails to resolve, lint reports that failure and skips the ev
 
 ## Read reserved tooling names
 
-`run`, `scratch`, and every `scratch:*` name belong to scratch apps. A tooling task with one of those names is a `landofile.tooling` finding at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
+`run`, `scratch`, and every `scratch:*` name belong to scratch apps, and `init` and `create` belong to Lando's commands that start new apps. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
 
 ```yaml
 tooling:
   run: false
 ```
 
+No `commandAliases` setting moves those names either. A `commandAliases.custom` key or a `commandAliases.disabled` entry that names one is a `landofile.tooling` error with reason `reserved-alias` at that entry, such as `["commandAliases", "custom", "scratch"]`, and `lando start` rejects it too. Remove the entry: `lando scratch` runs the scratch command in every app, and `commandAliases.enabled: false` leaves it alone.
+
+The short name of an `app:` built-in is fixed the same way: `lando start` always runs `app:start`, `lando destroy` always runs `app:destroy`, and so on for every alias whose command is `app:<name>`. A `custom` key or `disabled` entry that names one is a `landofile.tooling` error with reason `fixed-alias` at that entry, such as `["commandAliases", "disabled", 0]`, even under `enabled: false`, and `lando start` rejects it too. Remove the entry. To add steps around a lifecycle command, use [events](./events.mdx); to run something else, give it another name.
+
 ## Read shadowed tooling names
 
-A built-in command can own a tooling task's name. The task still loads, but typing that name runs the built-in, so lint reports a `landofile.tooling` warning at `["tooling", "<name>"]` that names the command that runs instead. Warnings leave `valid` true, and lint exits `0`. A name Lando reserves outright, such as `run` or `start`, gets the error in [Read reserved tooling names](#read-reserved-tooling-names) instead.
+Another command, or Lando itself, can own a spelling of a tooling task. The task still loads, but typing that spelling doesn't run it, so lint reports a `landofile.tooling` warning at `["tooling", "<name>"]` that names what runs instead and the spelling that still reaches the task. Warnings leave `valid` true, and lint exits `0`. A name Lando reserves outright, such as `run` or `start`, gets the error in [Read reserved tooling names](#read-reserved-tooling-names) instead.
+
+Lando decides who answers a typed name in one order, and lint, help, and the CLI all follow it: a built-in command's id first, then a task's `app:<name>` id, then a plugin command's id; after ids, built-in aliases and your `commandAliases.custom` bindings, then a task's bare name, then plugin aliases. `help`, flags such as `-v`, and Lando's namespaces such as `global` never run a task.
 
 The finding's `reason` tells you which fix works:
 
-- `built-in-command-id`: a built-in owns the task's own command id. A task named `logs` gets the id `app:logs`, which is the built-in behind `lando logs`, so neither `lando logs` nor `lando app:logs` reaches the task. Rename it. No `commandAliases` setting gives a command id to a task, so disabling the `logs` alias doesn't clear this finding.
-- `built-in-alias`: a built-in's top-level alias takes the bare name. A task named `version` keeps the id `app:version` and runs as `lando app:version`, but `lando version` prints Lando's version. Rename the task, map the name back to it with `commandAliases.custom`, or list the name under `commandAliases.disabled`. Disabling turns the built-in alias off. Typing a built-in name never rebuilds the app's commands, so the change takes effect after `lando app:cache:refresh`, or the refresh `lando start` runs. From then on, `lando version` fails as an unknown command, and the task still answers to `lando app:version`. `commandAliases.enabled: false` turns every alias off, so it clears the finding too.
+- `built-in-command-id`: a built-in owns the task's own command id. A task named `logs` gets the id `app:logs`, which is the built-in behind `lando logs`, so neither `lando logs` nor `lando app:logs` reaches the task. Rename it. No `commandAliases` setting gives a command id to a task, and `logs` is a fixed alias that no setting disables, so `commandAliases` can't clear this finding.
+- `built-in-alias`: a built-in's top-level alias takes the bare name. A task named `version` keeps the id `app:version` and runs as `lando app:version`, but `lando version` prints Lando's version. Rename the task, map the name back to it with `commandAliases.custom`, or list the name under `commandAliases.disabled`. Disabling turns the built-in alias off. The change takes effect on the next command, with no refresh: `lando version` then fails as an unknown command, and the task still answers to `lando app:version`. `commandAliases.enabled: false` turns every alias off, so it clears the finding too.
+- `built-in-command-name`: the bare name is a built-in command's id. A task named `apps:list` runs as `lando app:apps:list`, but `lando apps:list` lists your Lando apps. Rename the task, or run it by its `app:` id.
+- `reserved-token`: the bare name is `help` or a flag spelling such as `-v`, which Lando reads itself. Rename the task, or run it as `lando app:help`.
+- `namespace-head`: the bare name is one of Lando's command namespaces or help topics, such as `global` or `sources`, or it starts with `app:`. `lando global` never reaches the task. Rename it, or run it as `lando app:global`.
+- `plugin-command-id`: an installed plugin owns a command with the same id. A task named `db:export` loses `lando db:export` to the bundled SQL plugin's command and still runs as `lando app:db:export`. Rename the task, or use its `app:` id.
+- `custom-alias`: your own `commandAliases.custom` binds the name to another command. Change or remove the binding, or rename the task.
+
+`lando help` lists each task under a name that reaches it. A task no name reaches, such as one named `logs`, is listed as shadowed by the built-in that answers its id, and `lando help --format=json` gives that row a `shadowedBy` field with the built-in's id.
 
 A service type's task points `source` at that service's `type`. To rename it, set `tooling.<name>: false` to drop the service type's task, and define your own task under another name. A `built-in-alias` finding on a service type's task takes the same `commandAliases` fixes as your own task.
 
@@ -252,7 +269,7 @@ lint prints:
     fix: Rename tooling task version, map the name to the task with commandAliases.custom.version: app:version, or add version to commandAliases.disabled so lando version stops running meta:version.
 ```
 
-`lando app:cache:refresh` reports the same tasks as `LANDO_TOOLING_SHADOWED` warnings. Each carries the Landofile in `context.path`, the task in `context.task`, and the built-in in `context.command`. `lando start`, `lando restart`, and `lando rebuild` refresh first, so they print the same warnings.
+`lando app:cache:refresh` reports the same tasks as `LANDO_TOOLING_SHADOWED` warnings. Each carries the Landofile in `context.path`, the task in `context.task`, what runs instead in `context.command`, and the finding's `reason` in `context.reason`. `lando start`, `lando restart`, and `lando rebuild` refresh first, so they print the same warnings.
 
 Rename `logs`, and map `version` back to the task:
 
@@ -270,13 +287,13 @@ commandAliases:
     version: app:version
 ```
 
-Lint is clean again. Typing a built-in name such as `lando version` never rebuilds the app's commands (see [Commands update themselves](../cli/cache-refresh.mdx#commands-update-themselves)), so run `lando app:cache:refresh` or `lando start` once to pick up the remap. After that, `lando version` runs the task and prints `1.4.0`, and `lando meta:version` still prints Lando's version.
+Lint is clean again, and the remap takes effect on the next command (see [Commands update themselves](../cli/cache-refresh.mdx#commands-update-themselves)): `lando version` runs the task and prints `1.4.0`, and `lando meta:version` still prints Lando's version.
 
 ## Read script findings
 
 Lint also checks every `.lando/scripts/**/*.bun.sh` script in the app, and it does so even when the Landofile itself fails to load, so one pass shows you every script Lando can't turn into a command. Two rules cover scripts:
 
-- [`script.front-matter`](../../reference/config-lint-rules.mdx#script-front-matter): a missing or malformed `# ---` block (with the YAML line and column), an unknown or unsupported key at its key path, `wrapper`, an empty file, a file name that cannot become a command, two scripts that produce the same command id, an `env` value that is not literal text or a literal service route fact, or a `service` other than `:host`.
+- [`script.front-matter`](../../reference/config-lint-rules.mdx#script-front-matter): a missing or malformed `# ---` block (with the YAML line and column), an unknown or unsupported key at its key path, `wrapper`, an empty file, a file name that cannot become a command, two scripts that produce the same command id, an `env` value that is not literal text or a literal service route fact, or a `service` other than `:host`. It also reports a script name Lando keeps, which stops every app command from loading until you fix it: `reason` `built-in-command-id` for a script whose `app:<name>` id a built-in owns, `built-in-alias` for one named after an active built-in alias such as `doctor`, and `reserved-token` for one named `help` or after a flag.
 - [`script.host-shell`](../../reference/config-lint-rules.mdx#script-host-shell): a body form Bun Shell rejects, such as `${HOME}`, with its line and column. Lint checks the body only for enabled scripts that no Landofile task of the same name shadows.
 
 With a script that has no front matter, one that sets `wrapper: true`, and one whose body uses `${HOME}`, lint prints:
@@ -371,6 +388,21 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]reserved-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"__proto__\"\\].*\"suggestion\":.*KEY: value", not: { regex: "\"rule\":.*\"rule\":" } } }} />
     </Step>
   </Scenario>
+  <Scenario id="environment-equals-in-name" render={false} reason="Check the located repair for an equals sign in a map key">
+    <Step name="lint">
+      <UseFixture name="environment-equals-in-name" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"EXAMPLE=\"\\].*\"suggestion\":.*Rename the key without =", not: { regex: "value-canary" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"tooling\",\"check\",\"env\",\"TOOL=\"\\]" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="healthcheck-duration-out-of-range" render={false} reason="Issue 3361: a sub-millisecond native healthcheck duration is a located finding in lint and planning">
+    <Step name="lint">
+      <UseFixture name="healthcheck-duration-out-of-range" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]healthcheck\",\"reason\":\"duration-out-of-range\".*\"path\":\\[\"services\",\"web\",\"healthcheck\",\"interval\"\\].*\"suggestion\":\"Use at least 1 ms", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "duration-out-of-range" }} />
+    </Step>
+  </Scenario>
   <Scenario id="environment-null-value" render={false} reason="Check the literal empty and explicit host repairs">
     <Step name="lint">
       <UseFixture name="environment-null-value" />
@@ -406,12 +438,6 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     <Step name="lint">
       <UseFixture name="build-unsupported-key" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]unsupported-key\".*\"path\":\\[\"services\",\"web\",\"build\",\"typoBuildKey\"\\]", not: { regex: "\"rule\":.*\"rule\":" } } }} />
-    </Step>
-  </Scenario>
-  <Scenario id="build-mixed-families" render={false} reason="Check the repair when both build families occur">
-    <Step name="lint">
-      <UseFixture name="build-mixed-families" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]mixed-families\".*\"path\":\\[\"services\",\"web\",\"build\"\\].*\"suggestion\":.*Compose.*Lando", not: { regex: "\"rule\":.*\"rule\":" } } }} />
     </Step>
   </Scenario>
   <Scenario id="build-dockerfile-conflict" render={false} reason="Check mutually exclusive Dockerfile keys">
@@ -566,7 +592,7 @@ const run = yield* context.runCli("lando app:config:lint --format=json");
 expect(run.exitCode).toBe(1);
 const { violations } = JSON.parse(run.stdout).result;
 expect(violations).toEqual([
-  expect.objectContaining({ path: ["services", "web", "tpye"], suggestion: 'Did you mean "type"?' }),
+  expect.objectContaining({ path: ["services", "web", "tpye"], line: 7, column: 5, suggestion: 'Did you mean "type"?' }),
   expect.objectContaining({
     path: ["services", "web", "nope"],
     suggestion: 'Remove the unknown key "nope"; it is not part of the canonical Landofile schema.',
@@ -574,6 +600,17 @@ expect(violations).toEqual([
 ]);
 }`} />
     </Step>
+    <Hidden reason="The validation error points at the same authored key as lint">
+      <Step name="locate-authored-typo">
+        <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const run = yield* context.runCli("lando app:config --format=json");
+expect(run.exitCode).toBe(1);
+expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaining({
+  path: ["services", "web", "tpye"], line: 7, column: 5,
+}));
+}`} />
+      </Step>
+    </Hidden>
   </Scenario>
   <Scenario id="three-problems-three-violations" render>
     <Step name="scaffold-invalid">
@@ -606,8 +643,7 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-rejects-pgport">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.db\\.environment\\.PGPORT: PGPORT is 5433, but the service listens on 5432" }} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "path[^a-zA-Z]{1,6}services[^a-zA-Z]{1,6}db[^a-zA-Z]{1,6}environment[^a-zA-Z]{1,6}PGPORT" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"issues\":\\s*\\[\\s*\\{[^}]*\"path\":\\s*\\[\\s*\"services\",\\s*\"db\",\\s*\"environment\",\\s*\"PGPORT\"\\s*\\][^}]*\"message\":\\s*\"PGPORT is 5433, but the service listens on 5432" }} />
     </Step>
     <Step name="cleanup-pgport">
       <Cleanup />
@@ -626,8 +662,8 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-event-tooling">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.pre-buidl" }} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "tooling\\.run" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"events\",\\s*\"pre-buidl\"\\s*\\]" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"tooling\",\\s*\"run\"\\s*\\]" }} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "not_a_hostname" }} />
     </Step>
     <Step name="cleanup-event-tooling">
@@ -727,17 +763,23 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-warns-for-shadowed-tasks">
       <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\"\\s*\\}" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\"\\s*\\}" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\",\\s*\"reason\":\\s*\"built-in-command-id\"\\s*\\}" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\",\\s*\"reason\":\\s*\"built-in-alias\"\\s*\\}" } }} />
     </Step>
     <Step name="built-in-answers-the-shadowed-name">
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
     </Step>
+    <Hidden reason="Help names only spellings that reach a task and marks one no spelling reaches">
+      <Step name="help-names-reaching-spellings">
+        <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"shadowedBy\":\\s*\"app:logs\"" } }} />
+        <Verify command="lando help app:version --format=json" expect={{ stdout: { regex: "\"canonicalId\":\\s*\"app:version\",\\s*\"typeable\":\\s*\"app:version\",\\s*\"extras\":\\s*\\[\\]" } }} />
+        <Verify command="lando help" expect={{ stdout: { regex: "app:logs\\s+\\[shadowed by the built-in app:logs command\\]" } }} />
+      </Step>
+    </Hidden>
     <Step name="rename-and-remap">
       <UseFixture name="config-lint-shadowed-tooling-fixed" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\]" } }} />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
       <Verify command="lando meta:version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
@@ -749,11 +791,7 @@ expect(violations).toEqual([
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"logs\"\\]", not: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\]" } } }} />
     </Step>
-    <Step name="built-in-name-skips-rebuild">
-      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
-    </Step>
     <Step name="disabled-alias-leaves-canonical-task">
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
     </Step>
@@ -761,7 +799,57 @@ expect(violations).toEqual([
       <Run command="lando start --format=json" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"task\":\\s*\"logs\"", not: { regex: "\"task\":\\s*\"version\"" } } }} />
     </Step>
+    <Step name="refuse-disabling-a-fixed-alias">
+      <Run command={`lando app:config set commandAliases.disabled "[version, logs]" --type yaml`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"reason\":\\s*\"fixed-alias\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"commandAliases\",\\s*\"disabled\",\\s*1\\]" } }} />
+      <Verify command="lando logs --help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\\s*\"app:logs\"" } }} />
+    </Step>
     <Step name="cleanup-alias-policy"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="unreachable-tooling-names" render={false} reason="Each bare-name reason warns, and the task still runs by its app: id">
+    <Step name="lint-unreachable-names">
+      <UseFixture name="config-lint-unreachable-tooling" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-name\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"apps:list\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"reserved-token\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"help\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"namespace-head\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"global\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"plugin-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"db:export\"\\],\\s*\"message\":\\s*\"[^\"]*@lando/sql[^\"]*\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"custom-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"hello\"\\]" } }} />
+    </Step>
+    <Step name="refresh-reports-each-reason">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"global\",\\s*\"command\":\\s*\"global\",\\s*\"reason\":\\s*\"namespace-head\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"db:export\",\\s*\"command\":\\s*\"db:export\",\\s*\"reason\":\\s*\"plugin-command-id\"" } }} />
+    </Step>
+    <Step name="app-ids-still-run-the-tasks">
+      <Verify command="lando app:apps:list --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-apps\\\\n\"" } }} />
+      <Verify command="lando app:help --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-help\\\\n\"" } }} />
+      <Verify command="lando app:global --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-global\\\\n\"" } }} />
+      <Verify command="lando app:db:export --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-export\\\\n\"" } }} />
+      <Verify command="lando app:hello --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"hello\\\\n\"" } }} />
+      <Verify command="lando hello --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+    </Step>
+    <Step name="cleanup-unreachable-names"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reserved-init-and-create" render={false} reason="Tasks named init or create are errors, as run and scratch are">
+    <Step name="lint-reserved-builtins">
+      <UseFixture name="config-lint-reserved-builtins" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"init\"\\],\\s*\"message\":\\s*\"[^\"]*apps:init" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"create\"\\],\\s*\"message\":\\s*\"[^\"]*apps:create" } }} />
+    </Step>
+    <Step name="cleanup-reserved-builtins"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="script-name-lando-keeps" render={false} reason="Lint reports the script name an index rebuild refuses">
+    <Step name="lint-script-name">
+      <UseFixture name="config-lint-script-names" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-alias\"[^}]*meta:doctor" } }} />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:doctor" }} />
+    </Step>
+    <Step name="cleanup-script-name"><Cleanup /></Step>
   </Scenario>
   <Scenario id="warning-only-marker" render>
     <Step name="lint-literal-argv">

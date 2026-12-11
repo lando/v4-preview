@@ -11,7 +11,7 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Result } from "effect";
 
 import { windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
 
@@ -60,7 +60,7 @@ test("inspects the physical container and reports its physical create evidence",
   const physical = windowsMachineNetworkPlan(plan, createdAt);
   const physicalService = physical.services[service.name];
   if (physicalService === undefined) throw new Error("Missing physical web service fixture");
-  const labels = commonContainerLabels(physical, physicalService);
+  const labels = Result.getOrThrow(commonContainerLabels(physical, physicalService));
   const requests: EngineHttpRequest[] = [];
   const api: PodmanApiClient = {
     info: Effect.succeed({}),

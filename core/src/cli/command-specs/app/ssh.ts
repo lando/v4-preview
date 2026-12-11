@@ -47,6 +47,7 @@ export const sshSpec: LandoCommandSpec<ExecAppResult, ExecAppError | NotImplemen
   },
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
   run: Effect.fn("SshCommand.run")(function* (input: unknown) {
     const invocation = yield* CliInvocation;
     const flags = specFlagsOf(input);

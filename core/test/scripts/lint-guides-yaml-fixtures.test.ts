@@ -91,7 +91,7 @@ describe("fixture Landofile invalid expectations", () => {
 
       await lintFixtureLandofiles(
         root,
-        [{ name: "app", sourcePath, scope: "local", kind: "directory" }],
+        [{ name: "app", sourcePath, scope: "local", kind: "directory", serializedFiles: [".lando.yml"] }],
         diagnostics,
       );
 

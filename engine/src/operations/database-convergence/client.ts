@@ -1,13 +1,15 @@
 import { mapDefectCause, mapStreamFailures, withDeadline } from "@lando/sdk/command-result";
-import { classifyDatabaseClientResult } from "@lando/sdk/database-creds";
+import { classifyDatabaseClientResult, databaseServerStarting } from "@lando/sdk/database-creds";
 import type { SqlCredentialApplyError, SqlCredentialMember } from "@lando/sdk/errors";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
+import type { CredentialClock } from "./credential-clock.ts";
+import { mssqlClientShell, takeMssqlBootVerdict } from "./mssql-boot.ts";
 import type { AdapterContext, ClientRequest, ClientResult, CredentialStep } from "./types.ts";
 
 const maxOutputBytes = 64 * 1024;
 const transientClientDiagnostic =
-  /connection refused|connection timed out|connection reset by peer|(?:login|connection|server selection|query|socket) timeout expired|database system is starting up|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERROR 200[23]\b|TCP Provider: Error code 0x274D\b/iu;
+  /connection refused|connection timed out|connection reset by peer|(?:login|connection|server selection|query|socket) timeout expired|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERROR 200[23]\b|TCP Provider: Error code 0x274D\b/iu;
 
 export const classifyAdminFailure = (
   context: AdapterContext,
@@ -40,16 +42,21 @@ export const credentialClient = (options: {
   readonly target: Parameters<RuntimeProviderShape["execStream"]>[0];
   readonly family: AdapterContext["family"];
   readonly failure: AdapterContext["failure"];
-}) =>
-  Effect.fnUntraced(function* (request: ClientRequest) {
-    const { provider, target, family, failure } = options;
+  readonly clock?: CredentialClock;
+}) => {
+  const { provider, target, family, failure, clock } = options;
+  // A retryable refusal before the answer is a server that is still starting.
+  const starting = clock?.allowStartupWait ?? Effect.void;
+  const session = Effect.fnUntraced(function* (call: ClientRequest) {
+    // One SQL Server client session answers a refused login and this boot's log in the same exec.
+    const shell = family === "mssql" && call.helper !== true ? mssqlClientShell(call.argv) : undefined;
     const out = new TextDecoder();
     const err = new TextDecoder();
     let stdout = "";
     let stderr = "";
     let length = 0;
     let exitCode: number | undefined;
-    const input = request.stdin;
+    const input = call.stdin;
     const stdinStream =
       input === undefined
         ? undefined
@@ -61,10 +68,8 @@ export const credentialClient = (options: {
     const settled = yield* withDeadline(
       provider
         .execStream(target, {
-          command: request.argv,
-          ...(request.env === undefined
-            ? {}
-            : { env: { LANG: "C.UTF-8", LC_ALL: "C.UTF-8", ...request.env } }),
+          command: shell?.command ?? call.argv,
+          ...(call.env === undefined ? {} : { env: { LANG: "C.UTF-8", LC_ALL: "C.UTF-8", ...call.env } }),
           ...(stdinStream === undefined ? {} : { stdinStream }),
         })
         .pipe(
@@ -99,23 +104,44 @@ export const credentialClient = (options: {
         ),
       "15 seconds",
     );
-    if (settled._tag === "TimedOut")
+    if (settled._tag === "TimedOut") {
+      yield* starting;
       return yield* failure("The database client timed out.", undefined, "transient");
-    if (exitCode === undefined)
+    }
+    if (exitCode === undefined) {
+      yield* starting;
       return yield* failure(
         "The provider did not report a database client exit status.",
         undefined,
         "transient",
       );
+    }
     stderr += err.decode();
+    const verdict = shell === undefined ? undefined : takeMssqlBootVerdict(shell, stderr);
+    if (verdict !== undefined) stderr = verdict.stderr;
     const state = classifyDatabaseClientResult(family, { exitCode, stderr });
+    // A wrapped session refuses a login with the same diagnostic while it is still starting, so
+    // that refusal is proof of nothing until this boot's error log shows recovery. A helper has no
+    // verdict: its refusal is the batch's own result, and the caller decides what it means.
+    if (verdict !== undefined && state === "rejected" && verdict.recovered !== true) {
+      yield* starting;
+      return yield* failure("The database server is still starting up or recovering.", exitCode, "transient");
+    }
+    if (state === "unverified" && databaseServerStarting(family, { exitCode, stderr })) {
+      yield* starting;
+      return yield* failure("The database server is still starting up or recovering.", exitCode, "transient");
+    }
     if (state === "unverified" && transientClientDiagnostic.test(stderr)) {
+      yield* starting;
       return yield* failure(
         "The database client could not reach the server or timed out.",
         exitCode,
         "transient",
       );
     }
+    // A classified client session is a database answer. A shell helper's exit status is not, so a
+    // successful listener or address script never starts a credential window.
+    if (state !== "unverified" && call.helper !== true) yield* clock?.answered ?? Effect.void;
     return {
       stdout: stdout + out.decode(),
       stderr,
@@ -123,3 +149,5 @@ export const credentialClient = (options: {
       state,
     };
   });
+  return (call: ClientRequest) => (clock === undefined ? session(call) : clock.around(session(call)));
+};

@@ -1,7 +1,6 @@
 import { Context, type Effect, type Redacted, type Scope } from "effect";
 
 import type {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
@@ -14,7 +13,6 @@ export type InteractionError =
   | InteractionRequiredError
   | PromptValidationError
   | InteractionCancelledError
-  | ChoicesUnavailableError
   | InteractionUnavailableError;
 
 type PromptScalar = string | number | boolean;

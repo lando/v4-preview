@@ -2,20 +2,32 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+  type VolumeCreationFact,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Stream } from "effect";
+import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
 import { buildProviderCapabilities } from "../src/capabilities.ts";
 import {
   type ContainerProviderAssemblyOptions,
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "../src/container-provider.ts";
-import { libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
+import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { noPlanErrorFactory } from "../src/provider-assembly.ts";
+import { fixtureHelperOptions } from "./support/exec-supervision.ts";
+import { FakeEngine } from "./support/fake-engine.ts";
 
 const providerId = ProviderId.make("test-provider");
 const ctx: ProviderErrorContext = {
@@ -91,6 +103,7 @@ const assemble = (
   api: EngineHttpApi | undefined,
   overrides: Partial<Pick<ContainerProviderAssemblyOptions, "lifecycle" | "serviceOverrides">> & {
     readonly events?: unknown[];
+    readonly containerHelper?: true;
   } = {},
 ) => {
   const events = overrides.events ?? [];
@@ -100,7 +113,15 @@ const assemble = (
     platform: "linux",
     ctx,
     ...(api === undefined ? {} : { api }),
-    capabilities: baseCapabilities,
+    ...(overrides.containerHelper === undefined
+      ? { capabilities: baseCapabilities }
+      : {
+          capabilities: {
+            ...baseCapabilities,
+            hostProxy: { containerTargets: [fixtureHelperOptions.helperTarget] },
+          },
+          resolveContainerHelper: fixtureHelperOptions.resolveContainerHelper,
+        }),
     dialect: {
       pull: libpodPullDialect,
       wait: libpodWaitDialect,
@@ -290,6 +311,24 @@ describe("assembleContainerRuntimeProvider", () => {
     ]);
   });
 
+  test.each([
+    { case: "keeps planned network names", transform: false, renamed: false },
+    { case: "flags network names a plan transform renames at start", transform: true, renamed: true },
+  ])("describeCreateConfig $case", ({ transform, renamed }) => {
+    // Given a provider whose apply does or does not rename networks for its machine
+    const plan = makePlan("describe-app", "web");
+    const assembled = assemble(undefined, transform ? { lifecycle: { transformPlan: Effect.succeed } } : {});
+    // When
+    const web = plan.services[ServiceName.make("web")];
+    if (web === undefined) throw new TypeError("Expected the web service");
+    const described = assembled.operations.describeCreateConfig?.(plan, web);
+    // Then the logical names are never presented as the names the container joins
+    expect(described?.status).toBe("described");
+    expect(described?.status === "described" && described.completedAtStart.includes("network-names")).toBe(
+      renamed,
+    );
+  });
+
   test("wires resolveBringDownPlan, transformPlan, wrap, and afterBringDown in order on bringDown", async () => {
     const plan = makePlan("teardown-app", "web");
     const trace: string[] = [];
@@ -442,6 +481,52 @@ describe("assembleContainerRuntimeProvider", () => {
     }
   });
 
+  test("apply refuses a plan whose second service cannot be lowered before any lifecycle or engine work", async () => {
+    // Given
+    const valid = makePlan("preflight-app", "web");
+    const web = valid.services[ServiceName.make("web")];
+    if (web === undefined) throw new TypeError("Missing fixture service");
+    const worker = { ...web, name: ServiceName.make("worker"), extensions: { compose: { cap_add: 42 } } };
+    const plan: AppliedAppPlan = { ...valid, services: { ...valid.services, [worker.name]: worker } };
+    const requests: EngineHttpRequest[] = [];
+    const trace: string[] = [];
+    const record = (step: string) =>
+      Effect.sync(() => {
+        trace.push(step);
+      });
+    const assembled = assemble(
+      {
+        request: (request) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return { status: 500, body: "{}" };
+          }),
+      },
+      {
+        lifecycle: {
+          prepareApplyPlan: () => record("prepareApplyPlan"),
+          wrap: (_appId, _op, body) => record("wrap").pipe(Effect.andThen(body)),
+          transformPlan: (incoming) => record("transformPlan").pipe(Effect.as(incoming)),
+        },
+      },
+    );
+
+    // When
+    const failure = await Effect.runPromise(
+      Effect.flip(assembled.operations.apply(plan, { reconcile: false })),
+    );
+
+    // Then
+    expect(failure).toMatchObject({
+      _tag: "ProviderConfigError",
+      providerId: "test-provider",
+      operation: "compose.preflight",
+      message: expect.stringMatching(/^Service worker: /u),
+    });
+    expect(trace).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
   test("routes exec and execStream through serviceOverrides", async () => {
     const plan = makePlan("exec-app", "web");
     const api: EngineHttpApi = {};
@@ -473,6 +558,118 @@ describe("assembleContainerRuntimeProvider", () => {
       ),
     );
     expect([...chunks]).toHaveLength(1);
+  });
+
+  test("runs a service step in a removed one-off copy of the service, without its process, ports, or network", async () => {
+    // Given: a stopped service with storage, a project bind, a published port, and a healthcheck.
+    const base = makePlan("one-off", "web");
+    const web = base.services[ServiceName.make("web")];
+    if (web === undefined) throw new Error("fixture service missing");
+    const service: ServicePlan = {
+      ...web,
+      command: ["nginx", "-g", "daemon off;"],
+      environment: { FROM_SERVICE: "yes" },
+      mounts: [
+        { type: "volume", store: "one-off_data", target: PortablePath.make("/data"), readOnly: false },
+        {
+          type: "bind",
+          source: "/tmp/one-off/src",
+          target: PortablePath.make("/app"),
+          readOnly: false,
+          realization: "passthrough",
+        },
+      ],
+      endpoints: [{ kind: "published", port: 80, protocol: "http", publication: { hostPort: 8080 } }],
+      healthcheck: {
+        kind: "command",
+        command: ["true"],
+        intervalSeconds: 5,
+        timeoutSeconds: 2,
+        retries: 3,
+      },
+    };
+    const plan: AppliedAppPlan = {
+      ...base,
+      valueModel: 1,
+      identity: {
+        appRoot: base.root,
+        ownerKey: appIdentityKey("owner", base.root),
+        dataRoot: AbsolutePath.make("/tmp/one-off-data"),
+      },
+      stores: [{ name: "one-off_data", scope: "app", kind: "data" }],
+      services: { [web.name]: service },
+    };
+    const engine = new FakeEngine({ exitCode: 3, stdout: new TextEncoder().encode("installed") });
+    // The fake engine speaks the Docker image API; answer the libpod presence check here.
+    const assembled = assemble(
+      {
+        stream: (request) => engine.stream(request).pipe(Stream.orDie),
+        request: (request) =>
+          request.path.startsWith("/libpod/images/")
+            ? Effect.succeed({ status: 200, body: JSON.stringify({ Id: "sha256:image" }) })
+            : engine.request(request).pipe(Effect.orDie),
+      },
+      { containerHelper: true },
+    );
+    const run = assembled.operations.runEphemeralService;
+    const facts: VolumeCreationFact[] = [];
+
+    // When
+    const chunks = await Effect.runPromise(
+      Effect.scoped(
+        Stream.runCollect(
+          run(
+            {
+              app: plan.id,
+              service: web.name,
+              plan,
+              onVolumeCreated: (fact) =>
+                Effect.sync(() => {
+                  facts.push(fact);
+                }),
+            },
+            { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP: "1" } },
+          ),
+        ),
+      ),
+    );
+
+    // Then: the step's output and exit code come back, and the container is gone.
+    expect([...chunks]).toEqual([
+      { kind: "stdout", chunk: new TextEncoder().encode("installed") },
+      { exitCode: 3 },
+    ]);
+    expect(engine.containers.list({}).body).toBe("[]");
+    expect(engine.assets.volumes.has("one-off_data")).toBe(true);
+    expect(facts).toMatchObject([{ nativeName: "one-off_data", ownerRoot: "/tmp/one-off" }]);
+    const created = engine.httpRequests.find((request) => request.path.startsWith("/containers/create"));
+    const body = Schema.decodeUnknownSync(
+      Schema.Struct({
+        Entrypoint: Schema.Array(Schema.String),
+        Cmd: Schema.Array(Schema.String),
+        WorkingDir: Schema.String,
+        Env: Schema.Array(Schema.String),
+        Labels: Schema.Record(Schema.String, Schema.String),
+        HostConfig: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+    )(created?.body);
+    expect(body).toMatchObject({
+      Entrypoint: [],
+      Cmd: ["sh", "-c", "composer install"],
+      WorkingDir: "/app",
+      Labels: { "dev.lando.role": "data-helper", "dev.lando.app": "one-off" },
+    });
+    expect([...body.Env].sort()).toEqual(["FROM_SERVICE=yes", "STEP=1"]);
+    expect(body.HostConfig).toMatchObject({
+      Binds: expect.arrayContaining(["one-off_data:/data", "/tmp/one-off/src:/app"]),
+    });
+    expect(body.HostConfig.LogConfig).toEqual(libpodLifecycleDialect.defaultLogConfig);
+    expect(Object.keys(body.HostConfig)).not.toContain("PortBindings");
+    expect(Object.keys(body.HostConfig)).not.toContain("RestartPolicy");
+    expect(Object.keys(created?.body ?? {})).not.toContain("Healthcheck");
+    expect(Object.keys(created?.body ?? {})).not.toContain("NetworkingConfig");
+    expect(Object.keys(created?.body ?? {})).not.toContain("ExposedPorts");
+    expect(body.Labels["dev.lando.service"]).toBeUndefined();
   });
 });
 
@@ -534,5 +731,31 @@ describe("makeAppliedPlanServiceList", () => {
     const emptyRows = await Effect.runPromise(listEmptyWithProbe({ includeUnplanned: false }));
     expect(emptyRows).toEqual([]);
     expect(discoverCalls).toBe(2);
+  });
+
+  test("overlaps planned-service inspects and keeps rows in plan order", async () => {
+    // Given: the first inspect answers only once the last one has been requested.
+    const plans = [
+      makePlan("first-app", "web"),
+      makePlan("second-app", "db"),
+      makePlan("third-app", "cache"),
+    ];
+    const lastRequested = Deferred.makeUnsafe<void>();
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.path.startsWith("/containers/lando-third-app--cache/json"))
+          return Deferred.succeed(lastRequested, undefined).pipe(Effect.as({ status: 404, body: "" }));
+        if (req.path.startsWith("/containers/lando-first-app--web/json"))
+          return Deferred.await(lastRequested).pipe(Effect.as({ status: 404, body: "" }));
+        return Effect.succeed({ status: 404, body: "" });
+      },
+    };
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed(plans) });
+
+    // When
+    const rows = await Effect.runPromise(list({}).pipe(Effect.timeout("1 second")));
+
+    // Then
+    expect(rows.map((row) => row.app)).toEqual(plans.map((plan) => plan.id));
   });
 });

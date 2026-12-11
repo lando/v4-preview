@@ -109,7 +109,7 @@ const walkValue = (value: unknown, node: DispositionTrieNode, context: WalkConte
     return;
   }
   if (!Predicate.isObject(value)) return;
-  if (node.matrixPath === "build" && ("artifact" in value || "app" in value)) return;
+  if (node.matrixPath === "build" && ("artifact" in value || "app" in value || "prepare" in value)) return;
 
   for (const key of Object.keys(value)) {
     const child = matchDispositionChild(node, key);

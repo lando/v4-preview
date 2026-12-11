@@ -92,3 +92,44 @@ test("matches a file-mode bind to the private copy the container binds", async (
     },
   ]);
 });
+
+test("projects an inline file as a read-only bind with no source or content", async () => {
+  // Given a feature's inline file observed through the private copy the container binds.
+  const mounts = [
+    {
+      type: "inline" as const,
+      target: PortablePath.make("/etc/app.ini"),
+      content: "password = hunter2\n",
+      mode: 0o444,
+      readOnly: true as const,
+      origin: "service" as const,
+    },
+  ];
+  const { row } = await runInfo(
+    { ...service, mounts },
+    {
+      status: "present",
+      mounts: [
+        {
+          type: "bind",
+          target: "/etc/app.ini",
+          source: "/home/user/.local/share/lando/file-mode-mounts/abc-444/abc-444",
+          readOnly: true,
+        },
+      ],
+    },
+  );
+  // Then the one planned mount is present, attributed to the service, and shows neither path nor content.
+  expect(row?.mounts).toEqual([
+    {
+      type: "bind",
+      target: "/etc/app.ini",
+      readOnly: true,
+      origin: "planned",
+      observation: "present",
+      lifetime: "retained",
+      provenance: "service",
+    },
+  ]);
+  expect(JSON.stringify(row)).not.toContain("hunter2");
+});

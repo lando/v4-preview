@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { CONTAINER_HELPER_ARCHES, CONTAINER_HELPER_FILE } from "@lando/container-runtime/container-helper";
 import { renderStartAppResult, startApp } from "@lando/core/cli/operations";
 import {
@@ -69,17 +69,10 @@ import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -371,22 +364,8 @@ const waitForTaskEvent = async (
   throw new Error("Expected task event was not published.");
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const emptyPluginRegistry = PluginRegistry.of({
   list: Effect.succeed([]),
@@ -737,7 +716,6 @@ const makeStartLayer = (
         appliedPlansFor: (root) =>
           Effect.sync(() => [...recordedPlans.values()].filter((applied) => applied.root === root)),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -1067,7 +1045,6 @@ const makeAutoStartLayer = async (options: {
         appliedPlansFor: (root) =>
           Effect.sync(() => [...recordedPlans.values()].filter((applied) => applied.root === root)),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -2387,17 +2364,18 @@ describe("lando start", () => {
     });
   });
 
-  test("reports malformed Landofile file path and line", async () => {
+  test("reports malformed Landofile file path, line, and column", async () => {
     await withTempCwd(async (dir) => {
       await Bun.write(join(dir, ".lando.yml"), "name: bad\nservices:\n\tweb: app\n");
 
       const result = await runCli(["start"], dir);
 
       expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("Landofiles");
+      expect(result.stderr).toContain("Tabs are not allowed in YAML indentation at line 3, column 1");
       expect(result.stderr).toContain("filePath:");
       expect(result.stderr).toContain(".lando.yml");
       expect(result.stderr).toContain("line: 3");
+      expect(result.stderr).toContain("column: 1");
     });
   });
 
@@ -2557,7 +2535,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -2721,7 +2698,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -2876,7 +2852,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3038,7 +3013,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3211,7 +3185,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3421,7 +3394,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3608,7 +3580,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
