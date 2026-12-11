@@ -249,7 +249,7 @@ The field can be absent for a no-op or cleanup without an applied app.
 
 Cleaning up leftovers, such as orphaned containers, ownership records, or snapshots after the app is gone, skips your steps. Destroy still publishes the plugin lifecycle events; a destroy that fails partway does not publish `post-destroy`.
 
-If you embed Lando, an `App` handle resolved from a Landofile keeps that snapshot, so an edit to `events:` takes effect through a new handle. A handle whose plan came from applied state has no hooks of its own: `start`, `restart`, and `rebuild` plan the Landofile at the recorded root before touching the app, and `stop` and `destroy` read it for hooks, so an edited hook applies without re-resolving that handle. If the Landofile is gone or unusable, the operation reports the skip, or fails the start before anything changes, instead of running old steps. Host-wide hooks use the host-configuration snapshot held by the runtime.
+If you embed Lando, an `App` handle resolved from a Landofile keeps that snapshot, so an edit to `events:` takes effect through a new handle. A handle whose plan came from applied state has no hooks of its own: `start`, `restart`, and `rebuild` plan the Landofile at the recorded root before touching the app, and `stop` and `destroy` read it for hooks, so an edited hook applies without re-resolving that handle. A `task:` step uses the tooling that same Landofile declares, so editing a task changes what the next stop runs. If the Landofile is gone or unusable, the operation reports the skip, or fails the start before anything changes, instead of running old steps. Host-wide hooks use the host-configuration snapshot held by the runtime.
 
 ## Run the same steps on every app
 

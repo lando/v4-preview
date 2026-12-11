@@ -74,7 +74,7 @@ Author `readiness` independently of native `healthcheck`. Omitted readiness keep
 
 `app.info()` only observes runtime state and projects safe configuration metadata. Native `health` and lifecycle `readiness` are separate. Readiness is `disabled`, `not-configured`, or `not-observed`, not a retained proof that start passed. Native health is `unknown` when the provider's `capabilities.serviceHealth` is `none`, because nothing runs the check there. Info does not execute probes. Use the result of `app.start()` for the gate observed by that invocation; neither a running container nor native healthy state proves it.
 
-The handle retains the plan it captured. When that plan came from a Landofile, it also retains that Landofile snapshot. `exec`, deep `info`, and handle-bound tooling reuse the captured plan, including when `agentEnv` is omitted, so a later file edit does not change them. `start`, `restart`, and `rebuild` execute desired intent instead: when the handle's plan came from applied state, they plan the Landofile at the recorded root before any mutation, so an edit takes effect and a missing or invalid Landofile fails the call before anything changes, matching the CLI. A handle resolved from a Landofile keeps its snapshot for those operations too. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits for a desired handle and for the retained-plan operations; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
+The handle retains the plan it captured. When that plan came from a Landofile, it also retains that Landofile snapshot. `exec`, deep `info`, and `logs` reuse the captured plan, including when `agentEnv` is omitted, so a later file edit does not change them. `start`, `restart`, `rebuild`, `tooling`, and the hook resolution of `stop` and `destroy` execute desired intent instead: when the handle's plan came from applied state, they plan the Landofile at the recorded root before any mutation, so an edit takes effect, and a missing or invalid Landofile fails the call or skips the hooks before anything runs, matching the CLI. A handle resolved from a Landofile keeps its snapshot for those operations too. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits for a desired handle and for the captured-plan operations; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
 
@@ -952,6 +952,179 @@ const failure = await Effect.runPromise(
 );
 console.log(failure._tag, failure.issues?.[0]?.source, failure.issues?.[0]?.suggestion);`}
       />
+    </Step>
+  </Scenario>
+  <Scenario id="applied-handle-desired-intent" render={false} reason="An applied-only handle replans the Landofile for start, tooling, and identity checks, and refuses a renamed app">
+    <Step name="applied-handle-intent">
+      <Run runtime="library" displayCode="" code={`const [{ AbsolutePath }, { RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/schema"), import("@lando/core/services"), import("@lando/sdk/test")]),
+);
+const { appliedPlanRecord, ProviderId } = yield* Effect.promise(() => import("@lando/core/schema"));
+const { mkdir, readFile, rename } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = join(context.testDir, "applied-handle-intent");
+yield* Effect.promise(() => mkdir(root, { recursive: true }));
+const marker = join(root, "marker");
+const file = join(root, ".lando.yml");
+const newline = String.fromCharCode(10);
+const yaml = (name: string, task: string, provider: string) =>
+  [
+    "name: " + name,
+    "runtime: 4",
+    "provider: " + provider,
+    "services:",
+    "  web:",
+    "    image: alpine",
+    "    home: false",
+    "tooling:",
+    "  mark:",
+    '    service: ":host"',
+    "    cmd: echo " + task + " >> " + marker,
+    "events:",
+    "  pre-start:",
+    '    - service: ":host"',
+    "      cmd: echo started >> " + marker,
+  ].join(newline);
+const appliedPlans = new Map();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
+  ),
+});
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (appRoot) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === appRoot)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
+    resolveTeardownEvidence: (appRoot) => Effect.sync(() => {
+      const plan = appliedPlans.get(appRoot);
+      return plan === undefined ? { kind: "absent" } : { kind: "applied", plan };
+    }),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
+    list: Effect.succeed([ProviderId.make("test")]),
+  })),
+  LandoTesting.withService(RouterService, TestRouterService),
+];
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "old-task", "test")));
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: root,
+  plugins: { policy: "bundled-only", layers: providerLayers },
+});
+const started = yield* (yield* runtime.app()).start();
+expect(started.servicesStarted.map((service) => service.name)).toEqual(["web"]);
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("started" + newline);
+yield* (yield* runtime.app()).stop();
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const fallback = yield* runtime.app({ root: AbsolutePath.make(root) });
+const applied = yield* fallback.plan;
+expect("events" in applied).toBe(false);
+yield* Effect.promise(() => rename(file + ".saved", file));
+const restarted = yield* fallback.start();
+expect(restarted.servicesStarted.map((service) => service.name)).toEqual(["web"]);
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("started" + newline + "started" + newline);
+yield* (yield* runtime.app()).stop();
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const missing = yield* runtime.app({ root: AbsolutePath.make(root) });
+const missingFailure = yield* Effect.flip(missing.start());
+expect(missingFailure._tag).toBe("LandofileNotFoundError");
+const renamed = yield* runtime.app({ root: AbsolutePath.make(root) });
+const renamedPlan = yield* renamed.plan;
+expect("events" in renamedPlan).toBe(false);
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent-renamed", "old-task", "test")));
+const identityFailure = yield* Effect.flip(renamed.start());
+expect(identityFailure._tag).toBe("AppResolveError");
+if (identityFailure._tag === "AppResolveError") expect(identityFailure.reason).toBe("mismatch");
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const toolingHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "test")));
+yield* toolingHandle.tooling("mark", {});
+const toolingMarker = yield* Effect.promise(() => readFile(marker, "utf8"));
+expect(toolingMarker.split(newline).filter((line) => line.length > 0)).toEqual([
+  "started",
+  "started",
+  "new-task",
+]);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="applied-handle-stop-hooks" render={false} reason="Stop runs the tooling its current Landofile declares and reports a mismatched Landofile as skipped, never ran">
+    <Step name="applied-handle-stop">
+      <Run runtime="library" displayCode="" code={`const [{ AbsolutePath }, { RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/schema"), import("@lando/core/services"), import("@lando/sdk/test")]),
+);
+const { appliedPlanRecord, ProviderId } = yield* Effect.promise(() => import("@lando/core/schema"));
+const { mkdir, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = join(context.testDir, "applied-handle-stop");
+yield* Effect.promise(() => mkdir(root, { recursive: true }));
+const marker = join(root, "marker");
+const file = join(root, ".lando.yml");
+const newline = String.fromCharCode(10);
+const yaml = (provider: string, task: string) =>
+  [
+    "name: applied-stop-hooks",
+    "runtime: 4",
+    "provider: " + provider,
+    "services:",
+    "  web:",
+    "    image: alpine",
+    "    home: false",
+    "tooling:",
+    "  mark:",
+    '    service: ":host"',
+    "    cmd: echo " + task + " >> " + marker,
+    "events:",
+    "  pre-stop:",
+    "    - task: mark",
+    "  post-stop:",
+    '    - service: ":host"',
+    "      cmd: echo post >> " + marker,
+  ].join(newline);
+const appliedPlans = new Map();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
+  ),
+});
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (appRoot) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === appRoot)),
+    select: (target) => Effect.succeed({
+      ...provider,
+      id: typeof target === "string" ? target : target?.provider ?? provider.id,
+    }),
+    resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
+    resolveTeardownEvidence: (appRoot) => Effect.sync(() => {
+      const plan = appliedPlans.get(appRoot);
+      return plan === undefined ? { kind: "absent" } : { kind: "applied", plan };
+    }),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
+    list: Effect.succeed([ProviderId.make("test")]),
+  })),
+  LandoTesting.withService(RouterService, TestRouterService),
+];
+yield* Effect.promise(() => Bun.write(file, yaml("test", "old")));
+yield* Effect.promise(() => Bun.write(marker, ""));
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: root,
+  plugins: { policy: "bundled-only", layers: providerLayers },
+});
+yield* (yield* runtime.app()).start();
+yield* Effect.promise(() => Bun.write(file, yaml("test", "new")));
+const stopped = yield* (yield* runtime.app()).stop();
+expect(stopped.outcome).toBe("stopped");
+expect(stopped.landofileEvents).toEqual({ status: "ran" });
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("new" + newline + "post" + newline);
+yield* (yield* runtime.app()).start();
+yield* Effect.promise(() => Bun.write(file, yaml("docker", "new")));
+const mismatchedHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+const mismatched = yield* mismatchedHandle.stop();
+expect(mismatched.outcome).toBe("stopped");
+expect(mismatched.landofileEvents && mismatched.landofileEvents.status).toBe("skipped");
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("new" + newline + "post" + newline);`} />
     </Step>
   </Scenario>
 </Guide>
