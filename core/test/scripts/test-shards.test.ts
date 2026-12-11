@@ -48,7 +48,7 @@ describe("test shards", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(new Set(files).size).toBe(files.length);
     expect(files).toContain("plugins/provider-podman/test/desktop.test.ts");
-    expect(files).toContain("scripts/ci-podman-install.test.ts");
+    expect(files).toContain("scripts/bench-paired.test.ts");
     expect(files.some((file) => file.startsWith("docs/test/"))).toBe(false);
     const command = localUnitTestCommand(files);
     expect(command.slice(4)).toEqual(files.map((path) => `./${path}`));

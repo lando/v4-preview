@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Schema from "effect/Schema";
 
-import { renderCiWorkflow } from "../build-ci-workflow.ts";
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
 import {
   LIVE_OUTPUT_ENV,
@@ -282,6 +281,7 @@ test("the committed timings split the current @smoke [e2e] inventory into balanc
   // Outside the scenario step, a leg spends at most 4.5 min provisioning the provider and tearing it down.
   const setupMinutes = 4.5;
   const repoRoot = join(import.meta.dir, "../..");
+  const ciWorkflow = await Bun.file(join(repoRoot, ".github/workflows/ci.yml")).text();
   const { jobs } = Schema.decodeUnknownSync(
     Schema.Struct({
       jobs: Schema.Struct({
@@ -291,7 +291,7 @@ test("the committed timings split the current @smoke [e2e] inventory into balanc
         }),
       }),
     }),
-  )(Bun.YAML.parse(renderCiWorkflow()));
+  )(Bun.YAML.parse(ciWorkflow));
   const job = jobs["guide-e2e-linux-x64-runner"];
   const count = job.strategy.matrix.shard.length;
   const paths = (args: ReadonlyArray<string>) =>

@@ -260,9 +260,8 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: Drupal journey pins are located.
-    // Then: the runbook names the workflow, generators, journey script, and key steps.
+    // Then: the runbook names the workflow, journey script, and key steps.
     expect(runbook).toContain("drupal-journey.yml");
-    expect(runbook).toContain("scripts/build-drupal-journey-workflow.ts");
     expect(runbook).toContain("scripts/drupal-journey.ts");
     expect(runbook).toContain("lando info");
     expect(runbook).toContain("destroy -y");
@@ -275,9 +274,8 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: Rails journey pins are located.
-    // Then: the runbook names the workflow, generators, journey script, and key steps.
+    // Then: the runbook names the workflow, journey script, and key steps.
     expect(runbook).toContain("rails-journey.yml");
-    expect(runbook).toContain("scripts/build-rails-journey-workflow.ts");
     expect(runbook).toContain("scripts/rails-journey.ts");
     expect(runbook).toContain("lando info");
     expect(runbook).toContain("lando rails");

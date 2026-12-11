@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
+import { join, resolve } from "node:path";
+
+const providerMatrixWorkflowPath = resolve(
+  import.meta.dirname,
+  "../../../.github/workflows/provider-matrix.yml",
+);
 
 test.skipIf(process.platform === "win32" || Bun.which("jq") === null)(
   "Docker fallback smoke probes the exact active route at the reported port",
   async () => {
-    const smokeStep = renderProviderMatrixWorkflow().match(
+    const smokeStep = (await Bun.file(providerMatrixWorkflowPath).text()).match(
       /- name: Start routed Docker fixture and curl through the router\n.*\n {8}run: \|\n((?: {10}.*\n)+)/u,
     )?.[1];
     if (smokeStep === undefined) throw new Error("Missing Docker fallback smoke step");

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 type CatalogEntry = {
   readonly id: string;
-  readonly ownership: "committed-pin" | "committed-workflow" | "derived";
+  readonly ownership: "committed-pin" | "derived";
   readonly script: string;
   readonly workspace: "core" | "repo";
   readonly dependsOn?: readonly string[];
@@ -54,9 +54,7 @@ const isCodegenCatalogModule = (value: unknown): value is CodegenCatalogModule =
       typeof entry.id === "string" &&
       (!("dependsOn" in entry) ||
         (Array.isArray(entry.dependsOn) && entry.dependsOn.every((id: unknown) => typeof id === "string"))) &&
-      (entry.ownership === "committed-pin" ||
-        entry.ownership === "committed-workflow" ||
-        entry.ownership === "derived") &&
+      (entry.ownership === "committed-pin" || entry.ownership === "derived") &&
       typeof entry.script === "string" &&
       (entry.workspace === "core" || entry.workspace === "repo")
     );
@@ -194,30 +192,6 @@ const expectedCatalogRows = [
   ["warning-code-reference", "derived", "build-warning-code-reference.ts", "repo"],
   ["opentui-native-stubs", "derived", "build-opentui-native-stubs.ts", "repo"],
   ["php-base-images", "derived", "build-php-base-images.ts", "repo"],
-  ["ci-workflow", "committed-workflow", "build-ci-workflow.ts", "repo"],
-  ["ci-rerun-workflow", "committed-workflow", "build-ci-rerun-workflow.ts", "repo", ["ci-workflow"]],
-  ["nightly-workflow", "committed-workflow", "build-nightly-workflow.ts", "repo"],
-  ["dependency-audit-workflow", "committed-workflow", "build-dependency-audit-workflow.ts", "repo"],
-  ["ci-timing-report-workflow", "committed-workflow", "build-ci-timing-report-workflow.ts", "repo"],
-  ["install-lifecycle-workflow", "committed-workflow", "build-install-lifecycle-journey-workflow.ts", "repo"],
-  ["release-workflow", "committed-workflow", "build-release-workflow.ts", "repo"],
-  ["provider-matrix-workflow", "committed-workflow", "build-provider-matrix-workflow.ts", "repo"],
-  ["runtime-bundle-workflow", "committed-workflow", "build-runtime-bundle-workflow.ts", "repo"],
-  ["compose-vendor-bump-workflow", "committed-workflow", "build-compose-vendor-bump-workflow.ts", "repo"],
-  ["tomcat-bump-workflow", "committed-workflow", "build-tomcat-bump-workflow.ts", "repo"],
-  ["node-releases-bump-workflow", "committed-workflow", "build-node-releases-bump-workflow.ts", "repo"],
-  ["test-timings-refresh-workflow", "committed-workflow", "build-test-timings-refresh-workflow.ts", "repo"],
-  ["xdebug-bump-workflow", "committed-workflow", "build-xdebug-bump-workflow.ts", "repo"],
-  ["platform-readiness-workflow", "committed-workflow", "build-platform-readiness-workflow.ts", "repo"],
-  ["drupal-journey-workflow", "committed-workflow", "build-drupal-journey-workflow.ts", "repo"],
-  ["rails-journey-workflow", "committed-workflow", "build-rails-journey-workflow.ts", "repo"],
-  ["workflow-performance-workflow", "committed-workflow", "build-workflow-performance-workflow.ts", "repo"],
-  [
-    "stock-artifact-age-canary-workflow",
-    "committed-workflow",
-    "build-stock-artifact-age-canary-workflow.ts",
-    "repo",
-  ],
 ] as const;
 
 describe("codegen catalog", () => {
@@ -363,27 +337,6 @@ describe("codegen catalog", () => {
       "php-msmtp-pins",
       "github-actions-pins",
     ];
-    const expectedCommittedWorkflows = [
-      "ci-workflow",
-      "ci-rerun-workflow",
-      "nightly-workflow",
-      "dependency-audit-workflow",
-      "ci-timing-report-workflow",
-      "install-lifecycle-workflow",
-      "release-workflow",
-      "provider-matrix-workflow",
-      "runtime-bundle-workflow",
-      "compose-vendor-bump-workflow",
-      "tomcat-bump-workflow",
-      "node-releases-bump-workflow",
-      "test-timings-refresh-workflow",
-      "xdebug-bump-workflow",
-      "platform-readiness-workflow",
-      "drupal-journey-workflow",
-      "rails-journey-workflow",
-      "workflow-performance-workflow",
-      "stock-artifact-age-canary-workflow",
-    ];
 
     // When
     const ids = catalog.map((entry) => entry.id);
@@ -396,15 +349,9 @@ describe("codegen catalog", () => {
     expect(new Set(ids).size).toBe(catalog.length);
     expect(new Set(scripts).size).toBe(catalog.length);
     expect(existingScripts).toEqual(catalog.map(() => true));
-    expect(
-      catalog.every((entry) => (entry.ownership === "committed-workflow") === entry.id.endsWith("-workflow")),
-    ).toBe(true);
     expect(catalog.filter((entry) => entry.ownership === "committed-pin").map((entry) => entry.id)).toEqual(
       expectedCommittedPins,
     );
-    expect(
-      catalog.filter((entry) => entry.ownership === "committed-workflow").map((entry) => entry.id),
-    ).toEqual(expectedCommittedWorkflows);
     expect(catalog.filter((entry) => entry.workspace === "core").map((entry) => entry.id)).toEqual([
       "command-registry-manifest",
     ]);
