@@ -1,5 +1,6 @@
+import { dirname } from "node:path";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
-import { AppLockTimeoutError, AppPlacementError, GlobalAppError } from "@lando/sdk/errors";
+import { AppLockTimeoutError, AppPlacementError, GlobalAppError, StateStoreError } from "@lando/sdk/errors";
 import {
   GlobalAppService,
   type PathsService,
@@ -7,17 +8,33 @@ import {
   type StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, type Scope } from "effect";
+import { Context, Effect, type Scope } from "effect";
 
-import { withAppMutationLock } from "../operations/app-mutation-lock.ts";
+import {
+  canonicalMissingAppRoot,
+  heldGlobalAppMutationRoot,
+  withAppMutationLock,
+} from "../operations/app-mutation-lock.ts";
 import {
   ensureAppPlacementState,
   requireOwningEngine,
   resolveAppPlacement,
 } from "../providers/app-placement.ts";
 import { hostProviderSelection } from "../providers/host-provider.ts";
+import { globalPolicyBucket } from "./catalog.ts";
 
 export type GlobalMutationServices = GlobalAppService | PathsService | StateStore | PrivateFileAccessService;
+
+const HeldGlobalPolicy = Context.Reference<{ readonly policy: string; readonly root: string } | undefined>(
+  "@lando/engine/HeldGlobalPolicy",
+  { defaultValue: () => undefined },
+);
+
+/** Policy identity is shared even when embedded hosts use different runtime and data roots. */
+export const globalPolicyIdentity = Effect.gen(function* () {
+  const bucket = yield* globalPolicyBucket();
+  return yield* canonicalMissingAppRoot(bucket.path);
+});
 
 const globalPlacementInput = Effect.gen(function* () {
   const selection = yield* hostProviderSelection;
@@ -76,17 +93,49 @@ export const globalObserveProviderId = resolveGlobalPlacement().pipe(
   Effect.map(({ desired, realized }) => realized ?? desired),
 );
 
-/** Serialize mutating global-app operations under one advisory lock on the global root. */
+/** Acquire shared policy before the actual global app, preserving its pinned runtime root. */
 export const withGlobalMutation = Effect.fnUntraced(function* <A, E, R>(
   body: Effect.Effect<A, E, R>,
 ): Effect.fn.Return<A, E | GlobalAppError, Exclude<R, Scope.Scope> | GlobalMutationServices> {
   const globalApp = yield* GlobalAppService;
   const paths = yield* globalApp.paths;
-  // Capturing the full body exit preserves typed failure roles and defects outside lock error mapping.
-  const outcome = yield* withAppMutationLock(
-    { id: "global", root: paths.root },
-    Effect.exit(Effect.scoped(body)),
-  ).pipe(
+  const coordinate = Effect.gen(function* () {
+    const policy = yield* globalPolicyIdentity;
+    const root = yield* canonicalMissingAppRoot(paths.root);
+    const held = yield* HeldGlobalPolicy;
+    const actualRootHeld = yield* heldGlobalAppMutationRoot;
+    if (held === undefined && actualRootHeld !== undefined) {
+      return yield* Effect.fail(
+        new StateStoreError({
+          reason: "lock",
+          operation: "globalPolicyLockUpgrade",
+          path: policy,
+          remediation:
+            "Acquire the global policy coordinator before the global app mutation lock. Run this operation after the current global mutation finishes.",
+        }),
+      );
+    }
+    if (held !== undefined && (held.policy !== policy || held.root !== root)) {
+      return yield* Effect.fail(
+        new StateStoreError({
+          reason: "lock",
+          operation: "nestedGlobalPolicyMutation",
+          path: policy,
+          remediation:
+            "Finish the current global operation before mutating another global policy or app root.",
+        }),
+      );
+    }
+    // Capturing the full body exit preserves typed failure roles and defects outside lock error mapping.
+    return yield* withAppMutationLock(
+      { id: "global-policy", root: policy },
+      withAppMutationLock({ id: "global", root: paths.root }, Effect.exit(Effect.scoped(body))).pipe(
+        Effect.provideService(HeldGlobalPolicy, { policy, root }),
+      ),
+      { lockRoot: dirname(policy) },
+    );
+  });
+  const outcome = yield* coordinate.pipe(
     mapFailures(
       (cause) =>
         new GlobalAppError({

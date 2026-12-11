@@ -49,6 +49,10 @@ export const appliedGlobalRouterStartupPlan = (
   ...(plan.requires === undefined ? {} : { requires: plan.requires }),
 });
 
+/**
+ * Global services that back the active router. A plan that recorded its router carries the
+ * router's declared services in `requires`; an older plan only knew the router by its id.
+ */
 export const routerBackingServices = (
   plan: Pick<AppPlan, "router" | "requires">,
   routerId: string,
