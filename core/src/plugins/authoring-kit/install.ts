@@ -1,17 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  chmod,
-  constants,
-  copyFile,
-  link,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
@@ -22,6 +10,7 @@ import {
   typescriptShimName,
 } from "./catalog.ts";
 import type { KitDescriptor } from "./descriptor.ts";
+import { publishExclusive } from "./exclusive.ts";
 import type { AuthoringKitFile, AuthoringKitPayload } from "./plan.ts";
 
 const STAGE_PREFIX = ".lando-plugin-authoring.stage-";
@@ -53,33 +42,6 @@ const stagePayload = async (staging: string, payload: AuthoringKitPayload): Prom
     return;
   }
   for (const file of payload.files) await writeStagedFile(staging, file);
-};
-
-const LINK_UNSUPPORTED = new Set(["EPERM", "ENOSYS", "ENOTSUP", "EXDEV"]);
-
-const appeared = (target: string): Error =>
-  new Error(`Refusing to replace ${target}: it appeared while the authoring kit was installing.`);
-
-/**
- * Publish a fully staged file without replacing anything: a hard link creates the name
- * atomically and fails when it exists. A filesystem without hard links falls back to an
- * exclusive copy, which keeps the same no-clobber rule.
- */
-const publishExclusive = async (staged: string, target: string): Promise<void> => {
-  try {
-    await link(staged, target);
-    return;
-  } catch (cause) {
-    const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
-    if (code === "EEXIST") throw appeared(target);
-    if (!LINK_UNSUPPORTED.has(String(code))) throw cause;
-  }
-  try {
-    await copyFile(staged, target, constants.COPYFILE_EXCL);
-  } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "EEXIST") throw appeared(target);
-    throw cause;
-  }
 };
 
 const executablePathsFor = (descriptor: KitDescriptor, name: string): readonly string[] =>

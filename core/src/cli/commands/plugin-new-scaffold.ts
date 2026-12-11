@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -15,6 +15,7 @@ import {
   sdkVendorFileName,
 } from "../../plugins/authoring-kit";
 import { authoringManifestPins } from "../../plugins/authoring-kit/dependencies";
+import { publishPreparedStage } from "./plugin-new-publish";
 
 /** Everything `meta:plugin:new` decided, except the kit that supplies the pins. */
 export type StagedPluginScaffold = Omit<PluginScaffoldInput, "authoring">;
@@ -72,28 +73,6 @@ const assertDestinationAvailable = async (destination: string): Promise<void> =>
     );
 };
 
-/**
- * Publish every complete top-level entry the scaffold produced. Each entry moves only when
- * the destination does not already hold that name, so a concurrent write is refused rather
- * than replaced.
- */
-const publishStagedEntries = async (stage: string, destination: string): Promise<void> => {
-  if ((await readdir(destination)).some((entry) => entry !== STAGE_NAME))
-    throw commandError(
-      `Plugin scaffold destination changed while it was being created: ${destination}.`,
-      "Rerun the command into an empty directory; Lando never replaces an existing entry.",
-    );
-  for (const entry of (await readdir(stage)).sort()) {
-    const target = join(destination, entry);
-    if ((await lstatOrUndefined(target)) !== undefined)
-      throw commandError(
-        `Plugin scaffold destination changed while it was being created: ${target}.`,
-        "Rerun the command into an empty directory; Lando never replaces an existing entry.",
-      );
-    await rename(join(stage, entry), target);
-  }
-};
-
 const createStage = async (destination: string, stage: string): Promise<string> => {
   await mkdir(destination, { recursive: true });
   try {
@@ -145,8 +124,9 @@ export const materializeStagedPlugin = Effect.fn("PluginNewScaffold.materialize"
               }),
           ),
         );
+        // Publication is bounded local work: let it finish so a rollback is never cut short.
         yield* Effect.uninterruptible(
-          attempt("publish the plugin scaffold", () => publishStagedEntries(created, scaffold.destination)),
+          attempt("publish the plugin scaffold", () => publishPreparedStage(created, scaffold.destination)),
         );
         return {
           ...scaffolded,

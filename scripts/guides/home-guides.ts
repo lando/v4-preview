@@ -406,6 +406,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
+      "core/src/cli/commands/plugin-new-publish.ts",
       "core/src/cli/commands/plugin-new-scaffold.ts",
       "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
@@ -414,6 +415,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/plugins/authoring-kit/closure.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",
       "core/src/plugins/authoring-kit/descriptor.ts",
+      "core/src/plugins/authoring-kit/exclusive.ts",
       "core/src/plugins/authoring-kit/index.ts",
       "core/src/plugins/authoring-kit/inspect.ts",
       "core/src/plugins/authoring-kit/install.ts",
