@@ -70,6 +70,7 @@ const appPlanFixture: typeof AppPlan.Encoded = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata: {
     resolvedAt: DateTime.formatIso(FIXED_RESOLVED_AT),
     source: planMetadataFixture.source,
@@ -303,7 +304,8 @@ describe("AppPlan", () => {
       },
     } as const;
     // When
-    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(recorded);
+    const { events: _events, ...appliedWire } = recorded;
+    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(appliedWire);
     const executable = Schema.decodeUnknownResult(CurrentExecutableAppPlan)(recorded, { errors: "all" });
     const assignable = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
       ...recorded,
