@@ -65,7 +65,7 @@ lando open --print
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=drupal=10` when you want those instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, `--answer=database=postgres:18`, `--answer=drupal=10`, or `--answer=drupal=12` when you want those instead. Drupal 12 needs PHP 8.5 or newer. The first start scaffolds it with `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a database-backed install.
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For `postgres:16`, use `lando psql` instead of `lando mariadb`.
 
@@ -133,13 +133,13 @@ Drupal 11.4 and newer ship `dr`, Drupal core's command-line tool. Run it from an
 lando dr list
 ```
 
-On Drupal 10 or 11.3, `lando dr` exits with a message that `dr` needs Drupal 11.4 or newer.
+On Drupal 10 or 11.3, `lando dr` exits with a message that `dr` needs Drupal 11.4 or newer. Drupal 12 includes `dr`.
 
 `lando dr install` always installs on SQLite at `sites/default/files/.sqlite` and ignores the recipe database. To install on MariaDB, MySQL, or Postgres, use `lando drush site:install` with `--db-url` as shown above.
 
 ### Move to Drush 15
 
-Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. The recipe scaffold requires `drush/drush:^12.5 || ^13.8`. Since Drush 15 has no `site:install`, install a site on the recipe database before upgrading.
+Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. For Drupal 10 and 11, the recipe scaffold requires `drush/drush:^12.5 || ^13.8`. Drupal 12 scaffolds `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a database-backed install. Use `lando drush` on that scaffold. Since Drush 15 has no `site:install`, install a site on the recipe database before upgrading an existing Drupal 11.5+ project.
 
 After upgrading, run Drush commands with `lando dr`. Use `--url` or `DRUPAL_URI` instead of `--uri` or `-l`. The `user:login` command has no `--no-browser`, and `status` has no `--field`. Run `lando dr help <command>` to check its options.
 

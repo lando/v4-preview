@@ -8,7 +8,7 @@ tags: [docs, recipes, drupal, drush, mariadb, sanitize]
 
 A production database carries real users' email addresses and password hashes, plus whatever your own modules store. Stream it straight from the server into `lando db:import`, so the raw dump never lands in your project, then scrub it with `lando drush sql:sanitize` before you run updates, log in, or share it.
 
-This page starts from a site on the Drupal recipe, such as the one [Run the Drupal recipe](./drupal-workflow.mdx) builds, on Drupal 10 or 11. Run the commands from the app directory on your host, in a POSIX shell such as bash or zsh.
+This page starts from a site the Drupal recipe can scaffold, such as the one [Run the Drupal recipe](./drupal-workflow.mdx) builds, on Drupal 10 or 11. Drupal 12 is also selectable. These Drush examples use Drupal 10 or 11. Run the commands from the app directory on your host, in a POSIX shell such as bash or zsh.
 
 ## Catch outgoing mail first
 
