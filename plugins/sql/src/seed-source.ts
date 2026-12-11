@@ -1,10 +1,10 @@
-import { resolve } from "node:path";
 import { databaseClientEnvironment } from "@lando/sdk/database-creds";
 import { SqlSeedSourceError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
 import { secretTokens } from "./command-input.ts";
-import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+import type { BoundDbCommandInput } from "./command-paths.ts";
+import type { SqlCommandDeps } from "./command-types.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { dumpCommand } from "./families.ts";
 import { type SqlTarget, resolveSqlTarget, sqlCandidates } from "./target.ts";
@@ -12,14 +12,11 @@ import { toSqlPlan } from "./views.ts";
 
 export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
   deps: SqlCommandDeps,
-  input: DbCommandInput,
+  input: BoundDbCommandInput,
   target: SqlTarget,
 ) {
   const remediation = "Run `lando start` in the source checkout, then retry with --from-path <dir>.";
-  const root =
-    input.fromPath === undefined
-      ? undefined
-      : yield* deps.canonicalizeSourcePath(resolve(deps.hostCwd, input.fromPath));
+  const root = input.sourceRoot;
   if (deps.findAppliedSource === undefined) {
     return yield* Effect.fail(
       new SqlSeedSourceError({

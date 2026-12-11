@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
 import {
@@ -193,7 +193,7 @@ describe("executeDbCommand", () => {
     mkdirSync(nested);
     const deps: SqlCommandDeps = {
       ...harness.deps,
-      hostCwd: nested,
+      invocationDirectory: Effect.succeed(AbsolutePath.make(nested)),
       findAppliedSource: (selector) =>
         Effect.succeed("root" in selector && selector.root === source.root ? source : undefined),
     };
@@ -941,7 +941,7 @@ describe("executeDbCommand", () => {
       writeFileSync(join(nested, "nested.sql.gz"), "x");
 
       const exit = await run(
-        { ...harness.deps, hostCwd: nested },
+        { ...harness.deps, invocationDirectory: Effect.succeed(AbsolutePath.make(nested)) },
         {
           action: "import",
           file: "nested.sql.gz",
@@ -955,18 +955,20 @@ describe("executeDbCommand", () => {
     },
   );
 
-  test("exports its default dump in the app root when the invocation is outside it", async () => {
+  test("exports its default dump in the invocation directory outside the app", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
-    const exit = await run(
-      { ...harness.deps, hostCwd: join(harness.root, "..") },
-      {
-        action: "export",
-        yes: false,
-      },
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isFailure(exit)) throw new Error("expected success");
-    expect(exit.value.file).toBe(join(harness.root, "database.sql.gz"));
+    const cwd = mkdtempSync(join(harness.root, "..", "sql-invocation-"));
+    try {
+      const exit = await run(
+        { ...harness.deps, invocationDirectory: Effect.succeed(AbsolutePath.make(cwd)) },
+        { action: "export", yes: false },
+      );
+      expect(Exit.isSuccess(exit)).toBe(true);
+      if (Exit.isFailure(exit)) throw new Error("expected success");
+      expect(exit.value.file).toBe(join(cwd, "database.sql.gz"));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   test("marks an explicitly selected external import file as trusted after hashing it", async () => {

@@ -24,7 +24,7 @@ lando db:import dump.sql.zst --yes
 
 ## Export or import a dump
 
-`db:export` writes `<service>.sql.gz` in the current directory when you are inside the app, otherwise the app root. Relative dump paths for export, import, and seed resolve the same way, including from a directory reached through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server's working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you'd rather not keep in the checkout can stay outside it.
+`db:export` writes `<service>.sql.gz` in the directory you call it from. Relative dump paths for export, import, and seed use that same directory, including when you reach it through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server’s working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you’d rather not keep in the checkout can stay outside it. Lando never switches a relative dump path to the app root.
 
 ```sh
 lando db:export backups/app.sql.gz --service database

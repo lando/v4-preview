@@ -1,3 +1,4 @@
+import { normalize } from "node:path";
 import { bundledPluginModules } from "@lando/engine/composition";
 import type { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import type { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
@@ -30,6 +31,7 @@ import type { EventCommandExecutor } from "@lando/engine/services/event-command-
 import type { EventDeliveryMetrics, EventDispatchControl } from "@lando/engine/services/event-service";
 import type { ManagedFileServiceFactory } from "@lando/managed-file/service";
 import { acquireColdConfig } from "@lando/paths";
+import { resolveHostPath } from "@lando/paths/host-directory";
 import type { RedactionService } from "@lando/redaction/service";
 import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type {
@@ -121,7 +123,7 @@ export const makeLandoGenerationRuntime = (
     pluginPolicy: prepared.pluginPolicy,
   }));
 
-type NoneRuntimeServices = RuntimeLayerFactory | GlobalConfigSources;
+type NoneRuntimeServices = RuntimeLayerFactory | GlobalConfigSources | RuntimeCwd;
 type MinimalRuntimeServices =
   | GlobalConfigSnapshot
   | NoneRuntimeServices
@@ -193,7 +195,6 @@ export type AppRuntimeServices =
   | EventService
   | ToolingEngine
   | RouterService
-  | RuntimeCwd
   | EventCommandExecutor;
 type RuntimeLayer =
   | Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>
@@ -250,7 +251,14 @@ export const prepareRuntime = (
       }),
     );
   }
-  const capturedCwd = decoded.success.cwd ?? invocation.cwd;
+  const capturedCwd = normalize(
+    resolveHostPath({
+      requestedCwd: decoded.success.cwd ?? invocation.cwd,
+      baseCwd: invocation.cwd,
+      env: invocation.env,
+      platform: process.platform,
+    }),
+  );
   const lifecycle = makeBootstrapLifecycleTracker();
   const hostLayersResult = collectEmbeddingPluginLayers([
     ...pluginPolicy.layers,

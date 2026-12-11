@@ -3,11 +3,12 @@ import { afterEach, expect, test } from "bun:test";
 import { link, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { executeDbCommand } from "../src/run.ts";
 import { sqliteExportFormat } from "../src/sqlite-dump.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { sqlitePayloadFixture } from "./support/sqlite-payload.ts";
 
 afterEach(cleanupSqlTestDeps);
@@ -78,7 +79,10 @@ test("exports a relative SQLite copy from the invocation directory", async () =>
   const hostCwd = join(f.root, "..backups");
   await mkdir(hostCwd);
   const result = await Effect.runPromise(
-    executeDbCommand({ ...f.deps, hostCwd }, { action: "export", file: "copy.sqlite", yes: false }),
+    executeDbCommand(
+      { ...f.deps, invocationDirectory: Effect.succeed(AbsolutePath.make(hostCwd)) },
+      { action: "export", file: "copy.sqlite", yes: false },
+    ),
   );
   const file = join(hostCwd, "copy.sqlite");
   expect(result.file).toBe(file);

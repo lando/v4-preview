@@ -91,6 +91,15 @@ test.skipIf(socket === undefined && process.env.LANDO_GUIDE_E2E !== "1")(
               true,
             );
             expect(yield* Effect.promise(() => Bun.file(join(app, "database.sql.gz")).exists())).toBe(false);
+            const missing = yield* call(5, "db:export", {
+              appPath: "../alias/missing-directory",
+              flags: { yes: true },
+              args: { file: "no-fallback.sql" },
+            });
+            expect(missing).toMatchObject({
+              result: { isError: true, structuredContent: { ok: false, error: { _tag: "FileIoError" } } },
+            });
+            expect(yield* Effect.promise(() => Bun.file(join(app, "no-fallback.sql")).exists())).toBe(false);
             yield* child.closeInput;
             expect(yield* child.result).toMatchObject({ exitCode: 0 });
           }),

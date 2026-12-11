@@ -1,10 +1,10 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { SqlRecoveryOperationError } from "@lando/sdk/errors";
+import { SqlRecoveryOperationError, SqlSeedSourceError } from "@lando/sdk/errors";
 import type { DataTransferResult, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
 
-import { exportCompression } from "./command-input.ts";
-import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+import type { BoundDbCommandInput } from "./command-paths.ts";
+import type { SqlCommandDeps } from "./command-types.ts";
 import { removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { prepareSqliteCommand } from "./sqlite-command-preparation.ts";
@@ -21,17 +21,24 @@ import type { SqlFileTarget } from "./target.ts";
 
 export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(function* (
   deps: SqlCommandDeps,
-  input: DbCommandInput,
+  input: BoundDbCommandInput,
   target: SqlFileTarget,
 ) {
+  if (input.action === "seed") {
+    return yield* Effect.fail(
+      new SqlSeedSourceError({
+        message: `Seed is not supported for SQLite file target ${target.name}.`,
+        service: target.name,
+        sourceFamily: "sqlite",
+        remediation: "Use db:import, db:restore, or db:reset against the SQLite file instead.",
+      }),
+    );
+  }
   const {
-    action,
     service,
     sqlite,
     owner,
     store,
-    file,
-    dumpStdio,
     steps,
     restoreSource,
     pruneFilter,
@@ -50,14 +57,15 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
 
   const withSqliteLock = <A, E>(body: Effect.Effect<A, E>) => sqlite.stateStore.withLock(lockKey, body);
 
-  switch (action) {
+  switch (input.action) {
     case "export": {
       const exported = yield* exportSqliteDump({
         sqlite,
         service,
         target,
-        destination: dumpStdio?._tag === "stdout" ? dumpStdio : { _tag: "file", path: file },
-        compression: exportCompression(input),
+        destination:
+          input.dump.stdio?._tag === "stdout" ? input.dump.stdio : { _tag: "file", path: input.dump.path },
+        compression: input.dump.compression,
         ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
       });
       transfer = exported;
@@ -65,13 +73,14 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
       break;
     }
     case "import":
+      if (dump === undefined) return yield* Effect.die("SQLite import dump was not prepared.");
       transfer = yield* Effect.gen(function* () {
-        const workingPath = dump?.path ?? file;
+        const workingPath = dump.path;
         recoverySnapshotId = yield* withSqliteLock(
           mutateSqlite(deps, sqlite, service, target, "import", (helper) =>
             prepareSqliteImportPayload(
               { sqlite, target, helper },
-              { path: workingPath, digest: dump?.digest ?? "" },
+              { path: workingPath, digest: dump.digest },
             ).pipe(
               Effect.map((payload) => {
                 format = payload.format;
@@ -107,9 +116,7 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
           : { repoGroupKey: deps.plan.identity.repoGroupKey }),
         service: target.name,
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
-        ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-        hostCwd: deps.hostCwd,
-        canonicalizePath: deps.canonicalizeSourcePath,
+        ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
       });
       listedSnapshots = yield* deps.listSnapshots(filter);
       break;
@@ -169,7 +176,7 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
       break;
     }
     default:
-      return absurd<never>(action);
+      return absurd<never>(input);
   }
 
   yield* progress.complete.pipe(
@@ -192,7 +199,7 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
     family: target.family,
     steps,
     redactionTokens: [],
-    ...(input.action === "import" || input.action === "export" ? { file } : {}),
+    ...(input.dump === undefined ? {} : { file: input.dump.path }),
     ...(format === undefined ? {} : { format }),
     ...(snapshotId === undefined ? {} : { snapshotId }),
     ...(recoverySnapshotId === undefined ? {} : { recoverySnapshotId, recoveryPath: target.path }),

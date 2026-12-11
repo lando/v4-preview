@@ -15,7 +15,6 @@ import { Cause, Effect, Exit, Option } from "effect";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { executeDbCommand } from "../src/run.ts";
 import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import {
   prepareSqliteHelper,
@@ -34,6 +33,7 @@ import { sqliteSidecarPaths, sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { sqliteSnapshotVolume, sqliteSnapshotsCompatible } from "../src/sqlite-snapshot.ts";
 import type { SqlPlanService } from "../src/views.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 
 const header = new TextEncoder().encode("SQLite format 3\0more");
 

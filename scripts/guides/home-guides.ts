@@ -132,10 +132,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
       "plugins/sql/src/command-input.ts",
+      "plugins/sql/src/command-paths.ts",
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
       "plugins/sql/src/execute.ts",
       "plugins/sql/src/seed-source.ts",
+      "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",

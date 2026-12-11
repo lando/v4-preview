@@ -15,11 +15,11 @@ import {
 import { DateTime, Effect } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { sqlitePruneSelection } from "../src/sqlite-retention.ts";
 import type { SqliteSnapshotDeps } from "../src/sqlite-snapshot.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 
 afterEach(cleanupSqlTestDeps);
 

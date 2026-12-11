@@ -176,6 +176,7 @@
       "dependencies": {
         "@lando/engine": "workspace:*",
         "@lando/landofile": "workspace:*",
+        "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",

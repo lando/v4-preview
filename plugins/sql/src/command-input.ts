@@ -1,5 +1,3 @@
-import { isAbsolute, join } from "node:path";
-import { isPathWithin } from "@lando/paths";
 import { planCredentialClassification } from "@lando/redaction/plan-values";
 import { CommandInputValidationError, CommandStdioError } from "@lando/sdk/errors";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
@@ -10,17 +8,6 @@ import type { DbAction, DbCommandInput } from "./command-types.ts";
 import { type DumpCompression, compressionFromExportPath } from "./compression.ts";
 
 import type { SqlPlan } from "./views.ts";
-
-export const hostFile = (
-  plan: SqlPlan,
-  input: { readonly service: string; readonly file?: string; readonly hostCwd: string },
-): string => {
-  const file = input.file ?? `${input.service}.sql.gz`;
-  // Keep dash as the stdio sentinel; never resolve it as a host path.
-  if (file === "-") return "-";
-  if (isAbsolute(file)) return file;
-  return join(isPathWithin(plan.root, input.hostCwd) ? input.hostCwd : plan.root, file);
-};
 
 export const parseCount = (stdout: string): number | undefined => {
   const match = stdout.trim().match(/\d+/u);

@@ -100,7 +100,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/mcp": {
-    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/redaction"],
+    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/paths", "@lando/redaction"],
     // Pipe regressions exercise the renderer-owned production Stdio adapter.
     devDependencies: ["@lando/renderer"],
   },

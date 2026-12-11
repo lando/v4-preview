@@ -1,4 +1,4 @@
-import type { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
 import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
@@ -43,7 +43,8 @@ export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
     readonly plan: SqlPlan;
-    readonly hostCwd: string;
+    readonly invocationDirectory: Effect.Effect<AbsolutePath, FileIoError>;
+    readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
     readonly exec: (
       service: string,
       command: ReadonlyArray<string>,
