@@ -162,6 +162,43 @@ const compareManifests = (
 ): number =>
   compareFingerprintText(a.name, b.name) || compareFingerprintText(a.version, b.version) || a.api - b.api;
 
+/**
+ * The provider capabilities a plan DERIVES a field from.
+ *
+ * Every capability a planner reads lands in one of two places:
+ *
+ * - Derivation input: the read changes a plan field (a service's environment, aliases, log-source
+ *   availability, a project-user mapping, a generated job's Compose knobs, the host-proxy
+ *   extension). It belongs here, so a reader whose provider answers differently misses the cache
+ *   and plans again, instead of receiving a field its provider cannot realize.
+ * - Admission only: the read refuses a plan the provider cannot create. It stays out of the key,
+ *   because plan content does not depend on it, and `assertPlanCreateAdmission` re-runs it for
+ *   every plan, cached or fresh.
+ *
+ * Two reads are keyed elsewhere on purpose: a service type's capability-dependent resolution is
+ * already carried by the resolved service in `serviceInputs`, and the file-sync selection facts
+ * live in `fileSyncCacheInput` beside the selection they feed.
+ */
+const providerDerivationFacts = (capabilities: ProviderCapabilities, host: AppPlanCacheKeyInput["host"]) => {
+  const { composeKnobs, hostProxy } = capabilities;
+  return {
+    projectUserMapping: capabilities.projectUserMapping,
+    bindOwnership: capabilities.bindOwnership,
+    // A clone's stop signal and whether Compose config files are read both key off composeSpec.
+    composeSpec: capabilities.composeSpec,
+    serviceLogSources: capabilities.serviceLogSources,
+    hostReachability: capabilities.hostReachability,
+    sharedCrossAppNetwork: capabilities.sharedCrossAppNetwork,
+    hostProxy: hostProxy ?? null,
+    // Sorted so a declaration's order is not key material; `supported` alone is a derivation input
+    // (a generated job's restart knob and a clone's stop signal), while `withheld` is remediation.
+    composeKnobs: composeKnobs === undefined ? null : { supported: [...composeKnobs.supported].sort() },
+    ...(capabilities.projectUserMapping === "image-renumber" && host !== undefined
+      ? { hostUid: host.uid, hostGid: host.gid }
+      : {}),
+  };
+};
+
 export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
   const pluginImplementations = input.pluginImplementations ?? [];
   // Keep registry list order out of the cache key for equivalent manifests.
@@ -179,17 +216,10 @@ export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
       kind: input.kind ?? "user",
       hostProvider: input.hostProvider,
       landofile: input.landofile,
-      providerProjectUserFacts:
+      providerDerivationFacts:
         input.providerCapabilities === undefined
           ? null
-          : {
-              projectUserMapping: input.providerCapabilities.projectUserMapping,
-              bindOwnership: input.providerCapabilities.bindOwnership,
-              ...(input.providerCapabilities.projectUserMapping === "image-renumber" &&
-              input.host !== undefined
-                ? { hostUid: input.host.uid, hostGid: input.host.gid }
-                : {}),
-            },
+          : providerDerivationFacts(input.providerCapabilities, input.host),
       sourceFingerprint:
         input.sourceFingerprint === undefined
           ? null
