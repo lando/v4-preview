@@ -1,17 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import {
-  KIT_BIN_DIRECTORY,
-  KIT_VENDOR_DIRECTORY,
-  sdkVendorFileName,
-  typescriptShim,
-  typescriptShimName,
-} from "./catalog.ts";
+import { KIT_BIN_DIRECTORY, KIT_VENDOR_DIRECTORY, sdkVendorFileName, typescriptShimName } from "./catalog.ts";
 import type { KitDescriptor } from "./descriptor.ts";
 import { publishExclusive } from "./exclusive.ts";
 import type { AuthoringKitFile, AuthoringKitPayload } from "./plan.ts";
+import { foreignShimError, shimDisposition, typescriptShimTarget } from "./shim.ts";
 
 const STAGE_PREFIX = ".lando-plugin-authoring.stage-";
 const STAGE_PATTERN = /^\.lando-plugin-authoring\.stage-\d+-[0-9a-f-]{36}$/u;
@@ -79,29 +74,32 @@ const removeInterruptedStaging = async (directory: string): Promise<void> => {
   }
 };
 
-/** A complete, executable shim is staged first; an existing one is only ever repaired. */
+/**
+ * Publish the compiler shim from the same disposition inspection uses, re-read under the
+ * lock: an absent shim is created exclusively, our own body only has its mode restored, and
+ * anything else is refused rather than left in place as an unusable `tsc`.
+ */
 const publishTypescriptShim = async (
   pluginRoot: string,
   descriptor: KitDescriptor,
   staging: string,
 ): Promise<void> => {
-  const body = typescriptShim({ executables: descriptor.executables });
-  if (body === undefined) return;
-  const target = join(pluginRoot, "node_modules", KIT_BIN_DIRECTORY, typescriptShimName());
-  const existing = await lstat(target).catch(() => undefined);
-  if (existing !== undefined) {
-    if (!existing.isFile() || process.platform === "win32") return;
-    if ((await readFile(target, "utf8")) !== body) return;
-    // The content is ours; only its mode was lost, for example by an archive restore.
-    if ((existing.mode & 0o111) === 0) await chmod(target, 0o755);
+  const nodeModules = join(pluginRoot, "node_modules");
+  const target = typescriptShimTarget(nodeModules, descriptor);
+  const disposition = await shimDisposition(target);
+  if (target === undefined || disposition.kind === "not-needed" || disposition.kind === "ready") return;
+  if (disposition.kind === "foreign") throw foreignShimError(pluginRoot, disposition);
+  if (disposition.kind === "repair-mode") {
+    // The bytes are the ones Lando wrote; only the executable mode was lost.
+    await chmod(disposition.path, 0o755);
     return;
   }
   const staged = join(staging, KIT_BIN_DIRECTORY, typescriptShimName());
   await mkdir(dirname(staged), { recursive: true });
-  await writeFile(staged, body);
+  await writeFile(staged, target.body);
   if (process.platform !== "win32") await chmod(staged, 0o755);
-  await mkdir(dirname(target), { recursive: true });
-  await publishExclusive(staged, target);
+  await mkdir(dirname(target.path), { recursive: true });
+  await publishExclusive(staged, target.path);
 };
 
 /** The archive is staged inside `vendor`, so publishing it never crosses a filesystem. */

@@ -1,15 +1,10 @@
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 
-import {
-  KIT_BIN_DIRECTORY,
-  KIT_VENDOR_DIRECTORY,
-  sdkVendorFileName,
-  typescriptShim,
-  typescriptShimName,
-} from "./catalog.ts";
+import { KIT_BIN_DIRECTORY, KIT_VENDOR_DIRECTORY, sdkVendorFileName, typescriptShimName } from "./catalog.ts";
 import type { KitDescriptor } from "./descriptor.ts";
 import { readInstalledSdkDigest } from "./sdk-package.ts";
+import { type ShimDisposition, shimDisposition, typescriptShimTarget } from "./shim.ts";
 
 export interface InstalledKitPackage {
   readonly present: boolean;
@@ -25,8 +20,8 @@ export interface InstalledKit {
   readonly packages: ReadonlyMap<string, InstalledKitPackage>;
   readonly vendorPresent: boolean;
   readonly vendorLinked: boolean;
-  /** `node_modules/.bin/tsc`, which a package script names as `tsc`, is present and usable. */
-  readonly shimPresent: boolean;
+  /** What sits at `node_modules/.bin/tsc`, which a package script names as `tsc`. */
+  readonly shim: ShimDisposition;
   /** Identity marker inside `node_modules/@lando/sdk`, when that package is present. */
   readonly installedSdkDigest?: string;
 }
@@ -111,22 +106,17 @@ export const inspectInstalledKit = async (
     : await lstatOrUndefined(join(pluginRoot, vendorRelative));
 
   const shimRelative = posix.join("node_modules", KIT_BIN_DIRECTORY, typescriptShimName());
-  const shimEntry = under(shimRelative, refused)
-    ? undefined
-    : await lstatOrUndefined(join(pluginRoot, shimRelative));
-  const needsShim = typescriptShim({ executables: descriptor.executables }) !== undefined;
-  // A package manager's symlink shim works; a regular file must still carry its mode.
-  const shimPresent =
-    !needsShim ||
-    (shimEntry !== undefined &&
-      (shimEntry.isSymbolicLink() || process.platform === "win32" || (shimEntry.mode & 0o111) !== 0));
+  // A refused `.bin` is reported by the parent check; never read through it.
+  const shim = under(shimRelative, refused)
+    ? ({ kind: "create" } as const)
+    : await shimDisposition(typescriptShimTarget(nodeModules, descriptor));
 
   return {
     refusedPaths: [...refused].sort(),
     packages,
     vendorPresent: vendorEntry?.isFile() === true,
     vendorLinked: vendorEntry?.isSymbolicLink() === true,
-    shimPresent,
+    shim,
     ...(installedSdkDigest === undefined ? {} : { installedSdkDigest }),
   };
 };

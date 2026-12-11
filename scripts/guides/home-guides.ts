@@ -427,6 +427,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/plugins/authoring-kit/sdk-package.ts",
       "core/src/plugins/authoring-kit/sdk-receipt.ts",
       "core/src/plugins/authoring-kit/sdk-tree.ts",
+      "core/src/plugins/authoring-kit/shim.ts",
       "core/src/plugins/authoring-kit/source.ts",
       "core/src/plugins/authoring-kit/tarball.ts",
       "engine/src/operations/plugin-scaffold.ts",

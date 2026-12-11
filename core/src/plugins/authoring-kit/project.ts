@@ -7,6 +7,7 @@ import type { KitDescriptor } from "./descriptor.ts";
 import type { InstalledKit } from "./inspect.ts";
 import { authoringError } from "./manifest.ts";
 import { readTarballSdkIdentity } from "./sdk-package.ts";
+import { foreignShimError } from "./shim.ts";
 
 export interface KitDecision {
   /** Absent package directories to write; existing roots are never replaced. */
@@ -95,7 +96,11 @@ export const decideKitInstall = (input: {
     if (!matches) return { ok: false, error: mismatchError(pluginRoot, pkg, descriptor, installed) };
   }
   const writeVendor = !installed.vendorPresent;
-  const writeShim = !installed.shimPresent;
+  // An unusable foreign shim is refused before anything is materialized; a mode
+  // repair and a first creation both mean work under the lock.
+  if (installed.shim.kind === "foreign")
+    return { ok: false, error: foreignShimError(pluginRoot, installed.shim) };
+  const writeShim = installed.shim.kind === "create" || installed.shim.kind === "repair-mode";
   const warm = packages.length === 0 && !writeVendor && !writeShim;
   return { ok: true, decision: { packages, writeVendor, writeShim, warm } };
 };
