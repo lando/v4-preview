@@ -31,7 +31,9 @@ import { failedSeedResetTarget } from "./volume-target.ts";
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
   yield* validateExportCompression(input);
-  const hostCwd = yield* RuntimeCwd;
+  const cwd = yield* RuntimeCwd;
+  // The applied plan has a canonical root; compare it with the physical invocation directory.
+  const hostCwd = yield* Effect.tryPromise(() => realpath(cwd)).pipe(Effect.catch(() => Effect.succeed(cwd)));
   const userApps = yield* UserAppResolver;
   const environmentResolver = yield* EnvironmentValueResolver;
   const registry = yield* RuntimeProviderRegistry;
