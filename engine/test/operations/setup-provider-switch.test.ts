@@ -3,10 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -52,7 +51,7 @@ const withSwitch = async (
     readonly destroys: BringDownOptions[];
     readonly globalApplied: () => boolean;
     readonly routeFile: string;
-    readonly user: AppPlan;
+    readonly user: AppliedAppPlan;
   }) => Promise<void>,
 ) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-"));

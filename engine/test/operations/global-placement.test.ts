@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppliedAppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
@@ -18,7 +18,7 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { globalPolicyFixture } from "./global-policy-fixture.ts";
 
 const root = AbsolutePath.make("/tmp/global-placement/global");
-const plan = (provider: string): AppPlan =>
+const plan = (provider: string): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("global"),
     name: "global",
@@ -28,7 +28,7 @@ const plan = (provider: string): AppPlan =>
     provider: ProviderId.make(provider),
     services: {},
   });
-const layers = (plans: ReadonlyArray<AppPlan>, globalRoot: AbsolutePath = root) => {
+const layers = (plans: ReadonlyArray<AppliedAppPlan>, globalRoot: AbsolutePath = root) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "docker" });
   return Layer.mergeAll(
     globalPolicyFixture,

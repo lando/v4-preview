@@ -116,7 +116,7 @@ test("stop never touches the ownership inventory", async () => {
     cleanupOwnedResources: () => Effect.die("stop must not clean up the ownership inventory"),
   };
   const harness = makeHarness({
-    plannedApp: applied,
+    plannedApp: { ...applied, events: {} },
     providerOverrides: a,
     selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
       Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),
@@ -284,7 +284,7 @@ for (const operation of ["destroy"] as const) {
         }),
     };
     const harness = makeHarness({
-      plannedApp: applied,
+      plannedApp: { ...applied, events: {} },
       providerOverrides: a,
       selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
         Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),

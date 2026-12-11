@@ -7,9 +7,13 @@ import {
   fixtureContainerLabels as commonContainerLabels,
   fixtureHelperOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, AppliedAppPlan, ServicePlan } from "@lando/sdk/schema";
 import {
-  appliedPlanRecord, ServiceName, landoAppNetworkName, landoSharedNetworkName } from "@lando/sdk/schema";
+  ServiceName,
+  appliedPlanRecord,
+  landoAppNetworkName,
+  landoSharedNetworkName,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -40,7 +44,7 @@ const realized = serviceWithArtifact(declared, {
   origin: "build",
 });
 const recordedDesired = appliedPlanRecord(desired);
-const applied: AppPlan = {
+const applied: AppliedAppPlan = {
   ...recordedDesired,
   services: { ...desired.services, [web.name]: realized },
 };
@@ -56,12 +60,12 @@ const runRestart = (
   const mutations: string[] = [];
   const secretReads: string[] = [];
   const requests: EngineHttpRequest[] = [];
-  const inspections: (AppPlan | undefined)[] = [];
+  const inspections: (AppPlanBase | undefined)[] = [];
   let running = options.initiallyStopped !== true;
   let exists = options.missingContainer !== true;
   let containerId = "retained-container";
   const anonymousVolumeName = "a".repeat(64);
-  let labels = options.missingContainer === true ? {} : commonContainerLabels(applied, realized);
+  let labels = options.missingContainer === true ? {} : commonContainerLabels(desired, realized);
   const privateNetworkName = landoAppNetworkName(applied);
   const sharedNetworkName = landoSharedNetworkName(applied);
   if (privateNetworkName === undefined || sharedNetworkName === undefined)
@@ -134,7 +138,7 @@ const runRestart = (
       mutations.push("stop");
       running = false;
       if (options.driftAtStop === true)
-        labels = commonContainerLabels(applied, { ...realized, command: ["changed"] });
+        labels = commonContainerLabels(desired, { ...realized, command: ["changed"] });
     },
     apply: (runtimePlan, runtimeOptions) => {
       mutations.push("apply");

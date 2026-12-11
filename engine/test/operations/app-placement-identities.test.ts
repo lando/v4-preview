@@ -229,7 +229,14 @@ test.each([false, true])(
       expect(result).toMatchObject(
         crossProvider
           ? { _tag: "Failure", failure: { _tag: "AppPlacementError", realizedProviderId: "docker" } }
-          : { _tag: "Success", success: { plan, superseded: [old], realized: plan.provider } },
+          : {
+              _tag: "Success",
+              success: {
+                plan: appliedPlanRecord(plan),
+                superseded: [appliedPlanRecord(old)],
+                realized: plan.provider,
+              },
+            },
       );
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

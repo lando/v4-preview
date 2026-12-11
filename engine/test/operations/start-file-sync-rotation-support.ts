@@ -256,14 +256,14 @@ export const rotationHarness = Effect.fnUntraced(function* (
                   sessions: applied.fileSync.map(({ session }) => session),
                 },
       ),
-    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlan }) =>
+    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlanBase }) =>
       Effect.gen(function* () {
         calls.push("quiesce");
         if (plan !== previousRecord) return yield* Effect.die("quiesced desired plan");
         yield* trip("quiesce");
         return {};
       }),
-    disposeFileSyncTargets: (plan: AppPlan) =>
+    disposeFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("targets");
         cleanedPlans.push(plan);
@@ -279,7 +279,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
         yield* trip("retire-after");
         return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
-    prepareFileSyncTargets: (plan: AppPlan) =>
+    prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("prepare");
         yield* trip("prepare");

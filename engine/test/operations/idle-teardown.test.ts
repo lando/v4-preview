@@ -73,13 +73,18 @@ test.each(
           }),
       };
       const harness = makeHarness({
-        plannedApp: applied,
+        plannedApp: { ...applied, events: {} },
         appliedPlans: [applied],
         selectProvider: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(applied),
         resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [provider]),
       });
-      const target = { plan: applied, root, app: { kind: "user" as const, id: applied.id, root } };
+      const target = {
+        phase: "applied" as const,
+        plan: applied,
+        root,
+        app: { kind: "user" as const, id: applied.id, root },
+      };
       const effect =
         operation === "stop"
           ? stopAppForTarget({}, target).pipe(Effect.map((result) => result.outcome))

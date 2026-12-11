@@ -8,12 +8,14 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
   type PluginManifest,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -183,7 +185,7 @@ const makeFixture = async (directory: string) => {
   const removed: string[] = [];
   let onEvent: ((event: LandoEvent) => Effect.Effect<void>) | undefined;
   let onApply: ((plan: AppPlan) => Effect.Effect<void>) | undefined;
-  let applied: AppPlan | undefined;
+  let applied: AppliedAppPlan | undefined;
   let capabilities = TestRuntimeProvider.capabilities;
   let catalog: ReadonlyArray<PluginManifest> = [];
   let omitOwnership = false;
@@ -224,7 +226,7 @@ const makeFixture = async (directory: string) => {
         if (onApply !== undefined) yield* onApply(plan);
         return yield* Effect.sync(() => {
           calls.apply++;
-          applied = options.recordedPlan ?? plan;
+          applied = options.recordedPlan ?? appliedPlanRecord(plan);
           for (const service of Object.values(plan.services))
             runtimes.set(service.name, {
               app: plan.id,
