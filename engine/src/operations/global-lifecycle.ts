@@ -108,6 +108,7 @@ import {
   includeAvailableDependencies,
   mergeGlobalRecordedPlan,
   prepareGlobalApply,
+  removableDisabledGlobalIds,
   retireGlobalReplacement,
 } from "./global-ensure.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
@@ -325,6 +326,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
     const events = yield* EventService;
     const selectedProvider = yield* (yield* RuntimeProviderRegistry).select(loaded.plan.provider);
     const builds = yield* BuildOrchestrator;
+    let activePlan = loaded.plan;
     return yield* withGlobalLifecycleEvents(
       {
         pre: () =>
@@ -343,8 +345,8 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           events.publish(
             PostGlobalStartEvent.make({
               scope: "global",
-              app: globalAppRef(loaded.plan),
-              plan: loaded.plan,
+              app: globalAppRef(activePlan),
+              plan: activePlan,
               cached: false,
               timestamp: now(),
             }),
@@ -360,29 +362,64 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           providerCapabilities: provider.capabilities,
         });
         const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
+        if (Object.keys(loaded.plan.services).some((id) => disabledIds.has(id))) {
+          activePlan = (yield* installAndLoadGlobalPlan(
+            options.services === undefined ? {} : { services: options.services },
+          )).plan;
+        }
+        const activeAvailable = Object.values(activePlan.services);
+        const activeSelected = new Set(
+          [...selectedIds].filter((id) => Object.hasOwn(activePlan.services, id) && !disabledIds.has(id)),
+        );
         const finalSelected =
           replacement === undefined
-            ? selectedIds
+            ? activeSelected
             : includeAvailableDependencies(
                 [
-                  ...selectedIds,
+                  ...activeSelected,
                   ...Object.keys(replacement.services).filter(
-                    (id) => Object.hasOwn(loaded.plan.services, id) && !disabledIds.has(id),
+                    (id) => Object.hasOwn(activePlan.services, id) && !disabledIds.has(id),
                   ),
                 ],
-                available,
+                activeAvailable,
               );
-        yield* requireSelectableGlobalRouter(loaded.plan, finalSelected);
+        if (finalSelected.size === 0) {
+          return {
+            app: activePlan.name,
+            servicesStarted: [],
+          } satisfies GlobalStartResult;
+        }
+        const removableDisabledIds = yield* removableDisabledGlobalIds(provider, prior, disabledIds);
+        const uncleanedDisabled =
+          prior === undefined
+            ? []
+            : [...disabledIds].filter(
+                (id) => Object.hasOwn(prior.services, id) && !removableDisabledIds.has(id),
+              );
+        const recordedPlanOptions =
+          prior === undefined
+            ? {}
+            : options.services?.length
+              ? { recordedPlan: prior, disabledIds: removableDisabledIds }
+              : uncleanedDisabled.length > 0
+                ? {
+                    recordedPlan: prior,
+                    disabledIds: new Set(
+                      Object.keys(prior.services).filter((id) => !uncleanedDisabled.includes(id)),
+                    ),
+                  }
+                : {};
+        yield* requireSelectableGlobalRouter(activePlan, finalSelected);
         const applied = yield* applyGlobalServiceGroups(
-          loaded.plan,
+          activePlan,
           {
             provider,
-            services: available.filter((s) => finalSelected.has(s.name)),
+            services: activeAvailable.filter((s) => finalSelected.has(s.name)),
             ...(prior === undefined ? {} : { previousPlan: prior }),
             ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
             ...(replacement === undefined ? {} : { replacement }),
             ...(options.preparedOverlays === undefined ? {} : { preparedOverlays: options.preparedOverlays }),
-            ...(options.services?.length && prior !== undefined ? { recordedPlan: prior, disabledIds } : {}),
+            ...recordedPlanOptions,
             options: {
               reconcile: false,
               ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -390,7 +427,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           },
           (plan) => withBuildProvider(builds.build(plan), provider),
         );
-        yield* recordGlobalRouterStartupPlan(appliedGlobalRouterStartupPlan(loaded.plan, applied.services));
+        yield* recordGlobalRouterStartupPlan(appliedGlobalRouterStartupPlan(activePlan, applied.services));
         const outcome = yield* completeStartup({
           policy: "global-groups",
           operation: "start",
@@ -399,7 +436,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           outcome: applied,
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
-        const planOrder = new Map(Object.keys(loaded.plan.services).map((id, i) => [id, i]));
+        const planOrder = new Map(Object.keys(activePlan.services).map((id, i) => [id, i]));
         const servicesStarted = [
           ...startedServices(
             yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
@@ -407,7 +444,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           ),
         ].sort((a, b) => (planOrder.get(a.name) ?? 0) - (planOrder.get(b.name) ?? 0));
         return {
-          app: loaded.plan.name,
+          app: activePlan.name,
           servicesStarted,
           ...(applied.credentialChanges === undefined
             ? {}
@@ -474,17 +511,51 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           ),
       },
       Effect.gen(function* () {
+        const resolution = yield* readGlobalResolution({
+          providerId: loaded.plan.provider,
+          providerCapabilities: provider.capabilities,
+        });
+        const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
+        const policyChanged = Object.keys(loaded.plan.services).some((id) => disabledIds.has(id));
+        const activePlan = policyChanged ? (yield* installAndLoadGlobalPlan()).plan : loaded.plan;
+        const activeServices = Object.values(activePlan.services);
+        if (activeServices.length === 0) {
+          yield* provider.bringDown(
+            { app: loaded.plan.id, plan: loaded.plan },
+            { containers: "remove", volumes: false, removeState: false },
+          );
+          const revalidate = revalidateAppliedGlobalRouterStartup(activePlan);
+          yield* withdrawGlobalRoutes(router, activePlan).pipe(
+            Effect.tapError(() => Effect.asVoid(Effect.result(revalidate))),
+          );
+          yield* revalidate;
+          return {
+            builtPlan: activePlan,
+            result: {
+              app: activePlan.name,
+              materialized: true,
+              servicesRebuilt: [],
+            } satisfies GlobalRebuildResult,
+          };
+        }
+        if (policyChanged) {
+          yield* requireSelectableGlobalRouter(
+            activePlan,
+            new Set(activeServices.map((s) => String(s.name))),
+          );
+        }
+        const activeOverlays = policyChanged ? yield* prepareDebuggerOverlay(activePlan) : preparedOverlays;
         yield* provider.bringDown(
           { app: loaded.plan.id, plan: loaded.plan },
           { containers: "remove", volumes: false, removeState: false },
         );
         const applied = yield* applyGlobalServiceGroups(
-          loaded.plan,
+          activePlan,
           {
             provider,
-            services,
+            services: activeServices,
             ...(recordedGlobal === undefined ? {} : { volumeBaseline: recordedGlobal }),
-            preparedOverlays,
+            preparedOverlays: activeOverlays,
             options: {
               reconcile: true,
               complete: true,
@@ -494,7 +565,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           (plan) => builder.build(plan, { refresh: true }),
         );
         const revalidate = revalidateAppliedGlobalRouterStartup(
-          appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
+          appliedGlobalRouterStartupPlan(activePlan, applied.services),
         );
         const outcome = yield* completeStartup({
           policy: "global-groups",

@@ -6,6 +6,7 @@ import {
   GlobalAutoStartError,
   GlobalServiceMissingError,
   ServiceNotReadyError,
+  type StateStoreError,
 } from "@lando/sdk/errors";
 import { PostGlobalStartEvent, PreGlobalStartEvent } from "@lando/sdk/events";
 import {
@@ -32,7 +33,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Exit, Option } from "effect";
 
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
@@ -261,6 +262,25 @@ const mergeNetworking = (
   };
 };
 
+/** Filter `disabledIds` to only services with no remaining container on `provider`, so failed cleanups stay recorded. */
+export const removableDisabledGlobalIds = Effect.fn("GlobalApp.removableDisabledIds")(function* (
+  provider: RuntimeProviderShape,
+  prior: AppPlan | undefined,
+  disabledIds: ReadonlySet<string>,
+): Effect.fn.Return<ReadonlySet<string>> {
+  if (prior === undefined || disabledIds.size === 0) return disabledIds;
+  const candidateIds = [...disabledIds].filter((id) => Object.hasOwn(prior.services, id));
+  if (candidateIds.length === 0) return disabledIds;
+  const observed = yield* Effect.result(provider.list({ app: prior.id, includeUnplanned: true }));
+  if (observed._tag === "Failure") return new Set();
+  const stillPresent = new Set(
+    observed.success
+      .filter((s) => s.app === prior.id && s.providerId === prior.provider && s.containerId !== undefined)
+      .map((s) => String(s.service)),
+  );
+  return new Set([...disabledIds].filter((id) => !stillPresent.has(id)));
+});
+
 /** Merge newly built selected services into the prior applied plan, keeping sibling metadata & route indices valid. */
 export const mergeGlobalRecordedPlan = Effect.fn("GlobalApp.mergeRecordedPlan")(function* (
   built: AppPlan,
@@ -398,6 +418,17 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
     });
     const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
     const initial = includeAvailableDependencies(requested, planServices);
+    const newlyDisabled = [...initial].filter((id) => disabledIds.has(id));
+    if (newlyDisabled.length > 0) {
+      return yield* Effect.fail(
+        missingServiceError(
+          requested,
+          newlyDisabled,
+          available.filter((id) => !disabledIds.has(id)),
+          resolution,
+        ),
+      );
+    }
     const requestedSet =
       replacement === undefined
         ? initial
@@ -426,7 +457,8 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
     const { plan: realizedPlan, certificates } = yield* prepareServiceCertificates(ordinaryPlan);
     const preparedOverlays = yield* prepareDebuggerOverlay(realizedPlan);
     const builtPlan = yield* withBuildProvider((yield* BuildOrchestrator).build(realizedPlan), provider);
-    const finalPlan = yield* mergeGlobalRecordedPlan(builtPlan, prior, disabledIds);
+    const removableDisabled = yield* removableDisabledGlobalIds(provider, prior, disabledIds);
+    const finalPlan = yield* mergeGlobalRecordedPlan(builtPlan, prior, removableDisabled);
     const applied = yield* applyActivation({
       provider,
       plan: projectDebuggerOverlay(builtPlan, preparedOverlays),
@@ -482,6 +514,48 @@ export interface GlobalConsumerAdmission {
 }
 export const requiresGlobalConsumerAdmission = (plan: AppPlan): boolean =>
   (plan.requires?.globalServices.length ?? 0) > 0 || (routerEnabled(plan) && plan.routes.length > 0);
+
+export interface ActiveGlobalConsumerAdmission {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "user" | "scratch";
+  readonly root: string;
+  readonly provider: string;
+  readonly services: ReadonlyArray<string>;
+  readonly globalServices: ReadonlyArray<string>;
+  readonly routes: ReadonlyArray<string>;
+}
+
+const activeAdmissions = new Map<symbol, ActiveGlobalConsumerAdmission>();
+
+export const activeGlobalConsumerAdmissions = (): ReadonlyArray<ActiveGlobalConsumerAdmission> => [
+  ...activeAdmissions.values(),
+];
+
+export const globalServiceAdmissionLockKey = (id: string): string =>
+  `global-service-admission-${encodeURIComponent(id).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+
+/** Acquire per-service consumer admission locks in deterministic order (shared for consumers, exclusive for disable). */
+export const withGlobalServiceAdmissionLocks = <A, E, R>(
+  ids: ReadonlyArray<string>,
+  mode: "shared" | "exclusive",
+  body: Effect.Effect<A, E, R>,
+  options?: { readonly timeoutMs?: number; readonly resource?: string },
+): Effect.Effect<A, E | StateStoreError, R | StateStore> => {
+  const ordered = [...new Set(ids)].sort();
+  if (ordered.length === 0) return body;
+  return Effect.flatMap(StateStore, (stateStore) =>
+    ordered.reduceRight<Effect.Effect<A, E | StateStoreError, R>>(
+      (inner, id) =>
+        stateStore.withLock(globalServiceAdmissionLockKey(id), inner, {
+          mode,
+          ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+          resource: options?.resource ?? `global service ${id}`,
+        }),
+      body,
+    ),
+  );
+};
 
 /** Ensure required global services and router setup succeed before a user or scratch app activates. */
 export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>(
@@ -539,35 +613,71 @@ export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>
           cause,
         });
 
-  yield* interruptOnAbort(
-    Effect.gen(function* () {
-      if (router?.prepare !== undefined && routerConfig !== undefined) yield* router.prepare(routerConfig);
-      yield* ensureGlobalServicesRunning({
-        services: [...required],
-        ...(signal === undefined ? {} : { signal }),
-      });
-      const providerId = yield* globalCreateProviderId();
-      if (providerId !== plan.provider) {
-        return yield* Effect.fail(
-          new AppPlacementError({
-            app: {
-              kind: Object.hasOwn(plan.extensions, "@lando/core/scratch") ? "scratch" : "user",
-              id: plan.id,
-              root: plan.root,
-            },
-            desiredProviderId: plan.provider,
-            realizedProviderId: providerId,
-            message: `Application provider ${plan.provider} differs from the required global service provider ${providerId}.`,
-            remediation: "Use the active global provider before starting this application.",
-          }),
-        );
-      }
-      if (request.setupRouter && router !== undefined && routerConfig !== undefined) {
-        yield* Effect.scoped(router.setup(routerConfig));
-      }
-    }).pipe(mapFailureErrors(mapAdmissionFailure)),
-    signal,
-  );
+  const admissionGlobalServices = [
+    ...new Set([...required, ...(routed && plan.router?.id !== undefined ? [plan.router.id] : [])]),
+  ].sort();
+  const admissionToken = Symbol(`global-consumer:${plan.id}`);
+  const admissionEntry: ActiveGlobalConsumerAdmission = {
+    id: String(plan.id),
+    name: plan.name,
+    kind: Object.hasOwn(plan.extensions, "@lando/core/scratch") ? "scratch" : "user",
+    root: plan.identity?.appRoot ?? plan.root,
+    provider: String(plan.provider),
+    services: Object.keys(plan.services).sort(),
+    globalServices: admissionGlobalServices,
+    routes: routed ? [...new Set(plan.routes.map((r) => r.hostname))].sort() : [],
+  };
 
-  return yield* interruptOnAbort(body, signal);
+  const outcome = yield* withGlobalServiceAdmissionLocks(
+    admissionGlobalServices,
+    "shared",
+    Effect.gen(function* () {
+      const admitted = yield* Effect.exit(
+        interruptOnAbort(
+          withGlobalMutation(
+            Effect.gen(function* () {
+              if (router?.prepare !== undefined && routerConfig !== undefined)
+                yield* router.prepare(routerConfig);
+              yield* ensureGlobalServicesRunning({
+                services: [...required],
+                ...(signal === undefined ? {} : { signal }),
+              });
+              const providerId = yield* globalCreateProviderId();
+              if (providerId !== plan.provider) {
+                return yield* Effect.fail(
+                  new AppPlacementError({
+                    app: {
+                      kind: admissionEntry.kind,
+                      id: plan.id,
+                      root: plan.root,
+                    },
+                    desiredProviderId: plan.provider,
+                    realizedProviderId: providerId,
+                    message: `Application provider ${plan.provider} differs from the required global service provider ${providerId}.`,
+                    remediation: "Use the active global provider before starting this application.",
+                  }),
+                );
+              }
+              if (request.setupRouter && router !== undefined && routerConfig !== undefined) {
+                yield* Effect.scoped(router.setup(routerConfig));
+              }
+              activeAdmissions.set(admissionToken, admissionEntry);
+            }),
+          ).pipe(mapFailureErrors(mapAdmissionFailure)),
+          signal,
+        ),
+      );
+      if (Exit.isFailure(admitted)) return Exit.failCause(admitted.cause);
+      return yield* Effect.exit(interruptOnAbort(body, signal));
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          activeAdmissions.delete(admissionToken);
+        }),
+      ),
+    ),
+    { resource: `global consumer admission for ${plan.name}` },
+  ).pipe(mapFailures(mapAdmissionFailure));
+
+  return yield* outcome;
 });

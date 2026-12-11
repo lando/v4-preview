@@ -120,9 +120,26 @@ export const readGlobalPolicy = Effect.fn("GlobalApp.readPolicy")(function* () {
     : emptyGlobalPolicy();
 });
 
-export const writeGlobalPolicy = Effect.fn("GlobalApp.writePolicy")(function* (next: GlobalPolicy) {
-  yield* (yield* globalPolicyBucket()).set(next).pipe(mapFailures(policyError));
-  return next;
+export const writeGlobalPolicy = Effect.fn("GlobalApp.writePolicy")(function* (
+  next: GlobalPolicy,
+  expectedRevision?: number,
+) {
+  const bucket = yield* globalPolicyBucket();
+  return yield* bucket
+    .mutate((current) => {
+      const actualRevision = current?.revision ?? 0;
+      if (expectedRevision !== undefined && actualRevision !== expectedRevision) {
+        return Effect.fail(
+          new GlobalAppError({
+            operation: "policy",
+            message: `Global policy changed concurrently (expected revision ${expectedRevision}, found ${actualRevision}).`,
+            remediation: "Retry the command so it applies against the current global policy.",
+          }),
+        );
+      }
+      return Effect.succeed({ _tag: "Set" as const, value: next, result: next });
+    })
+    .pipe(mapFailures((cause) => (cause instanceof GlobalAppError ? cause : policyError(cause))));
 });
 
 export const globalContributionPolicy = (
@@ -944,7 +961,7 @@ const installPrepared = Effect.fn("GlobalApp.installPrepared")(
       directOnly: true,
     });
     const candidate = yield* compileGlobalCandidate(resolved, providerId, options.services);
-    if (prepared.changed) yield* writeGlobalPolicy(prepared.policy);
+    if (prepared.changed) yield* writeGlobalPolicy(prepared.policy, current.policy.revision);
     const dist = yield* globalApp.regenerateDist({
       services: resolved.composableServices,
       content: candidate.content,

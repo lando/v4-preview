@@ -1,9 +1,25 @@
-import { causeRemediation } from "@lando/sdk/command-result";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppliedStateVersionError, GlobalAppError, ToolingExecError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, ServiceConnection, ServiceRoute, ServiceState } from "@lando/sdk/schema";
-import { ConfigService, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type ProviderId,
+  ServiceConnection,
+  ServiceRoute,
+  ServiceState,
+  isActiveRunStatus,
+} from "@lando/sdk/schema";
+import {
+  ConfigService,
+  FileSystem,
+  GlobalAppService,
+  RouterService,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 
+import { routerEnabled } from "../config/router-config.ts";
 import {
   GlobalContributionStateSchema,
   GlobalDistResultSchema,
@@ -25,7 +41,7 @@ import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { republishRetainedRoutes, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
-import { observeRuntime, runtimeOnline } from "../providers/runtime-observation.ts";
+import { observeRuntime } from "../providers/runtime-observation.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import {
@@ -34,6 +50,7 @@ import {
   observeService,
 } from "./connection-collector.ts";
 import { connectionActivity, serviceStateOf } from "./connection-state.ts";
+import { activeGlobalConsumerAdmissions, withGlobalServiceAdmissionLocks } from "./global-ensure.ts";
 import { resolveGlobalStopSelection, resolveGlobalTeardown } from "./global-lifecycle.ts";
 
 export const GlobalReconciliationPending = Schema.Struct({
@@ -405,6 +422,163 @@ const updateRoutesAfterDisable = (
     : Effect.asVoid(withdrawOwnerRoutes(owner));
 };
 
+type GlobalConsumer = typeof GlobalConsumerSchema.Type;
+
+const planRequiredGlobalIds = (
+  plan: AppPlan,
+  selected: ReadonlySet<string>,
+  defaultRouterId: string | undefined,
+): { readonly globalServices: ReadonlyArray<string>; readonly routes: ReadonlyArray<string> } => {
+  const required = new Set<string>();
+  for (const id of plan.requires?.globalServices ?? []) {
+    if (selected.has(id)) required.add(id);
+  }
+  const routed = routerEnabled(plan) && plan.routes.length > 0;
+  const routerId = plan.router?.id ?? defaultRouterId;
+  const usesSelectedRouter = routed && routerId !== undefined && selected.has(routerId);
+  if (usesSelectedRouter) required.add(routerId);
+  return {
+    globalServices: [...required].sort(),
+    routes: usesSelectedRouter ? [...new Set(plan.routes.map((r) => r.hostname))].sort() : [],
+  };
+};
+
+const inspectActiveGlobalConsumers = Effect.fn("GlobalPolicy.inspectConsumers")(function* (
+  selectedIds: ReadonlyArray<string>,
+  fallbackProviderId: ProviderId,
+) {
+  const byKey = new Map<string, GlobalConsumer>();
+  const uncertainties: string[] = [];
+  const appliedStateIssues: AppliedStateVersionError[] = [];
+  const activeReservations: string[] = [];
+  if (selectedIds.length === 0) {
+    return {
+      consumers: [] as ReadonlyArray<GlobalConsumer>,
+      uncertainties,
+      appliedStateIssues,
+      activeReservations,
+    };
+  }
+
+  const selected = new Set(selectedIds);
+  const router = yield* Effect.serviceOption(RouterService);
+  const defaultRouterId = Option.isSome(router) ? router.value.id : undefined;
+  const addConsumer = (next: GlobalConsumer) => {
+    const key = `${next.provider}\0${next.id}\0${next.root}`;
+    const prev = byKey.get(key);
+    if (prev === undefined) {
+      byKey.set(key, next);
+      return;
+    }
+    byKey.set(key, {
+      ...prev,
+      services: [...new Set([...prev.services, ...next.services])].sort(),
+      globalServices: [...new Set([...prev.globalServices, ...next.globalServices])].sort(),
+      routes: [...new Set([...prev.routes, ...next.routes])].sort(),
+    });
+  };
+
+  for (const admission of activeGlobalConsumerAdmissions()) {
+    const matched = admission.globalServices.filter((id) => selected.has(id));
+    if (matched.length === 0) continue;
+    addConsumer({ ...admission, globalServices: matched });
+    const note = `Active app activation for ${admission.name} (${admission.root}) reserves ${matched.join(", ")}.`;
+    activeReservations.push(note);
+    uncertainties.push(note);
+  }
+
+  const registry = yield* RuntimeProviderRegistry;
+  const listed = yield* Effect.result(registry.list);
+  const providerIds =
+    listed._tag === "Success" && listed.success.length > 0 ? listed.success : [fallbackProviderId];
+  for (const pid of providerIds) {
+    const inv = yield* Effect.result(registry.appliedStateInventory(pid));
+    if (inv._tag === "Failure") {
+      if (inv.failure._tag === "AppliedStateVersionError") appliedStateIssues.push(inv.failure);
+      if (inv.failure._tag !== "NoProviderInstalledError") {
+        uncertainties.push(
+          diagnostic(`Applied state inventory for provider ${pid} could not be read.`, inv.failure),
+        );
+      }
+      continue;
+    }
+    for (const issue of inv.success.unreadable) {
+      uncertainties.push(`Provider ${pid} has unreadable applied state at ${issue.path} (${issue.reason}).`);
+    }
+    const candidates = inv.success.plans.flatMap((plan) => {
+      if (plan.id === "global") return [];
+      const req = planRequiredGlobalIds(plan, selected, defaultRouterId);
+      return req.globalServices.length === 0 ? [] : [{ plan, ...req }];
+    });
+    if (candidates.length === 0) continue;
+
+    const selectedProvider = yield* Effect.result(registry.select(pid));
+    if (selectedProvider._tag === "Failure") {
+      uncertainties.push(
+        diagnostic(
+          `Provider ${pid} could not be selected to verify active consumers (${candidates.map((c) => c.plan.name).join(", ")}).`,
+          selectedProvider.failure,
+        ),
+      );
+      continue;
+    }
+    const obs = yield* Effect.result(observeRuntime(selectedProvider.success));
+    if (obs._tag === "Failure" || obs.success.kind === "unavailable") {
+      const obsCause =
+        obs._tag === "Failure"
+          ? obs.failure
+          : obs.success.kind === "unavailable"
+            ? obs.success.error
+            : undefined;
+      uncertainties.push(
+        diagnostic(
+          `Provider ${pid} is unavailable; could not verify whether consumer app(s) (${candidates.map((c) => c.plan.name).join(", ")}) are running.`,
+          obsCause,
+        ),
+      );
+      continue;
+    }
+    if (obs.success.kind === "idle") continue;
+
+    const rows = yield* Effect.result(selectedProvider.success.list({ includeUnplanned: true }));
+    if (rows._tag === "Failure") {
+      uncertainties.push(
+        diagnostic(
+          `Provider ${pid} runtime could not be listed to verify active consumers (${candidates.map((c) => c.plan.name).join(", ")}).`,
+          rows.failure,
+        ),
+      );
+      continue;
+    }
+    for (const { plan, globalServices, routes } of candidates) {
+      const root = plan.identity?.appRoot ?? plan.root;
+      const active = rows.success.filter(
+        (r) =>
+          isActiveRunStatus(r.status) &&
+          r.app === plan.id &&
+          (r.appRoot === undefined || r.appRoot === root) &&
+          (r.providerId === undefined || r.providerId === plan.provider),
+      );
+      if (active.length === 0) continue;
+      addConsumer({
+        id: String(plan.id),
+        name: plan.name,
+        kind: Object.hasOwn(plan.extensions, "@lando/core/scratch") ? "scratch" : "user",
+        root,
+        provider: String(plan.provider),
+        services: [...new Set(active.map((r) => String(r.service)))].sort(),
+        globalServices,
+        routes,
+      });
+    }
+  }
+
+  const consumers = [...byKey.values()].sort((a, b) =>
+    `${a.name}\0${a.root}\0${a.id}`.localeCompare(`${b.name}\0${b.root}\0${b.id}`),
+  );
+  return { consumers, uncertainties, appliedStateIssues, activeReservations };
+});
+
 const stopAndCleanDisabled = Effect.fn("GlobalPolicy.cleanupDisabled")(function* (
   disabledIds: ReadonlyArray<string>,
   candidate: GlobalResolution,
@@ -412,18 +586,31 @@ const stopAndCleanDisabled = Effect.fn("GlobalPolicy.cleanupDisabled")(function*
   if (disabledIds.length === 0) return [] as string[];
   const teardown = yield* Effect.result(resolveGlobalTeardown());
   if (teardown._tag === "Failure") {
-    if (teardown.failure._tag === "AppPlacementError") return yield* Effect.fail(teardown.failure);
-    return [] as string[];
+    if (teardown.failure._tag === "NoProviderInstalledError") return [] as string[];
+    return yield* Effect.fail(teardown.failure);
   }
   const resolved = teardown.success;
+  const disabledSet = new Set(disabledIds);
+  if (resolved.evidence.kind === "orphans") {
+    const matching = resolved.evidence.groups.flatMap((g) =>
+      g.services.filter((s) => disabledSet.has(String(s.service))),
+    );
+    if (matching.length === 0) return [] as string[];
+    const removed: string[] = [];
+    for (const row of matching) {
+      const outcome = yield* resolved.provider.bringDownObserved(row, "remove");
+      if (outcome.action === "removed") removed.push(String(row.service));
+    }
+    return removed;
+  }
   if (resolved.evidence.kind !== "applied") return [] as string[];
   const plan = resolved.evidence.plan;
   const appliedIds = disabledIds.filter((id) => Object.hasOwn(plan.services, id));
   if (appliedIds.length === 0) return [] as string[];
 
-  const online = yield* Effect.result(runtimeOnline(resolved.provider));
+  const availability = yield* Effect.result(observeRuntime(resolved.provider));
   const removed: string[] = [];
-  if (online._tag === "Success" && online.success) {
+  if (availability._tag === "Success" && availability.success.kind === "running") {
     const selection = yield* resolveGlobalStopSelection(resolved, appliedIds, { resolution: candidate });
     for (const row of selection.services) {
       const outcome = yield* resolved.provider.bringDownObserved(row, "remove");
@@ -432,17 +619,33 @@ const stopAndCleanDisabled = Effect.fn("GlobalPolicy.cleanupDisabled")(function*
     if (selection.routes !== undefined) {
       yield* updateRoutesAfterDisable(plan, selection.routes, appliedIds);
     }
-  } else {
-    const disabledSet = new Set(disabledIds);
-    if (plan.routes.some((r) => disabledSet.has(String(r.service)))) {
-      yield* updateRoutesAfterDisable(
-        plan,
-        plan.routes.filter((r) => !disabledSet.has(String(r.service))),
-        appliedIds,
-      );
-    }
+    return removed;
   }
-  return removed;
+  if (plan.routes.some((r) => disabledSet.has(String(r.service)))) {
+    yield* updateRoutesAfterDisable(
+      plan,
+      plan.routes.filter((r) => !disabledSet.has(String(r.service))),
+      appliedIds,
+    );
+  }
+  if (availability._tag === "Success" && availability.success.kind === "idle") {
+    return removed;
+  }
+  const availabilityCause =
+    availability._tag === "Failure"
+      ? availability.failure
+      : availability.success.kind === "unavailable"
+        ? availability.success.error
+        : undefined;
+  return yield* Effect.fail(
+    new GlobalAppError({
+      operation: "disable",
+      message: `The applied global provider is unavailable; disabled service containers could not be verified or removed: ${appliedIds.join(", ")}.`,
+      remediation:
+        "Start the runtime provider and run `lando global:reconcile` to finish removing the disabled services.",
+      ...(availabilityCause === undefined ? {} : { cause: availabilityCause }),
+    }),
+  );
 });
 
 const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
@@ -512,25 +715,36 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
     }),
   );
 
+  const consumerCheckIds =
+    operation === "enable"
+      ? []
+      : operation === "reconcile" && applied !== undefined
+        ? ids.filter((id) => Object.hasOwn(applied.services, id))
+        : ids;
+  const consumerImpact = yield* inspectActiveGlobalConsumers(consumerCheckIds, providerId);
+
   const impact: typeof GlobalPolicyImpactSchema.Type = {
     desired: operation === "enable" ? "enabled" : operation === "disable" ? "disabled" : "unchanged",
     policyChanges: prepared.changed,
     contributions: ids,
     plugins: prepared.plugins,
     dependencyBlockers: blockers,
-    consumers: [],
+    consumers: consumerImpact.consumers,
     allowDisruption: options.allowDisruption === true,
     routes: (applied?.routes ?? [])
       .filter((r) => selected.has(String(r.service)))
       .map((r) => ({ service: String(r.service), hostname: r.hostname })),
     volumes: "retained",
-    uncertainties: [],
+    uncertainties: consumerImpact.uncertainties,
+    ...(consumerImpact.appliedStateIssues.length === 0
+      ? {}
+      : { appliedStateIssues: consumerImpact.appliedStateIssues }),
     validationErrors: validation._tag === "Failure" ? [validation.failure.message] : [],
   };
   const states = effectiveCandidate.entries.filter((e) => selected.has(e.id));
 
   if (options.dryRun) {
-    return {
+    const dryRunResult: GlobalPolicyChangeResult = {
       dryRun: true,
       impact,
       operation,
@@ -541,7 +755,8 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
       states,
       servicesRemoved: [],
       pending: [],
-    } satisfies GlobalPolicyChangeResult;
+    };
+    return dryRunResult;
   }
 
   if (blockers.length > 0) {
@@ -554,33 +769,88 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
       }),
     );
   }
+  if (consumerImpact.activeReservations.length > 0) {
+    return yield* Effect.fail(
+      new GlobalAppError({
+        operation,
+        message: consumerImpact.activeReservations.join(" "),
+        remediation: "Wait for the active application activation to finish, then retry.",
+      }),
+    );
+  }
+  if (
+    operation !== "enable" &&
+    !options.allowDisruption &&
+    (consumerImpact.consumers.length > 0 || consumerImpact.uncertainties.length > 0)
+  ) {
+    const reasons = [
+      ...(consumerImpact.consumers.length === 0
+        ? []
+        : [
+            `Active consumer app(s) use the selected global service(s): ${consumerImpact.consumers
+              .map((c) => `${c.name} (${c.globalServices.join(", ")})`)
+              .join(", ")}.`,
+          ]),
+      ...consumerImpact.uncertainties,
+    ];
+    return yield* Effect.fail(
+      new GlobalAppError({
+        operation,
+        message: reasons.join(" "),
+        remediation: "Stop the active consumer application(s) or re-run with `--allow-disruption`.",
+      }),
+    );
+  }
   if (operation === "enable" && validation._tag === "Failure") return yield* Effect.fail(validation.failure);
 
-  const savedPolicy = prepared.changed ? yield* writeGlobalPolicy(prepared.policy) : current.policy;
-  const servicesRemoved = operation === "enable" ? [] : yield* stopAndCleanDisabled(ids, effectiveCandidate);
-  if (validation._tag === "Failure") return yield* Effect.fail(validation.failure);
+  const commitChange = Effect.gen(function* () {
+    const savedPolicy = prepared.changed
+      ? yield* writeGlobalPolicy(prepared.policy, current.policy.revision)
+      : current.policy;
+    const servicesRemoved =
+      operation === "enable" ? [] : yield* stopAndCleanDisabled(ids, effectiveCandidate);
+    if (validation._tag === "Failure") return yield* Effect.fail(validation.failure);
 
-  const globalApp = yield* GlobalAppService;
-  const dist = yield* globalApp.regenerateDist({
-    services: candidate.composableServices,
-    content: validation.success.content,
+    const globalApp = yield* GlobalAppService;
+    const dist = yield* globalApp.regenerateDist({
+      services: candidate.composableServices,
+      content: validation.success.content,
+    });
+    yield* globalApp.ensureUserLandofile;
+    yield* validation.success.publishIncludes;
+
+    return {
+      dryRun: false,
+      impact,
+      operation,
+      revision: savedPolicy.revision,
+      policySaved: true,
+      contributions: ids,
+      plugins: prepared.plugins,
+      states,
+      servicesRemoved,
+      dist,
+      pending: [],
+    } satisfies GlobalPolicyChangeResult;
   });
-  yield* globalApp.ensureUserLandofile;
-  yield* validation.success.publishIncludes;
 
-  return {
-    dryRun: false,
-    impact,
-    operation,
-    revision: savedPolicy.revision,
-    policySaved: true,
-    contributions: ids,
-    plugins: prepared.plugins,
-    states,
-    servicesRemoved,
-    dist,
-    pending: [],
-  } satisfies GlobalPolicyChangeResult;
+  if (operation === "enable" || ids.length === 0) return yield* commitChange;
+
+  const lockedExit = yield* withGlobalServiceAdmissionLocks(ids, "exclusive", Effect.exit(commitChange), {
+    timeoutMs: 0,
+    resource: `global service ${operation} (${ids.join(", ")})`,
+  }).pipe(
+    mapFailures(
+      (cause) =>
+        new GlobalAppError({
+          operation,
+          message: `An active application activation currently reserves one or more selected global services (${ids.join(", ")}).`,
+          remediation: "Wait for the active application activation to finish, then retry.",
+          cause,
+        }),
+    ),
+  );
+  return yield* lockedExit;
 });
 
 const wrapPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>, options: { readonly dryRun?: boolean } = {}) =>
