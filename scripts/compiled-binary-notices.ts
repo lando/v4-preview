@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { authoringKitPackageSpecs } from "../core/src/plugins/authoring-kit/catalog.ts";
+import { authoringKitNpmPackages } from "./authoring-kit-components.ts";
 import { CI_PLATFORMS } from "./ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
 import {
@@ -56,10 +55,10 @@ export const generateCompiledBinaryNotices = async (
       throw new CompiledBinaryLicenseError("Bun did not return a build metafile.");
     for (const packageRoot of await discoverBundledPackageRoots(output.metafile, process.cwd()))
       roots.add(packageRoot);
-    // The plugin authoring kit ships as an embedded archive, so the bundler metafile cannot
-    // see it; its packages come from the same catalog the packer uses.
-    for (const spec of authoringKitPackageSpecs(platform.id)) {
-      roots.add(await realpath(resolve(root, "node_modules", spec.name)));
+    // The embedded archive is invisible to the bundler metafile. Use its physical
+    // package inventory, including vendored packages, just as the SBOM does.
+    for (const pkg of await authoringKitNpmPackages(platform.id)) {
+      roots.add(pkg.root);
     }
   }
   const packages = await Promise.all([...roots].map(readPackageLicense));
