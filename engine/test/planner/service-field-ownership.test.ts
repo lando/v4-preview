@@ -40,7 +40,6 @@ describe("service field ownership (allowOverride and framework)", () => {
   test.each([
     "    type: apache\n    allowOverride: true\n",
     "    type: apache\n    allowOverride: false\n",
-    "    type: apache\n    image: httpd:2.4\n    allowOverride: true\n",
     "    type: php:8.4\n    allowOverride: true\n",
     "    type: php:8.4\n    framework: wordpress\n",
     "    type: php:8.4\n    framework: none\n",
@@ -57,6 +56,14 @@ describe("service field ownership (allowOverride and framework)", () => {
     {
       label: "apache with authored command",
       service: "    type: apache\n    command: httpd-foreground\n    allowOverride: true\n",
+    },
+    {
+      label: "apache with custom image",
+      service: "    type: apache\n    image: httpd:2.4\n    allowOverride: true\n",
+    },
+    {
+      label: "apache with replacement build.context",
+      service: "    type: apache\n    build:\n      context: .\n    allowOverride: true\n",
     },
     {
       label: "php with custom image",

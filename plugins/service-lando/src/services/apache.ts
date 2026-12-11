@@ -321,7 +321,7 @@ const applyApacheFeature = (ctx: ServiceFeatureContext): void => {
     ctx.setCommand(
       apacheStartCommand(
         literalEnvironmentValue(documentRoot, ["environment", "APACHE_DOCUMENT_ROOT"]),
-        allowOverride,
+        owned && allowOverride,
         owned ? listenPort : undefined,
         service.environment?.APACHE_DOCUMENT_ROOT === undefined
           ? ["webroot"]
@@ -352,9 +352,11 @@ export const apacheServiceFeature: ServiceFeatureDefinition = {
   priority: APACHE_FEATURE_PRIORITY,
   validateEffective: serviceFeatureValidateEffective(APACHE_FEATURE_ID, (ctx) => {
     resolveWebroot("Apache", ctx.normalizedConfig.webroot, ctx.normalizedConfig.appMount);
-    const managedLauncher =
-      ctx.normalizedConfig.command === undefined && ctx.normalizedConfig.entrypoint === undefined;
-    return { handledServiceFields: managedLauncher ? ["webroot", "allowOverride"] : ["webroot"] };
+    return {
+      handledServiceFields: apacheOwnedLauncher(ctx.normalizedConfig)
+        ? ["webroot", "allowOverride"]
+        : ["webroot"],
+    };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() => {

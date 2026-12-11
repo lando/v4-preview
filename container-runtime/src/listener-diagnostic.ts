@@ -40,7 +40,9 @@ export const listenerDiagnostic = (
     }
     case "loopback-only": {
       const hint =
-        service.listenerAuthority?.owner === "application" && service.listenerAuthority.daemon === "Sinatra"
+        service.listenerAuthority?.port === listener.port &&
+        service.listenerAuthority.owner === "application" &&
+        service.listenerAuthority.daemon === "Sinatra"
           ? ' (for Sinatra in development, pass -o 0.0.0.0 or set :bind, "0.0.0.0")'
           : "";
       return {

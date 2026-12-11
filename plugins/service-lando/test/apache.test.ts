@@ -210,7 +210,7 @@ describe("apache ServiceType", () => {
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
   });
 
-  test("sets AllowOverride All without editing httpd.conf on a custom image", async () => {
+  test("keeps AllowOverride None and skips httpd.conf edits on a custom image", async () => {
     // Given / When
     const plan = await composeApachePlan({
       type: "apache",
@@ -218,8 +218,9 @@ describe("apache ServiceType", () => {
       allowOverride: true,
     });
 
-    // Then
-    expect(apacheDirectives(plan.command)).toContain("AllowOverride All");
+    // Then: custom images own their Apache modules, so Lando neither sets AllowOverride All nor edits httpd.conf.
+    expect(apacheDirectives(plan.command)).toContain("AllowOverride None");
+    expect(apacheDirectives(plan.command)).not.toContain("AllowOverride All");
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
   });
 

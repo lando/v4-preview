@@ -78,7 +78,7 @@ services:
     allowOverride: true
 ```
 
-On the stock `httpd:2.4-alpine` image, Lando switches the generated directory block to `AllowOverride All` and loads `mod_rewrite` during the image build. Leave `allowOverride` out (or `false`) and Lando adds no rewrite build step. If you set a custom `image:` without `command:` or `entrypoint:`, Lando still passes `AllowOverride All` without editing `httpd.conf`. If you set your own `command:` or `entrypoint:`, your launcher owns Apache's configuration and Lando rejects `allowOverride:`.
+On the stock `httpd:2.4-alpine` image, Lando switches the generated directory block to `AllowOverride All` and loads `mod_rewrite` during the image build. Leave `allowOverride` out (or `false`) and Lando adds no rewrite build step. A custom `image:`, `build.context`, `command:`, or `entrypoint:` owns Apache's modules and configuration, so Lando rejects `allowOverride:` there during planning and lint.
 
   <Scenario id="allow-override" render={false} reason="allowOverride enables AllowOverride All and mod_rewrite on stock Apache and is rejected with an authored command">
     <Step name="plan-allow-override">

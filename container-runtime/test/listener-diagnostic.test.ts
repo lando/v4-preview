@@ -183,4 +183,18 @@ test("adds Sinatra bind hint when a Sinatra listener binds only loopback", () =>
     sinatraService,
   );
   expect(notListening.action).toBe("Make app listen on 4567.");
+
+  const otherPort = listenerDiagnostic(
+    {
+      service: "app",
+      port: 9000,
+      transport: "tcp",
+      basis: "primary-endpoint",
+      state: "loopback-only",
+      listening: [{ port: 9000, address: "127.0.0.1" }],
+    },
+    sinatraService,
+  );
+  expect(otherPort.action).toBe("Bind it to all interfaces (0.0.0.0) instead of loopback.");
+  expect(otherPort.authority).toBeUndefined();
 });
