@@ -2,15 +2,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { causePublishRefusal } from "@lando/sdk/command-result";
 import type { PublishRefusal } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect, Stream } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
@@ -53,42 +47,24 @@ const observeRefusal = (input: {
         );
       }
       const slug = `s3-refusal-${crypto.randomUUID().slice(0, 12)}`;
-      const metadata = {
-        resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-        source: "publish-refusal-live",
-        runtime: 4,
-      } as const;
-      const service: ServicePlan = {
-        name: ServiceName.make("web"),
+      const service: ServicePlan = makeServicePlanFixture({
         type: "compose",
         provider: ProviderId.make(provider),
         artifact: { kind: "ref", ref: image },
         command: ["sleep", "30"],
-        environment: {},
-        mounts: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        extensions: {},
-        metadata,
         endpoints: [{ kind: "published", protocol: "tcp", port: 80, publication: { bindAddress, hostPort } }],
-      };
+      });
       const network = `${slug}-bridge`;
-      const plan: AppPlan = {
+      const plan: AppPlan = makeExecutableAppPlanFixture({
         id: AppId.make(slug),
         slug,
         name: slug,
-        valueModel: 1,
         provider: service.provider,
         root: AbsolutePath.make(`/tmp/${slug}`),
         services: { [service.name]: service },
         networking: { perAppBridge: input.network === "bridge" ? { name: network, driver: "bridge" } : null },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      };
+        primaryService: undefined,
+      });
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           const removed = yield* request(

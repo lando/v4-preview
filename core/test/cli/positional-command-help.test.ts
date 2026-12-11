@@ -4,9 +4,14 @@ import { resolve } from "node:path";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { type CommandHelpEntry, renderCommandHelp } from "../../src/cli/cli-help.ts";
+import { type CommandHelpEntry, type CommandHelpOptions, renderCommandHelp } from "../../src/cli/cli-help.ts";
+import { builtInCommandNames } from "../../src/cli/help-names.ts";
 import { bold } from "../../src/cli/help-style.ts";
 import { renderPluginOwnedCommandHelp } from "../../src/cli/plugin-owned-command-input.ts";
+
+/** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
+const renderHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions) =>
+  renderCommandHelp(entry, builtInCommandNames(entry.spec.id), options);
 
 test("#2040 command help lists positional metadata after flags in declared order", () => {
   const entry = {
@@ -23,7 +28,7 @@ test("#2040 command help lists positional metadata after flags in declared order
     status: { kind: "implemented" },
   } satisfies CommandHelpEntry;
 
-  const help = renderCommandHelp(entry);
+  const help = renderHelp(entry);
 
   expect(help.split("\nARGUMENTS\n")[1]?.split("\n\n")[0]).toBe(
     `  target ${entry.spec.args.target.description} (local, remote) [required]\n` +
@@ -34,7 +39,7 @@ test("#2040 command help lists positional metadata after flags in declared order
 });
 
 test.each([undefined, {}])("omits ARGUMENTS when args are %j", (args) => {
-  const help = renderCommandHelp({
+  const help = renderHelp({
     spec: { id: "example:inspect", summary: "Inspect an artifact.", ...(args === undefined ? {} : { args }) },
     status: { kind: "implemented" },
   });
@@ -46,7 +51,7 @@ test.each(["exec", "init"])("#2040 built-in %s help renders its declared argumen
   const entry = resolveBuiltInCommand(id);
   if (entry === undefined) throw new Error(`Missing built-in ${id}`);
 
-  const help = renderCommandHelp(entry);
+  const help = renderHelp(entry);
 
   const argumentsBody = help.split("\nARGUMENTS\n")[1]?.split("\n\n")[0];
   expect(argumentsBody).toBeDefined();
@@ -77,7 +82,7 @@ test("styles the ARGUMENTS heading like other command sections", () => {
     status: { kind: "implemented" },
   } satisfies CommandHelpEntry;
 
-  const help = renderCommandHelp(entry, { styled: true });
+  const help = renderHelp(entry, { styled: true });
 
   expect(help).toContain(`\n${bold("ARGUMENTS")}\n`);
 });
@@ -103,7 +108,7 @@ test.each([false, true])("#2040 plugin argument help preserves descriptions with
 });
 
 test("command help derives stdin guidance even without a base description", () => {
-  const help = renderCommandHelp({
+  const help = renderHelp({
     spec: { id: "example:read", summary: "Read a payload.", args: { file: { stdio: "stdin" } } },
     status: { kind: "implemented" },
   });

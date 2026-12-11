@@ -1,23 +1,19 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
-import { AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
-import { Effect, Exit, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Stream } from "effect";
+import { serviceContainerName } from "../src/container-name.ts";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "../src/tar.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "fixture",
+const plan = makeAppPlanFixture({
+  id: AppId.make("fixture"),
   name: "fixture",
   slug: "fixture",
-  root: "/fixture",
-  provider: "test",
+  root: AbsolutePath.make("/fixture"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/fixture/.lando.yml", runtime: 4 },
 });
 const target = { app: plan.id, service: ServiceName.make("database"), plan };
 const payload = Uint8Array.of(0x00, 0xff, 0x01, 0x00, 0x2f);
@@ -54,6 +50,14 @@ const corrupt = (entry: Buffer): Buffer => {
   return bytes;
 };
 
+const planeOn = (engine: FakeEngine) =>
+  makeProviderDataPlane({
+    providerId: "test",
+    api: engine.api,
+    capabilities: { volumeSnapshot: "none" },
+    redactor: identityRedactor,
+  });
+
 const copy = (bytes: Uint8Array) => {
   const engine = new FakeEngine();
   const chunks = [];
@@ -61,13 +65,7 @@ const copy = (bytes: Uint8Array) => {
     chunks.push(bytes.subarray(offset, offset + 137));
   }
   engine.feeds.set("archive.get", Stream.fromIterable(chunks));
-  const plane = makeProviderDataPlane({
-    providerId: "test",
-    api: engine.api,
-    capabilities: { volumeSnapshot: "none" },
-    redactor: identityRedactor,
-  });
-  return plane.copyFromService(target, { sourcePath: PortablePath.make(`/backup/${longPath}`) });
+  return planeOn(engine).copyFromService(target, { sourcePath: PortablePath.make(`/backup/${longPath}`) });
 };
 
 test.each([
@@ -167,4 +165,73 @@ test("copyFromService uses a PAX-only size above 8 GiB before reporting truncate
     remediation: expect.stringMatching(/\S/u),
   });
   expect(Buffer.concat(received)).toEqual(Buffer.from(payload));
+});
+
+describe("copyFromService bound to an inspected container", () => {
+  const containerName = serviceContainerName(plan, "database");
+  const bound = (engine: FakeEngine, expectedContainerId: string) => {
+    engine.feeds.set("archive.get", Stream.make(archive(member("0", payload))));
+    return planeOn(engine).copyFromService(
+      { ...target, expectedContainerId },
+      { sourcePath: PortablePath.make("/tmp/status.json") },
+    );
+  };
+  const archiveReads = (engine: FakeEngine) =>
+    engine.requests.filter(({ operation }) => operation === "archive.get").map(({ path }) => path);
+
+  test("reads the inspected container by its id", async () => {
+    // Given
+    const engine = new FakeEngine().seedContainer(containerName);
+    const inspected = engine.containers.get(containerName)?.id ?? "";
+
+    // When
+    const copied = await Effect.runPromise(Effect.scoped(Stream.runCollect(bound(engine, inspected))));
+
+    // Then
+    expect(Buffer.concat(copied)).toEqual(Buffer.from(payload));
+    expect(archiveReads(engine)).toEqual([
+      `/containers/${inspected}/archive?path=${encodeURIComponent("/tmp/status.json")}`,
+    ]);
+  });
+
+  test("refuses a container replaced after inspection and reads no bytes", async () => {
+    // Given the service's container is replaced between the caller's inspect and its copy.
+    const engine = new FakeEngine().seedContainer(containerName);
+    const inspected = engine.containers.get(containerName)?.id ?? "";
+    engine.containers.remove(containerName);
+    engine.seedContainer(containerName);
+
+    // When
+    const exit = await Effect.runPromiseExit(Effect.scoped(Stream.runCollect(bound(engine, inspected))));
+
+    // Then
+    if (Exit.isSuccess(exit)) throw new Error("Expected the replaced container to fail the copy");
+    expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+      _tag: "ServiceCopyError",
+      operation: "copyFromService",
+      service: "database",
+      message: expect.stringContaining("replaced"),
+      details: { reason: "container-identity-changed" },
+    });
+    expect(archiveReads(engine)).toEqual([]);
+  });
+
+  test("marks a container removed after inspection as changed, not as a missing path", async () => {
+    // Given the service's container is gone by the time the copy inspects it, so the engine answers 404.
+    const engine = new FakeEngine().seedContainer(containerName);
+    const inspected = engine.containers.get(containerName)?.id ?? "";
+    engine.containers.remove(containerName);
+
+    // When
+    const exit = await Effect.runPromiseExit(Effect.scoped(Stream.runCollect(bound(engine, inspected))));
+
+    // Then the 404 is attributed to the container, which callers that read 404 as "no such path" can tell apart.
+    if (Exit.isSuccess(exit)) throw new Error("Expected the removed container to fail the copy");
+    expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+      _tag: "ServiceCopyError",
+      service: "database",
+      details: { reason: "container-identity-changed", status: 404, expectedContainerId: inspected },
+    });
+    expect(archiveReads(engine)).toEqual([]);
+  });
 });

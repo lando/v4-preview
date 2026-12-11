@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
+import { matchedBatch } from "../../src/operations/database-convergence/matched-probe.ts";
 import { postgres } from "../../src/operations/database-convergence/postgres.ts";
 import type {
   AdapterContext,
@@ -9,6 +13,7 @@ import type {
   ClientRequest,
   ClientResult,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "desired-s3cret";
 const ADMIN_SECRET = "admin-s3cret";
@@ -69,10 +74,10 @@ const runAdmin = (ctx: AdapterContext, candidate: AdminCredential) =>
   Effect.runPromise(postgres(ctx).admin(candidate));
 
 const runDelta = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromise(postgres(ctx).delta(admin));
+  Effect.runPromise(observedDelta(postgres(ctx), admin));
 
 const runDeltaExit = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromiseExit(postgres(ctx).delta(admin));
+  Effect.runPromiseExit(observedDelta(postgres(ctx), admin));
 
 const argvText = (request: ClientRequest | undefined): string => request?.argv.join(" ") ?? "";
 const sqlText = (request: ClientRequest | undefined): string => request?.stdin ?? argvText(request);
@@ -190,7 +195,7 @@ describe("postgres credential adapter", () => {
       Effect.runPromise(adapter.admin({ user: "lando", password: ADMIN_SECRET, explicit: true })),
     ).resolves.toBe("accepted");
     const steps = await Effect.runPromise(
-      adapter.delta({ user: "lando", password: ADMIN_SECRET, explicit: true }),
+      observedDelta(adapter, { user: "lando", password: ADMIN_SECRET, explicit: true }),
     );
     expect(steps.map((step) => step.members)).toEqual([["database"]]);
     expect(requests.every((request) => request.argv.includes("10.89.0.7"))).toBe(true);
@@ -409,4 +414,101 @@ describe("postgres credential adapter", () => {
       expect(String(exit.cause)).toContain("timeout is not proof");
     }
   });
+});
+
+const executable = async (path: string, body: string) => {
+  await writeFile(path, `#!/bin/sh\n${body}\n`);
+  await chmod(path, 0o755);
+};
+
+/** Runs the matched batch against a fake psql whose wrong-password attempt prints `denied`. */
+const runMatchedBatch = async (denied: string) => {
+  const request = matchedBatch({
+    family: "postgres",
+    port: 5432,
+    user: "lando",
+    database: "appdb",
+    password: SECRET,
+    rootPassword: undefined,
+    adminPassword: ADMIN_SECRET,
+  });
+  if (request === undefined) throw new Error("expected a matched batch for plain identifiers");
+  const root = await mkdtemp(join(tmpdir(), "lando-matched-batch-"));
+  try {
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await executable(join(bin, "cat"), 'printf "runtime-host\\n"');
+    await executable(join(bin, "getent"), 'printf "10.11.12.13 STREAM runtime-host\\n"');
+    await executable(
+      join(bin, "psql"),
+      `case "$*" in *-h\\ /var/run/postgresql*) printf 't\\n'; exit 0 ;; esac
+case "$PGPASSWORD" in *.lando-negative-control) printf '%s\\n' "$DENIED" >&2; exit 2 ;; esac
+printf '1\\n'`,
+    );
+    const child = Bun.spawnSync([...request.argv], {
+      env: { ...request.env, PATH: `${bin}:/usr/bin:/bin`, DENIED: denied },
+    });
+    return { exitCode: child.exitCode, stdout: child.stdout.toString() };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+describe.skipIf(process.platform === "win32")("postgres matched batch negative control", () => {
+  test("matches when psql rejects the wrong password for the desired user", async () => {
+    expect(
+      await runMatchedBatch(
+        'psql: error: connection to server at "10.11.12.13", port 5432 failed: FATAL:  password authentication failed for user "lando"',
+      ),
+    ).toEqual({ exitCode: 0, stdout: "lando-matched\n" });
+  });
+
+  test.each([
+    'psql: error: connection to server at "10.11.12.13", port 5432 failed: FATAL:  database "password authentication failed for user" does not exist',
+    'psql: error: connection to server at "10.11.12.13", port 5432 failed: FATAL:  password authentication failed for user "other"',
+    'psql: error: connection to server at "10.11.12.13", port 5432 failed: Connection refused (password authentication failed)',
+  ])("does not match when the wrong password fails another way: %s", async (denied) => {
+    expect((await runMatchedBatch(denied)).exitCode).not.toBe(0);
+  });
+});
+
+describe("postgres administrator adoption", () => {
+  const admin: AdminCredential = { user: "postgres", password: "" };
+  const managed: AdminCredential = { user: "lando_admin", password: "" };
+
+  test.each([
+    ["absent", "f", "observed"],
+    ["blocked", "t", "refused"],
+  ] as const)(
+    "reads whether adoption is %s with the role and database inventory",
+    async (_case, blocked, outcome) => {
+      const requests: ClientRequest[] = [];
+      const ctx = contextOf({
+        handle: (request) => {
+          requests.push(request);
+          if (isInventory(request)) return result({ state: "accepted", stdout: `t\tt\t${blocked}\n` });
+          if (isTcpLogin(request))
+            return request.argv.includes("lando-trust-control-31-6-x") || request.env?.PGPASSWORD !== SECRET
+              ? result({ state: "rejected" })
+              : result({ state: "accepted", stdout: "1\n" });
+          return result({ state: "unverified", exitCode: 2, stderr: "unexpected request" });
+        },
+      });
+
+      const exit = await Effect.runPromiseExit(postgres(ctx).observe(admin, { adopt: managed }));
+
+      expect(requests.filter((request) => sqlText(request).includes("pg_hba_file_rules"))).toEqual(
+        requests.filter(isInventory),
+      );
+      if (outcome === "observed")
+        expect(exit).toMatchObject({
+          _tag: "Success",
+          value: { kind: "observed", delta: [], adoption: { argv: expect.arrayContaining(["-c"]) } },
+        });
+      else
+        expect(exit).toMatchObject(
+          Exit.fail(expect.objectContaining({ message: expect.stringContaining("administrator adoption") })),
+        );
+    },
+  );
 });

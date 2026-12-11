@@ -1,0 +1,5 @@
+services:
+  appserver:
+    schedule:
+      - name: report
+        every: "@hourly"

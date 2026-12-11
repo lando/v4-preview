@@ -7,23 +7,23 @@ import {
   ProviderId,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import type { AdoptionReceipt } from "../src/data-root-ownership.ts";
 import {
+  AGENT_SESSION_LABEL,
   APP_LABEL,
   STORAGE_SCOPE_LABEL,
   STORE_LABEL,
   VOLUME_INSTANCE_LABEL,
   VOLUME_OWNER_LABEL,
 } from "../src/labels.ts";
-import { plannedStoreVolumeMatcher } from "../src/planned-volume-proof.ts";
+import { plannedStoreVolumeMatcher, unusedAppVolumeMatcher } from "../src/planned-volume-proof.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 
 const appRoot = AbsolutePath.make("/srv/apps/proof");
 const dataRoot = AbsolutePath.make("/srv/data");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("proof"),
   name: "proof",
   slug: "proof",
@@ -31,12 +31,7 @@ const plan: AppPlan = {
   provider: ProviderId.make("lando"),
   identity: { appRoot, dataRoot, ownerKey: appIdentityKey("owner", appRoot) },
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 
 const store = { name: "proof_data", scope: "app", kind: "data" } as const;
 const labels = volumeCreationLabels(plan, store);
@@ -56,11 +51,12 @@ const adoptionReceipt: AdoptionReceipt = {
 };
 
 const otherRoot = AbsolutePath.make("/srv/apps/other");
-const otherIdentityPlan: AppPlan = {
+const otherIdentityPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   root: otherRoot,
   identity: { appRoot: otherRoot, dataRoot, ownerKey: appIdentityKey("owner", otherRoot) },
-};
+  primaryService: plan.primaryService,
+});
 
 const deviationCases: ReadonlyArray<{
   readonly name: string;
@@ -103,4 +99,19 @@ test("planned store proof accepts a missing data-root label covered by an adopti
   expect(plannedStoreVolumeMatcher(plan, store, [adoptionReceipt])(store.name, withoutDataRoot(labels))).toBe(
     true,
   );
+});
+
+test("unused-volume proof accepts only owned data no longer in the plan", () => {
+  const declared = { ...store, name: "still-planned" };
+  const matcher = unusedAppVolumeMatcher({ ...plan, stores: [declared] }, []);
+  const candidates = [
+    [store.name, labels],
+    [declared.name, volumeCreationLabels(plan, declared)],
+    ...deviationCases
+      .filter(({ name }) => name !== "another scope label")
+      .map(({ labels: candidate }) => [store.name, candidate] as const),
+    [store.name, { ...labels, [AGENT_SESSION_LABEL]: "" }],
+    ["some-other-native-name", labels],
+  ] as const;
+  expect(candidates.filter(([name, owned]) => matcher(name, owned))).toEqual([[store.name, labels]]);
 });

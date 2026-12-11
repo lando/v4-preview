@@ -26,7 +26,7 @@ SQL
 [ "$admin" = t ]
 [ "$(PGPASSWORD="$PASSWORD" pg -h "$addr" -U "$USER_NAME" -d "$DATABASE" -c 'SELECT 1')" = 1 ]
 if denied=$(PGPASSWORD="$PASSWORD.lando-negative-control" pg -h "$addr" -U "$USER_NAME" -d "$DATABASE" -c 'SELECT 1' 2>&1); then exit 1; fi
-case "$denied" in *'password authentication failed'*) ;; *) exit 1 ;; esac
+printf '%s\n' "$denied" | grep -Fxq "psql: error: connection to server at \\"$addr\\", port $PORT failed: FATAL:  password authentication failed for user \\"$USER_NAME\\""
 `;
 
 const mysqlFamily = (family: MysqlFamily) =>
@@ -135,6 +135,7 @@ export const matchedBatch = (input: {
     `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${port}/admin?directConnection=true&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000`;
   return {
     argv: ["sh", "-ec", `${batches[family]}\nprintf 'lando-matched\\n'`],
+    helper: true,
     env: {
       PORT: String(port),
       FAMILY: family,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStartError, type StateStoreError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, ServiceName } from "@lando/sdk/schema";
 import { StateStore, type StateWrite } from "@lando/sdk/services";
 import { illegalTransitionMessage } from "@lando/sdk/transitions";
 import { storeErrorRemediation } from "@lando/state-store";
@@ -18,6 +18,7 @@ import {
 } from "./accelerated-start-record.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
+import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { selectRebuildPlan } from "./service-selection.ts";
 
 const journalError = (message: string, cause?: unknown, journalPath = "accelerated-starts") =>
@@ -51,7 +52,7 @@ export const readJournal = Effect.fnUntraced(function* (app: AppRef) {
 });
 
 const plannedStartRecord = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   services?: readonly ServiceName[],
 ) {
@@ -71,6 +72,7 @@ const plannedStartRecord = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       journalError("Planned file-sync sessions do not share the target app identity."),
     );
+  const parkedServices = parkedServiceNames(plan);
   return {
     attemptId: randomUUID(),
     appId: String(plan.id),
@@ -79,6 +81,7 @@ const plannedStartRecord = Effect.fnUntraced(function* (
     engineId: bundle.id,
     mountPlanDigest: digest(plan.fileSync),
     ...(services === undefined ? {} : { services }),
+    ...(parkedServices.length === 0 ? {} : { parkedServices }),
     phase: "preparing",
     targets: bundle.sessions.map((session) => ({
       service: String(session.service),
@@ -102,7 +105,7 @@ const identityError = (record: PendingStart, path: string) =>
 
 export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   app: AppRef,
-  plan?: AppPlan,
+  plan?: AppPlanBase,
   services?: readonly ServiceName[],
 ) {
   const root = yield* journalRoot(String(app.root));
@@ -120,14 +123,19 @@ export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   return pending;
 });
 
-export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (app: AppRef, desired: AppPlan) {
+export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (
+  app: AppRef,
+  desired: AppPlanBase,
+) {
   const { pending: record, path } = yield* readJournal(app);
   if (record === null || record.phase === "completed") return null;
   const refuse = () => identityError(record, path);
   const plan =
-    record.services === undefined
-      ? desired
-      : yield* selectRebuildPlan(desired, record.services).pipe(mapFailures(refuse));
+    record.parkedServices !== undefined
+      ? yield* selectParkedStartPlan(desired, record.parkedServices).pipe(mapFailures(refuse))
+      : record.services === undefined
+        ? desired
+        : yield* selectRebuildPlan(desired, record.services).pipe(mapFailures(refuse));
   const services =
     record.services === undefined ? undefined : Object.values(plan.services).map(({ name }) => name);
   const planned = yield* plannedStartRecord(plan, app, services).pipe(mapFailures(refuse));
@@ -137,7 +145,7 @@ export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (app: 
 });
 
 export const beginOrResumeAcceleratedStart = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   services?: readonly ServiceName[],
 ) {

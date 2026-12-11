@@ -3,13 +3,11 @@ import {
   type ComposeKnobCapabilities,
   type ComposeServiceKnobKey,
   type ProviderCapabilities,
-  ProviderId,
   type ServiceConfig,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import {
   collectComposeKnobs,
   findUnsupportedComposeKnob,
@@ -18,23 +16,12 @@ import {
 
 type ComposeCapabilityView = Pick<ProviderCapabilities, "composeSpec" | "composeKnobs">;
 
-const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "compose",
-  provider: ProviderId.make("test"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00.000Z"),
-    source: "compose-knobs.test",
-    runtime: 4,
-  },
-  extensions: compose === undefined ? {} : { compose },
-});
+const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "compose",
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const capabilities = (
   composeSpec: ProviderCapabilities["composeSpec"],

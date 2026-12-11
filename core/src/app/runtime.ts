@@ -1,6 +1,5 @@
 import type { AppHandleRuntimeServices } from "@lando/engine/app/handle";
 import type { ResolvedAppTarget } from "@lando/engine/landofile/app-resolution";
-import type { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { provideRuntime, runtimeServiceContext } from "@lando/engine/runtime/observability";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
@@ -9,9 +8,8 @@ import { acquireScratchAppWithPlan, scratchProjectRoot } from "@lando/engine/scr
 import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
 import type { AppResolveError, ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
-import { type Context, Effect, Layer, Scope } from "effect";
-import { CliInvocation } from "../runtime/invocation-context";
+import { RuntimeCwd, type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
+import { Context, Effect, Layer, Scope } from "effect";
 import { type LandoRuntimeOptions, makeLandoRuntime } from "../runtime/layer";
 import * as ScratchInitAppPortLayer from "../runtime/scratch-init-port.ts";
 import { buildAppHandle, resolveApp } from "./resolve";
@@ -42,7 +40,6 @@ export const openLandoRuntime = Effect.fn("LandoRuntime.open")(function* (
   Scope.Scope
 > {
   const { scratch: scratchInput, ...runtimeOptions } = options;
-  const capturedCwd = AbsolutePath.make(runtimeOptions.cwd ?? (yield* CliInvocation).cwd);
   const appLayer = makeLandoRuntime({ bootstrap: "app", ...runtimeOptions } as LandoRuntimeOptions & {
     readonly bootstrap: "app";
   });
@@ -54,6 +51,7 @@ export const openLandoRuntime = Effect.fn("LandoRuntime.open")(function* (
   );
   const layer = Layer.mergeAll(scratchDeps, ScratchAppServiceLayer.layer.pipe(Layer.provide(scratchDeps)));
   const context: RuntimeContext = runtimeServiceContext(yield* Layer.build(layer));
+  const capturedCwd = AbsolutePath.make(Context.get(context, RuntimeCwd));
   const runtimeScope = yield* Effect.scope;
 
   const defaultTarget: ResolvedAppTarget | undefined =

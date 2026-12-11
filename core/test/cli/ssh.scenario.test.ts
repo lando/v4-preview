@@ -8,7 +8,11 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream } from "effect";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
@@ -17,30 +21,12 @@ import { SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
 import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runCli = async (args: ReadonlyArray<string>, cwd = repoRoot): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd = repoRoot): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 describe("lando ssh — provider-exec TTY command behavior", () => {
   test.each([
@@ -77,8 +63,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         metadata,
         extensions: {},
       };
-      const plan: CurrentExecutableAppPlan = {
-        valueModel: 1,
+      const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
         id: AppId.make("ssh-scenario"),
         name: "ssh-scenario",
         slug: "ssh-scenario",
@@ -86,12 +71,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         provider: providerId,
         primaryService: service.name,
         services: { [service.name]: service },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      };
+      });
       const calls: Array<Readonly<Record<string, string>> | undefined> = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -115,7 +95,6 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([providerId]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(provider),
           }),
         ),

@@ -12,10 +12,12 @@ import type { Schema } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type {
+  AppDataIdentityError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
+  AppliedStateVersionError,
   BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
   CaError,
@@ -74,6 +76,7 @@ import type {
   ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
+  ServiceParkError,
   ServiceRestorePointError,
   ServiceStorageResetError,
   ShellExecError,
@@ -97,6 +100,7 @@ import type {
   AppRef,
   AppRemoteEntry,
   AppRemoteMutationResult,
+  AppliedAppPlan,
   ConfigLintResult,
   DatasetKind,
   DestroyAppResult,
@@ -116,6 +120,8 @@ import type {
   ShareStopAppResult,
   StartAppResult,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetRequest,
   SyncResult,
@@ -146,6 +152,8 @@ export type {
   StartAppResult,
   StartedService,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetApproval,
   StorageResetRequest,
@@ -251,6 +259,13 @@ export interface StartAppOptions {
    */
   readonly services?: ReadonlyArray<ServiceName>;
   /**
+   * Park the named `services`: their containers run Lando's holding process in place of the
+   * service's own, so a shell or tool can run before the service's command works. Their
+   * prerequisites start normally. Requires a non-empty `services`; the next start that does not
+   * park a service runs its own process again.
+   */
+  readonly park?: boolean;
+  /**
    * App-handle start mode. Defaults to `false`. When omitted or `false`, the
    * handle keeps the started resources alive in a managed scope and tears them
    * down on `stop`/`restart`/`destroy` or runtime-scope close. When `true`, the
@@ -269,6 +284,7 @@ export type StartAppError =
   | CaError
   | FileSystemError
   | ServiceNotReadyError
+  | ServiceParkError
   | ServiceDataVersionError
   | ServiceRestorePointError
   | UserLandofileError
@@ -377,8 +393,37 @@ export interface ResetStorageOptions extends StorageResetRequest {
 }
 
 export type StorageResetAppError = StartAppError | AppResolveError | ServiceStorageResetError;
+export type StorageListError =
+  | AppPlanResolutionError
+  | AppliedStateVersionError
+  | AppPlacementError
+  | AppResolveError
+  | StateStoreError;
+
+export interface PruneStorageOptions {
+  /** Approval tokens from storage.list(). When omitted, freeze the current candidates without prompting. */
+  readonly approved?: readonly string[];
+  readonly signal?: AbortSignal;
+}
+
+export type StoragePruneError =
+  | AppPlanResolutionError
+  | EventError
+  | AppDataIdentityError
+  | AppLockTimeoutError
+  | AppPlacementError
+  | AppResolveError
+  | AppliedStateVersionError
+  | FileSyncStartError
+  | FileSyncStopError
+  | ProviderError
+  | StateStoreError;
 
 export interface AppStorageApi {
+  /** Read the desired stores and observe unused volumes without preparing the runtime. */
+  readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
+  /** Remove unused volumes and their verified removed-service holders, without taking a snapshot. */
+  readonly prune: (options?: PruneStorageOptions) => Effect.Effect<StoragePruneResult, StoragePruneError>;
   /** Reset the selected stores without a snapshot, then start the affected services. */
   readonly reset: (
     options: ResetStorageOptions,
@@ -404,6 +449,8 @@ export type DestroyAppError =
 
 export interface InfoAppOptions {
   readonly deep?: boolean;
+  /** Describe the container create request the next `lando start` would send for each service. */
+  readonly createConfig?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly path?: string;
   readonly filters?: ReadonlyArray<string>;
@@ -471,7 +518,11 @@ export type ToolingError =
   | ToolingExecError;
 
 export interface LogsAppOptions {
-  readonly service?: string;
+  /**
+   * Read only these planned services. Omitted or empty reads every service; an
+   * unknown or empty name fails before any logs are read.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
   readonly follow?: boolean;
   readonly tail?: number;
   readonly since?: string;
@@ -637,7 +688,12 @@ export interface App {
   readonly id: string;
   readonly ref: AppRef;
   readonly root: AbsolutePath;
-  readonly plan: Effect.Effect<AppPlan, AppResolveError>;
+  /**
+   * The plan this handle was resolved with: a desired plan when the app's Landofile was
+   * read, or the provider's applied record when only that state was available. Applied
+   * records never carry event steps, so lifecycle work that runs hooks needs a desired plan.
+   */
+  readonly plan: Effect.Effect<AppPlan | AppliedAppPlan, AppResolveError>;
   readonly start: (options?: StartAppOptions) => Effect.Effect<StartAppResult, StartAppError>;
   readonly stop: (options?: StopAppOptions) => Effect.Effect<StopAppResult, StopAppError>;
   readonly restart: (options?: RestartAppOptions) => Effect.Effect<RestartAppResult, RestartAppError>;

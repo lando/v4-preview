@@ -16,8 +16,13 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { BuildOrchestrator, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 import {
   PHP_PREREQUISITES_STEP_ID,
@@ -28,11 +33,6 @@ const providerId = ProviderId.make("lando");
 const appId = AppId.make("php-moved-base");
 const serviceName = ServiceName.make("web");
 const baseTag = "localhost/lando-php-moved-base:bookworm";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-21T00:00:00Z"),
-  source: "php-prerequisites-rebuild.test",
-  runtime: 4 as const,
-};
 
 type StoredImage = {
   readonly id: string;
@@ -159,46 +159,36 @@ const makeEngine = () => {
   };
 };
 
-const servicePlan = (): ServicePlan => ({
-  name: serviceName,
-  type: "php:8.2",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  artifact: { kind: "ref", ref: baseTag },
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [
-        {
-          id: PHP_PREREQUISITES_STEP_ID,
-          phase: "build",
-          command: "true",
-          user: "root",
-          buildKeyInputs: phpPrerequisitesBuildKeyInputs(),
-        },
-      ],
+const servicePlan = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "php:8.2",
+    provider: providerId,
+    artifact: { kind: "ref", ref: baseTag },
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          {
+            id: PHP_PREREQUISITES_STEP_ID,
+            phase: "build",
+            command: "true",
+            user: "root",
+            buildKeyInputs: phpPrerequisitesBuildKeyInputs(),
+          },
+        ],
+      },
     },
-  },
-});
+  });
 
-const appPlan = (service: ServicePlan): AppPlan => ({
-  id: appId,
-  name: String(appId),
-  slug: String(appId),
-  root: AbsolutePath.make("/tmp/php-moved-base"),
-  provider: providerId,
-  services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const appPlan = (service: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: String(appId),
+    slug: String(appId),
+    root: AbsolutePath.make("/tmp/php-moved-base"),
+    provider: providerId,
+    services: { [serviceName]: service },
+  });
 
 const providerLayer = (engine: ReturnType<typeof makeEngine>) => {
   const provider = {
@@ -225,7 +215,6 @@ const providerLayer = (engine: ReturnType<typeof makeEngine>) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

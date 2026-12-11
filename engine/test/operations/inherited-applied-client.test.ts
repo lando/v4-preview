@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import {
@@ -65,7 +65,6 @@ test("strict persisted service records select the child's own factory through fa
   const inherited = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
-      const planner = yield* AppPlanner;
       const landofile = yield* compileTestLandofile({
         name: "child-factory-identity",
         services: {
@@ -77,7 +76,7 @@ test("strict persisted service records select the child's own factory through fa
           },
         },
       });
-      const planned = yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
+      const planned = yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
       const plan = Schema.decodeUnknownSync(CurrentExecutableAppPlan)(
         JSON.parse(JSON.stringify(Schema.encodeSync(CurrentExecutableAppPlan)(planned))),
         { onExcessProperty: "error" },
@@ -112,7 +111,6 @@ test("a service that lost client precedence at creation retains its own applied 
   // Given: alpha wins the original task, but database is independently planned.
   const inherited = await Effect.runPromise(
     Effect.gen(function* () {
-      const planner = yield* AppPlanner;
       const registry = yield* PluginRegistry;
       const landofile = yield* compileTestLandofile({
         name: "lost-client-precedence",
@@ -121,7 +119,7 @@ test("a service that lost client precedence at creation retains its own applied 
           database: { type: "derived-postgres", home: false },
         },
       });
-      const plan = yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
+      const plan = yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
       const serviceType = yield* registry.loadServiceType("derived-postgres");
       return { plan, serviceType };
     }).pipe(

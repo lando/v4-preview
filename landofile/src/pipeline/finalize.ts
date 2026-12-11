@@ -17,7 +17,6 @@ import {
   diagnosticUnavailableSites,
 } from "../lint-diagnostic.ts";
 import { healthcheckDialectIssues } from "../lint-healthcheck.ts";
-import { attributeLintIssue } from "../lint-source.ts";
 import { prepareIncludeAcquisition } from "../load-acquisition.ts";
 import type { LandofileLoadPolicy } from "../load-expression-file.ts";
 import {
@@ -237,12 +236,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
           headline: "Landofile mixes probe dialects within a source",
           remediation:
             "Use the replacement keys in each finding, or write the entire probe in Compose syntax with `test:`.",
-          location: (issue) => {
-            const { line } = attributeLintIssue(issue, "effective", assembled.provenance.documents);
-            return line === undefined || issue.source === undefined || !("file" in issue.source)
-              ? undefined
-              : `${issue.source.file}:${line}`;
-          },
+          documents: assembled.provenance.documents,
         }),
       );
     }

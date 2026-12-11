@@ -11,7 +11,6 @@ import {
   GlobalConfig,
   PortNumber,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
@@ -21,8 +20,13 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Context, DateTime, Effect, Layer, Schema, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Context, Effect, Layer, Schema, Stream } from "effect";
 import { withCwd } from "../_support/temp-cwd.ts";
 
 export const tableHeader =
@@ -40,33 +44,19 @@ export const withListenerApp = async <A>(run: (plan: AppPlan) => Promise<A>): Pr
   try {
     const appRoot = AbsolutePath.make(await realpath(root));
     const identity = { appRoot, ownerKey: appIdentityKey("owner", appRoot) };
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-      source: "test",
-      runtime: 4 as const,
-    };
-    const service: ServicePlan = {
-      name: ServiceName.make("web"),
+    const service: ServicePlan = makeServicePlanFixture({
       type: "python",
       provider: ProviderId.make("docker"),
       artifact: { kind: "ref", ref: "python:3" },
-      environment: {},
-      mounts: [],
       endpoints: [{ kind: "internal", protocol: "tcp", port: 8080, primary: true }],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata,
       listenerAuthority: {
         owner: "application",
         daemon: "python",
         port: PortNumber.make(8080),
         variables: ["PORT", "FLASK_RUN_PORT"],
       },
-    };
-    const plan: AppPlan = {
-      valueModel: 1,
+    });
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("listener-demo"),
       name: "listener-demo",
       slug: "listener-demo",
@@ -74,12 +64,8 @@ export const withListenerApp = async <A>(run: (plan: AppPlan) => Promise<A>): Pr
       identity,
       provider: service.provider,
       services: { [service.name]: service },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
-    };
+      primaryService: undefined,
+    });
     return await withCwd(root, () => run(plan), [root]);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -116,7 +102,6 @@ export const listenerRegistry = (plan: AppPlan | undefined, provider: RuntimePro
       resolveAppliedPlan: () => Effect.succeed(plan),
       appliedPlansFor: () => Effect.succeed(plan === undefined ? [] : [plan]),
       list: Effect.succeed([ProviderId.make(provider.id)]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: (target) =>
         Effect.succeed(
           typeof target === "object" && target.provider === plan?.provider ? provider : TestRuntimeProvider,

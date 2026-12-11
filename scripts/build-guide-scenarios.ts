@@ -30,7 +30,7 @@ export {
 };
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DEFAULT_GENERATED_GUIDE_TEST_ROOT = "test/scenarios/generated/guides";
+export const DEFAULT_GENERATED_GUIDE_TEST_ROOT = "test/scenarios/generated/guides";
 const PUBLIC_TRANSCRIPT_ROOT = "dist/transcripts/public/guides";
 export const resolveGeneratedGuideTestRoot = (
   configured = process.env.LANDO_DEV_GUIDES_GENERATED_ROOT,
@@ -54,7 +54,7 @@ export const resolveGeneratedGuideTestRoot = (
 };
 const GENERATED_GUIDE_TEST_ROOT = resolveGeneratedGuideTestRoot();
 export const resolveHostGuidePlatform = (
-  env: Record<string, string | undefined> = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
   platform: string = process.platform,
 ): GuidePlatform => {
   const override = env.LANDO_GUIDE_SCENARIO_PLATFORM;

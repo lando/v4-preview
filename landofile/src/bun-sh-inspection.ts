@@ -5,7 +5,6 @@ import {
   NotImplementedError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
 import { BunShellScriptFrontMatter } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import type {
@@ -16,16 +15,16 @@ import type {
 import { bunShellFrontMatterCoordinates, inspectBunShellScriptFrontMatter } from "./bun-sh-frontmatter.ts";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { normalizeBunShellScript } from "./bun-sh-metadata.ts";
+import { knownCoordinates } from "./source-coordinates.ts";
 
 /** Drop each invalid top-level key so the remaining fields can be normalized together. */
 const semanticProblems = (input: {
-  readonly document: unknown;
+  readonly document: Record<string, unknown>;
   readonly scriptPath: string;
   readonly relativePath: string;
-  readonly content: string;
+  readonly coordinates: ReturnType<typeof bunShellFrontMatterCoordinates>;
   readonly covered: readonly BunShellScriptProblem[];
 }): readonly BunShellScriptProblem[] => {
-  if (!isPlainRecord(input.document)) return [];
   const coveredKeys = new Set(
     input.covered.flatMap((problem) => (typeof problem.path[0] === "string" ? [problem.path[0]] : [])),
   );
@@ -48,7 +47,7 @@ const semanticProblems = (input: {
     summary: frontMatter.description ?? frontMatter.desc ?? frontMatter.summary ?? "",
     frontMatter,
   };
-  const normalized = normalizeBunShellScript(script);
+  const normalized = normalizeBunShellScript(script, input.coordinates);
   if (Result.isSuccess(normalized)) return [];
   const error = normalized.failure;
   return (error.issues ?? []).map((issue) => ({
@@ -58,7 +57,7 @@ const semanticProblems = (input: {
     message: issue.message,
     suggestion: issue.suggestion ?? error.remediation,
     error,
-    ...bunShellFrontMatterCoordinates(input.content, issue.path),
+    ...knownCoordinates(issue),
   }));
 };
 
@@ -90,16 +89,16 @@ export const inspectScriptContent = Effect.fnUntraced(function* (
       ],
     };
   const inspected = yield* inspectBunShellScriptFrontMatter(scriptPath, content);
-  const { frontMatter } = inspected;
+  const { frontMatter, yaml } = inspected;
+  if (!yaml) return { problems: inspected.problems };
   if (frontMatter === undefined || inspected.problems.length > 0)
     return {
       problems: [
         ...inspected.problems,
         ...semanticProblems({
-          document: inspected.document,
+          ...yaml,
           scriptPath,
           relativePath,
-          content,
           covered: inspected.problems,
         }),
       ],
@@ -127,13 +126,12 @@ export const inspectScriptContent = Effect.fnUntraced(function* (
     summary: frontMatter.description ?? frontMatter.desc ?? frontMatter.summary ?? "",
     frontMatter,
   };
-  const normalized = normalizeBunShellScript(script);
+  const normalized = normalizeBunShellScript(script, yaml.coordinates);
   if (Result.isFailure(normalized))
     return {
       problems: (normalized.failure.issues ?? []).map((issue) => ({
         ...problem(normalized.failure),
         ...issue,
-        ...bunShellFrontMatterCoordinates(content, issue.path),
       })),
     };
   return { script, problems: [] };
@@ -157,7 +155,7 @@ export const scriptServiceProblem = (
     suggestion: error.remediation,
     error,
     id: script.id,
-    ...bunShellFrontMatterCoordinates(content, ["service"]),
+    ...bunShellFrontMatterCoordinates(content)(["service"]),
   };
 };
 

@@ -1,7 +1,7 @@
-import { failureOutcomeFromCause, mapFailures } from "@lando/sdk/command-result";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DataStorePlan,
   type VolumeLocator,
   type VolumeRef,
@@ -25,6 +25,7 @@ import {
 import { Clock, Context, Effect, Exit } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { inUseHolders } from "./volume-delete-refusal.ts";
 import { retireDeletedVolumeInitialization } from "./volume-initialization.ts";
 import {
   type LocatedPlanVolume,
@@ -94,7 +95,7 @@ export const verifyActiveVolumeCoordination = (
     Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider, allowedAbsent)),
   );
 
-export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
+export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
   ActiveLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
@@ -104,7 +105,7 @@ export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
   );
 
 /** The binding of `store` in any scope, as the active coordination currently observes it. */
-export const coordinatedVolume = (plan: AppPlan, store: string) =>
+export const coordinatedVolume = (plan: AppPlanBase, store: string) =>
   ActiveLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
@@ -187,7 +188,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         target,
         "must be held exclusively before deletion or rebinding.",
-        "Run the storage reset inside the lifecycle volume coordination that holds the physical-volume lock.",
+        "Run the deletion inside the lifecycle volume coordination that holds the physical-volume lock.",
       );
     return binding;
   });
@@ -250,12 +251,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         yield* input.onAttempt?.(volume.ref) ?? Effect.void;
         const deletion = yield* Effect.exit(restore(provider.removeVolume(volume.ref, volume.generation)));
         if (Exit.isFailure(deletion)) {
-          const primary = failureOutcomeFromCause(deletion.cause);
-          if (
-            primary.kind === "typed" &&
-            primary.error instanceof VolumeOperationError &&
-            primary.error.inUseBy !== undefined
-          ) {
+          if (inUseHolders(deletion.cause) !== undefined) {
             yield* input.onInUse?.(volume.ref) ?? Effect.void;
           }
           return yield* Effect.failCause(deletion.cause);
@@ -270,7 +266,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         volume.ref,
         "is still present after its delete returned.",
-        "Inspect the volume; another process may have recreated it, so no service was started on it.",
+        "Inspect the volume; another process may have recreated it.",
       );
     bindings = rebindVolume(bindings, volume.binding, volume.ref, absent);
   }
@@ -282,8 +278,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
   E,
   R,
 >(input: {
-  readonly plan: AppPlan;
-  readonly additionalPlans?: ReadonlyArray<AppPlan>;
+  readonly plan: AppPlanBase;
+  readonly additionalPlans?: ReadonlyArray<AppPlanBase>;
   readonly provider: VolumeProvider;
   readonly stateStore: StateStoreShape;
   readonly cachePolicy?: CachePolicy | undefined;
@@ -389,7 +385,7 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
 
 export const adoptPlanDataRoot = (
   provider: Pick<RuntimeProviderShape, "id" | "adoptDataRoot">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   stateStore: StateStoreShape,
 ) =>
   provider.adoptDataRoot?.(plan, (key) =>
@@ -414,8 +410,8 @@ export const withLaunchVolumeCoordination = Effect.fn("Lifecycle.withLaunchVolum
   E,
   R,
 >(input: {
-  readonly plan: AppPlan;
-  readonly additionalPlans?: ReadonlyArray<AppPlan>;
+  readonly plan: AppPlanBase;
+  readonly additionalPlans?: ReadonlyArray<AppPlanBase>;
   readonly provider: PreparedRuntimeProvider;
   readonly stateStore: StateStoreShape;
   readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;

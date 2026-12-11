@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { configYamlSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 import { writeValidationErrorFromIssues } from "../../src/config-write/write-core.ts";
 
@@ -25,8 +25,8 @@ const fixture = () => {
         calls.push("read");
         return "name: app\nport: 80\n";
       }),
-      parse: parseMinimalYaml,
-      editCommand: "lando config edit",
+      syntax: configYamlSyntax,
+      configCommand: "lando config",
       decode,
       writeText: (file: string, text: string) =>
         Effect.sync(() => {
@@ -38,6 +38,100 @@ const fixture = () => {
 };
 
 describe("config write verbs", () => {
+  test("a scalar definition keeps its anchor, token spacing and comment", async () => {
+    const { io, writes } = fixture();
+    const source = "name: &label    old # label\r\ncopy: *label\r\n";
+    const result = await Effect.runPromise(
+      runSetVerb({ ...io, readText: Effect.succeed(source), key: "name", raw: "new", dryRun: false }),
+    );
+    expect(result.affectedPaths).toEqual(["name", "copy"]);
+    expect(writes).toEqual([{ file, text: source.replace("old", "new") }]);
+  });
+  test.each(["set", "unset"] as const)(
+    "%s refuses literal merge segments even when the key is absent",
+    async (verb) => {
+      const { io, writes } = fixture();
+      const input = { ...io, key: 'options["<<"].image', dryRun: false };
+      const result = await Effect.runPromise(
+        Effect.result(verb === "set" ? runSetVerb({ ...input, raw: "caddy" }) : runUnsetVerb(input)),
+      );
+      expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+        { reason: "tag-or-merge-key", path: ["options", "<<"] },
+      ]);
+      expect(writes).toEqual([]);
+    },
+  );
+
+  test.each(["set", "unset"] as const)("%s validates the required alias-derived field", async (verb) => {
+    const { io, writes } = fixture();
+    const input = {
+      ...io,
+      readText: Effect.succeed("defaults: &base\n  other: keep\n  name: demo\n<<: *base\n"),
+      key: "defaults.name",
+      dryRun: false,
+    };
+    const result = await Effect.runPromise(
+      Effect.result(
+        verb === "set" ? runSetVerb({ ...input, raw: "42", type: "number" }) : runUnsetVerb(input),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([{ path: ["name"] }]);
+    expect(writes).toEqual([]);
+  });
+
+  test("a pre-existing type issue at the alias blocks another invalid value", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          readText: Effect.succeed("name: demo\ndefaults: &defaults wrong\nport: &copy *defaults\n"),
+          key: "defaults",
+          raw: "also-wrong",
+          type: "string",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([{ path: ["port"] }]);
+    expect(writes).toEqual([]);
+  });
+
+  test("a selector cannot indirectly rename the field it selected", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          readText: Effect.succeed("name: demo\njobs:\n  - owner: &id weekly\n    name: *id\n"),
+          key: "jobs[name=weekly].owner",
+          raw: "daily",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+      { reason: "selected-field-change", path: ["jobs", 0, "name"] },
+    ]);
+    expect(writes).toEqual([]);
+  });
+  test("unset of a required merged key reports its source, not a missing key", async () => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(
+        runUnsetVerb({
+          ...io,
+          readText: Effect.succeed("defaults: &base\n  name: demo\n<<: *base\n"),
+          key: "name",
+          dryRun: false,
+        }),
+      ),
+    );
+    expect(Result.isFailure(result) && result.failure.issues).toMatchObject([
+      { reason: "merged-key", path: ["name"], message: expect.stringContaining("*base") },
+    ]);
+    expect(writes).toEqual([]);
+  });
   test.each([
     [Schema.Number, "90", 90],
     [Schema.Boolean, "true", true],
@@ -172,6 +266,34 @@ describe("config write verbs", () => {
     if (Result.isFailure(result))
       expect(result.failure.remediation).toBe(
         "`router.httpPort` takes an integer from 1 to 65535. Fix the reported issue(s), then retry the write. The file was left unchanged.",
+      );
+  });
+
+  test("leads with a semantic check's own fix instead of the key's type summary", async () => {
+    // Given a value the schema accepts (text) that a check past the decoder rejects
+    const { io } = fixture();
+    const issue = {
+      path: ["commandAliases", "custom", "hi"],
+      message: "Global alias hi targets app:greet, which is not a built-in or plugin command id.",
+      suggestion: "Choose a built-in or installed plugin command id such as app:start.",
+    } as const;
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          schema: "GlobalConfig",
+          decode: () => Result.fail([issue]),
+          key: "commandAliases.custom.hi",
+          raw: "app:greet",
+          dryRun: true,
+        }),
+      ),
+    );
+    // Then the remediation names what fits, not that the key "takes text"
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result))
+      expect(result.failure.remediation).toBe(
+        "Choose a built-in or installed plugin command id such as app:start. Fix the reported issue(s), then retry the write. The file was left unchanged.",
       );
   });
 
@@ -372,7 +494,7 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: false }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: false });
+    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: false, affectedPaths: ["port"] });
     expect(writes).toEqual([{ file, text: "name: app\nport: 90\n" }]);
     expect(calls).toEqual(["read", "write"]);
   });
@@ -385,7 +507,7 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: true }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: true });
+    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: true, affectedPaths: ["port"] });
     expect(writes).toEqual([]);
   });
 

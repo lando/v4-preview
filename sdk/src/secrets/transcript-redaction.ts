@@ -12,6 +12,7 @@ import {
   SECRET_ASSIGNMENT_LEFT_BOUNDARY_SOURCE,
   SECRET_ASSIGNMENT_NAME_SOURCE,
   SECRET_WORD_SOURCE,
+  isSecretFieldName,
 } from "./secret-names.ts";
 
 export interface TranscriptRedactionEnv {
@@ -121,7 +122,7 @@ export const redactTranscriptString = (
       keepShortEnvReference(match, `${prefix}${key} ${REDACTED}`, value, terminator),
     )
     .replace(KEY_EQUALS_SECRET, (match, key: string, value: string, terminator?: string) =>
-      keepKeyEnvReference(match, `${key}=${REDACTED}`, value, terminator),
+      isSecretFieldName(key) ? keepKeyEnvReference(match, `${key}=${REDACTED}`, value, terminator) : match,
     )
     .replace(KEY_SPACE_SECRET, (match, key: string, value: string, terminator?: string) =>
       keepKeyEnvReference(match, `${key} ${REDACTED}`, value, terminator),

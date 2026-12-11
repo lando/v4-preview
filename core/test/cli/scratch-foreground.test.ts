@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath } from "@lando/core/schema";
+import { CommandStop, ScratchAppService } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
 
 import {
   renderScratchStartResult,
+  scratchStart,
   scratchStartOptionsFromInput,
   waitForAbortSignal,
 } from "../../src/cli/commands/scratch.ts";
@@ -39,6 +41,44 @@ describe("scratch start foreground signal handling", () => {
     const controller = new AbortController();
     const options = scratchStartOptionsFromInput({ flags: { fork: true }, signal: controller.signal });
     expect(options.signal).toBe(controller.signal);
+  });
+
+  test("a stop requested before start still acquires the scratch, then destroys it and returns", async () => {
+    // Given a host that has already requested a stop.
+    const steps: string[] = [];
+    const unexpected = Effect.die(new Error("Expected only foreground acquisition"));
+    const scratch = ScratchAppService.of({
+      kind: "scratch",
+      root: unexpected,
+      ensureRoot: unexpected,
+      synthesizeId: () => unexpected,
+      paths: () => unexpected,
+      acquire: () =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            steps.push("acquired");
+            return fakeHandle;
+          }),
+          () => Effect.sync(() => steps.push("destroyed")),
+        ),
+      resolveById: () => unexpected,
+      info: () => unexpected,
+      list: () => unexpected,
+      start: () => unexpected,
+      stop: () => unexpected,
+      destroy: () => unexpected,
+      gc: () => unexpected,
+    });
+    // When a foreground scratch starts.
+    const result = await Effect.runPromise(
+      scratchStart({ fork: true }).pipe(
+        Effect.provideService(ScratchAppService, scratch),
+        Effect.provideService(CommandStop, { requested: Effect.void }),
+      ),
+    );
+    // Then acquisition completes, the scope destroys the scratch, and the foreground result returns.
+    expect(steps).toEqual(["acquired", "destroyed"]);
+    expect(result).toEqual({ handle: fakeHandle, detached: false, rendered: true });
   });
 
   test("renderScratchStartResult suppresses output for an already-rendered foreground result", () => {

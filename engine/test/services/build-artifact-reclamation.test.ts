@@ -60,7 +60,6 @@ const fixture = async () => {
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const layer = Layer.mergeAll(

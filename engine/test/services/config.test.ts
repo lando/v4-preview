@@ -63,7 +63,7 @@ describe("LandoConfigService.layer", () => {
             "Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.",
         },
       ]);
-      expect(result.failure.message).toContain("router.httpPort:");
+      expect(result.failure.message).toContain("1 validation issue.");
       for (const command of [
         "lando config validate",
         "lando config set <key> <value>",
@@ -152,7 +152,7 @@ describe("LandoConfigService.layer", () => {
         ["router", "httpsPort"],
       ]);
       expect(result.failure.message).toContain("Invalid config file");
-      expect(result.failure.message).toContain("(and 1 more issues)");
+      expect(result.failure.message).toContain("2 validation issues.");
     });
   });
 

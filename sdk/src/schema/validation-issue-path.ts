@@ -1,16 +1,43 @@
+import { Schema } from "effect";
 import type { ValidationIssue, ValidationIssuePath } from "./validation-issue-schema.ts";
 
 const IDENTIFIER = "[A-Za-z_][A-Za-z0-9_-]*";
 const PLAIN_KEY = new RegExp(`^${IDENTIFIER}$`, "u");
+const QUOTED = String.raw`"(?:[^"\\]|\\[\s\S])*"`;
+const BARE_VALUE = String.raw`[^\]"\s](?:[^\]"]*[^\]"\s])?`;
 
-/** Parse a config selector, including the canonical spelling of a diagnostic path. */
-export const parseValidationIssuePath = (
-  text: string,
-  onBareKey?: (position: number, key: string) => void,
-): ValidationIssuePath | undefined => {
-  const bracket = /\[(?:(\d+)|("(?:[^"\\]|\\[\s\S])*"))\]/uy;
+/**
+ * One segment of a config selector as written. `bare` marks a dotted key (`list.0`), which a reader
+ * may resolve as an index when it meets a list; `["0"]` is never bare. `Append` is `[+]`, which only a
+ * write can resolve. `Match` is `[field=value]`: the one list entry whose own `field` is the string
+ * `value`, which only the document being read or edited can resolve to an index.
+ */
+export const ConfigSelectorSegment = Schema.TaggedUnion({
+  Key: { key: Schema.String, bare: Schema.Boolean },
+  Index: { index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
+  Append: {},
+  Match: { field: Schema.String, value: Schema.String },
+});
+export type ConfigSelectorSegment = typeof ConfigSelectorSegment.Type;
+
+const decodeQuoted = (quoted: string): string | undefined => {
+  try {
+    const decoded: unknown = JSON.parse(quoted);
+    return typeof decoded === "string" ? decoded : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+};
+
+/** Parse a config selector into its written segments, before any document resolves them. */
+export const parseConfigSelector = (text: string): readonly ConfigSelectorSegment[] | undefined => {
+  const bracket = new RegExp(
+    String.raw`\[(?:(\d+)|(${QUOTED})|(\+)|(?:(${IDENTIFIER})|(${QUOTED}))=(?:(${QUOTED})|(${BARE_VALUE})))\]`,
+    "uy",
+  );
   const bare = /[^.\x5b]+/uy;
-  const path: Array<string | number> = [];
+  const segments: ConfigSelectorSegment[] = [];
   let cursor = 0;
   while (cursor < text.length) {
     const afterDot = text[cursor] === ".";
@@ -22,21 +49,24 @@ export const parseValidationIssuePath = (
       bracket.lastIndex = cursor;
       const match = bracket.exec(text);
       if (match === null) return undefined;
-      const [, index, quoted] = match;
-      if (quoted !== undefined) {
-        if (afterDot) return undefined;
-        try {
-          const key: unknown = JSON.parse(quoted);
-          if (typeof key !== "string") return undefined;
-          path.push(key);
-        } catch (error) {
-          if (error instanceof SyntaxError) return undefined;
-          throw error;
-        }
-      } else {
+      const [, index, quoted, append, bareField, quotedField, quotedValue, bareValue] = match;
+      if (index !== undefined) {
         const number = Number(index);
         if (!Number.isSafeInteger(number)) return undefined;
-        path.push(number);
+        segments.push({ _tag: "Index", index: number });
+      } else if (afterDot) {
+        return undefined;
+      } else if (quoted !== undefined) {
+        const key = decodeQuoted(quoted);
+        if (key === undefined) return undefined;
+        segments.push({ _tag: "Key", key, bare: false });
+      } else if (append !== undefined) {
+        segments.push({ _tag: "Append" });
+      } else {
+        const field = bareField ?? (quotedField === undefined ? undefined : decodeQuoted(quotedField));
+        const value = bareValue ?? (quotedValue === undefined ? undefined : decodeQuoted(quotedValue));
+        if (field === undefined || value === undefined) return undefined;
+        segments.push({ _tag: "Match", field, value });
       }
       cursor = bracket.lastIndex;
     } else {
@@ -44,9 +74,34 @@ export const parseValidationIssuePath = (
       bare.lastIndex = cursor;
       const match = bare.exec(text);
       if (match === null) return undefined;
-      onBareKey?.(path.length, match[0]);
-      path.push(match[0]);
+      segments.push({ _tag: "Key", key: match[0], bare: true });
       cursor = bare.lastIndex;
+    }
+  }
+  return segments;
+};
+
+/**
+ * Parse a config selector, including the canonical spelling of a diagnostic path. A selector with
+ * `[+]` or `[field=value]` has no path until a document resolves it.
+ */
+export const parseValidationIssuePath = (text: string): ValidationIssuePath | undefined => {
+  const segments = parseConfigSelector(text);
+  if (segments === undefined) return undefined;
+  const path: Array<string | number> = [];
+  for (const segment of segments) {
+    switch (segment._tag) {
+      case "Key":
+        path.push(segment.key);
+        break;
+      case "Index":
+        path.push(segment.index);
+        break;
+      case "Append":
+      case "Match":
+        return undefined;
+      default:
+        return segment satisfies never;
     }
   }
   return path;

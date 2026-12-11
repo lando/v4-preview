@@ -77,6 +77,13 @@ test("config collection distinguishes env maps from structural metadata and scal
 
 test("marks arbitrary OTLP header names as secrets in scalar set and map get shapes", () => {
   expect(
+    configRedactionTokens({
+      key: "x-label",
+      value: secret,
+      affectedPaths: ["x-label", "tracing.otlp.headers.x-team"],
+    }),
+  ).toContain(secret);
+  expect(
     configRedactionTokens({ key: "tracing.otlp.headers.x-team", value: "opaque-set-header-669" }),
   ).toContain("opaque-set-header-669");
   expect(

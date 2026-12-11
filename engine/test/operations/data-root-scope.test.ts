@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ProviderRuntimeSnapshot } from "@lando/sdk/services";
-import { DateTime } from "effect";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
 
 const dataRoot = AbsolutePath.make("/data/local");
@@ -19,36 +19,25 @@ const providerId = ProviderId.make("lando");
 const app = AppId.make("demo");
 const web = ServiceName.make("web");
 
-const webPlan: ServicePlan = {
+const webPlan: ServicePlan = makeServicePlanFixture({
   name: web,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
-
-const basePlan = (): AppPlan => ({
-  id: app,
-  name: "demo",
-  slug: "demo",
-  root: appRoot,
-  identity: { appRoot, ownerKey: "owner", dataRoot },
-  provider: providerId,
-  services: { [web]: webPlan },
-  routes: [],
-  stores: [{ name: "data", scope: "app", kind: "data" }],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
 });
+
+const basePlan = (): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
+    id: app,
+    name: "demo",
+    slug: "demo",
+    root: appRoot,
+    identity: { appRoot, ownerKey: "owner", dataRoot },
+    provider: providerId,
+    services: { [web]: webPlan },
+    stores: [{ name: "data", scope: "app", kind: "data" }],
+  });
 
 const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
   providerId,

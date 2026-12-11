@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { COMMON_COMMAND_IDS, commonRows } from "../../src/cli/cold-help-rows.ts";
+import { renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
-
-const cliEntry = resolve(import.meta.dirname, "../../..", "core/bin/lando.ts");
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const EXPECTED_COMMON_PRIMARIES = [
   "start",
@@ -44,20 +44,8 @@ const primaryOf = (line: string): string => {
   return match?.[1] ?? "";
 };
 
-const runCli = async (argv: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    cwd: resolve(import.meta.dirname, "../../.."),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (argv: ReadonlyArray<string>): Promise<RunResult> =>
+  runSource({ root: resolve(import.meta.dirname, "../../..") }, argv);
 
 describe("COMMON help rows", () => {
   test("Given the command catalog, when commonRows is built, then everyday commands appear in display order", () => {

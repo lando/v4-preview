@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { APP_LABEL, SERVICE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { parseContainerEventPayloads } from "@lando/container-runtime/podman/container-events";
-import { type ScenarioContext, ScenarioContextFactory } from "@lando/core/testing";
+import { type ScenarioContext, ScenarioContextFactory, type ScenarioRunResult } from "@lando/core/testing";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { runProbeDetailed } from "@lando/sdk/probe";
 import { Clock, Duration, Effect, Schema } from "effect";
+import { sanitizeTranscriptValue } from "../../src/testing/scenario-transcript-sanitizer.ts";
 import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
 
 const socket = resolveLiveProviderSocket();
@@ -103,6 +104,9 @@ type LifecycleEvents = Effect.Success<ReturnType<typeof lifecycleEvents>>;
 const actionsFor = (events: LifecycleEvents, service: string) =>
   events.filter((event) => event.service === service).map(({ action }) => action);
 
+const diagnostic = (context: ScenarioContext, ...results: readonly (ScenarioRunResult | undefined)[]) =>
+  JSON.stringify(sanitizeTranscriptValue(results, context.testDir));
+
 const withApp = (
   scenarioId: string,
   body: (
@@ -120,7 +124,7 @@ const withApp = (
           [
             context
               .runCli(["destroy", "--yes", "--volumes", "--format=json"], { timeoutMs })
-              .pipe(Effect.map((result) => expect(result.exitCode, JSON.stringify(result)).toBe(0))),
+              .pipe(Effect.map((result) => expect(result.exitCode, diagnostic(context, result)).toBe(0))),
           ],
           true,
         );
@@ -181,8 +185,8 @@ live(
       Effect.gen(function* () {
         yield* writeLandofile(context, name, { jobExit: 41 });
         const failed = yield* start(context);
-        expect(failed.exitCode, failed.stderr).toBe(1);
-        expect(decodeResultFrameEnvelope(failed.stdout)).toMatchObject({
+        expect(failed.exitCode, diagnostic(context, failed)).toBe(1);
+        expect(decodeResultFrameEnvelope(failed.stdout), diagnostic(context, failed)).toMatchObject({
           ok: false,
           error: { _tag: "ServiceStartError", details: { dependencyExit: { service: "job", exitCode: 41 } } },
         });
@@ -195,17 +199,17 @@ live(
           },
           query(context, "master", `SELECT CASE WHEN DB_ID(N'${database}') IS NULL THEN 0 ELSE 1 END;`),
         );
-        expect(absent.result.outcome, absent.last?.value.stderr).toBe("green");
-        expect(absent.last?.value.stdout.trim()).toBe("0");
+        expect(absent.result.outcome, diagnostic(context, failed, absent.last?.value)).toBe("green");
+        expect(absent.last?.value.stdout.trim(), diagnostic(context, failed, absent.last?.value)).toBe("0");
 
         yield* writeLandofile(context, name, { jobExit: 0 });
         const retry = yield* start(context);
-        expect(retry.exitCode, retry.stderr).toBe(0);
-        expect(decodeResultFrameEnvelope(retry.stdout).ok).toBe(true);
+        expect(retry.exitCode, diagnostic(context, retry)).toBe(0);
+        expect(decodeResultFrameEnvelope(retry.stdout).ok, diagnostic(context, retry)).toBe(true);
         expect(yield* runningDatabase(read, name)).toEqual(before);
         const login = yield* query(context, database, "SELECT DB_NAME();");
-        expect(login.exitCode, login.stderr).toBe(0);
-        expect(login.stdout.trim()).toBe(database);
+        expect(login.exitCode, diagnostic(context, retry, login)).toBe(0);
+        expect(login.stdout.trim(), diagnostic(context, retry, login)).toBe(database);
       }),
     ),
   2 * timeoutMs + 270_000,
@@ -220,7 +224,7 @@ live(
         const since = Math.floor((yield* Clock.currentTimeMillis) / 1000);
         const refused = yield* start(context);
         const envelope = decodeResultFrameEnvelope(refused.stdout);
-        expect(envelope).toMatchObject({
+        expect(envelope, diagnostic(context, refused)).toMatchObject({
           ok: false,
           error: {
             _tag: "ServiceStartError",
@@ -230,14 +234,14 @@ live(
             remediation: expect.stringContaining("`creds.database` under `services.db`"),
           },
         });
-        expect(refused.exitCode, refused.stderr).toBe(1);
+        expect(refused.exitCode, diagnostic(context, refused)).toBe(1);
         const events = yield* lifecycleEvents(read, name, since);
-        expect(actionsFor(events, "db"), JSON.stringify(envelope)).toEqual(["create", "start"]);
+        expect(actionsFor(events, "db"), diagnostic(context, refused)).toEqual(["create", "start"]);
         expect(actionsFor(events, "client")).toEqual([]);
 
         yield* writeLandofile(context, name, { database });
         const retry = yield* start(context);
-        expect(retry.exitCode, retry.stderr).toBe(0);
+        expect(retry.exitCode, diagnostic(context, retry)).toBe(0);
         const admitted = yield* lifecycleEvents(read, name, since);
         expect(actionsFor(admitted, "client")).toEqual(["create", "start"]);
       }),

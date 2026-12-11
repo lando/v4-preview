@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { App } from "@lando/sdk/app";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { Context, DateTime, Effect, Layer } from "effect";
+import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Context, Effect, Layer } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { type AppLifecycle, makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
@@ -55,19 +56,13 @@ test("the real lifecycle factory constructs once per runtime behind a test-only 
 test("the real handle factory constructs once per runtime behind a test-only layer", async () => {
   // Given: only the handle's pure plan surface is used, so its captured runtime needs no services.
   const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map());
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("factory-characterization"),
     name: "factory-characterization",
     slug: "factory-characterization",
     root: AbsolutePath.make("/app-factory-characterization"),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-    extensions: {},
-  };
+  });
   const instances: App[] = [];
   const layer = Layer.effect(
     Handle,

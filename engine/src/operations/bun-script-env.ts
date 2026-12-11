@@ -1,7 +1,7 @@
 import type { NormalizedBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import { evaluateInvocationSite, serviceUrlReads } from "@lando/landofile/compiled-sites";
 import { ConfigExpressionError, ToolingCompileError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, type ValidationIssue } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, type ValidationIssue } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -113,7 +113,7 @@ const invalidEnvValue = (tool: string, entry: NormalizedBunShellScript["env"][nu
 export const resolveBunShellScriptEnv = Effect.fnUntraced(function* (input: {
   readonly task: Pick<NormalizedBunShellScript, "name" | "env" | "readsRouteFacts">;
   readonly appRoot: string;
-  readonly plan?: AppPlan | undefined;
+  readonly plan?: AppPlanBase | undefined;
 }) {
   if (input.task.env.length === 0) return {};
   const plan =

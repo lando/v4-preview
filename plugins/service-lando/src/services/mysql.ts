@@ -55,6 +55,10 @@ export const MYSQL_FEATURE_ID = "service-lando.mysql";
 // Read directly by mysqld, even when host AppArmor blocks the image's
 // /etc/my.cnf and its conf.d include directive.
 export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
+// The image client dials this path from /etc/my.cnf. The same AppArmor denial
+// leaves mysqld on its compiled socket, so a catalog launcher Lando owns pins
+// this path unless the author supplied config.server.
+export const MYSQL_CATALOG_SOCKET = "/var/run/mysqld/mysqld.sock";
 
 const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   {
@@ -121,9 +125,18 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
-  if (!processOwned && (serverConfig || (!custom && hasExtraArgs))) {
+  // Official images get a launcher even with no server file and no extraArgs:
+  // the socket flag is what makes the image client path exist when /etc/my.cnf
+  // is unreadable. An authored server file stays the socket source.
+  if (!processOwned && (serverConfig || !custom)) {
+    const pinPort = serverConfig || hasExtraArgs;
+    const pinSocket = !custom && !serverConfig;
     ctx.setCommand(
-      [mysqlFamilyToolNames("mysql", "server")[0], `--port=${port}`],
+      [
+        mysqlFamilyToolNames("mysql", "server")[0],
+        ...(pinPort ? [`--port=${port}`] : []),
+        ...(pinSocket ? [`--socket=${MYSQL_CATALOG_SOCKET}`] : []),
+      ],
       custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS,
     );
   }

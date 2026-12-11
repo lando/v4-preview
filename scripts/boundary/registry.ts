@@ -1,7 +1,9 @@
+import { cliSpawnEnvRule } from "./rules/cli-spawn-env.ts";
 import { effectIdiomsRule } from "./rules/effect-idioms.ts";
 import { envHelperRule } from "./rules/env-helper.ts";
 import { generatedOutputRule } from "./rules/generated-output.ts";
 import { importCycleRule } from "./rules/import-cycle.ts";
+import { invocationCwdRule } from "./rules/invocation-cwd.ts";
 import { machineOutputRule } from "./rules/machine-output.ts";
 import { managedFileRule } from "./rules/managed-file.ts";
 import { networkRule } from "./rules/network.ts";
@@ -51,6 +53,11 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
     rule: importCycleRule,
     seamJustification:
       "Package-DAG controls allowed package direction, not cycles among modules inside an allowed edge.",
+  },
+  {
+    rule: invocationCwdRule,
+    seamJustification:
+      "Package edges cannot ensure invocation-scoped path resolution; direct ambient cwd reads are confined to host ingress and standalone host adapters.",
   },
   {
     rule: machineOutputRule,
@@ -103,6 +110,11 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
   {
     rule: generatedOutputRule,
     seamJustification: "Generated-source placement and banners are file-content conventions.",
+  },
+  {
+    rule: cliSpawnEnvRule,
+    seamJustification:
+      "No package edge decides which environment a test's child process inherits: Bun.spawn and Bun.spawnSync without `env` hand the child the environment from process start, the test preload sets the isolated Lando roots only afterwards, and tests launch the CLI by path rather than importing it. runSource and runProcess in core/test/cli/subprocess-support.ts pass the live environment, but nothing makes a test use them, so the rule refuses a child that runs Lando (the source entry, a compiled `lando`, or a `bun -e` script that calls runCli or builds a Lando runtime) without `env`, and leaves spawns of other programs alone. Delete it once Bun's spawn default follows the live process.env.",
   },
 ] as const satisfies readonly BoundaryRuleRegistration[];
 

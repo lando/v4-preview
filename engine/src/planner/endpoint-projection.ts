@@ -121,9 +121,19 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           .filter((feature) => !substituted.has(feature.id))
           .flatMap((feature) => feature.validation?.handledServiceFields ?? []),
       );
-      for (const field of ["webroot", "consolePort", "uploadDirs", "bucket", "creds"] as const) {
+      for (const field of [
+        "webroot",
+        "consolePort",
+        "uploadDirs",
+        "bucket",
+        "creds",
+        "ini",
+        "allowOverride",
+        "framework",
+      ] as const) {
         if (seed.authoredService[field] === undefined || claims.has(field)) continue;
         if (field === "uploadDirs" && seed.authoredService.uploadDirs?.length === 0) continue;
+        if (field === "ini" && Object.keys(seed.authoredService.ini ?? {}).length === 0) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -148,6 +158,20 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
             message: `Service ${name} sets creds, but nothing in this service uses them.`,
             remediation:
               "Remove creds. Database services, Redis, and phpMyAdmin read them; other services take credentials through their own environment variables.",
+          },
+          ini: {
+            message: `Service ${name} sets ini, but its type does not render INI settings.`,
+            remediation: "Remove ini, or mount your own file with mounts:.",
+          },
+          allowOverride: {
+            message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,
+            remediation:
+              "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration.",
+          },
+          framework: {
+            message: `Service ${name} sets framework, but its type has no framework presets.`,
+            remediation:
+              "Remove framework from this service. Only types with built-in presets (php, python, and ruby) use it.",
           },
         }[field];
         record(

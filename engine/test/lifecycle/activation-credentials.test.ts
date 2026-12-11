@@ -6,14 +6,7 @@ import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mergeFailure, taggedErrorJson } from "@lando/sdk/command-result";
 import { ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  type AppPlan,
-  PortNumber,
-  PortablePath,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
@@ -21,12 +14,17 @@ import {
   type RuntimeProviderShape,
   StateStore,
   type StateStoreShape,
+  physicalVolumeLockKey,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
+import {
+  attemptActivationCredential,
+  boundCredentialAttempt,
+  credentialBudgetMs,
+} from "../../src/lifecycle/activation-credential-attempt.ts";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
 import {
   readCredentialConvergenceFailures,
@@ -36,280 +34,12 @@ import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
+import { makeCredentialClock } from "../../src/operations/database-convergence/credential-clock.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
-import * as Events from "../../src/services/event-service.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
+import { activation } from "./activation-credentials-support.ts";
 import { execUnavailable, mssqlExec } from "./mssql-exec-support.ts";
-
-const activation = (
-  family: "postgres" | "mssql" | "mongodb",
-  options: {
-    readonly userDataRoot?: string;
-    readonly privateFileAccess?: boolean;
-    readonly authorOwned?: boolean;
-    readonly database?: string;
-    readonly password?: string;
-    readonly redaction?: ReturnType<typeof makeRedactionService>;
-    readonly built?: boolean;
-    readonly inspectContainerId?: () => string;
-    readonly stateStore?: (store: StateStoreShape) => StateStoreShape;
-  } = {},
-) => {
-  const store = `${family}-data`;
-  const catalog = {
-    postgres: { image: "postgres:16", mount: "/var/lib/postgresql/data", port: 5432, user: "app_user" },
-    mssql: {
-      image: "mcr.microsoft.com/mssql/server:2022-latest",
-      mount: "/var/opt/mssql",
-      port: 1433,
-      user: "sa",
-    },
-    mongodb: { image: "mongo:7", mount: "/data/db", port: 27017, user: "app_user" },
-  }[family];
-  const { command: _command, sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...base } = web;
-  const db: ServicePlan = {
-    ...base,
-    extensions: options.authorOwned
-      ? {}
-      : {
-          "@lando/core/catalog-database": catalog.image,
-        },
-    type: family,
-    serviceTypeId: family,
-    artifact: {
-      kind: "ref",
-      ref: options.built ? "local/custom-database:fixture" : catalog.image,
-      ...(options.built ? { origin: "build" as const } : {}),
-    },
-    mounts: [
-      {
-        type: "volume",
-        store,
-        target: PortablePath.make(catalog.mount),
-        readOnly: false,
-      },
-    ],
-    endpoints: [],
-    connection: {
-      family,
-      port: PortNumber.make(catalog.port),
-      creds: {
-        user: catalog.user,
-        password: options.password ?? "FixturePassword1!",
-        database: options.database ?? "appdb",
-      },
-    },
-  };
-  const target: AppPlan = {
-    ...plan,
-    stores: [{ name: store, kind: "data", scope: "service" }],
-    services: { [db.name]: db },
-  };
-  const calls = { inspect: 0, volume: 0, exec: 0 };
-  const physical = {
-    nativeName: store,
-    ownerRoot: target.root,
-    generation: "fixture-generation",
-    coordinationKey: "fixture-volume-key",
-    origin: "created" as const,
-  };
-  const provider: RuntimeProviderShape = {
-    ...TestRuntimeProvider,
-    capabilities: { ...TestRuntimeProvider.capabilities, serviceExec: true },
-    inspect: () =>
-      Effect.sync(() => {
-        calls.inspect++;
-        return {
-          app: target.id,
-          appRoot: target.root,
-          providerId: target.provider,
-          service: db.name,
-          containerId: options.inspectContainerId?.() ?? "native-db",
-          status: "running" as const,
-          publications: { status: "unknown" as const },
-        };
-      }),
-    observeBoundVolume: () =>
-      Effect.sync(() => {
-        calls.volume++;
-        return {
-          ref: { app: target.id, store },
-          identity: physical,
-        };
-      }),
-    observeVolume: () => Effect.die("Unbound volume observation is not a credential capability"),
-    locateVolume: () =>
-      Effect.succeed({
-        nativeName: store,
-        coordinationKey: physical.coordinationKey,
-        identity: physical,
-      }),
-    execStream: () => {
-      calls.exec++;
-      return Stream.make(
-        { kind: "stdout" as const, chunk: new TextEncoder().encode("lando-matched\n") },
-        { exitCode: 0 },
-      );
-    },
-  };
-  let warnings = makeCommandWarnings();
-  // Each command invocation collects its own warnings; one collector dedupes a repeat.
-  const nextInvocation = (collector = makeCommandWarnings()) => {
-    warnings = collector;
-    return warnings;
-  };
-  const paths =
-    options.userDataRoot === undefined
-      ? makeLandoPaths()
-      : makeLandoPaths({
-          env: {},
-          sources: { user: false, env: false },
-          userDataRoot: options.userDataRoot,
-          userCacheRoot: join(options.userDataRoot, "cache"),
-          userConfRoot: join(options.userDataRoot, "conf"),
-          systemPluginRoot: join(options.userDataRoot, "plugins"),
-        });
-  const testStore = makeTestStateStore();
-  const stateStore = options.stateStore?.(testStore.service) ?? testStore.service;
-  const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, suppliedStore = stateStore) =>
-    effect.pipe(
-      Effect.provideService(PathsService, paths),
-      Effect.provideService(RedactionService, options.redaction ?? makeRedactionService()),
-      Effect.provideService(StateStore, suppliedStore),
-      Effect.provideService(CommandWarnings, warnings),
-      // The real event service is the invocation's only admission point.
-      Effect.provide(Events.layerRuntime),
-      (effect) =>
-        options.privateFileAccess ? Effect.provide(effect, PrivateFileAccessService.layer) : effect,
-    );
-  const makeWorker = (
-    previousPlan: AppPlan | undefined,
-    execStream = provider.execStream,
-    desiredPlan?: AppPlan,
-  ) =>
-    makeActivationCredentialWorker({
-      plan: target,
-      previousPlan,
-      desiredPlan,
-      provider: { ...provider, execStream },
-      session: {
-        resolveEnvironment: (env) =>
-          Effect.succeed(
-            Object.fromEntries(
-              Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-            ),
-          ),
-      },
-    });
-  const run = (
-    action: "kept" | "started" | "created" | "replaced",
-    execStream = provider.execStream,
-    fresh = false,
-    previousPassword?: string | null,
-  ) => {
-    const previousPlan =
-      previousPassword === null
-        ? undefined
-        : previousPassword === undefined || db.connection === undefined
-          ? target
-          : {
-              ...target,
-              services: {
-                [db.name]: {
-                  ...db,
-                  connection: {
-                    ...db.connection,
-                    creds: { ...db.connection.creds, password: previousPassword },
-                  },
-                },
-              },
-            };
-    return Effect.runPromise(
-      withServices(
-        makeWorker(previousPlan, execStream).pipe(
-          Effect.flatMap((worker) => {
-            if (worker === undefined) return Effect.succeed([]);
-            return worker
-              .finish({
-                changed: action !== "kept",
-                services: { [db.name]: { action } },
-                ...(fresh
-                  ? {
-                      createdVolumes: [
-                        { nativeName: store, ownerRoot: target.root, generation: "fixture-generation" },
-                      ],
-                    }
-                  : {}),
-              })
-              .pipe(Effect.map(({ credentialChanges }) => credentialChanges));
-          }),
-        ),
-      ),
-    );
-  };
-  const gated = (
-    options: {
-      readonly containerId?: string;
-      readonly secondContainerId?: string;
-      readonly coordinationKey?: string;
-      readonly desiredPlan?: AppPlan;
-      readonly previousPlan?: AppPlan;
-      readonly store?: StateStoreShape;
-      readonly execStream?: RuntimeProviderShape["execStream"];
-    } = {},
-  ) =>
-    withServices(
-      Effect.gen(function* () {
-        const worker = yield* makeWorker(options.previousPlan, options.execStream, options.desiredPlan);
-        if (worker === undefined) throw new TypeError("Expected the activation credential worker");
-        const attempts = yield* withPlanVolumeCoordination({
-          plan: target,
-          provider:
-            options.coordinationKey === undefined
-              ? provider
-              : {
-                  ...provider,
-                  locateVolume: () =>
-                    Effect.succeed({ nativeName: store, coordinationKey: options.coordinationKey ?? "" }),
-                },
-          stateStore,
-          body: () =>
-            Effect.forEach(["client-one", "client-two"], (name, index) =>
-              worker.continueHealthyDependency({
-                consumer: ServiceName.make(name),
-                dependency: db.name,
-                containerId:
-                  (index === 1 ? options.secondContainerId : undefined) ?? options.containerId ?? "native-db",
-                createdVolumes: [],
-              }),
-            ),
-        });
-        const { credentialChanges: changes } = yield* worker.finish({
-          changed: false,
-          services: { [db.name]: { action: "kept" } },
-        });
-        return { attempts, changes };
-      }),
-      options.store,
-    );
-  const runGated = (options?: Parameters<typeof gated>[0]) => Effect.runPromise(gated(options));
-  return {
-    run,
-    runGated,
-    gated,
-    calls,
-    warnings,
-    nextInvocation,
-    db,
-    target,
-    provider,
-    withServices,
-    stateStore,
-    testStore,
-  };
-};
 
 test("initializes a kept standalone catalog database after an unrecorded failed first apply", async () => {
   const { run, calls } = activation("postgres");
@@ -322,17 +52,18 @@ test.each(["continuation", "exec", "volume-binding", "paths", "redaction"] as co
   async (missing) => {
     const fixture = activation("postgres");
     const client = ServiceName.make("client");
-    const target: AppPlan = {
+    const target: AppPlan = makeAppPlanFixture({
       ...fixture.target,
       services: {
         ...fixture.target.services,
-        [client]: {
+        [client]: makeServicePlanFixture({
           ...web,
           name: client,
           dependsOn: [{ service: fixture.db.name, condition: "service_healthy", required: true }],
-        },
+        }),
       },
-    };
+      primaryService: fixture.target.primaryService,
+    });
     const { observeBoundVolume, healthyDependencyContinuation, ...unbound } = fixture.provider;
     let applied = false;
     const provider = await Effect.runPromise(
@@ -806,7 +537,9 @@ test("waits for the final MongoDB listener before inspecting the root catalog", 
       }
       if (listenerChecks < 2) prematureCatalogReads++;
       const script = options.env?.LANDO_MONGO_EVAL ?? "";
-      return reply(script.includes("ping:1") ? "{ ok: 1 }\n" : "1\n");
+      return reply(
+        script.includes("ping:1") ? "{ ok: 1 }\n" : script.includes("usersInfo") ? "user:1\n" : "1\n",
+      );
     },
     true,
   );
@@ -832,25 +565,49 @@ test.each([false, true])(
           ...(acknowledged ? { verificationResponse: pending } : { writeResponse: pending }),
         };
         const exec = mssqlExec(state);
-        let delayed = 0;
+        const slow = yield* Deferred.make<void>();
+        const beforeWrite = yield* Deferred.make<void>();
+        const write = yield* Deferred.make<void>();
+        let calls = 0;
         const attempt = yield* Effect.forkChild(
           gated({
             execStream: (target, command) => {
-              if (delayed++ >= 2) return exec(target, command);
-              return Stream.unwrap(
-                Deferred.succeed(preflight, undefined).pipe(
-                  Effect.andThen(Effect.sleep("10 seconds")),
-                  Effect.as(exec(target, command)),
-                ),
-              );
+              // The first answer arrives only when the test moves the clock, and the write starts
+              // after another gap, so the family budget must be measured from the answer.
+              const index = calls++;
+              if (index === 0)
+                return Stream.unwrap(
+                  Deferred.succeed(preflight, undefined).pipe(
+                    Effect.andThen(Deferred.await(slow)),
+                    Effect.as(exec(target, command)),
+                  ),
+                );
+              if (index >= 2)
+                return Stream.unwrap(
+                  Deferred.succeed(beforeWrite, undefined).pipe(
+                    Effect.andThen(Deferred.await(write)),
+                    Effect.as(exec(target, command)),
+                  ),
+                );
+              return exec(target, command);
             },
           }),
         );
         yield* Deferred.await(preflight);
+        // The answer lands with the clock at 10 seconds: the family budget starts from there.
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.succeed(slow, undefined);
+        yield* Deferred.await(beforeWrite);
         yield* TestClock.adjust("20 seconds");
+        yield* Deferred.succeed(write, undefined);
         yield* Deferred.await(wrote);
-        yield* TestClock.adjust("12 seconds");
+        // 31 seconds after the answer the budget has not expired, even though 41 seconds have
+        // passed since the attempt opened.
+        yield* TestClock.adjust("11 seconds");
+        const pendingAfterAnswer = attempt.pollUnsafe() === undefined;
+        yield* TestClock.adjust("2 seconds");
         const { attempts } = yield* Fiber.join(attempt);
+        expect(pendingAfterAnswer).toBe(true);
         expect(state.databaseExists).toBe(true);
         expect(taggedErrorJson(attempts[0])).toMatchObject({
           _tag: "ServiceStartError",
@@ -864,6 +621,90 @@ test.each([false, true])(
     );
   },
 );
+
+test("a post-answer budget replaces a startup sleep that was set later", async () => {
+  const { gated } = activation("mssql");
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const tick = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+      const gate = yield* Deferred.make<void>();
+      const wrote = yield* Deferred.make<void>();
+      const pending = Stream.unwrap(Deferred.succeed(wrote, undefined).pipe(Effect.as(Stream.never)));
+      const exec = mssqlExec({ databaseExists: false, writeResponse: pending });
+      let answering = false;
+      let refusals = 0;
+      let calls = 0;
+      let atWrite = false;
+      const attempt = yield* Effect.forkChild(
+        gated({
+          execStream: (target, options) => {
+            if (!answering) {
+              refusals++;
+              return sqlcmdReply(sqlServerLoginTimeout);
+            }
+            // The proof and the catalog read answer at once; everything after them is the write
+            // path, which the test starts late enough that the client's own call bound outlives
+            // the credential budget.
+            if (calls++ < 2) return exec(target, options);
+            atWrite = true;
+            return Stream.unwrap(
+              Deferred.succeed(wrote, undefined).pipe(
+                Effect.andThen(Deferred.await(gate)),
+                Effect.as(exec(target, options)),
+              ),
+            );
+          },
+        }),
+      );
+      const advanceTo = Effect.fnUntraced(function* (target: number) {
+        for (let step = 0; step < 600; step++) {
+          if ((yield* Clock.currentTimeMillis) >= target) return;
+          yield* tick;
+          yield* TestClock.adjust("100 millis");
+        }
+      });
+      // Startup refusals run past the 32 s family budget while the 120 s ceiling is armed.
+      for (let step = 0; step < 600 && refusals < 140; step++) {
+        yield* tick;
+        yield* TestClock.adjust("250 millis");
+      }
+      expect(refusals).toBeGreaterThanOrEqual(140);
+      expect(yield* Clock.currentTimeMillis).toBeGreaterThan(32_000);
+      expect(attempt.pollUnsafe()).toBeUndefined();
+      // One real answer, then a write that starts 20 seconds later and never finishes.
+      answering = true;
+      for (let step = 0; step < 40 && !atWrite; step++) {
+        yield* tick;
+        yield* TestClock.adjust("250 millis");
+      }
+      if (!atWrite) throw new TypeError("The answer never reached the write");
+      const answeredAt = yield* Clock.currentTimeMillis;
+      yield* advanceTo(answeredAt + 20_000);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.await(wrote);
+      // The family budget starts at the answer, so 31 seconds later the attempt is still pending
+      // even though `expiry` had been sleeping until the far away startup ceiling.
+      yield* advanceTo(answeredAt + 31_000);
+      const pendingAfterAnswer = attempt.pollUnsafe() === undefined;
+      for (let step = 0; step < 100 && attempt.pollUnsafe() === undefined; step++) {
+        yield* tick;
+        yield* TestClock.adjust("100 millis");
+      }
+      if (attempt.pollUnsafe() === undefined) throw new TypeError("The attempt never expired");
+      const settledAt = yield* Clock.currentTimeMillis;
+      const { attempts } = yield* Fiber.join(attempt);
+      expect(pendingAfterAnswer).toBe(true);
+      expect(settledAt - answeredAt).toBeGreaterThanOrEqual(32_000);
+      expect(settledAt - answeredAt).toBeLessThan(33_000);
+      // The answer's own budget, not the startup ceiling the clock had been sleeping on.
+      expect(settledAt).toBeLessThan(120_000);
+      expect(taggedErrorJson(attempts[0])).toMatchObject({
+        _tag: "ServiceStartError",
+        details: { reason: "timeout-after-mutation", mutation: "possible" },
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
 
 test("converges after a transient preflight exec failure", async () => {
   const { run, warnings } = activation("mssql");
@@ -881,6 +722,369 @@ test("converges after a transient preflight exec failure", async () => {
   expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).not.toContain(
     "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
   );
+});
+
+test.each([
+  { dispatched: false, retried: true, expected: { kind: "verified" } },
+  {
+    dispatched: true,
+    retried: false,
+    expected: { kind: "failed", failure: { reason: "apply", kind: "transient", mutation: "possible" } },
+  },
+] as const)(
+  "a transient refusal of a read is retried only while no write was dispatched (dispatched: $dispatched)",
+  async ({ dispatched, retried, expected }) => {
+    const { target, db, provider, withServices } = activation("mssql");
+    if (db.connection === undefined) throw new TypeError("Expected the fixture connection");
+    const desired = db.connection;
+    const exec = mssqlExec({ databaseExists: false });
+    let refused = 0;
+    const attempt = await Effect.runPromise(
+      withServices(
+        Effect.gen(function* () {
+          const clock = yield* makeCredentialClock({
+            budgetMs: credentialBudgetMs("mssql"),
+            startupBudgetMs: 120_000,
+          });
+          return yield* boundCredentialAttempt({
+            providerId: provider.id,
+            clock,
+            work: (evidence) =>
+              Effect.gen(function* () {
+                // The read below is the first exec this attempt makes; only the evidence differs.
+                if (dispatched)
+                  yield* evidence.run(
+                    Effect.succeed({ stdout: "", stderr: "", exitCode: 1, state: "unverified" }),
+                  );
+                return yield* attemptActivationCredential({
+                  plan: target,
+                  service: db,
+                  provider: {
+                    ...provider,
+                    execStream: (execTarget, options) => {
+                      if (refused++ === 0) return sqlcmdReply(sqlServerLoginTimeout);
+                      return exec(execTarget, options);
+                    },
+                  },
+                  desired,
+                  session: resolvingSession,
+                  adminSeedRoot: "/nonexistent",
+                  mutationEvidence: evidence,
+                  clock,
+                });
+              }),
+          });
+        }),
+      ),
+    );
+
+    expect(attempt).toMatchObject(expected);
+    expect(refused > 1).toBe(retried);
+  },
+);
+
+test("a failed read while verifying acknowledged writes reports the verify phase", async () => {
+  const { run, warnings } = activation("mssql");
+  const state = {
+    databaseExists: false,
+    verificationResponse: sqlcmdReply(
+      "Sqlcmd: Error: Internal error at ReadAndHandleColumnData (Reason: Error reading column data).",
+    ),
+  };
+  await run("created", mssqlExec(state));
+
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE" },
+    {
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: { reason: "verify", mutation: "partial", completed: "database" },
+    },
+  ]);
+});
+
+const sqlcmdReply = (stderr: string, exitCode = 1) =>
+  Stream.make({ kind: "stderr" as const, chunk: new TextEncoder().encode(`${stderr}\n`) }, { exitCode });
+const sqlServerLoginTimeout =
+  "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired.\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : TCP Provider: Error code 0x2749.";
+const notReadyAdvice = "The database did not accept connections in time.";
+
+/**
+ * Drives the probe's retry delays under the test clock until the gated start settles, and reports
+ * the virtual milliseconds it took, which is what the credential clocks measure.
+ */
+const settleUnderTestClock = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(effect);
+    // Give host I/O such as stdin reads and cold module loads a real tick before each clock step.
+    for (let step = 0; step < 8_000 && fiber.pollUnsafe() === undefined; step++) {
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+      yield* TestClock.adjust("100 millis");
+    }
+    if (fiber.pollUnsafe() === undefined) throw new TypeError("The gated start did not settle");
+    return { value: yield* Fiber.join(fiber), elapsedMs: yield* Clock.currentTimeMillis };
+  }).pipe(Effect.provide(TestClock.layer()));
+
+test("retries a SQL Server login timeout in the checks apply repeats before its first write", async () => {
+  const { run, warnings, calls } = activation("mssql");
+  const state = { databaseExists: false };
+  const exec = mssqlExec(state);
+  let refused = 0;
+  const changes = await run("created", (target, options) => {
+    // The second inspection is the target revalidation that opens `apply`.
+    if (calls.inspect === 2 && refused === 0) {
+      refused++;
+      return sqlcmdReply(sqlServerLoginTimeout);
+    }
+    return exec(target, options);
+  });
+
+  expect(refused).toBe(1);
+  expect(state.databaseExists).toBe(true);
+  expect(changes).toEqual([{ service: "web", family: "mssql", changedMembers: ["database"] }]);
+  expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).not.toContain(
+    "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+  );
+});
+
+test("retries a SQL Server database that is still recovering until its login opens it", async () => {
+  const { run, warnings } = activation("mssql");
+  const exec = mssqlExec({ databaseExists: true });
+  let recovering = 1;
+  const changes = await run("started", (target, options) => {
+    if (options.command.includes("appdb") && recovering > 0) {
+      recovering--;
+      return sqlcmdReply(
+        "Msg 922, Level 14, State 1, Server db, Line 1\nDatabase 'appdb' is being recovered. Waiting until recovery is finished.",
+      );
+    }
+    return exec(target, options);
+  });
+
+  expect(recovering).toBe(0);
+  expect(changes).toEqual([]);
+  expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual([
+    "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
+  ]);
+});
+
+test("never retries after a credential write was dispatched", async () => {
+  const state = { databaseExists: false };
+  let creates = 0;
+  const { run, warnings, calls } = activation("mssql", { inspectExited: () => state.databaseExists });
+  const exec = mssqlExec(state);
+  await run("created", (target, options) => {
+    if (options.command.includes("master") && state.databaseExists === false) {
+      return Stream.unwrap(
+        Effect.sync(() => {
+          const before = state.databaseExists;
+          const reply = exec(target, options);
+          return reply.pipe(
+            Stream.ensuring(
+              Effect.sync(() => {
+                if (!before && state.databaseExists) creates++;
+              }),
+            ),
+          );
+        }),
+      );
+    }
+    return exec(target, options);
+  });
+
+  expect(creates).toBe(1);
+  // Prepare, apply's revalidation, the write's own check, then verification.
+  expect(calls.inspect).toBe(4);
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE" },
+    {
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: { reason: "not-running", mutation: "partial", completed: "database" },
+    },
+  ]);
+});
+
+test("keeps retrying an unanswered database past one retry window until it answers", async () => {
+  const { gated } = activation("postgres");
+  let refusals = 0;
+  const reply = (stdout: string, exitCode = 0) =>
+    Stream.make({ kind: "stdout" as const, chunk: new TextEncoder().encode(stdout) }, { exitCode });
+  const { value, elapsedMs } = await Effect.runPromise(
+    settleUnderTestClock(
+      gated({
+        execStream: (_target, options) => {
+          if (options.command.some((arg) => arg.includes("lando-matched")))
+            return refusals++ < 40 ? reply("", 2) : reply("lando-matched\n");
+          return reply("", 2);
+        },
+      }),
+    ),
+  );
+
+  expect(refusals).toBe(41);
+  // 41 attempts at the 250 ms pace outlast PostgreSQL's 8 s window, so nothing but the clock ended it.
+  expect(elapsedMs).toBeGreaterThan(8_000);
+  expect(value.attempts).toEqual([undefined, undefined]);
+});
+
+test("reports readiness advice when SQL Server never accepts a login in time", async () => {
+  const { gated, warnings, db } = activation("mssql");
+  let tries = 0;
+  const { value, elapsedMs } = await Effect.runPromise(
+    settleUnderTestClock(
+      gated({
+        execStream: () => {
+          tries++;
+          return sqlcmdReply(sqlServerLoginTimeout);
+        },
+      }),
+    ),
+  );
+
+  // Nothing ever answered, so the readiness-supervisor bound ends the attempt, not a member count.
+  expect(tries).toBeGreaterThan(60);
+  expect(elapsedMs).toBeGreaterThanOrEqual(120_000);
+  const attempts = value.attempts;
+  expect(taggedErrorJson(attempts[0])).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { dependency: db.name, reason: "timeout", mutation: "none" },
+    remediation: expect.stringContaining(notReadyAdvice),
+  });
+  expect(attempts[0]?.remediation).not.toContain("authentication");
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE" },
+    {
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      remediation: expect.stringContaining(notReadyAdvice),
+      context: { reason: "timeout", mutation: "none" },
+    },
+  ]);
+});
+
+test("keeps retrying a SQL Server that only says it is still starting, past the old window", async () => {
+  const { gated } = activation("mssql");
+  const state = { databaseExists: false };
+  const exec = mssqlExec(state);
+  let refused = 0;
+  // Faster refusals than the family window allowed before, and more of them than its attempt cap.
+  const { value, elapsedMs } = await Effect.runPromise(
+    settleUnderTestClock(
+      gated({
+        execStream: (target, options) => {
+          if (refused >= 100) return exec(target, options);
+          refused++;
+          return sqlcmdReply(sqlServerLoginTimeout);
+        },
+      }),
+    ),
+  );
+
+  expect(refused).toBe(100);
+  expect(elapsedMs).toBeGreaterThan(24_000);
+  expect(state.databaseExists).toBe(true);
+  expect(value.attempts).toEqual([undefined, undefined]);
+});
+
+test("still reports a wrong SQL Server password as an authentication failure", async () => {
+  const { gated, db } = activation("mssql");
+  const { value, elapsedMs } = await Effect.runPromise(
+    settleUnderTestClock(
+      gated({
+        execStream: (_target, options) => {
+          // One stream per client session: the refusal, plus the wrapper's own recovered verdict
+          // that says this is a real rejection rather than a boot still recovering.
+          const nonce = options.command[3] === "lando-mssql-client" ? options.command[4] : undefined;
+          const diagnostic =
+            "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..";
+          return sqlcmdReply(nonce === undefined ? diagnostic : `${diagnostic}\n${nonce}=1`);
+        },
+      }),
+    ),
+  );
+
+  const attempts = value.attempts;
+  expect(taggedErrorJson(attempts[0])).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { dependency: db.name, reason: "admin-password-required" },
+    remediation: expect.stringContaining("Restore the previous working credentials"),
+  });
+  expect(attempts[0]?.remediation).not.toContain(notReadyAdvice);
+  expect(attempts[0]?.details).not.toHaveProperty("kind");
+  // The server answered, so the family window ends the retries well inside the activation budget.
+  expect(elapsedMs).toBeGreaterThan(8_000);
+  expect(elapsedMs).toBeLessThan(32_000);
+});
+
+test.each([
+  [
+    "a credential reference that does not resolve",
+    { resolveEnvironment: () => Effect.succeed({}) },
+    "Check the database service's `creds` references",
+    "credential-reference",
+  ],
+  [
+    "a database name SQL Server cannot represent",
+    { database: "d".repeat(200) },
+    "Correct the database service's `creds`",
+    "credential-config",
+  ],
+  [
+    "a database volume lock held elsewhere",
+    {
+      stateStore: (store: StateStoreShape): StateStoreShape => ({
+        ...store,
+        withLock: (key, body, lockOptions) =>
+          key === physicalVolumeLockKey("fixture-volume-key")
+            ? Effect.fail(
+                new StateStoreError({
+                  reason: "lock",
+                  operation: "lock",
+                  lockFailure: "timeout",
+                  remediation: "Wait for the lock holder.",
+                }),
+              )
+            : store.withLock(key, body, lockOptions),
+      }),
+    },
+    "Another Lando operation may be holding the database volume.",
+    "volume-lock",
+  ],
+] as const)("advises on %s instead of authentication", async (_case, options, advice, kind) => {
+  const { run, warnings } = activation("mssql", options);
+  await run("created", mssqlExec({ databaseExists: false }));
+
+  const failed = (await Effect.runPromise(warnings.list)).find(
+    ({ code }) => code === "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+  );
+  expect(failed?.remediation).toContain(advice);
+  expect(failed?.remediation).not.toContain("authentication");
+  expect(failed?.context).toMatchObject({ kind });
+});
+
+test("keeps observing a custom database that refuses connections until the window closes", async () => {
+  const { runEffect, warnings } = activation("postgres", { built: true });
+  let checks = 0;
+  await Effect.runPromise(
+    settleUnderTestClock(
+      runEffect("started", () =>
+        Stream.make(
+          {
+            kind: "stderr" as const,
+            chunk: new TextEncoder().encode(
+              ++checks <= 12
+                ? 'psql: error: connection to server at "10.89.0.2", port 5432 failed: Connection refused\n'
+                : 'psql: error: connection to server at "10.89.0.2", port 5432 failed: FATAL:  password authentication failed for user "app_user"\n',
+            ),
+          },
+          { exitCode: 2 },
+        ),
+      ),
+    ),
+  );
+
+  expect(checks).toBe(13);
+  expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual([
+    "LANDO_DATABASE_CREDENTIALS_REJECTED",
+  ]);
 });
 
 const systemDatabaseRemediation =
@@ -1018,20 +1222,21 @@ test("rewrites a corrupt retry record with a system database refused on the kept
 /** The fixture app plus a second catalog database, `db2`, with storage of its own. */
 const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => {
   const db2 = ServiceName.make("db2");
-  return {
+  return makeAppPlanFixture({
     ...fixture.target,
     stores: [...fixture.target.stores, { name: "db2-data", kind: "data", scope: "service" }],
     services: {
       ...fixture.target.services,
-      [db2]: {
+      [db2]: makeServicePlanFixture({
         ...fixture.db,
         name: db2,
         mounts: fixture.db.mounts.map((mount) =>
           mount.type === "volume" ? { ...mount, store: "db2-data" } : mount,
         ),
-      },
+      }),
     },
-  };
+    primaryService: fixture.target.primaryService,
+  });
 };
 
 const resolvingSession = {
@@ -1042,6 +1247,90 @@ const resolvingSession = {
       ),
     ),
 };
+
+test("a cold database does not spend the shared activation budget of its sibling", async () => {
+  const fixture = activation("mssql");
+  const whole = withSecondDatabase(fixture);
+  const db2 = ServiceName.make("db2");
+  const storeOf = (service: ServiceName) =>
+    whole.services[service]?.mounts.find((mount) => mount.type === "volume")?.store ?? "unbound";
+  const identity = (store: string) => ({
+    nativeName: store,
+    ownerRoot: whole.root,
+    generation: "fixture-generation",
+    coordinationKey: `${store}-key`,
+    origin: "created" as const,
+  });
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const cold = yield* Deferred.make<void>();
+      const exec = mssqlExec({ databaseExists: true });
+      const provider: RuntimeProviderShape = {
+        ...fixture.provider,
+        inspect: (target) =>
+          fixture.provider.inspect(target).pipe(Effect.map((info) => ({ ...info, service: target.service }))),
+        locateVolume: (ref) =>
+          Effect.succeed({
+            nativeName: ref.store,
+            coordinationKey: `${ref.store}-key`,
+            identity: identity(ref.store),
+          }),
+        observeBoundVolume: (target) =>
+          Effect.sync(() => {
+            const store = storeOf(target.service);
+            return { ref: { app: whole.id, store }, identity: identity(store) };
+          }),
+        execStream: (target, options) => {
+          // The first cold server answers only when the test releases it, well past the budget.
+          const coldOnce = target.service === fixture.db.name;
+          if (!coldOnce) return exec(target, options);
+          return Stream.unwrap(
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(cold)),
+              Effect.as(exec(target, options)),
+            ),
+          );
+        },
+      };
+      const running = yield* Effect.forkChild(
+        fixture.withServices(
+          Effect.gen(function* () {
+            const worker = yield* makeActivationCredentialWorker({
+              plan: whole,
+              previousPlan: whole,
+              provider,
+              session: resolvingSession,
+            });
+            if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+            return yield* withPlanVolumeCoordination({
+              plan: whole,
+              provider,
+              stateStore: fixture.stateStore,
+              body: () =>
+                Effect.forEach([fixture.db.name, db2], (dependency) =>
+                  worker.continueHealthyDependency({
+                    consumer: ServiceName.make("client"),
+                    dependency,
+                    containerId: "native-db",
+                    createdVolumes: [],
+                  }),
+                ),
+            });
+          }),
+        ),
+      );
+      yield* Deferred.await(started);
+      // A cold server that takes 100 seconds, far past the 32 second shared budget.
+      yield* TestClock.adjust("100 seconds");
+      yield* Deferred.succeed(cold, undefined);
+      const attempts = yield* Fiber.join(running);
+      const elapsedMs = yield* Clock.currentTimeMillis;
+      expect(elapsedMs).toBeGreaterThanOrEqual(100_000);
+      expect(attempts).toEqual([undefined, undefined]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
 
 test("keeps an unselected catalog database pending when a selected start rebuilds a corrupt record", async () => {
   const fixture = activation("postgres");
@@ -1157,17 +1446,18 @@ test.each([
 test("retries a kept database after a credential gate refused its consumer", async () => {
   const fixture = activation("mssql");
   const client = ServiceName.make("client");
-  const target: AppPlan = {
+  const target: AppPlan = makeAppPlanFixture({
     ...fixture.target,
     services: {
       ...fixture.target.services,
-      [client]: {
+      [client]: makeServicePlanFixture({
         ...web,
         name: client,
         dependsOn: [{ service: fixture.db.name, condition: "service_healthy", required: true }],
-      },
+      }),
     },
-  };
+    primaryService: fixture.target.primaryService,
+  });
   const provider = await Effect.runPromise(
     prepareProvider({
       ...fixture.provider,
@@ -1237,6 +1527,18 @@ test("fails a gated start on a SQL Server system database with name guidance", a
     })),
   );
 });
+
+test.each(["RECOVERING", "ONLINE", "922", "18401"] as const)(
+  "waits for SQL Server database recovery (%s) after creation before releasing required consumers",
+  async (catalogState) => {
+    const { runGated } = activation("mssql");
+    const state = { databaseExists: false, recovery: { remaining: 1, creates: 0, state: catalogState } };
+    const { attempts } = await runGated({ execStream: mssqlExec(state) });
+
+    expect(attempts).toEqual([]);
+    expect(state.recovery).toEqual({ remaining: 0, creates: 1, state: catalogState });
+  },
+);
 
 test("does not retry when the provider loses the response to a database write", async () => {
   const { runGated, calls, warnings, db } = activation("mssql");

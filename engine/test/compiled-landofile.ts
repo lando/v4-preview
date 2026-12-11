@@ -3,7 +3,8 @@ import { type LandofileProvenance, provenanceOf } from "@lando/landofile/provena
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import type { ProviderCapabilities } from "@lando/sdk/schema";
 import { AbsolutePath, type LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
-import type { AppPlanner } from "@lando/sdk/services";
+import { AppPlanner } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { type Context, Effect } from "effect";
 
 /** Only for already-decoded literal fixtures; authored expressions use compileTestLandofile. */
@@ -31,7 +32,8 @@ export const planTestLandofile = (
   capabilities: ProviderCapabilities,
 ) =>
   compileTestLandofile(document, provenanceOf(document)?.appRoot ?? process.cwd()).pipe(
-    Effect.flatMap((compiled) => planner.plan(compiled, capabilities)),
+    Effect.flatMap((compiled) => planWithCapabilities(compiled, capabilities)),
+    Effect.provideService(AppPlanner, planner),
   );
 
 export const planLiteralTestLandofile = (
@@ -39,7 +41,7 @@ export const planLiteralTestLandofile = (
   document: LandofileShape & { readonly stage?: never },
   capabilities: ProviderCapabilities,
 ) =>
-  planner.plan(
+  planWithCapabilities(
     literalTestLandofile(document, provenanceOf(document)?.appRoot ?? process.cwd()),
     capabilities,
-  );
+  ).pipe(Effect.provideService(AppPlanner, planner));

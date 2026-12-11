@@ -17,7 +17,6 @@ export const source = {
       web: { type: "nginx", backend: "appserver", webroot: ".", routes: defaultRoutes },
       appserver: {
         type: "php:{{ recipe.php }}",
-        framework: "none",
         via: "fpm",
         webroot: ".",
         depends_on: ["database"],
@@ -26,7 +25,5 @@ export const source = {
     },
     tooling: { composer: composerTool, "create-project": createProjectTool, php: phpTool },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." }],
 } as const satisfies RecipeSource;

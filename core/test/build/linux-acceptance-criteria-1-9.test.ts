@@ -52,7 +52,7 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
       if (isLinuxX64) {
         await expectPassingSpotCheck(
           "core/test/build/compile.test.ts",
-          "uses bytecode for the canonical compiled entry",
+          "compiles through the packaged wrapper without a post-processing step",
         );
       }
     },

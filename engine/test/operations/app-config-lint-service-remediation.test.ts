@@ -6,8 +6,8 @@ import { makeLandoPaths } from "@lando/paths";
 import { ServiceFeatureError, ServiceTypeError } from "@lando/sdk/errors";
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ValidationIssue } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
@@ -103,9 +103,7 @@ describe.each(["type", "feature"] as const)("service %s remediation", (kind) => 
           if (snapshot.resolved === undefined) throw new Error("Expected resolved Landofile");
           const landofile = snapshot.resolved;
           const result = await Effect.runPromise(
-            Effect.flatMap(AppPlanner, (planner) =>
-              planner.plan(landofile, TestRuntimeProvider.capabilities),
-            ).pipe(
+            planWithCapabilities(landofile, TestRuntimeProvider.capabilities).pipe(
               Effect.result,
               Effect.provide(Planner.layer),
               Effect.provideService(PathsService, makeLandoPaths()),

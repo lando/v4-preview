@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { plugin } from "@lando/lando4";
 import { Effect, Result } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../src/recipes/init-pipeline/files.ts";
-import { containsSecretValue } from "../../src/recipes/init-pipeline/secrets.ts";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
@@ -63,66 +62,11 @@ test("returns bytes when a static source is valid UTF-8", async () => {
   // When acquiring it.
   const content = await readAuxiliaryScaffoldContent({
     sourceRoot,
-    appName: "app",
     file: { src: "text", dest: "text" },
   });
   // Then the prepared value is the exact byte sequence.
   expect(content).toBeInstanceOf(Uint8Array);
   expect(content).toEqual(bytes);
-});
-
-test("rejects invalid UTF-8 when an asset is explicitly a template", async () => {
-  // Given malformed template bytes on disk.
-  const sourceRoot = await temporary();
-  await Bun.write(join(sourceRoot, "template"), new Uint8Array([0xc3, 0x28]));
-  // When the template is acquired, then decoding fails rather than replacing bytes.
-  expect(
-    readAuxiliaryScaffoldContent({
-      sourceRoot,
-      appName: "app",
-      file: { src: "template", dest: "text", template: true },
-    }),
-  ).rejects.toThrow(TypeError);
-});
-
-test.each(["key", "päss🔐"])("finds raw secret %s inside invalid UTF-8", (secret) => {
-  // Given secret UTF-8 bytes surrounded by malformed sequences.
-  const bytes = new Uint8Array([0xff, 0, ...new TextEncoder().encode(secret), 0xfe]);
-  // When scanning opaque bytes, then the secret is detected.
-  expect(containsSecretValue([secret], bytes)).toBe(true);
-});
-
-test("does not match secret bytes outside a Uint8Array view", () => {
-  // Given a subview excluding the secret in its backing buffer.
-  const bytes = new TextEncoder().encode("secret-safe").subarray(7);
-  // When scanning, then only the view's bytes participate.
-  expect(containsSecretValue(["secret"], bytes)).toBe(false);
-});
-
-test("renders supplied template bytes without interpreting the substituted app name", async () => {
-  // Given a UTF-8 template with a BOM and an app name containing replacement syntax.
-  const bytes = new TextEncoder().encode("\ufeff{{ app.name }} / {{ app.name }}\r\n");
-  // When the explicit template is rendered.
-  const content = await readAuxiliaryScaffoldContent({
-    appName: "${PORT}-$&",
-    file: { src: "embedded", dest: "text", template: true },
-    contentSource: async () => bytes,
-  });
-  // Then substitutions are literal, with the BOM and newline preserved.
-  expect(content).toBe("\ufeff${PORT}-$& / ${PORT}-$&\r\n");
-});
-
-test("rejects invalid UTF-8 from a supplied template", async () => {
-  // Given a byte supplier with a truncated UTF-8 sequence.
-  const contentSource = async () => new Uint8Array([0xf0, 0x9f]);
-  // When it is explicitly templated, then acquisition fails closed.
-  expect(
-    readAuxiliaryScaffoldContent({
-      appName: "app",
-      file: { src: "embedded", dest: "text", template: true },
-      contentSource,
-    }),
-  ).rejects.toThrow(TypeError);
 });
 
 test("writes prepared bytes after their original source has disappeared", async () => {
@@ -150,9 +94,9 @@ test("writes prepared bytes after their original source has disappeared", async 
 });
 
 test("refuses raw secret bytes before creating the destination's parents", async () => {
-  // Given invalid UTF-8 surrounding an init-only secret.
+  // Given invalid UTF-8 surrounding an invalid raw secret answer.
   const appRoot = await temporary();
-  const content = new Uint8Array([0xff, ...new TextEncoder().encode("hidden"), 0xfe]);
+  const content = new Uint8Array([0xff, ...new TextEncoder().encode("RAW_SECRET_HIDDEN"), 0xfe]);
   const sourceRoot = await temporary();
   await Bun.write(join(sourceRoot, "asset"), content);
   const compiled = await compileTestSource(
@@ -160,15 +104,17 @@ test("refuses raw secret bytes before creating the destination's parents", async
       ...testSource,
       files: [{ src: "asset", dest: "nested/asset" }],
       options: {
-        token: { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } },
+        token: {
+          type: { kind: "secret" },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
+        },
       },
-      postInit: [{ type: "command", cmd: "app:config:translate", stdin: { prompt: "token" } }],
     },
     sourceRoot,
   );
   const loader = plugin.configTranslators?.get("lando4");
   if (loader === undefined) throw new Error("Missing encoder");
-  // When the prepared bytes reach the final write guard, then no content is published.
+  // When the answer is translated, it is rejected before publication.
   const result = await Effect.runPromise(
     Effect.result(
       prepareRecipeInit({
@@ -176,11 +122,11 @@ test("refuses raw secret bytes before creating the destination's parents", async
         appRoot,
         appName: "prepared",
         answers: {},
-        secretAnswers: { token: "hidden" },
+        secretAnswers: { token: "RAW_SECRET_HIDDEN" },
         encoder: await loader(),
       }),
     ),
   );
-  expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "validate" });
+  expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "secret-prompts" });
   expect(await Bun.file(join(appRoot, "nested/asset")).exists()).toBe(false);
 });

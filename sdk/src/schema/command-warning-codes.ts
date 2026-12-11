@@ -1,6 +1,7 @@
 import { Record, Schema } from "effect";
 
 import type { ScanFailureCause } from "./networking.ts";
+import type { ValidationIssue } from "./validation-issue-schema.ts";
 
 // ============================================================================
 // Warning codes emitted by Lando and its bundled plugins
@@ -67,6 +68,13 @@ export const COMMAND_WARNING_CODES = {
       phase: "Record store or composite cleanup phase.",
       path: "Directory being swept or removed.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_BUILD_PREPARE_NOT_RUN: {
+    summary: "A scratch or global app declares build.prepare steps, but Lando runs them only for user apps.",
+    remediation:
+      "For a global app, move the steps to services.<name>.build.app. For a scratch app, keep them: they run when the user app starts.",
+    context: { service: "Service that declares the build.prepare steps." },
     owner: "@lando/engine",
   },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
@@ -169,6 +177,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Database service name.",
       family: "Database engine family.",
       reason: "Reason convergence failed.",
+      kind: "Failure kind when known: transient, credential-reference, credential-config, or volume-lock.",
       mutation: "Credential mutation that failed.",
       completed: "Comma-separated mutations already completed.",
     },
@@ -270,12 +279,18 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_EXEC_SHELL_MISSING: {
-    summary: "Lando skipped umask compensation because /bin/sh could not run as the selected exec user.",
-    remediation:
-      "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
-    context: { service: "Service receiving the exec request." },
-    owner: "@lando/container-runtime",
+  LANDO_EVENT_STEP_SKIPPED: {
+    summary:
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+    remediation: "Start the service before the command when the step must run, or run the step on the host.",
+    context: {
+      app: "App identifier.",
+      event: "Lifecycle event name.",
+      index: "Zero-based step index in the Landofile event.",
+      service: "Service the step targets.",
+      status: "Observed service state, such as absent or exited.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
@@ -399,6 +414,27 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RECIPE_CHECKSUM_UNVERIFIED: {
+    summary: "Lando downloaded a tarball recipe without a --checksum to verify it against.",
+    remediation: "Pass `--checksum=<sha256>` to verify the archive on future runs.",
+    context: {
+      source: "Tarball URL, without credentials or query string.",
+      sha256: "SHA-256 digest of the downloaded archive.",
+    },
+    owner: "@lando/core",
+  },
+  LANDO_RECIPE_SOURCE_STALE: {
+    summary:
+      "Lando could not refresh a git recipe or `extends:` parent on a branch or tag and used the commit it cached earlier.",
+    remediation:
+      "Check your connection to the Git server and rerun to pick up newer commits. Pin a full commit SHA for a reproducible recipe.",
+    context: {
+      source: "Git URL, without credentials or query string.",
+      ref: "Branch or tag Lando tried to refresh, or HEAD for the default branch.",
+      commit: "Cached commit SHA Lando used instead.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:
@@ -421,6 +457,17 @@ export const COMMAND_WARNING_CODES = {
       resources: "Identities of the resources in the affected orphan group.",
     },
     owner: "@lando/engine, @lando/container-runtime",
+  },
+  LANDO_ROUTER_APP_NETWORK_FAILED: {
+    summary:
+      "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
+    remediation:
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+    context: {
+      owner: "App whose operation triggered the update, or global for a global service operation.",
+      networks: "Comma-separated app networks the router could not join, update or leave.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
     summary: "An approved port helper removal did not complete.",
@@ -512,6 +559,18 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Script file path." },
     owner: "@lando/core",
   },
+  LANDO_SERVICE_CA_TRUST_NOT_INSTALLED: {
+    summary:
+      "A service's trust-store tool failed to add the local Lando CA; its HTTPS clients that read that store reject the app's own HTTPS URLs.",
+    remediation:
+      "Read the trust-store error with `lando logs --build` and give the image a writable root filesystem, or point the client at the CA file named by LANDO_LOCAL_CA_CERT. Lando tries again on the next start.",
+    context: {
+      service: "Service whose trust store was not updated.",
+      step: "Build step that tried to update it.",
+      transcriptPath: "Build transcript with the step's output.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
     summary: "Lando could not remove a service's generated certificate directory.",
     remediation: "Remove that directory manually.",
@@ -531,6 +590,15 @@ export const COMMAND_WARNING_CODES = {
     context: shutdownIdentity,
     owner: "@lando/core",
   },
+  LANDO_SERVICE_PARKED: {
+    summary:
+      "A tooling step ran in a parked service, whose container holds Lando's process instead of the service's own.",
+    remediation: "Run `lando start` to run the service's own process.",
+    context: {
+      service: "Parked service the step ran in.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_RESTARTING: {
     summary: "A supervised service is restarting during its readiness check.",
     remediation: "Inspect the service logs using the command in the notice.",
@@ -541,6 +609,17 @@ export const COMMAND_WARNING_CODES = {
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
+  },
+  LANDO_SHELL_PROFILE_NOT_WRITTEN: {
+    summary: "Setup left the shell profile unchanged and added no PATH block for this data root.",
+    remediation:
+      "Fix or remove the reported shellenv block, or set LANDO_SHELL_PROFILE to another file, then rerun `lando setup`.",
+    context: {
+      path: "Shell profile setup would write.",
+      reason:
+        "Why setup wrote nothing: malformed (markers do not pair up), unrecognized (a block names no readable data root), foreign (only other data roots' blocks), or other-syntax (this data root's block is in another shell's syntax).",
+    },
+    owner: "@lando/core",
   },
   LANDO_SHUTDOWN_STATE_UNKNOWN: {
     summary: "Container inspection failed while Lando was observing shutdown.",
@@ -566,13 +645,15 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_TOOLING_SHADOWED: {
     summary:
-      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+      "A tooling task does not answer to one of its spellings: a built-in owns its app:<name> id, or its bare name is a built-in id or active alias, `help` or a flag, a Lando namespace, a plugin command id, or a commandAliases.custom binding to another command.",
     remediation:
-      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), run it by the spelling the warning names, or, when a built-in alias or custom binding takes the name, change that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
     context: {
       path: "Tooling configuration source path.",
       task: "Shadowed task name.",
-      command: "Built-in command that runs instead of the task.",
+      command: "Command id that runs instead of the task, or the Lando token that keeps the name.",
+      reason:
+        "Why the task loses the spelling: built-in-command-id, built-in-alias, built-in-command-name, reserved-token, namespace-head, plugin-command-id, or custom-alias.",
     },
     owner: "@lando/engine",
   },
@@ -664,6 +745,7 @@ type ContextVariants = {
         readonly resource?: never;
         readonly kind?: never;
       });
+  LANDO_ROUTER_APP_NETWORK_FAILED: OptionalKeys<ContextFor<"LANDO_ROUTER_APP_NETWORK_FAILED">, "networks">;
   LANDO_ROUTES_NOT_WITHDRAWN: ContextFor<"LANDO_ROUTES_NOT_WITHDRAWN"> & {
     readonly cause: "no-router" | "router-failed";
   };
@@ -679,7 +761,7 @@ type ContextVariants = {
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
-    "mutation" | "completed"
+    "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<
@@ -704,6 +786,7 @@ export type LandoCommandWarning = {
     readonly code: C;
     readonly message: string;
     readonly remediation?: string;
+    readonly issues?: readonly ValidationIssue[];
   } & (keyof ContextFor<C> extends never
     ? { readonly context?: never }
     : { readonly context: C extends keyof ContextVariants ? ContextVariants[C] : ContextFor<C> });

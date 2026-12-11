@@ -10,6 +10,7 @@ import { Schema } from "effect";
 export const MYSQL_DATA = PortablePath.make("/var/lib/mysql");
 export const POSTGRES_DATA = PortablePath.make("/var/lib/postgresql/data");
 export const MONGO_DATA = PortablePath.make("/data/db");
+export const DATABASE_CLIENT_VERSION_KEY = "@lando/service-lando/database-client-version";
 
 const mysqlRefusal = (direction: "downgrade" | "upgrade") => ({
   direction,
@@ -76,6 +77,38 @@ const contracts = {
 
 type Repository = keyof typeof contracts;
 
+export const officialImageSeries = (
+  image: string,
+  repository: Repository,
+  depth: number,
+): string | undefined => {
+  const reference = canonicalImageReference(image);
+  if (reference.replace(/[:@][^/]*$/u, "") !== `docker.io/library/${repository}`) return undefined;
+  if (reference.includes("@")) return undefined;
+  const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
+  const numericTag = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
+  const parts = numericTag?.split(".");
+  return parts !== undefined && parts.length >= depth ? parts.slice(0, depth).join(".") : undefined;
+};
+
+export const databaseClientVersionMetadata = (
+  repository: Repository,
+  service: ServiceConfig,
+): Readonly<Record<string, string>> | undefined => {
+  if (service.build !== undefined && "context" in service.build) return undefined;
+  const depth = repository === "mariadb" || repository === "mysql" ? 2 : 1;
+  const fromImage =
+    service.image === undefined ? undefined : officialImageSeries(service.image, repository, depth);
+  if (fromImage !== undefined) return { [DATABASE_CLIENT_VERSION_KEY]: fromImage };
+  if (service.type === undefined) return undefined;
+  const separator = service.type.indexOf(":");
+  if (separator > 0) {
+    const version = service.type.slice(separator + 1);
+    if (version.length > 0) return { [DATABASE_CLIENT_VERSION_KEY]: version };
+  }
+  return undefined;
+};
+
 export const stockDatabaseImage = (service: ServiceConfig, image: string, repository: Repository) => {
   if (service.build !== undefined || service.command !== undefined || service.entrypoint !== undefined)
     return undefined;
@@ -96,11 +129,7 @@ export const databaseVersionFeature = (
   if (series === undefined || (repository === "postgres" && pgdata !== undefined && pgdata !== base.target))
     return { id, config: { dataVersion: contract } };
 
-  const tag = reference.includes("@") ? undefined : /:([^:@/]+)$/u.exec(reference)?.[1];
-  const numericTag = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
-  const parts = numericTag?.split(".");
-  const version =
-    parts !== undefined && parts.length >= series.depth ? parts.slice(0, series.depth).join(".") : undefined;
+  const version = officialImageSeries(reference, repository, series.depth);
   return {
     id,
     config: {

@@ -76,6 +76,7 @@ const fixture = () =>
               services: { custom: { depends_on: [{ service: "global" }] } },
             });
             return {
+              events: {},
               valueModel: 1 as const,
               id: AppId.make("global"),
               name: "global",
@@ -205,6 +206,27 @@ test("global config get selects a literal dotted key from the effective Landofil
     subcommand: "get",
     key,
     value: "global-value",
+  });
+});
+
+test("global config get and view select a list entry by a field and refuse a field two entries share", async () => {
+  await writeFile(
+    file(),
+    `${original}    x-jobs:\n      - name: report\n        every: 1h\n      - name: twin\n      - name: twin\n`,
+  );
+  expect(
+    await run(globalConfig({ subcommand: "get", key: "services.custom.x-jobs[name=report].every" })),
+  ).toEqual({ subcommand: "get", key: "services.custom.x-jobs[name=report].every", value: "1h" });
+  expect(await run(globalConfig({ path: "services.custom.x-jobs[name=nightly]" }))).toEqual({
+    source: "global",
+    path: "services.custom.x-jobs[name=nightly]",
+  });
+  const ambiguous = await run(
+    Effect.result(globalConfig({ subcommand: "get", key: "services.custom.x-jobs[name=twin]" })),
+  );
+  expect(Result.isFailure(ambiguous) && ambiguous.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: ["services", "custom", "x-jobs"], reason: "ambiguous-selector" }],
   });
 });
 

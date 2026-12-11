@@ -1,6 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
 
 import {
   LandofileExpressionEvalError,
@@ -10,6 +9,7 @@ import {
 import type { FileRef, ImportRefValue, LandofileLayer } from "@lando/sdk/schema";
 
 import type { LandofileReferencedFile } from "./provenance.ts";
+import { landofileSourceDigest } from "./source-file.ts";
 
 export interface LandofileLoadPolicy {
   readonly allowOutsideRoot: boolean;
@@ -117,7 +117,7 @@ export class LandofileFileSession {
       });
     }
     const bytes = readFileSync(absolutePath);
-    const checksum = sha256Hex(bytes);
+    const checksum = landofileSourceDigest(bytes);
     let encoding: FileRef["encoding"] = "ascii";
     if (!bytes.every((byte) => byte < 128)) {
       try {

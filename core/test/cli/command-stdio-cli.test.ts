@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runSource } from "./subprocess-support.ts";
 
 const cli = new URL("../../bin/lando.ts", import.meta.url).pathname;
 
@@ -18,17 +19,7 @@ test.each([
   async (control, parseResult, expected) => {
     const cwd = await mkdtemp(join(tmpdir(), "lando-payload-result-"));
     try {
-      const child = Bun.spawn([process.execPath, cli, "db:export", "-", control], {
-        cwd,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
+      const { exitCode, stdout, stderr } = await runSource({ root: cwd }, ["db:export", "-", control]);
 
       expect(exitCode).toBe(1);
       expect(stdout).toBe("");
@@ -57,6 +48,7 @@ test.each([
     });
   `;
   const child = Bun.spawn([process.execPath, "--eval", script], {
+    env: { ...process.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -94,16 +86,7 @@ test.each([
 });
 
 test("bare --json keeps key-list mode without requesting dump stdout", async () => {
-  const child = Bun.spawn([process.execPath, cli, "db:export", "-", "--json"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, ["db:export", "-", "--json"]);
 
   expect(exitCode).toBe(0);
   expect(stdout).toContain("service");
@@ -114,15 +97,11 @@ test("bare --json keeps key-list mode without requesting dump stdout", async () 
 test.each(["--format=json", "--format=yaml"])(
   "routes flag errors to stderr with payload stdout for %s",
   async (format) => {
-    const child = Bun.spawn([process.execPath, cli, "db:export", "-", "--unknown-flag", format], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
+    const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, [
+      "db:export",
+      "-",
+      "--unknown-flag",
+      format,
     ]);
     expect(stdout).toBe("");
     expect(Bun.YAML.parse(stderr)).toMatchObject({ ok: false, error: { _tag: "UnknownCliFlagError" } });
@@ -132,15 +111,9 @@ test.each(["--format=json", "--format=yaml"])(
 
 test("invalid plugin input still fails inside the command lifecycle", async () => {
   // Only stdio refusals skip the lifecycle; a missing required arg keeps its init and error events.
-  const child = Bun.spawn([process.execPath, cli, "db:import", "--renderer=verbose"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, [
+    "db:import",
+    "--renderer=verbose",
   ]);
 
   expect(exitCode).toBe(2);
@@ -152,15 +125,11 @@ test("invalid plugin input still fails inside the command lifecycle", async () =
 
 test("routes an unsupported-format refusal to stderr when stdout carries the dump", async () => {
   // Given a dash export, under the JSON renderer, with a format db:export doesn't produce.
-  const child = Bun.spawn([process.execPath, cli, "db:export", "-", "--format=table", "--renderer=json"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, [
+    "db:export",
+    "-",
+    "--format=table",
+    "--renderer=json",
   ]);
 
   // Then stdout stays empty and the refusal's one envelope is on stderr.

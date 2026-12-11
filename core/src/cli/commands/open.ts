@@ -13,7 +13,7 @@ import type {
 } from "@lando/sdk/errors";
 import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
-import type { AppPlan, AppRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
@@ -97,12 +97,12 @@ export type OpenAppError =
 
 const HEADLESS_NOTE = "No display server detected; printing the URL instead of opening a browser.";
 
-const openAppRef = (plan: AppPlan): AppRef => ({ kind: "user", id: plan.id, root: plan.root });
+const openAppRef = (plan: AppPlanBase): AppRef => ({ kind: "user", id: plan.id, root: plan.root });
 
 const openNow = () => DateTime.nowUnsafe();
 
 export const openForPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: OpenAppOptions,
   connections: readonly StartedService[],
 ): Effect.fn.Return<OpenAppResult, OpenAppError, ProcessRunner | EventService | RedactionService> {
@@ -122,7 +122,7 @@ export const openForPlan = Effect.fnUntraced(function* (
 });
 
 const launchOpenTargets = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: OpenAppOptions,
   targets: readonly OpenTarget[],
 ) {
@@ -189,16 +189,13 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
 
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
   const plan = yield* observedAppPlan(
     resolved?.plan ??
-      (yield* Effect.gen(function* () {
-        const landofile = yield* loadUserLandofile(landofileService);
-        const capabilities = yield* registry.capabilities;
-        return yield* planner.plan(landofile, capabilities);
-      })),
+      (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
+        AppPlanner.use((planner) => planner.plan(landofile)),
+      )),
   );
 
   const provider = yield* registry.select(plan);

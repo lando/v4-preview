@@ -15,6 +15,7 @@ import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { placedAs } from "../plan-app.ts";
 import { appPlannerCertsPaths, planAppPlannerCerts } from "./app-planner-certs-harness.ts";
 
 const web = ServiceName.make("web");
@@ -112,7 +113,7 @@ test("config lint plans the same certificate as app planning", async () => {
     const linted = await Effect.runPromise(
       planApp({
         landofile: literalTestLandofile(landofile, appRoot),
-        providerCapabilities: TestRuntimeProvider.capabilities,
+        placement: placedAs(TestRuntimeProvider.capabilities),
         appRoot: identity.appRoot,
         kind: "user",
         identity,

@@ -13,6 +13,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { NGINX_DEFAULT_IMAGE } from "@lando/service-lando/services/default-images";
 import { DateTime, Effect, Schema } from "effect";
 import { currentTestPlan } from "../_support/value-contracts.ts";
@@ -68,29 +69,22 @@ const nginxStartScript = [
   "exec nginx -g 'daemon off;'",
 ].join("\n");
 
-const nginxService = (): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: NGINX_DEFAULT_IMAGE },
-  command: ["sh", "-c", nginxStartScript],
-  environment: {},
-  mounts: [],
-  endpoints: [
-    {
-      kind: "published",
-      port: SHOP_BACKEND_PORT,
-      protocol: "http",
-      name: "web",
-      publication: { hostPort: SHOP_BACKEND_PORT },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const nginxService = (): ServicePlan =>
+  makeServicePlanFixture({
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: NGINX_DEFAULT_IMAGE },
+    command: ["sh", "-c", nginxStartScript],
+    endpoints: [
+      {
+        kind: "published",
+        port: SHOP_BACKEND_PORT,
+        protocol: "http",
+        name: "web",
+        publication: { hostPort: SHOP_BACKEND_PORT },
+      },
+    ],
+  });
 
 const dynamicRouteConfig = [
   "http:",
@@ -127,30 +121,24 @@ const traefikStartScript = [
   ].join(" "),
 ].join("\n");
 
-const traefikService = (readiness: HealthcheckPlan): ServicePlan => ({
-  name: ServiceName.make("traefik"),
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: TRAEFIK_IMAGE },
-  command: ["sh", "-c", traefikStartScript],
-  readiness,
-  environment: {},
-  mounts: [],
-  endpoints: [
-    {
-      kind: "published",
-      port: TRAEFIK_WEB_PORT,
-      protocol: "http",
-      name: "web",
-      publication: { hostPort: TRAEFIK_WEB_PORT },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const traefikService = (readiness: HealthcheckPlan): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("traefik"),
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: TRAEFIK_IMAGE },
+    command: ["sh", "-c", traefikStartScript],
+    readiness,
+    endpoints: [
+      {
+        kind: "published",
+        port: TRAEFIK_WEB_PORT,
+        protocol: "http",
+        name: "web",
+        publication: { hostPort: TRAEFIK_WEB_PORT },
+      },
+    ],
+  });
 
 const fetchThroughTraefik = async (timeoutMs: number): Promise<Response> => {
   const deadline = Date.now() + timeoutMs;

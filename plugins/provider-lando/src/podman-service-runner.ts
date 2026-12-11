@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   isManagedPodmanLaunchStage,
+  isManagedPodmanSocketArg,
   managedPodmanChildEnv,
   managedPodmanScopeArgv,
   managedPodmanScopeLauncherEnv,
@@ -184,8 +185,7 @@ export const isManagedPodmanServiceArgv = (argv: ReadonlyArray<string>, spec: Po
   }
 
   const socketBind = argv.at(-1);
-  const expectedSocket = `unix://${spec.socketPath}`;
-  return socketBind === expectedSocket;
+  return socketBind !== undefined && isManagedPodmanSocketArg(socketBind, spec.socketPath);
 };
 
 const listProcPids = (): Effect.Effect<ReadonlyArray<number>> =>
@@ -198,7 +198,7 @@ const listProcPids = (): Effect.Effect<ReadonlyArray<number>> =>
   }).pipe(Effect.catch(() => Effect.succeed([] as number[])));
 
 const isServiceLaunchStage = (argv: ReadonlyArray<string>, spec: PodmanServiceSpec): boolean =>
-  isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args], spec.env?.XDG_RUNTIME_DIR);
+  isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args], spec.env?.XDG_RUNTIME_DIR, spec.socketPath);
 
 const findMatchingServicePidsOnHost = Effect.fnUntraced(function* (
   spec: PodmanServiceSpec,

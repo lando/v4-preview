@@ -15,14 +15,16 @@ import {
   type CurrentExecutableAppPlan,
   LandofileShape,
   PortablePath,
-  type ProviderCapabilities,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Clock, DateTime, Effect, Layer, Schema } from "effect";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Clock, Effect, Layer, Schema } from "effect";
 import { emptyConfigServiceLayer } from "./support/agent-env-test-config.ts";
 import {
   compileTestLandofile,
@@ -33,47 +35,6 @@ import {
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("gointtest");
 const GO_PORT = 31082;
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-27T00:00:00Z"),
-  source: "go.integration.test",
-  runtime: 4 as const,
-};
-
-const capabilities: ProviderCapabilities = {
-  artifactBuild: false,
-  artifactPull: false,
-  buildSecrets: false,
-  buildSsh: false,
-  multiServiceApply: true,
-  serviceExec: true,
-  serviceInit: true,
-  serviceLogs: true,
-  serviceLogSources: true,
-  serviceHealth: "lando",
-  hostReachability: "emulated",
-  sharedCrossAppNetwork: true,
-  persistentStorage: true,
-  bindMounts: true,
-  bindMountPerformance: "native",
-  copyMounts: true,
-  copyOnWriteAppRoot: false,
-  volumeSnapshot: "none",
-  serviceFileCopy: "none",
-  artifactExport: false,
-  artifactImport: false,
-  ephemeralMounts: false,
-  hostPortPublish: "proxy",
-  routeProvider: false,
-  tlsCertificates: "lando",
-  rootless: true,
-  projectUserMapping: "unsupported" as const,
-  bindOwnership: "unknown" as const,
-  privilegedServices: false,
-  architectureEmulation: false,
-  composeSpec: "portable",
-  providerExtensions: [],
-};
 
 const GO_MAIN_SRC = `package main
 
@@ -95,40 +56,35 @@ const GO_MOD_SRC = `module lando.local/gotest
 go 1.22
 `;
 
-const goServicePlan = (appRoot: AbsolutePath): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "go:1.22",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "golang:1.22" },
-  command: ["go", "run", "/app/main.go"],
-  environment: { GOFLAGS: "-mod=mod" },
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: appRoot,
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-    },
-  ],
-  endpoints: [
-    {
-      kind: "published",
-      port: GO_PORT,
-      protocol: "http",
-      name: "http",
-      publication: { bindAddress: "127.0.0.1", hostPort: GO_PORT },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const goServicePlan = (appRoot: AbsolutePath): ServicePlan =>
+  makeServicePlanFixture({
+    type: "go:1.22",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "golang:1.22" },
+    command: ["go", "run", "/app/main.go"],
+    environment: { GOFLAGS: "-mod=mod" },
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: appRoot,
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
+    endpoints: [
+      {
+        kind: "published",
+        port: GO_PORT,
+        protocol: "http",
+        name: "http",
+        publication: { bindAddress: "127.0.0.1", hostPort: GO_PORT },
+      },
+    ],
+  });
 
 const waitForHttp = async (url: string, timeoutMs: number): Promise<Response> => {
   const deadline = (await Effect.runPromise(Clock.currentTimeMillis)) + timeoutMs;
@@ -160,20 +116,15 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
 
         const appRoot = AbsolutePath.make(appRootStr);
         const web = goServicePlan(appRoot);
-        const plan: CurrentExecutableAppPlan = {
-          valueModel: 1,
+        const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
           id: appId,
           name: "Go Integration App",
           slug: "gointtest",
           root: appRoot,
           provider: providerId,
           services: { [web.name]: web },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata,
-          extensions: {},
-        };
+          primaryService: undefined,
+        });
 
         const api = makePodmanApiClient(socketPath);
         const provider = await Effect.runPromise(
@@ -215,7 +166,6 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
                 list: Effect.succeed([providerId]),
-                capabilities: Effect.succeed(capabilities),
                 select: () => Effect.succeed(provider),
               }),
             ),

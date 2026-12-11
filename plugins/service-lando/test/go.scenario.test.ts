@@ -22,7 +22,7 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { services } from "../src/index.ts";
 import { emptyConfigServiceLayer } from "./support/agent-env-test-config.ts";
@@ -159,7 +159,7 @@ const makeProvider = (
 
 const planLandofile = (landofile: LandofileShape): Promise<CurrentExecutableAppPlan> =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compileTestLandofile(landofile), capabilities)).pipe(
+    planWithCapabilities(compileTestLandofile(landofile), capabilities).pipe(
       Effect.provide(
         Layer.merge(
           services,
@@ -195,7 +195,6 @@ const makeToolingLayer = (options: {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       select: () => Effect.succeed(options.provider),
     }),
   );
@@ -235,11 +234,18 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     expect(web.healthcheck).toBeUndefined();
     expect(String(web.workingDirectory)).toBe("/app");
     expect(String(serviceAppMount(web)?.target)).toBe("/app");
+    // The default HTTPS route makes the service trust the local root, which is its only other bind.
     expect(
       web.mounts.filter(
         (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
       ),
-    ).toEqual([]);
+    ).toEqual([
+      expect.objectContaining({
+        type: "bind",
+        origin: "derived",
+        target: "/etc/lando/certs/lando-local-ca.pem",
+      }),
+    ]);
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.22");
     expect(web.environment.LANDO_APP_ROOT).toBe("/app");
     expect(web.environment.GOPATH).toBe("/go");

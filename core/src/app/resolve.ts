@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { type AppHandleRuntimeServices, makeAppHandle } from "@lando/engine/app/handle";
 import { makeAppLifecycle } from "@lando/engine/app/lifecycle";
 import { type NormalizedAppSelector, normalizeAppSelector } from "@lando/engine/app/selector";
@@ -12,7 +12,6 @@ import {
   withResolvedCwd,
 } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { runtimeServiceContext } from "@lando/engine/runtime/observability";
 import { scopedLandofileRuntimeInputs } from "@lando/engine/services/landofile-live";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
@@ -22,8 +21,15 @@ import type { App, AppSelector } from "@lando/sdk/app";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppResolveError } from "@lando/sdk/errors";
 import { type AppPlan, LandofileShape, type LoadScopedLandofile } from "@lando/sdk/schema";
-import { AppPlanner, LandofileService, RuntimeProviderRegistry, type StateStore } from "@lando/sdk/services";
-import { Effect, Schema, Scope } from "effect";
+import {
+  AppPlanner,
+  LandofileService,
+  type ProviderSelectionError,
+  RuntimeCwd,
+  type RuntimeProviderRegistry,
+  type StateStore,
+} from "@lando/sdk/services";
+import { Effect, Predicate, Schema, Scope } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 
 type ResolvePlanServices = LandofileService | AppPlanner | RuntimeProviderRegistry | RuntimeCwd | StateStore;
@@ -54,16 +60,30 @@ const toAppResolveError = (cause: unknown): AppResolveError => {
   });
 };
 
+type UserAppPlanError = Effect.Error<ReturnType<AppPlanner["Service"]["plan"]>>;
+
+const isProviderSelectionError = (cause: UserAppPlanError): cause is ProviderSelectionError =>
+  Predicate.isTagged(cause, "ProviderUnavailableError") ||
+  Predicate.isTagged(cause, "NoProviderInstalledError") ||
+  Predicate.isTagged(cause, "ProviderConfigError");
+
+/** A loaded Landofile that fails to plan names its own failure, never a missing app. */
+const planFailure = (cause: UserAppPlanError): AppResolveError =>
+  new AppResolveError({
+    message: cause.message,
+    reason: isProviderSelectionError(cause) ? "provider-unavailable" : "plan-failed",
+    remediation: cause.remediation,
+    cause,
+  });
+
 const planResolvedLandofile = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   root: string,
 ): Effect.fn.Return<ResolvedLandofilePlan, unknown, ResolvePlanServices> {
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
-  const capabilities = yield* registry.capabilities;
   const plan = yield* withResolvedCwd(
     root,
-    Effect.suspend(() => planner.plan(landofile, capabilities)),
+    // A handle plans with what its provider can answer now; activation replans against it live.
+    AppPlanner.use((planner) => planner.plan(landofile)).pipe(mapFailures(planFailure)),
   );
   return { plan, landofile };
 }, mapFailures(toAppResolveError));
@@ -219,13 +239,36 @@ const appliedFallbackRoot = (selector: NormalizedAppSelector): string | undefine
   }
 };
 
+const selectorSource = (selector: NormalizedAppSelector): ResolvedAppTarget["source"] => {
+  switch (selector.kind) {
+    case "landofile-path":
+      return { kind: "file", name: basename(selector.path) };
+    case "landofile-shape":
+      return { kind: "inline" };
+    case "cwd":
+    case "root":
+    case "id":
+      return undefined;
+  }
+};
+
+const DESIRED_PLAN_UNAVAILABLE: ReadonlySet<AppResolveError["reason"]> = new Set([
+  "not-found",
+  "provider-unavailable",
+  "plan-failed",
+]);
+
 const resolveTarget = (
   selector: NormalizedAppSelector,
 ): Effect.Effect<ResolvedAppTarget, AppResolveError, ResolvePlanServices> =>
   resolvePlan(selector).pipe(
-    Effect.map(targetFromResolved),
+    Effect.map((resolved): ResolvedAppTarget => {
+      const source = selectorSource(selector);
+      return { ...targetFromResolved(resolved), ...(source === undefined ? {} : { source }) };
+    }),
     Effect.catch((desiredError) => {
-      if (desiredError.reason !== "not-found") return Effect.fail(desiredError);
+      // An applied app stays reachable while its Landofile is missing or cannot plan.
+      if (!DESIRED_PLAN_UNAVAILABLE.has(desiredError.reason)) return Effect.fail(desiredError);
       const root = appliedFallbackRoot(selector);
       if (root === undefined) return Effect.fail(desiredError);
       return withResolvedCwd(root, resolveAppliedStateTarget).pipe(
@@ -262,7 +305,8 @@ export const buildAppHandle = Effect.fnUntraced(function* (
  * Landofile are captured once; handle methods reuse them instead of
  * re-discovering from the host's working directory. Selector precedence is
  * `id > landofile > root > cwd`.
- * File edits, including app agentEnv:false, require re-resolution with the
+ * Storage list and prune revalidate the selected source before acting. Other
+ * file edits, including app agentEnv:false, require re-resolution with the
  * original selector (and an updated shape for object selectors). Exec, deep
  * info, and tooling reuse the captured object even when agentEnv is omitted.
  * Global ConfigService policy and the process emergency veto remain live at
@@ -273,6 +317,13 @@ export const resolveApp = Effect.fn("LandoRuntime.resolveApp")(function* (
 ): Effect.fn.Return<App, AppResolveError, AppHandleRuntimeServices | RuntimeCwd | Scope.Scope> {
   const normalized = yield* Effect.fromResult(normalizeAppSelector(selector));
   const cwd = yield* RuntimeCwd;
-  const target = yield* withAppDiscovery(cwd, resolveTarget(normalized));
+  const target = yield* withAppDiscovery(
+    cwd,
+    resolveTarget(
+      normalized.kind === "landofile-path"
+        ? { ...normalized, path: resolve(cwd, normalized.path) }
+        : normalized,
+    ),
+  );
   return yield* buildAppHandle(target);
 });

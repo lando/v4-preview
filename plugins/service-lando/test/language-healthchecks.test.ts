@@ -7,8 +7,8 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, LandofileShape } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { serviceFeatures } from "../src/features/index.ts";
 import { dotnetServiceType } from "../src/services/dotnet.ts";
@@ -58,8 +58,13 @@ test.each(runtimes)("$id preserves an explicitly authored readiness check", asyn
   expect(plan.healthcheck).toEqual(healthcheck);
 });
 
-const listeners = [
-  { serviceType: nodeLtsServiceType, framework: "none", port: 3000, variables: ["PORT"] },
+const listeners: ReadonlyArray<{
+  readonly serviceType: ServiceType;
+  readonly framework?: string;
+  readonly port: number;
+  readonly variables: readonly string[];
+}> = [
+  { serviceType: nodeLtsServiceType, port: 3000, variables: ["PORT"] },
   { serviceType: python312ServiceType, framework: "none", port: 8000, variables: ["PORT"] },
   { serviceType: python312ServiceType, framework: "django", port: 8000, variables: ["PORT"] },
   {
@@ -76,17 +81,20 @@ const listeners = [
   },
   { serviceType: ruby33ServiceType, framework: "none", port: 3000, variables: ["PORT"] },
   { serviceType: ruby33ServiceType, framework: "rails", port: 3000, variables: ["PORT"] },
-  { serviceType: go122ServiceType, framework: "none", port: 8080, variables: ["PORT"] },
-  { serviceType: dotnetServiceType, framework: "none", port: 5000, variables: ["ASPNETCORE_HTTP_PORTS"] },
-] as const;
+  { serviceType: ruby33ServiceType, framework: "sinatra", port: 4567, variables: ["PORT"] },
+  { serviceType: go122ServiceType, port: 8080, variables: ["PORT"] },
+  { serviceType: dotnetServiceType, port: 5000, variables: ["ASPNETCORE_HTTP_PORTS"] },
+];
 
 for (const { serviceType, framework, port: defaultPort, variables } of listeners) {
+  const variantLabel = framework === undefined ? serviceType.id : `${serviceType.id}/${framework}`;
+  const frameworkField = framework === undefined ? {} : { framework };
   for (const port of [undefined, 9123]) {
-    test(`${serviceType.id}/${framework} projects ${port ?? "preset port"} into listener variables`, async () => {
+    test(`${variantLabel} projects ${port ?? "preset port"} into listener variables`, async () => {
       // Given
       const service = {
         type: serviceType.id,
-        framework,
+        ...frameworkField,
         ...(port === undefined
           ? {}
           : {
@@ -115,9 +123,14 @@ for (const { serviceType, framework, port: defaultPort, variables } of listeners
 
   for (const variable of variables) {
     for (const value of ["9123", "9000", "invalid", "9123;9000", "${PORT}"]) {
-      test(`${serviceType.id}/${framework} validates authored ${variable}=${value} before application`, async () => {
+      test(`${variantLabel} validates authored ${variable}=${value} before application`, async () => {
         // Given: resolve with a non-default port, then call the pre-cache validation hook directly.
-        const service = { type: serviceType.id, framework, port: 9123, environment: { [variable]: value } };
+        const service = {
+          type: serviceType.id,
+          ...frameworkField,
+          port: 9123,
+          environment: { [variable]: value },
+        };
         const resolution = await Effect.runPromise(
           serviceType.resolve({
             name: "web",
@@ -181,9 +194,7 @@ test.each(["node:lts", "python:3.12", "ruby:3.3", "go:1.22", "dotnet"])(
     );
     // When
     const result = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(compileTestLandofile(landofile), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(compileTestLandofile(landofile), TestRuntimeProvider.capabilities).pipe(
         Effect.result,
         Effect.provide(
           AppPlannerLayer.layer.pipe(
@@ -221,9 +232,7 @@ test.each(["app", "service"])("rejects a mismatched Flask listener from a %s env
     const dependencies = Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer);
     // When
     const result = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(compileTestLandofile(landofile), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(compileTestLandofile(landofile), TestRuntimeProvider.capabilities).pipe(
         Effect.result,
         Effect.provide(
           AppPlannerLayer.layer.pipe(

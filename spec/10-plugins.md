@@ -22,7 +22,7 @@ A plugin has a `package.json` with `name` and `version`, a manifest with `api: 4
 - Plugins receive `LandoPluginContext`, never internal core objects.
 - App-scoped commands that load a user Landofile MUST use `UserAppResolver` from `@lando/sdk/services`, rather than raw `LandofileService.discover` (§7.1). They use the SDK planning and provider ports separately when they need them.
 - Contributions MAY return Effect Layers, plain values, or factories; the loader normalizes them to Layers.
-- Public contributions MUST be declared under `provides:`. Manifest validation, compatibility checks, and module containment occur before import.
+- Public contributions MUST be declared under `contributes:`. Manifest validation, compatibility checks, and module containment occur before import.
 - Module top levels SHOULD remain cheap and side-effect-light. Lazy import limits execution timing but cannot detect arbitrary JavaScript side effects.
 
 ### 9.3 Discovery order
@@ -37,7 +37,7 @@ Library runtimes discover nothing by default and independently opt into bundled,
 
 ### 9.4 Manifest schema
 
-The manifest is an Effect Schema validated before module import.
+The manifest is an Effect Schema validated before module import. The SDK publishes `PluginManifest` with its optional `contributes: PluginContribution` member; `provides` is not an alias. The table includes the specified contribution surfaces, including those not yet implemented.
 
 | Key | Meaning |
 |---|---|
@@ -52,40 +52,40 @@ The manifest is an Effect Schema validated before module import.
 | `deprecated` | Plugin-wide `DeprecationNotice` (§18). |
 | `config.schema` | Module exporting the plugin config schema. |
 | `config.defaults` | Plugin configuration defaults. |
-| `provides` | Manifest-declared public contributions. |
-| `provides.providers` | Runtime providers and optional platform defaults. |
-| `provides.serviceTypes` | Service-type resolvers or declarative service types. |
-| `provides.serviceFeatures` | Single-service plan features. |
-| `provides.appFeatures` | App-wide plan features. |
-| `provides.globalServices` | Global-app service definitions (§20.4). |
-| `provides.commands` | Command descriptors: canonical `id`, nonblank `summary`, and optional `hidden`, `aliases`, `topLevelAlias`, `mcpAllowed`, `templateStepAllowed`, and `deprecated` (§8.1.2, §8.3). |
-| `provides.initSources` | `apps:init` sources: prompts, source auth, dynamic choices, and acquisition locators (§8.8.13). |
-| `provides.templates`, `provides.recipes` | Template and recipe directories shipped as data: `{ id, path, summary }` (§23.14). |
-| `provides.templateSteps`, `provides.templateChoices` | Template step kinds and question choice sources (§23.14). |
-| `provides.routerServices` | Router implementations. |
-| `provides.tunnelServices` | Tunnels and app-sharing implementations (`private` and/or `public` visibility, §10.2.2). |
-| `provides.agentProviders` | Coding-agent sandbox providers (§24.3). |
-| `provides.mailCaptureInspectors` | Read-only app-scoped mail-capture inspectors (§24.10). |
-| `provides.remoteSources` | Remote data transports (§10.12). |
-| `provides.datasets` | Syncable data units (§10.12). |
-| `provides.certificateAuthorities` | Certificate-authority implementations. |
-| `provides.loggers` | Logger implementations. |
-| `provides.renderers` | Renderer implementations. |
-| `provides.rendererPanels` | Named default-renderer panel slots (§8.9.5). |
-| `provides.toolingEngines` | Tooling program executors. |
-| `provides.httpClients` | Lando-owned HTTP egress implementations (§10.3.2). |
-| `provides.downloaders` | Verified artifact downloaders (§10.3.3). |
-| `provides.interactionServices` | Prompt and answer transports (§8.10). |
-| `provides.routeFilters` | Provider-neutral route transforms. |
-| `provides.healthcheckRunners` | Healthcheck executors. |
-| `provides.checkKinds` | App check kinds: observation only (§10.5.2). |
-| `provides.checkProfiles` | Named declarative check rule sets and checks (§10.5.2). |
-| `provides.pluginSources` | Plugin distribution adapters. |
-| `provides.secretStores` | Secret resolution stores with owned reference schemes (§9.5.1). |
-| `provides.configTranslators` | Explicit authoring-fragment translators (§7.4.1). |
-| `provides.templateEngines` | Whole-file template engines (§7.3.2). |
-| `provides.doctorChecks` | Isolated diagnostic checks. |
-| `provides.messages` | Lifecycle message factories. |
+| `contributes` | Manifest-declared public contributions. |
+| `contributes.providers` | Runtime providers and optional platform defaults. |
+| `contributes.serviceTypes` | Service-type resolvers or declarative service types. |
+| `contributes.serviceFeatures` | Single-service plan features. |
+| `contributes.appFeatures` | App-wide plan features. |
+| `contributes.globalServices` | Global-app service definitions (§20.4). |
+| `contributes.commands` | Command descriptors: canonical `id`, nonblank `summary`, and optional `hidden`, `aliases`, `topLevelAlias`, `mcpAllowed`, `templateStepAllowed`, and `deprecated` (§8.1.2, §8.3). |
+| `contributes.initSources` | `apps:init` sources: prompts, source auth, dynamic choices, and acquisition locators (§8.8.13). |
+| `contributes.templates`, `contributes.recipes` | Template and recipe directories shipped as data: `{ id, path, summary }` (§23.14). |
+| `contributes.templateSteps`, `contributes.templateChoices` | Template step kinds and question choice sources (§23.14). |
+| `contributes.routerServices` | Router implementations. |
+| `contributes.tunnelServices` | Tunnels and app-sharing implementations (`private` and/or `public` visibility, §10.2.2). |
+| `contributes.agentProviders` | Coding-agent sandbox providers (§24.3). |
+| `contributes.mailCaptureInspectors` | Read-only app-scoped mail-capture inspectors (§24.10). |
+| `contributes.remoteSources` | Remote data transports (§10.12). |
+| `contributes.datasets` | Syncable data units (§10.12). |
+| `contributes.certificateAuthorities` | Certificate-authority implementations. |
+| `contributes.loggers` | Logger implementations. |
+| `contributes.renderers` | Renderer implementations. |
+| `contributes.rendererPanels` | Named default-renderer panel slots (§8.9.5). |
+| `contributes.toolingEngines` | Tooling program executors. |
+| `contributes.httpClients` | Lando-owned HTTP egress implementations (§10.3.2). |
+| `contributes.downloaders` | Verified artifact downloaders (§10.3.3). |
+| `contributes.interactionServices` | Prompt and answer transports (§8.10). |
+| `contributes.routeFilters` | Provider-neutral route transforms. |
+| `contributes.healthcheckRunners` | Healthcheck executors. |
+| `contributes.checkKinds` | App check kinds: observation only (§10.5.2). |
+| `contributes.checkProfiles` | Named declarative check rule sets and checks (§10.5.2). |
+| `contributes.pluginSources` | Plugin distribution adapters. |
+| `contributes.secretStores` | Secret resolution stores with owned reference schemes (§9.5.1). |
+| `contributes.configTranslators` | Explicit authoring-fragment translators (§7.4.1). |
+| `contributes.templateEngines` | Whole-file template engines (§7.3.2). |
+| `contributes.doctorChecks` | Isolated diagnostic checks. |
+| `contributes.messages` | Lifecycle message factories. |
 | `subscribers` | Bounded lifecycle-event subscribers (§11.3.1). |
 | `requires` | Core version, service, and capability requirements. |
 | `conflicts` | Incompatible plugins. |
@@ -126,7 +126,7 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 
 There are no legacy autoload directories; every contribution enters through the manifest.
 
-The bundled `@lando/schedule` plugin contributes the `schedule.compile` app feature (§6.2.2) and the `schedule:list` and `schedule:run` commands (§8.2.8). The feature is evaluated for every app that has services and creates companions only for services whose `schedule` is non-empty; an app with no scheduled job receives no companion service and no build step from it. It MUST NOT install or require a host scheduler or host daemon.
+The bundled `@lando/schedule` plugin contributes the `schedule.compile` app feature (§6.2.2) and the `schedule:list` and `schedule:run` commands (§8.2.8). The feature is evaluated for every app that has services and creates companions only for services whose `schedule` is non-empty, so an app with no scheduled job receives no companion service from it. It contributes no build step to any service. It MUST NOT install or require a host scheduler or host daemon.
 
 Trusted command/tooling Effects may consume `ExecutionSessionService` through declared SDK requirements (§22), not core or private engine imports. Manifest and trust rules remain unchanged.
 
@@ -136,20 +136,20 @@ Contribution invariants:
 - Template engines MUST declare identity, extensions, and capabilities. `lando` is reserved. Plugin engines MUST NOT claim Landofile string interpolation; unsafe engines require explicit opt-in and otherwise fail with `TemplateEngineUnsafeRejectedError`. Engines MUST implement the published tag and SHOULD provide the portable helper set.
 - Renderer panels MUST declare valid id, slot, watch set, and contained module. Watch names are limited to the closed event taxonomy. Invisible panels remain unloaded; visible panels run isolated, bounded, and are dropped on load or identity failure as `PluginLoadError` (§8.9.5).
 - Subscribers MUST use exact event selectors or the published command-terminal family, remain in the plugin priority band, default to non-aborting failure behavior, and MAY request only published config projections. Factories load on first matching event, run once per runtime or contribution generation, and cache their handler. Invalid shape is `PluginManifestError`; escaping modules fail with `PluginModulePathError`.
-- Service types MUST declare `name`, `base`, and either a resolver module or the published declarative shape. A service-type implementation MAY explicitly opt into `plannedPort` under §6.11; this is a member of the loaded `ServiceType`, not a new manifest contribution key, and a child does not inherit it. A type that accepts Landofile `extraArgs` marks the launcher it sets as accepting them and supplies reserved-option rules under §6.2 and §6.11; that marking is not a new manifest contribution key. Inheritance is single, bounded, acyclic, and references an earlier type. Landofile tooling overrides type tooling; enabled reserved names produce `landofile.tooling` issues in lint and planning, aggregated by planning in `LandofileValidationError` (§7.8). Type tooling MUST NOT claim top-level aliases. Credentials are exposed only when declared. `ServiceTypeInput` carries the current `appName` and optional `dataName` (the folder's data identity name, §7.4). Resolvers MUST derive generated persisted default values (databases, passwords, buckets) from `dataName ?? appName` and use the current `appName` for runtime identity. They MUST NOT rebuild store names from the current name alone. Refusal advice is a loaded `ServiceType` member, not a manifest key.
+- Service types MUST declare `name`, `base`, and either a resolver module or the published declarative shape. A service-type implementation MAY explicitly opt into `plannedPort` under §6.11; this is a member of the loaded `ServiceType`, not a new manifest contribution key, and a child does not inherit it. A type that accepts Landofile `extraArgs` marks the launcher it sets as accepting them and supplies reserved-option rules under §6.2 and §6.11; that marking is not a new manifest contribution key. Inheritance is single, bounded, acyclic, and references an earlier type. Landofile tooling overrides type tooling; enabled reserved names produce `landofile.tooling` issues in lint and planning, aggregated by planning in `LandofileValidationError` (§7.8). Type tooling MUST NOT claim top-level aliases. Credentials are exposed only when declared. `ServiceTypeInput` carries the current `appName` and optional `dataName` (the folder's data identity name, §7.4). Resolvers MUST derive generated persisted default values (databases, passwords, buckets) from `dataName ?? appName` and use the current `appName` for runtime identity. They MUST NOT rebuild store names from the current name alone. Refusal advice is a loaded `ServiceType` member, not a manifest key. A resolver that needs a provider capability its `ServiceTypeInput.capabilities` lack MUST fail with `CapabilityError` naming that capability, never a `ServiceTypeError`, so planning can tell a capability refusal from invalid configuration (§6.11).
 - Service features receive `ServiceFeatureContext` with that same `appName` / `dataName` contract: generated persisted default values use `dataName ?? appName`, runtime identity uses current `appName`, and owned stores use `serviceStoreName(role)`, whose prefix is already keyed by data identity. Roles remain stable semantic identifiers. Declaration and validation receive `ServiceEndpointContext` with the same name pair and fallback for persisted values, and current `appName` for runtime identity; they have no storage mutators.
-- App features MUST declare identity, module, priority, and activation or selectors; no-op entries are rejected. They MUST use published mutators, MUST declare provider-extension access, and MUST be idempotent across replanning. `AppFeatureContext` does not gain the service-context `dataName` or `serviceStoreName` members from these rules. A feature that needs an additional service MUST request it through `addClonedService` (§6.11.4) and MUST NOT write a service draft directly; the result is a generated companion service (§6.11.5).
-- Global services MUST declare identity, module, default enablement, required capabilities, and conflicts. They MUST be pure service-config Effects, MUST NOT consume the active provider or perform network/process IO, and MUST reference a published service type. Listed commands MUST also exist in the same plugin’s `provides.commands`. Capability, collision, conflict, unknown-type, and command-reference failures remain tagged under §20. Plugins SHOULD pair global services with activating app features.
+- App features MUST declare identity, module, priority, and activation or selectors; an entry with neither is rejected. An active feature that contributes nothing for a particular app, such as `schedule.compile` on an app without schedules, is valid. They MUST use published mutators, MUST declare provider-extension access, and MUST be idempotent across replanning. `AppFeatureContext` does not gain the service-context `dataName` or `serviceStoreName` members from these rules. A feature that needs an additional service MUST request it through `addClonedService` (§6.11.4) and MUST NOT write a service draft directly; the result is a generated companion service (§6.11.5).
+- Global services MUST declare identity, module, default enablement, required capabilities, and conflicts. They MUST be pure service-config Effects, MUST NOT consume the active provider or perform network/process IO, and MUST reference a published service type. Listed commands MUST also exist in the same plugin’s `contributes.commands`. Capability, collision, conflict, unknown-type, and command-reference failures remain tagged under §20. Plugins SHOULD pair global services with activating app features.
 - Doctor checks MUST use bounded `DoctorCheckContext`, MUST NOT import container-runtime internals, MUST provide remediation or sufficient explanation, MUST redact secrets, and MUST fail in isolation rather than taking down the doctor run. Automatic fixes run only with explicit `--fix` (§10.9).
 - Interaction services MUST truthfully declare prompt capabilities, preserve answer precedence and secret redaction, fail unsupported prompts with `InteractionUnavailableError`, never block on stdin in non-interactive mode, and pass the §13.1 interaction contract suite. `stdio` is reserved by core.
 - Secret stores MUST declare `id`, `module`, `schemes`, and capabilities; persistence is permitted only in a declared writable backend (§9.5.1). They MUST NOT log or embed values in diagnostics, MUST use the §9.5.1 read/write errors, and MUST pass the §13.1 contract suite. Reference validation MUST precede backend calls.
 - Tunnel services MUST truthfully declare capabilities (including `visibilities` and `identityAuth`), accept app-local targets, honor sensitive-target private defaults, owning-identity restriction, and `--allow-public` refusal, pin the forwarded `Host` header to the target route, keep arbitrary host-port forwarding behind an advanced option, route egress through `HttpClient`, provision connectors through `Downloader`, bind foreground processes to `Scope`, persist detached sessions in `StateStore`, use §10.5.1 probing, redact URLs, tokens, codes, and paths, and pass the §13.1 tunnel contract suite (§10.2.2). Core ships no default tunnel service.
-- Agent providers (`provides.agentProviders`) MUST declare unique `id`, `module`, `summary`, and truthful `AgentProviderCapabilities` (`modes`, `supportsLocalModels`, `supportsMcp`, `supportsBrowser`, `supportsAttach`, optional `requiresEgressHosts`; no `defaultFor` matcher). `resolveService` MUST be a pure Effect (no provider, network, or filesystem IO), MUST emit provider-neutral `ServiceConfig` with isolated per-app state storage rather than shared global credential volumes, MUST declare explicit `webEndpoint.auth` (`"provider-native"` or `"lando-session-token"`) when exposing a web UI, MUST NEVER embed raw secrets in plans or environment, and MUST pass the §13.1 `AgentProvider` contract suite (§24.3, §24.12). Core bundles no default `AgentProvider`.
-- Mail capture inspectors (`provides.mailCaptureInspectors`) MUST be read-only over `HttpClient`, enforce app-scoped filtering (refusing cross-app reads from app-pinned callers when app scoping is unavailable), bound and redact returned payloads while preserving app-local verification links, and require no host shell commands (§24.10).
+- Agent providers (`contributes.agentProviders`) MUST declare unique `id`, `module`, `summary`, and truthful `AgentProviderCapabilities` (`modes`, `supportsLocalModels`, `supportsMcp`, `supportsBrowser`, `supportsAttach`, optional `requiresEgressHosts`; no `defaultFor` matcher). `resolveService` MUST be a pure Effect (no provider, network, or filesystem IO), MUST emit provider-neutral `ServiceConfig` with isolated per-app state storage rather than shared global credential volumes, MUST declare explicit `webEndpoint.auth` (`"provider-native"` or `"lando-session-token"`) when exposing a web UI, MUST NEVER embed raw secrets in plans or environment, and MUST pass the §13.1 `AgentProvider` contract suite (§24.3, §24.12). Core bundles no default `AgentProvider`.
+- Mail capture inspectors (`contributes.mailCaptureInspectors`) MUST be read-only over `HttpClient`, enforce app-scoped filtering (refusing cross-app reads from app-pinned callers when app scoping is unavailable), bound and redact returned payloads while preserving app-local verification links, and require no host shell commands (§24.10).
 
 #### 9.5.1 SecretStore contribution
 
-A plugin contributes stores under manifest `provides.secretStores[]`, each entry `{ id, module, schemes, capabilities }` plus optional `summary` and `deprecated`. `schemes` lists owned `${secret:<scheme>://...}` prefixes and MAY be empty for bare-id stores. The module exports `secretStores`, a map from `id` to a lazy `SecretStore` Layer that MAY require `ProcessRunner`, `PathsService`, and `FileSystem`. Missing exports MUST fail with `PluginManifestError`.
+A plugin contributes stores under manifest `contributes.secretStores[]`, each entry `{ id, module, schemes, capabilities }` plus optional `summary` and `deprecated`. `schemes` lists owned `${secret:<scheme>://...}` prefixes and MAY be empty for bare-id stores. The module exports `secretStores`, a map from `id` to a lazy `SecretStore` Layer that MAY require `ProcessRunner`, `PathsService`, and `FileSystem`. Missing exports MUST fail with `PluginManifestError`.
 
 The engine composes every installed store, including the built-in `env` store, into one routed `SecretStore` (§4.3). Schemes are unique across installed plugins; a duplicate is a bootstrap error naming both plugins, never a precedence winner. The router parses each reference with the §7.3.1 grammar, sends scheme references to the owning store, sends bare ids to `defaultSecretStore` (default `env`), and fails unknown schemes or an uninstalled default with `SecretReferenceInvalidError`.
 
@@ -185,7 +185,7 @@ The private database administrator seed at `<userDataRoot>/db-admin/key.v1` (§6
 
 `meta:plugin:add` (`lando plugin add`) accepts an npm registry spec only (`PluginSource` dispatch to Git, `file:`, and tarball sources is deferred, §9.1), acquires the npm package through the §12.8 source store (the registry MUST publish a usable `dist.integrity` or `dist.shasum`; a missing or mismatched value fails the `verify` operation before the package is staged, activated, or recorded, and the verified archive entry is copied into the plugin staging directory rather than extracted there), validates the manifest, checks dependencies and API compatibility, installs through the private Bun self-execution wrapper (`process.execPath` + `BUN_BE_BUN=1`, §2.1, §3.4, §8.2.4), and invalidates plugin and command caches. `meta:plugin:remove` (`lando plugin remove`) removes the selected user plugin and refreshes the same caches. A standalone host Bun installation MUST NOT be required. A failed `resolve`, `download`, `verify`, `extract`, trusted `postinstall`, or `remove` operation MUST surface as `PluginPackageOperationError` naming that operation, with `exitCode` present only when a package-manager child was observed to exit nonzero; acquisition downloads and extracts are not a `bun install`. A failed operation MUST stop before any later Lando activation, deletion, manifest, registry, cache, or trust mutation; it does not roll back side effects the Bun child already made, and explicit persistent trust grants are retained. Trusted postinstall streams through `Renderer` in human mode and collects in machine mode; `meta:plugin:remove` collects its child quietly in both modes. Neither inherits CLI stdin (§8.2.4).
 
-Install scripts are disabled by default. They MAY run only for explicitly trusted package identities or authoring roots; Git installs require per-install trust. Grants remain until removed by `meta:plugin:trust:revoke`, and `meta:plugin:trust:list` exposes current grants. Registry, Git, and local trust domains MUST NOT imply one another. Install lifecycle events MUST be observable, cancellable, and redacted.
+Install scripts are disabled by default. They MAY run only for explicitly trusted package identities or authoring roots; Git installs require per-install trust. Grants remain until removed by `meta:plugin:trust:revoke`, and `meta:plugin:trust:list` exposes current grants. Registry, Git, and local trust domains MUST NOT imply one another. Install lifecycle events MUST be observable, cancellable, and redacted. When `meta:plugin:add` needs trust for a package that holds no saved grant, only `--trust` or an affirmative interactive answer grants it; the command takes no `--yes`, because general confirmation MUST NOT imply consent to run third-party host code. A declined answer, or no way to ask, MUST fail with `PluginTrustRequiredError` carrying the package name as `plugin` and `reason` `declined` or `non-interactive`, before the plugin is activated or trust is recorded.
 
 For batch updates, the no-later-mutation rule applies to the failed plugin, not a rollback of earlier successful candidates. Ordinary package failures may remain per-row results. Process execution, capture-overflow, and timeout failures abort the invocation before any later candidate or core replacement runs (§8.2.4).
 
@@ -236,7 +236,7 @@ App-declared plugins install only into their app-scoped store, use the same trus
 
 ### 9.10 Plugin authoring toolkit
 
-Core provides `meta:plugin:test`, `meta:plugin:build`, `meta:plugin:link`, `meta:plugin:unlink`, and `meta:plugin:publish`. These are not contribution surfaces and have no default top-level aliases. Until the bundled `plugin` template (`lando create plugin`, §23) ships, `meta:plugin:new` scaffolds standalone plugin packages. Their manifests MUST pin the exact Effect version Lando was built with, not `catalog:`. Plugin loading uses the host-owned Effect instance (§9.7). The bundled template will replace `meta:plugin:new`. Its variants cover service types, providers, tooling engines, template engines, route filters, config translators, recipes, and bare plugins, and MUST emit a buildable, testable, linkable plugin package.
+Core provides `meta:plugin:test`, `meta:plugin:build`, `meta:plugin:link`, `meta:plugin:unlink`, and `meta:plugin:publish`. These are not contribution surfaces and have no default top-level aliases. Until the bundled `plugin` template (`lando create plugin`, §23) ships, `meta:plugin:new` scaffolds standalone plugin packages. Their manifests MUST pin the exact Effect version Lando was built with, not `catalog:`. Plugin loading uses the host-owned Effect instance (§9.7). The standalone package TypeScript project MUST cover both source and tests using Bun types. The bundled template will replace `meta:plugin:new`. Its variants cover service types, providers, tooling engines, template engines, route filters, config translators, recipes, and bare plugins, and MUST emit a buildable, testable, linkable plugin package.
 
 Authoring commands MUST route Bun work through the embedded Bun contract, MUST keep changes within the plugin store or selected source tree, MUST NOT mutate global config or app lifecycle, and MUST keep generated plugin top-level imports within cold-start policy. Link trust applies only to explicitly permitted authoring roots and MUST NOT trust registry extraction paths. Publishing MUST rebuild stale artifacts, test unless explicitly skipped, revalidate manifest and contained module paths, keep tokens out of argv, and support a non-publishing dry run.
 

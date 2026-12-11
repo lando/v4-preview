@@ -1,5 +1,6 @@
 import type { ServiceHealthObservation, ServiceRunObservation } from "@lando/sdk/schema";
 import { DateTime, Option } from "effect";
+import { PARKED_LABEL } from "./labels.ts";
 
 /**
  * The engine-spelling to {@link ServiceRunObservation} boundary shared by every Docker-compatible
@@ -132,3 +133,10 @@ export const runObservationFromInspectState = (
 export const runObservationFromListState = (raw: string | undefined): ServiceRunObservation => ({
   status: runStatusFromEngineState(raw),
 });
+
+/** Reads the immutable creation label: only a running container can be reported parked. */
+export const parkedRunObservation = (
+  run: ServiceRunObservation,
+  labels: Readonly<Record<string, string>> | undefined,
+): ServiceRunObservation =>
+  run.status === "running" && labels?.[PARKED_LABEL] === "true" ? { ...run, parked: true } : run;

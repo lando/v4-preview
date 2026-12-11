@@ -33,6 +33,8 @@ Save the Landofile and start the services before executing the tasks. Lando read
 
 Here, `build` uses every default. `lint` targets `worker`, runs from `/app/tools`, and replaces `APP_ENV`, while still inheriting `MODE`. A task's `dir` is the working directory inside its target service. Lando does not resolve it against the host app directory.
 
+`whenStopped` can't go in `toolingDefaults`. Set it on each task that should start a stopped service [parked](../services/park-a-service.mdx#let-a-tool-run-before-its-service-can-start).
+
 <Guide>
   <Scenario id="apply-and-override-tooling-defaults" render>
     <Step name="scaffold">
@@ -59,7 +61,7 @@ Task-local values win first. Values from included tooling fragments come next. A
 
 Use `commandAliases.custom` to give a canonical command an app-specific shortcut. The canonical id stays put, so scripts can keep using it.
 
-A remap can't free `run`, `scratch`, or a `scratch:*` name for a tooling task. Those belong to scratch apps, and `lando app:config:lint` and `lando start` reject a task named after one. A remap can't free a built-in command id either: a task named `logs` has the id `app:logs`, which the built-in `lando logs` owns. When a built-in owns a task's name, lint and refresh warn and name the fix that works; see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names).
+A remap can't free `run`, `scratch`, a `scratch:*` name, `init`, or `create` for a tooling task: `lando app:config:lint` and `lando start` reject a task named after one. It can't free a built-in command id either: a task named `logs` has the id `app:logs`, which the built-in `lando logs` owns. When a built-in owns a task's name, lint and refresh warn and name the fix that works; see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names).
 
 ```yaml
 tooling:
@@ -80,6 +82,13 @@ lando app:greet
 ```
 
 Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `disabled` to remove only those shortcuts. Canonical ids remain available.
+
+Two groups of names never move, whatever `commandAliases` says:
+
+- `run`, `scratch`, the `scratch:*` names, `init`, and `create` belong to scratch apps and to the commands that start new apps, so `lando scratch` never reads the app you run it from. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `reserved-alias`.
+- The short name of every `app:` built-in is fixed: `lando start` always runs `app:start`, and the same holds for `destroy`, `logs`, `open`, `share:list`, and the rest. So `lando start` means the same thing in every app, and Lando answers it without reading your Landofile. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `fixed-alias`, even under `enabled: false`.
+
+To add steps around a lifecycle command such as `lando start` or `lando destroy`, use [events](../landofile/events.mdx); to run something different, give it another name, such as a tooling task or a `custom` alias like `ship`. Names such as `version`, `config`, `list`, and `poweroff` aren't `app:` built-ins, so you can still remap or disable them.
 
 The target can also be a plugin command id. With the bundled `@lando/sql` plugin, this makes `lando dump` run `db:export`, and `lando help --format=json` then lists `db:export` with `typeable: "dump"`:
 
@@ -102,6 +111,82 @@ commandAliases:
     </Step>
     <Step name="alias-a-plugin-command">
       <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"db:export\",\"typeable\":\"dump\"" } }} />
+    </Step>
+    <Hidden reason="Reserved names and fixed aliases keep their built-ins, and lint rejects a binding that tries to remap one">
+      <Step name="refuse-a-reserved-remap">
+        <Run command="lando app:config set commandAliases.custom.scratch app:greet" />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"reserved-alias\",\"severity\":\"error\",\"path\":\\[\"commandAliases\",\"custom\",\"scratch\"\\]" } }} />
+        <Verify command="lando help scratch:list --format=json" expect={{ stdout: { regex: "\"typeable\":\"scratch:list\"" } }} />
+        <Run command="lando app:config unset commandAliases.custom.scratch" />
+      </Step>
+      <Step name="refuse-a-fixed-alias-remap">
+        <Run command="lando app:config set commandAliases.custom.destroy app:greet" />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"fixed-alias\",\"severity\":\"error\",\"path\":\\[\"commandAliases\",\"custom\",\"destroy\"\\]" } }} />
+        <Verify command="lando help destroy --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:destroy\",\"typeable\":\"destroy\"" } }} />
+        <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+        <Run command="lando app:config unset commandAliases.custom.destroy" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+## Set aliases for every app
+
+Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `disabled`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead. A global binding that reaches no built-in or plugin command never runs anything, not even a task with that id: using the alias fails with `CommandAliasTargetError`, help doesn't list it, and every other command keeps working.
+
+Run these from any directory on your host:
+
+```sh
+lando config set commandAliases.custom.v4 meta:version
+lando v4
+```
+
+[Check global command aliases](../config/global-config.mdx#check-global-command-aliases) shows how `lando config set` and `lando config validate` report any other target.
+
+An app's `commandAliases` layers over the global one, key by key:
+
+| Key | When the app's Landofile sets it |
+| --- | --- |
+| `enabled` | The app's value wins. |
+| `custom` | Bindings merge alias by alias. The app's binding wins for the same alias. |
+| `disabled` | The app's list replaces the global list. `disabled: []` clears it for that app. |
+
+A key the Landofile leaves out keeps the global value. So with `disabled: [version]` in global config, `lando version` is an unknown command everywhere until an app opts back in:
+
+```yaml
+commandAliases:
+  disabled: []
+```
+
+  <Scenario id="global-command-aliases" render>
+    <Step name="alias-outside-an-app">
+      <Run command="lando config set commandAliases.custom.v4 meta:version" />
+      <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+    </Step>
+    <Step name="disable-an-alias-everywhere">
+      <Run command={`lando config set commandAliases.disabled "[version]" --type yaml`} />
+      <UseFixture name="command-aliases" />
+      <Run command="lando start" />
+      <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCommandError\"" } }} />
+    </Step>
+    <Hidden reason="The app keeps its own custom bindings and inherits the global ones">
+      <Step name="merge-custom-bindings">
+        <Verify command="lando hi --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+        <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+        <Verify command="lando help meta:version --format=json" expect={{ stdout: { regex: "\"typeable\":\"v4\"", not: { regex: "\"extras\":\\[[^\\]]*\"version\"" } } }} />
+        <Verify command="lando help meta:version" expect={{ stdout: { regex: "lando v4" } }} />
+      </Step>
+      <Step name="refuse-a-global-binding-to-a-task">
+        <Verify command="lando yo --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"", not: { regex: "\"command\":\\s*\"app:greet\"" } } }} />
+        <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+        <Verify command="lando help app:greet --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expect={{ stdout: { regex: "\"hi\"", not: { regex: "\"yo\"" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="clear-the-list-in-one-app">
+      <Run command={`lando app:config set commandAliases.disabled "[]" --type yaml`} />
+      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

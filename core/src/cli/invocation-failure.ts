@@ -24,8 +24,9 @@ export const renderInvocationFailure = async (input: {
   const selections = currentInvocationSession().failureOutput;
   const cause = Cause.isCause(error) ? error : Cause.die(error);
   if (signal?.aborted && Cause.hasInterruptsOnly(cause)) return;
-  // Before argv is split, the raw tokens are the only evidence of the requested output mode.
-  const landoArgv = selections?.globals ?? argv;
+  // When routing fails, static metadata can still bound a known command tail.
+  const landoArgv =
+    selections?.globals ?? (await import("./failure-payload-stdout")).staticCommandTailGlobals(argv);
   const logLevel = Effect.runSync(
     Effect.result(
       Effect.try({
@@ -48,7 +49,7 @@ export const renderInvocationFailure = async (input: {
     );
     if (color._tag === "Success") setActiveColorMode(color.success.mode);
   }
-  const output = applyFailureOutputMode(argv, context.env);
+  const output = applyFailureOutputMode(landoArgv, context.env);
   await runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {
     context,
     preCommand: true,

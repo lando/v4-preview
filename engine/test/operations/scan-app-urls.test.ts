@@ -15,22 +15,24 @@ import {
   UrlScanner,
   type UrlScannerShape,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Exit, Stream } from "effect";
 import { scanAppUrls, scanSelectedAppUrls } from "../../src/operations/scan-app-urls.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 const endpoint = { port: 3000, transport: "tcp", names: [], primary: true } as const;
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   ...web,
   endpoints: [
     { kind: "published", protocol: "http", port: 3000, primary: true, publication: { hostPort: 3000 } },
   ],
-};
+});
 const worker = ServiceName.make("worker");
-const planned: AppPlan = {
+const planned: AppPlan = makeAppPlanFixture({
   ...plan,
-  services: { [web.name]: service, [worker]: { ...service, name: worker } },
-};
+  services: { [web.name]: service, [worker]: makeServicePlanFixture({ ...service, name: worker }) },
+  primaryService: plan.primaryService,
+});
 
 const publication = (url: string, state: ServiceConnection["state"] = "active") =>
   ({

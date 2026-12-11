@@ -1,0 +1,25 @@
+{
+  "justification": "Adds the LANDO_EVENT_STEP_SKIPPED warning code, an additive output literal for a pre-stop, pre-restart, pre-rebuild, or pre-destroy step Lando skips because its service is not running. Existing codes are unchanged; readers that ignore unknown warning codes keep working.",
+  "changes": [
+    {
+      "fingerprint": "sha256:5429ec2d998228015b9f980112ad657c4c8754ccbd039bbf7aa02ae8284d6db2",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:bdcc33bd33c4aa26cfb9cf004b028d31ca566ea8410204ba8e0efe4afc5db61f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

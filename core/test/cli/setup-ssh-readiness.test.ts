@@ -115,7 +115,6 @@ test.each([
                 makeTestRuntimeProviderRegistry({
                   resolveAppliedPlan: () => Effect.succeed(plan),
                   list: Effect.succeed([ProviderId.make("lando")]),
-                  capabilities: Effect.succeed(provider.capabilities),
                   select: (plan) =>
                     Effect.sync(() => {
                       selections.push(typeof plan === "string" ? plan : (plan?.provider ?? "default"));

@@ -12,15 +12,20 @@ import {
   PathsService,
   RouterService,
   type RouterServiceShape,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import {
   SCRATCH_REGISTRY_VERSION,
   ScratchRegistry,
@@ -101,12 +106,11 @@ const makeFixture = async (
   const events: LandoEvent[] = [];
   const destroyed: string[] = [];
   const applied: AppPlan[] = [];
-  const source: AppPlan = {
+  const base = makeAppPlanFixture({
     ...plan,
     root: sourceRoot,
     routes:
-      routes ??
-      (router === undefined
+      router === undefined
         ? []
         : [
             {
@@ -117,10 +121,10 @@ const makeFixture = async (
               endpoint: 3000,
               backend: { service: web.name, protocol: "http", port: 3000 },
             },
-          ]),
+          ],
     router: { enabled: router !== undefined },
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         ...webOverrides,
         healthcheck: {
@@ -130,9 +134,11 @@ const makeFixture = async (
           intervalSeconds: 0,
           timeoutSeconds: 10,
         },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
+  const source: AppPlan = routes === undefined ? base : { ...base, routes };
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     setup: () => Effect.die("Host setup is forbidden in scratch startup tests"),
@@ -152,7 +158,6 @@ const makeFixture = async (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([source.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -197,7 +202,7 @@ const makeFixture = async (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, _capabilities, options) =>
+        plan: (landofile, options) =>
           (options?.kind === "scratch" ? (planScratch ?? Effect.void) : Effect.void).pipe(
             Effect.as({
               ...source,

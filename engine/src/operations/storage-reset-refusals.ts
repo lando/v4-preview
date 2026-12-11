@@ -1,5 +1,5 @@
 import { ServiceStorageResetError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { shellArg } from "../services/shell-quote.ts";
 import type { KeptStore } from "./storage-reset-planned.ts";
 
@@ -7,9 +7,10 @@ import type { KeptStore } from "./storage-reset-planned.ts";
 // what was refused and what the caller can do instead.
 
 const list = (names: Iterable<string>): string => [...names].join(", ");
+const storageListHint = "Run `lando storage:list` to see each service's storage.";
 
 const refuse = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   input: {
     readonly reason: ServiceStorageResetError["reason"];
     readonly message: string;
@@ -34,7 +35,7 @@ const refuse = (
   });
 
 /** The caller's request is not a valid `StorageResetRequest`; nothing was selected or touched. */
-export const invalidRequest = (plan: AppPlan, detail: string): ServiceStorageResetError =>
+export const invalidRequest = (plan: AppPlanBase, detail: string): ServiceStorageResetError =>
   refuse(plan, {
     reason: "invalid-request",
     message: `The storage reset request is not valid: ${detail}. Nothing was deleted.`,
@@ -42,16 +43,15 @@ export const invalidRequest = (plan: AppPlan, detail: string): ServiceStorageRes
       'Run `lando storage:reset -s <service>` with `--path <path>` for a specific mount, or pass `app.storage.reset` a scope of `{ kind: "service" }` or `{ kind: "targets", targets: ["/path"] }`.',
   });
 
-export const selectionRequired = (plan: AppPlan): ServiceStorageResetError =>
+export const selectionRequired = (plan: AppPlanBase): ServiceStorageResetError =>
   refuse(plan, {
     reason: "selection-required",
     message: "A storage reset needs at least one named service.",
-    remediation:
-      "Name a service with `lando storage:reset -s <service>`, or run `lando destroy --volumes` to delete every volume of the app.",
+    remediation: `Name a service with \`lando storage:reset -s <service>\`, or run \`lando destroy --volumes\` to delete every volume of the app. ${storageListHint}`,
   });
 
 export const nothingToReset = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<ServiceName>,
   kept: ReadonlyArray<KeptStore>,
 ): ServiceStorageResetError => {
@@ -63,13 +63,12 @@ export const nothingToReset = (
       kept.length === 0
         ? `No storage of ${names} can be reset: those services mount no data volume.`
         : `No storage of ${names} can be reset: every volume they mount is kept (${keptStores}).`,
-    remediation:
-      "Name a service that owns a data volume, or use `lando storage:reset -s <service> --path <path>` to reset a volume another service also mounts.",
+    remediation: `Name a service that owns a data volume, or use \`lando storage:reset -s <service> --path <path>\` to reset a volume another service also mounts. ${storageListHint}`,
   });
 };
 
 export const notResettable = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   input: {
     readonly description: string;
     readonly target: string;
@@ -90,7 +89,7 @@ export const notResettable = (
   });
 
 export const notMounted = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   input: {
     readonly target: string;
     readonly services: ReadonlyArray<ServiceName>;
@@ -109,18 +108,19 @@ export const notMounted = (
         ? ""
         : ` That path is inside the volume mounted at ${input.covering.target} by ${input.covering.service}, which must be reset as a whole.`) +
       targets,
-    remediation:
+    remediation: `${
       input.covering !== undefined
         ? `Use \`lando storage:reset -s ${shellArg(input.covering.service)} --path ${shellArg(input.covering.target)}\` to reset that whole volume.`
         : input.targets.length > 0
           ? `Use \`lando storage:reset ${input.services.map((service) => `-s ${shellArg(service)}`).join(" ")} --path <path>\` with one of: ${list(input.targets.map((target) => shellArg(target)))}.`
-          : "Add a data volume to a named service before resetting it.",
+          : "Add a data volume to a named service before resetting it."
+    } ${storageListHint}`,
   });
 };
 
 /** The approved selection and the one admission recomputed differ; nothing was deleted. */
 export const selectionChanged = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   selection: {
     readonly stores: ReadonlyArray<string>;
     readonly holders: ReadonlyArray<string>;
@@ -136,7 +136,7 @@ export const selectionChanged = (
   });
 
 export const unprovenVolume = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   input: {
     readonly store: string;
     readonly service?: string;
@@ -156,7 +156,7 @@ export const unprovenVolume = (
 
 /** A container outside the relaunch holds, or may hold, a store the reset deletes. */
 export const unexpectedHolder = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   selection: {
     readonly stores: ReadonlyArray<string>;
     readonly holders: ReadonlyArray<string>;

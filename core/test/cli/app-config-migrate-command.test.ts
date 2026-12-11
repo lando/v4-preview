@@ -3,9 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
+import { acquireColdConfig } from "@lando/paths";
 import { InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AppConfigMigrateResultSchema } from "../../src/cli/commands/app-config-migrate.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { appConfigMigrateWithOwnerOnlyFileAccess as appConfigMigrate } from "../_support/private-file-access.ts";
 import {
@@ -163,7 +165,15 @@ test("writes the final producer through the coordinator when all hunks are appro
   // Given
   const input = await setup();
   // When
-  const result = await Effect.runPromise(appConfigMigrate({ ...input, yes: true }));
+  const invocation = processInvocationContext();
+  const { coldConfig } = acquireColdConfig({
+    env: { ...invocation.env, LANDO_USER_DATA_ROOT: join(input.cwd, ".lando.yml") },
+  });
+  const result = await Effect.runPromise(
+    appConfigMigrate({ ...input, yes: true }).pipe(
+      Effect.provideService(CliInvocation, { ...invocation, coldConfig }),
+    ),
+  );
   // Then
   expect(result.status).toBe("committed");
   const written = await Effect.runPromise(

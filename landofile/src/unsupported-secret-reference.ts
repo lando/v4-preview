@@ -71,7 +71,7 @@ export const unsupportedSecretReference = (
   const tooling = `tooling.${path[1]}`;
   const event = formatValidationIssuePath(["events", String(path[1]), Number(path[2])]);
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
-  const afterStart = `For runtime use, set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add an events.post-start step with service ${path[1]}, ${bindings("env")} set to the ${referenceLabel}, and ${shell} in its cmd; it runs in the started container.`;
+  const afterStart = `Set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add a step to ${service}.build.app and write ${shell} in it; the step runs in the started container and reads it from the container environment.`;
   const authoredType = valueAtPath(input.document, ["services", String(path[1]), "type"]);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
   const type = typeof candidateType === "string" && !candidateType.includes("{{") ? candidateType : undefined;
@@ -102,6 +102,7 @@ export const unsupportedSecretReference = (
           extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
         };
       case "build-artifact":
+      case "build-prepare":
       case "build-app": {
         const command =
           relative.length === 0 ||
@@ -180,7 +181,7 @@ export const unsupportedSecretReference = (
         const command = relative.length === 0 || (relative.length === 1 && typeof relative[0] === "number");
         if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         return {
-          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string run. A list run executes without a shell, so the program must read ${name} from its environment. The job command is written into the scheduler image, so a secret must not be written in it.`,
+          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string run. A list run executes without a shell, so the program must read ${name} from its environment. The job command is recorded in the sidecar's container configuration, so a secret must not be written in it.`,
         };
       }
       case "service-extra-args":

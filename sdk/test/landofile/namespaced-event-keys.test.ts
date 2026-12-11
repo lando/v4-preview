@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { detectLandofileTags, parseLandofile } from "@lando/sdk/landofile";
+import { parseLandofile } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 
 test("parses namespaced event keys without consuming the namespace as a value", async () => {
@@ -28,15 +28,6 @@ test("preserves a hash inside a quoted namespaced-key value", async () => {
       "pre-docs:generate": "value # literal",
     },
   });
-});
-
-test("detects !reset on a namespaced event key", () => {
-  // Given
-  const content = "events:\n  pre-docs:generate: !reset []\n";
-  // When
-  const tags = detectLandofileTags({ content, file: "/tmp/events.yml" });
-  // Then
-  expect(tags).toEqual([{ tag: "!reset", line: 2, column: 22 }]);
 });
 
 test("keeps unquoted colon scalars in sequences instead of treating them as maps", async () => {

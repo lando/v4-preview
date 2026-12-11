@@ -6,8 +6,8 @@ import {
   ServiceName,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { composeExtendedServiceType } from "../../src/services/extends.ts";
@@ -23,9 +23,8 @@ const plan = (service: typeof ServiceConfig.Encoded) => {
     services: { web: { home: false, certs: false, ...service } },
   });
   return Effect.gen(function* () {
-    const planner = yield* AppPlanner;
     const compiled = yield* compileTestLandofile(landofile, APP_ROOT);
-    return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
   }).pipe(Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))));
 };
 

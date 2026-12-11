@@ -11,7 +11,6 @@ import {
   type AppPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import {
@@ -22,7 +21,12 @@ import {
   type StateBucketSpec,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as FileStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Layer } from "effect";
 import {
@@ -41,27 +45,43 @@ const provider = {
   version: "1.0.0",
   platform: "linux",
 } satisfies RuntimeProviderShape;
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: provider.id,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-02T00:00:00Z"), source: "canonical", runtime: 4 },
-  extensions: {},
-};
+});
 const key = (input: ServicePlan) => Effect.runPromise(buildKeyForService(provider, input));
 
-test("hashes independently specified UTF-16 bytes for provider environment tuples", async () => {
+test("hashes independently specified UTF-16 bytes for provider environment tuples in app-step keys", () => {
   const input = { ...service, environment: { a: "a", B: "B", é: "accent", "2": "two", "10": "ten" } };
-  const fingerprint = await key(input);
+  const fingerprint = appBuildKeyForStep({ command: ["true"], service: input, stepId: "compile" });
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[],"environment":[["10","ten"],["2","two"],["B","B"],["a","a"],["é","accent"]],"mounts":[],"name":"web","type":"node"}}`,
+      `{"command":["true"],"landoVersion":${JSON.stringify(CORE_VERSION)},"service":{"environment":[["10","ten"],["2","two"],["B","B"],["a","a"],["é","accent"]],"mounts":[],"name":"web"},"stepId":"compile"}`,
+    ),
+  );
+});
+
+test("hashes only image inputs into the image key", async () => {
+  const input = {
+    ...service,
+    environment: { a: "a" },
+    command: ["serve"],
+    entrypoint: ["/entry"],
+    workingDirectory: PortablePath.make("/srv"),
+    mounts: [
+      {
+        type: "bind" as const,
+        source: "/host/a",
+        target: PortablePath.make("/app/a"),
+        readOnly: false,
+        realization: "passthrough" as const,
+      },
+    ],
+  };
+  expect(await key(input)).toBe(
+    sha256Hex(
+      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[],"name":"web","type":"node"}}`,
     ),
   );
 });
@@ -90,18 +110,18 @@ test("sorts build-arg tuples by UTF-16 and preserves literal secret-looking argu
   try {
     await writeFile(join(root, "Dockerfile"), "FROM alpine\n");
     const contentDigest = await buildContextContentDigest(root);
-    const input: ServicePlan = {
+    const input: ServicePlan = makeServicePlanFixture({
       ...service,
       artifact: {
         kind: "build",
         context: AbsolutePath.make(root),
         args: { a: "embedded ${secret:TOKEN}", B: "${secret:TOKEN}", "2": "two", "10": "ten" },
       },
-    };
+    });
     const fingerprint = await key(input);
     expect(fingerprint).toBe(
       sha256Hex(
-        `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"artifact":{"args":[["10","ten"],["2","two"],["B","\u0024{secret:TOKEN}"],["a","embedded \u0024{secret:TOKEN}"]],"contentDigest":${JSON.stringify(contentDigest)},"kind":"build"},"buildSteps":[],"configSources":[],"environment":[],"mounts":[],"name":"web","type":"node"}}`,
+        `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"artifact":{"args":[["10","ten"],["2","two"],["B","\u0024{secret:TOKEN}"],["a","embedded \u0024{secret:TOKEN}"]],"contentDigest":${JSON.stringify(contentDigest)},"kind":"build"},"buildSteps":[],"configSources":[],"name":"web","type":"node"}}`,
       ),
     );
   } finally {
@@ -109,13 +129,13 @@ test("sorts build-arg tuples by UTF-16 and preserves literal secret-looking argu
   }
 });
 
-test("preserves command order when artifact inputs have the same tokens", async () => {
-  const original = await key({ ...service, command: ["serve", "web"] });
-  const reordered = await key({ ...service, command: ["web", "serve"] });
+test("preserves command order when app-step inputs have the same tokens", () => {
+  const original = appBuildKeyForStep({ command: ["serve", "web"], service, stepId: "run" });
+  const reordered = appBuildKeyForStep({ command: ["web", "serve"], service, stepId: "run" });
   expect(reordered).not.toBe(original);
 });
 
-test("preserves mount order when artifact mounts have the same members", async () => {
+test("preserves mount order when app-step mounts have the same members", () => {
   const mounts = ["a", "B"].map((name) => ({
     type: "bind" as const,
     source: `/host/${name}`,
@@ -123,8 +143,10 @@ test("preserves mount order when artifact mounts have the same members", async (
     readOnly: false,
     realization: "passthrough" as const,
   }));
-  const original = await key({ ...service, mounts });
-  const reordered = await key({ ...service, mounts: [...mounts].reverse() });
+  const appKey = (input: ServicePlan) =>
+    appBuildKeyForStep({ command: ["true"], service: input, stepId: "run" });
+  const original = appKey({ ...service, mounts });
+  const reordered = appKey({ ...service, mounts: [...mounts].reverse() });
   expect(reordered).not.toBe(original);
 });
 
@@ -152,7 +174,7 @@ test("sorts config source keys by UTF-16 while retaining their content digests",
   });
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[{"digest":"second","key":"B"},{"digest":"first","key":"a"}],"environment":[],"mounts":[],"name":"web","type":"node"}}`,
+      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[{"digest":"second","key":"B"},{"digest":"first","key":"a"}],"name":"web","type":"node"}}`,
     ),
   );
 });
@@ -191,25 +213,21 @@ test("does not skip the provider when a version-1 persisted build result has the
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([provider.id]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(runtime),
         }),
       ),
     );
     const layer = Layer.mergeAll(dependencies, AppBuildOrchestrator.layer.pipe(Layer.provide(dependencies)));
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("scratch-canonical"),
       name: "scratch-canonical",
       slug: "scratch-canonical",
       root: AbsolutePath.make(root),
       provider: provider.id,
       services: { [service.name]: input },
-      routes: [],
-      stores: [],
-      fileSync: [],
       metadata: service.metadata,
-      extensions: {},
-    };
+      primaryService: undefined,
+    });
     await Effect.runPromise(
       Effect.gen(function* () {
         const bucket = yield* openArtifactBuildResults(yield* StateStore);

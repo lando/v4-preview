@@ -9,7 +9,6 @@
     "lando exec -- echo hello world",
     "lando exec --cwd /srv/app -- pwd",
     "lando exec --user www-data -- whoami",
-    "lando exec -i -- cat",
     "lando exec -s db -- psql",
     "lando exec appserver -- echo hello world",
     "lando exec appserver -- tar -c -I zstd -f - -C /app/web/sites/default/files .",
@@ -63,8 +62,6 @@
     "lando npm install",
     "lando psql -c 'SELECT version();'"
   ],
-  "docs/guides/recipes/authoring-fetch-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
-  "docs/guides/recipes/authoring-runs-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
   "docs/guides/recipes/backdrop-workflow.mdx": [
     "lando bee cc all",
     "lando bee status",
@@ -81,13 +78,6 @@
     "lando xdebug off",
     "lando xdebug on",
     "lando xdebug status"
-  ],
-  "docs/guides/recipes/craft-workflow.mdx": [
-    "lando db:export craft.sql.gz",
-    "lando db:import craft.sql.gz --yes",
-    "lando db:restore before-update --yes",
-    "lando db:snapshot --label before-update",
-    "lando mariadb -e 'SELECT username, email FROM users;'"
   ],
   "docs/guides/recipes/django-workflow.mdx": [
     "lando db:export backup.sql.gz",
@@ -213,12 +203,8 @@
   "docs/guides/recipes/jekyll-workflow.mdx": [
     "lando build-prod",
     "lando bundle add jekyll-sitemap --group jekyll_plugins",
-    "lando bundle install",
     "lando bundle update",
-    "lando jekyll --version",
-    "lando jekyll build",
-    "lando jekyll build --drafts",
-    "lando jekyll new . --force --skip-bundle"
+    "lando jekyll build --drafts"
   ],
   "docs/guides/recipes/joomla-workflow.mdx": [
     "lando composer --version",
@@ -318,9 +304,6 @@
     "lando npm install hono @hono/node-server",
     "lando npm install pg",
     "lando psql -c 'SELECT 1'"
-  ],
-  "docs/guides/recipes/programmatic-recipe.mdx": [
-    "lando meta recipes validate ./tool-runner-ts --format=json"
   ],
   "docs/guides/recipes/rails-workflow.mdx": [
     "lando bundle --version",

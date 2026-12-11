@@ -5,7 +5,7 @@ import {
   type SqlCredentialMember,
   type SqlCredentialTargetError,
 } from "@lando/sdk/errors";
-import type { AppPlan, DatabaseConnection, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, DatabaseConnection, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import type { ApplyOptions, ApplyResult } from "@lando/sdk/services";
 import { catalogCandidate } from "../operations/database-convergence/catalog.ts";
 import { connectionChanged } from "../operations/database-credentials.ts";
@@ -29,6 +29,7 @@ export type CredentialFailure = {
     | "unavailable";
   readonly detail: string;
   readonly guidance?: string;
+  readonly kind?: SqlCredentialApplyError["kind"];
   readonly mutation?: SqlCredentialApplyError["mutation"];
   readonly completed?: SqlCredentialApplyError["completed"];
   readonly exitCode?: number;
@@ -47,7 +48,7 @@ export type CredentialAttempt =
   | { readonly kind: "unproven-build" };
 
 export const activationDatabaseTargets = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   retained: readonly ServicePlan[],
 ): ReadonlyMap<ServiceName, DatabaseTarget> => {
   const targets = new Map<ServiceName, DatabaseTarget>();
@@ -114,7 +115,7 @@ export const credentialGateError = (
   { consumer, dependency }: HealthyDependency,
   failure: CredentialFailure,
 ) => {
-  const { reason, mutation, completed, exitCode } = failure;
+  const { reason, kind, mutation, completed, exitCode } = failure;
   return new ServiceStartError({
     providerId,
     operation: "database-credential-convergence",
@@ -122,6 +123,7 @@ export const credentialGateError = (
     details: {
       dependency,
       reason,
+      ...(kind === undefined ? {} : { kind }),
       ...(mutation === undefined ? {} : { mutation }),
       ...(completed === undefined ? {} : { completed }),
       ...(exitCode === undefined ? {} : { exitCode }),

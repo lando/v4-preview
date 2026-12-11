@@ -225,7 +225,7 @@ lando check
 
 It shows the same progress rows as `lando start`, and an `unreachable` row still prints its `LANDO_URL_UNREACHABLE` warning with the advice. The command exits `0` whatever the verdicts, so read them from the rows or from `checks` in `lando check --format=json`.
 
-`lando check` takes its URLs from the configuration Lando last applied (at the last `lando start`, `restart`, or `rebuild`), not from your current Landofile, and it never rebuilds, restarts, or changes the app. A `scanner:` or route edit takes effect at the next `lando start`. Only running services are checked: a stopped service has no check, and JSON output lists it under `servicesDown`.
+`lando check` takes its URLs from the configuration Lando last applied (at the last `lando start`, `restart`, or `rebuild`), not from your current Landofile, and it never rebuilds, restarts, or changes the app. A `scanner:` or route edit takes effect at the next `lando start`. Only running services are checked: a stopped service has no check, and JSON output lists it under `servicesDown`. A [parked](./park-a-service.mdx) service has no check either, because its own process isn't running; `lando check --only` with one of its ids fails with `CheckNotFoundError` and says the service is parked.
 
 Each check has an id, `http:<service>:<url>`. List them, then pass `--only` once per check you want:
 

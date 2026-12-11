@@ -135,7 +135,7 @@ export const updateLandofileIncludes = Effect.fn("Landofile.updateIncludes")(fun
           loadScope: { ...options.loadScope, includeMode: "all" },
           stagedLocks: new Map(),
           walk: { selectors: new Map(), issues: new Map(), complete: true },
-          noNetwork,
+          networkPolicy: noNetwork ? "--no-network" : "online",
           loadPolicy: DEFAULT_LANDOFILE_LOAD_POLICY,
           ...(options.ports === undefined ? {} : { ports: options.ports }),
           ...(sourceSession === undefined ? {} : { sourceSession }),

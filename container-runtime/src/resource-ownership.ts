@@ -4,7 +4,7 @@ import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
@@ -37,6 +37,7 @@ import {
   validate,
 } from "./resource-ownership-inventory.ts";
 import { migrateLegacyInventory } from "./resource-ownership-migration.ts";
+import { makeUnchangedWriteCheck } from "./unchanged-state-write.ts";
 
 export {
   OwnedResource,
@@ -58,6 +59,7 @@ export const makeResourceOwnershipStore = (
   state?: PluginStateStore,
   engine?: EngineIdentity,
 ) => {
+  const writes = makeUnchangedWriteCheck(Inventory);
   const open = (key: string) =>
     state === undefined
       ? Effect.fail(ownershipFailure(providerId))
@@ -72,7 +74,8 @@ export const makeResourceOwnershipStore = (
             lock: "advisory",
             onCorrupt: "fail",
             onVersionMismatch: (raw, version): ResourceInventory => {
-              if (version === 1 || version === 2 || version === 3) return migrateLegacyInventory(raw);
+              if (version === 1 || version === 2 || version === 3)
+                return writes.migrated(migrateLegacyInventory(raw));
               throw new StateStoreError({
                 reason: "version",
                 operation: "resource-ownership",
@@ -115,7 +118,10 @@ export const makeResourceOwnershipStore = (
       : load(root).pipe(
           Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
         );
-  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
+  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (
+    plan: AppPlanBase,
+    previous?: AppPlanBase,
+  ) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
     if (
@@ -158,20 +164,22 @@ export const makeResourceOwnershipStore = (
     }
     const bucket = yield* open(inventoryKey(root));
     yield* bucket
-      .modify((current) => {
-        if (current !== null) validate(current, root, providerId);
-        const groups = mergePlanGroups({ groups: current?.groups ?? [], engine, resources, plan });
-        return [
-          undefined,
-          {
+      .mutate((current) =>
+        Effect.sync(() => {
+          if (current !== null) validate(current, root, providerId);
+          const groups = mergePlanGroups({ groups: current?.groups ?? [], engine, resources, plan });
+          const next = {
             appRoot: root,
             ownerKey: owner.ownerKey,
             providerId: plan.provider,
             appIds: groupAppIds(groups),
             groups,
-          } satisfies ResourceInventory,
-        ];
-      })
+          } satisfies ResourceInventory;
+          return writes.unchanged(current, next)
+            ? { _tag: "Keep" as const, result: undefined }
+            : { _tag: "Set" as const, value: next, result: undefined };
+        }),
+      )
       .pipe(
         mapFailures((cause) => ownershipFailure(providerId, cause)),
         Effect.catchDefect((defect) =>

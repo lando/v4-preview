@@ -45,8 +45,8 @@ const planPhp = async (config: Readonly<Record<string, unknown>>) => {
 describe("PHP Apache rewrite setup", () => {
   test.each([
     { name: "unlabelled service", config: {} },
-    { name: "Backdrop", config: { framework: "backdrop" } },
-    { name: "another framework", config: { framework: "drupal" } },
+    { name: "explicit none framework", config: { framework: "none" } },
+    { name: "WordPress framework", config: { framework: "wordpress" } },
     { name: "non-root custom port", config: { user: "www-data", home: false, port: 8080 } },
     { name: "planner-stamped stock image", config: { image: "php:8.3-apache-bookworm" } },
   ])("passes configured Backdrop settings by name for $name", async ({ config }) => {

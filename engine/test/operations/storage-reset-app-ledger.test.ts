@@ -6,6 +6,7 @@ import {
 } from "@lando/sdk/command-result";
 import { EventError, VolumeOperationError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { RECREATED_DATA_VOLUME_CODE } from "../../src/lifecycle/recreated-volumes.ts";
 import { appLockTarget, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
@@ -28,7 +29,7 @@ import {
 } from "./storage-reset-app-support.ts";
 
 test.each([false, true])(
-  "a definitive holder refusal leaves the volume even with a cleanup defect (%s)",
+  "only a sole holder refusal clears the pending reset delete (cleanup defect: %s)",
   async (cleanupDefect) => {
     const provider = resetProvider();
     const holder = { id: "race", name: "foreign-reader" };
@@ -56,12 +57,13 @@ test.each([false, true])(
     const outcome = failureOutcomeFromCause(exit.cause);
     const error = taggedErrorJson(outcome.error);
     expect(error).toMatchObject({ _tag: "VolumeOperationError", inUseBy: [holder.name] });
-    expect(error.remediation).toContain(holder.name);
+    if (cleanupDefect) expect(error.remediation).toContain(storageResetStartRemediation);
+    else expect(error.remediation).toContain(holder.name);
     expect(error.remediation).toContain("`lando start`");
     expect(outcome.failureContext).toEqual({
       storageDeleted: [],
       storageCreated: [],
-      storageDeleteUnconfirmed: [],
+      storageDeleteUnconfirmed: cleanupDefect ? [dbStore] : [],
     });
     expect(outcome.additionalErrors).toHaveLength(cleanupDefect ? 1 : 0);
     expect(await app.generation(dbStore)).toBe(previous);
@@ -182,16 +184,17 @@ test("aborting a reset waiting for its app lock leaves the existing volume and c
 
 test("a later generation change after one delete advises only inspection and ordinary start", async () => {
   const provider = resetProvider();
-  const wanted: AppPlan = {
+  const wanted: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: {
+      [db]: makeServicePlanFixture({
         ...database,
         mounts: [...database.mounts, volumeMount(webStore, "/extra")],
-      },
+      }),
     },
-  };
+    primaryService: desired.primaryService,
+  });
   const app = fixture({
     wanted,
     provider,
@@ -295,7 +298,12 @@ test.each(["readiness", "post-start", "creation receipt"] as const)(
             Effect.map((row) => {
               if (stage !== "readiness" || !applying || row.service !== db || row.status !== "running")
                 return row;
-              const { health: _health, healthCheckedAt: _healthCheckedAt, ...observed } = row;
+              const {
+                health: _health,
+                healthCheckedAt: _healthCheckedAt,
+                parked: _parked,
+                ...observed
+              } = row;
               return { ...observed, status: "exited" as const, exitCode: 17 };
             }),
           ),
@@ -344,22 +352,24 @@ test("a reset warns about recreated kept storage, not the reset store even when 
   const provider = resetProvider();
   const kept = "shared-missing";
   const shared = volumeMount(kept, "/shared");
-  const prior: AppPlan = {
+  const prior: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: { ...database, mounts: [...database.mounts, shared] },
-      [queue]: { ...prerequisite, mounts: [...prerequisite.mounts, shared] },
+      [db]: makeServicePlanFixture({ ...database, mounts: [...database.mounts, shared] }),
+      [queue]: makeServicePlanFixture({ ...prerequisite, mounts: [...prerequisite.mounts, shared] }),
     },
     stores: [...desired.stores, { name: kept, kind: "data", scope: "service" }],
-  };
-  const wanted: AppPlan = {
+    primaryService: desired.primaryService,
+  });
+  const wanted: AppPlan = makeAppPlanFixture({
     ...prior,
     services: {
       ...prior.services,
-      [db]: { ...database, mounts: [volumeMount(dbStore, "/new-db"), shared] },
+      [db]: makeServicePlanFixture({ ...database, mounts: [volumeMount(dbStore, "/new-db"), shared] }),
     },
-  };
+    primaryService: prior.primaryService,
+  });
   const app = fixture({ wanted, prior, provider });
   await Effect.runPromise(Effect.scoped(provider.apply(desired, { reconcile: false })));
   expect(await app.generation(kept)).toBeUndefined();

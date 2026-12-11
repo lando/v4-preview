@@ -35,18 +35,21 @@ export const specTailFor = (spec: SpecPolicyShape | undefined): "none" | "comman
   spec !== undefined && (spec.id === "meta:bun" || spec.id === "meta:x") ? "all" : specTailKind(spec);
 
 /** The flags a built-in or plugin spec declares. Attached-only options have no adjacent value slot. */
-const specFlagClaims = (definitions: Readonly<Record<string, unknown>>): OwnerPolicy["claims"] => {
+const specFlagClaims = (
+  definitions: Readonly<Record<string, unknown>>,
+  positionalService: boolean,
+): OwnerPolicy["claims"] => {
   const byToken = flagDefinitionsByToken(definitions);
   return (token, next) => {
     const equalsIndex = token.indexOf("=");
     const name = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
     const definition = byToken.get(name);
     if (definition === undefined) return undefined;
-    if (equalsIndex !== -1) return { takesNext: false };
-    if (definition.boolean || definition.attachedValue !== undefined || next === "--") {
-      return { takesNext: false };
-    }
-    return { takesNext: true };
+    return {
+      takesNext:
+        equalsIndex === -1 && !definition.boolean && definition.attachedValue === undefined && next !== "--",
+      ...(positionalService && definition.name === "service" ? { selectsService: true } : {}),
+    };
   };
 };
 
@@ -109,10 +112,12 @@ export const specOwnerPolicy = (
   definitions: Readonly<Record<string, unknown>>,
 ): OwnerPolicy => {
   const tail = specTailFor(spec);
+  const positionalService = spec.id === "app:exec";
   return {
     tail,
     expandShortOptions: true,
-    claims: tail === "all" ? NO_CLAIMS : specFlagClaims(definitions),
+    ...(positionalService ? { positionalService: true } : {}),
+    claims: tail === "all" ? NO_CLAIMS : specFlagClaims(definitions, positionalService),
     reservedOutput: RESERVED_OUTPUT_SPELLINGS,
   };
 };

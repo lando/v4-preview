@@ -8,6 +8,7 @@
  * it does both at most once.
  */
 
+import type { RendererIO } from "@lando/renderer/io";
 import { Renderer } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
 import { commandInterruptionExitCode } from "./command-interruption";
@@ -32,6 +33,14 @@ export interface TerminalDocument {
 export const resultLine = (text: string): TerminalWrite => ({ channel: "stdout", text: `${text}\n` });
 export const diagnosticLine = (text: string): TerminalWrite => ({ channel: "stderr", text: `${text}\n` });
 export const warningMessage = (text: string): TerminalWrite => ({ channel: "warning", text });
+
+/**
+ * What a quiet interruption leaves behind: the terminal already echoed the
+ * user's own Ctrl+C, so only a fresh line remains so the next prompt starts
+ * below it. A redirected stream gets nothing at all.
+ */
+export const interruptionFreshLine = (io?: Pick<RendererIO, "isTTY">): ReadonlyArray<TerminalWrite> =>
+  io?.isTTY === true ? [{ channel: "stderr", text: "\n" }] : [];
 
 const writeEntry = (renderer: Renderer["Service"], entry: TerminalWrite): Effect.Effect<void> => {
   switch (entry.channel) {

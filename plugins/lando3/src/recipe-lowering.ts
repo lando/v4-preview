@@ -1,6 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, Lando3UnsupportedRecipeError } from "@lando/sdk/errors";
-import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import {
+  isLandofileOverride,
+  isPlainRecord,
+  landofileLayerRank,
+  mergeLandofiles,
+} from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDiagnostic,
   ConfigTranslateOutput,
@@ -15,6 +20,7 @@ import {
   droppedConfigKey,
   generatedRecipe,
   invalidOptionValue,
+  toolingOrderOverride,
   unsupportedRecipe,
 } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
@@ -22,7 +28,7 @@ import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
 import { replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { BUNDLED_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
+import { LANDO3_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface LoweredPrefix {
@@ -88,7 +94,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   for (const view of views) {
     let classification = classifyRecipe(view.recipe);
     if (classification === undefined && established !== undefined && view.config !== undefined) {
-      const map = BUNDLED_RECIPE_OPTION_MAPS.get(established.recipeId);
+      const map = LANDO3_RECIPE_OPTION_MAPS.get(established.recipeId);
       if (map === undefined)
         return yield* Effect.fail(
           new ConfigTranslateError({
@@ -273,12 +279,25 @@ export const recipeLayerOutputs: (
   const plan = planLayerDeltas(prefixes);
   const replayed = yield* replayDecodedDeltas(prefixes, plan.emitted);
   const outputs: ConfigTranslateOutput[] = [];
+  const orderOverrides: ConfigTranslateDiagnostic[] = [];
   for (const { layer, fragment } of replayed) {
     const known = established.find((item) => item.layer === layer);
     if (known !== undefined && equal(known.fragment, fragment)) continue;
     const name = names.find(({ targetLayer }) => targetLayer === layer);
     const combined = sortFragment({ ...fragment, ...(isPlainRecord(name?.fragment) ? name.fragment : {}) });
     if (Object.keys(combined).length === 0) continue;
+    // A layer's sources are its whole prefix in layer order; the last one is the layer's own file.
+    const sourceId = layers.get(layer)?.at(-1);
+    const tooling = combined.tooling;
+    if (sourceId !== undefined && isPlainRecord(tooling)) {
+      for (const [task, entry] of Object.entries(tooling)) {
+        if (!isPlainRecord(entry)) continue;
+        for (const inputs of ["flags", "args"] as const) {
+          if (isLandofileOverride(entry[inputs]))
+            orderOverrides.push(toolingOrderOverride({ task, inputs, sourceId }));
+        }
+      }
+    }
     const wire = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(combined, {
       onExcessProperty: "error",
     }).pipe(
@@ -305,7 +324,7 @@ export const recipeLayerOutputs: (
   }
   return {
     outputs,
-    diagnostics: dedupeDiagnostics(lowered.diagnostics),
+    diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
   };
 });

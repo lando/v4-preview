@@ -24,6 +24,8 @@ This part defines the single machine-readable deprecation contract for every pub
 
 Newer-format state protection (§5.5.2, §12.7.1) changes unreleased contracts in two groups. Breaking for provider plugins: `RuntimeProviderContribution.appliedStateInventory` becomes required, the targeted `readAppliedPlanStrict` is added as required on the contribution and the registry, the optional `assertAppliedStateReadable` is removed, and every `AppliedStateInventory.unreadable` entry now requires a `reason`. Additive: `AppliedStateVersionError` and its place in the provider error channels, `StateStoreError` reason `newer-version` with `storedVersion` and `supportedVersion`, the `onNewerVersion` bucket policy, `InfoAppResult.appliedStateIssue`, `AppsListResult.pruneFailures`, optional `appliedStateIssues` on global consumer impact and `GlobalConsumerProtectionError`, and the widened `ManagedFileTransactionError.cause`, which also accepts a `StateStoreError`. These changes require refreshed public-surface fixtures and schema artifacts, with no adapter and no deprecation cycle. Detection reads only the existing stamp, so the applied-state format version does not change.
 
+The desired plan separates applied state from invocation-time intent (§5.5): `AppPlan.events` becomes required, `AppPlanBase` names the shared topology, `AppliedAppPlan` records realization without hooks, `AnyAppPlan` spans both at boundaries that carry either, and `appliedPlanRecord` is the one desired-to-applied projection. The change updates public-surface fixtures and schema artifacts and invalidates the desired-plan app-plan cache (schema version 82) and the scratch desired-plan envelope (version 7); the applied-state wire format keeps version 20, because a record never carried hooks and every existing record still decodes.
+
 The optional `LandofileEventStepFailedError.cause` is an additive unreleased diagnostic field. It carries a redacted tagged cause subject to the refusal disclosure limits (§8.7). It does not change event control flow or the applied-state format.
 
 `encodeExpressionLiteral` (§7.3.1) is an additive pre-release surface.
@@ -98,8 +100,8 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Plugin command | Manifest command descriptor `deprecated` | Manifest field |
 | Top-level alias | `LandoCommandSpec.topLevelAlias` or plugin descriptor `topLevelAlias` | Alias-scoped notice |
 | Namespaced alias | `LandoCommandSpec.aliases[]` or plugin descriptor `aliases[]` | Per-alias notice |
-| Command flag | `FlagSpec` | `deprecated` contract field |
-| Command arg | `ArgSpec` | `deprecated` contract field |
+| Command flag | `ExecutableCommandFlagSpec` | `deprecated` contract field |
+| Command arg | `ExecutableCommandArgSpec` | `deprecated` contract field |
 | Tooling task | Tooling schema | Task `deprecated` field |
 | Tooling flag/arg | Tooling schema | Flag/arg `deprecated` field |
 | Recipe | `recipe.yml` | Root `deprecated` field |
@@ -118,7 +120,7 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Route filter | `RouteFilter` registry | `deprecated` contract field |
 | Provider extension | Provider-extension schema | Schema annotation |
 | Plugin manifest field | Plugin manifest schema | Schema annotation |
-| Plugin contribution entry | `provides.<surface>[]` | Manifest `deprecated` field |
+| Plugin contribution entry | `contributes.<surface>[]` | Manifest `deprecated` field |
 | Whole plugin | Plugin manifest root | Manifest `deprecated` field |
 | Public TS export | `package.json#exports` surface | TSDoc `@deprecated` plus `markDeprecated` runtime declaration |
 | Tagged error class | `@lando/sdk` error registry | TSDoc plus class deprecation metadata |

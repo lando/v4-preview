@@ -43,6 +43,7 @@ export const runSetup = async (
             ...(input.flags["no-interactive"] === true ? { interaction: "non-interactive" as const } : {}),
           },
           context.env,
+          context.coldConfig,
         ),
       ),
       rendererMode: activeRendererMode(),
@@ -62,7 +63,7 @@ export const runSetup = async (
       deprecationWarnings: activeDeprecationWarnings(),
       render: (value, ctx) => setupSpec.render?.(value, undefined, ctx),
       formatError: (failure, redactor) => {
-        const message = commandErrorMessage(failure, activeCommandId(), redactor, context.env);
+        const message = commandErrorMessage(failure, activeCommandId(), redactor, context);
         return activeRendererMode() === "json"
           ? message
           : `${message}\nLANDO_INSTALL_DIR="${redactor.redactString(installDir)}"`;

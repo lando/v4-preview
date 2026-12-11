@@ -10,6 +10,7 @@ import {
   GlobalConfig,
   PluginManifest,
   ProviderId,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -22,8 +23,8 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, type Context, DateTime, Effect, Layer, Result, Schema } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, type Context, Effect, Layer, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
@@ -75,7 +76,10 @@ const makeDependencyLayer = (manifests: ReadonlyArray<PluginManifest>) => {
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
   return Layer.mergeAll(
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+    ),
     Layer.succeed(ConfigService, configService),
     Layer.succeed(Downloader, Downloader.of(downloader.service)),
     Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -90,23 +94,15 @@ const makeDependencyLayer = (manifests: ReadonlyArray<PluginManifest>) => {
   );
 };
 
-const planFor = (provider: ProviderId): AppPlan => ({
-  id: AppId.make("descriptor-registry-test"),
-  name: "Descriptor Registry Test",
-  slug: "descriptor-registry-test",
-  root: AbsolutePath.make("/tmp/descriptor-registry-test/app"),
-  provider,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00Z"),
-    source: "registry.descriptor.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planFor = (provider: ProviderId): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("descriptor-registry-test"),
+    name: "Descriptor Registry Test",
+    slug: "descriptor-registry-test",
+    root: AbsolutePath.make("/tmp/descriptor-registry-test/app"),
+    provider,
+    services: {},
+  });
 
 const selectExit = (modules: ReadonlyArray<LandoPluginModule>, manifests: ReadonlyArray<PluginManifest>) =>
   Effect.runPromise(

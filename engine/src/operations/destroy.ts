@@ -86,7 +86,8 @@ const runTeardown = Effect.fnUntraced(function* <E, R>(
           desired.plan.provider,
           yield* TeardownProvider,
         );
-        const target = placement.plan === undefined ? desired : { ...desired, plan: placement.plan };
+        const target: ResolvedAppTarget =
+          placement.plan === undefined ? desired : { ...desired, phase: "applied", plan: placement.plan };
         if (placement.superseded.length > 0) {
           const registry = yield* RuntimeProviderRegistry;
           yield* registry.resolveTeardownEvidence(target.root, {
@@ -187,7 +188,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             builtImages,
           };
         }
-        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget });
+        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget("available") });
       }),
     );
   },

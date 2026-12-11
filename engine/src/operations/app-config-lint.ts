@@ -26,12 +26,15 @@ import {
 } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
+import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { routerEnabledFrom } from "../config/router-config.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
-import { planApp } from "../planner/assemble.ts";
+import { planResolvedApp } from "../planner/assemble.ts";
+import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
+import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
@@ -126,6 +129,10 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const identity = yield* resolveAppIdentity(dirname(snapshot.landofilePath));
   const record = yield* readAppDataIdentity(identity);
   const dataName = record?.name ?? landofile.document.name ?? "app";
+  const declared = declaredCapabilitiesFrom(
+    pluginRegistry,
+    pathsService?.platform ?? normalizeHostPlatform(),
+  );
   const resolved = yield* resolveLandofileForLint({
     dataName,
     landofile,
@@ -133,15 +140,10 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     configService,
     fileSystem,
     pathsService,
-    ...(pluginRegistry.declaredProviderCapabilities === undefined
-      ? {}
-      : {
-          resolveCapabilities: (id: ProviderId) =>
-            pluginRegistry.declaredProviderCapabilities?.(
-              id,
-              pathsService?.platform ?? normalizeHostPlatform(),
-            ),
-        }),
+    placement: (provider: ProviderId) => {
+      const capabilities = declared(provider);
+      return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
+    },
     file: snapshot.landofilePath,
     appRoot: dirname(snapshot.landofilePath),
     unavailableSites: unavailable,
@@ -212,10 +214,12 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const invocationSites = yield* invocationSitesOf(resolution).pipe(
     Effect.orElseSucceed(() => resolution.pendingSites),
   );
+  const aliasPolicy = yield* effectiveCommandAliasPolicy(resolution.landofile.commandAliases);
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
     ...toolingAndEventIssues(resolution),
-    ...toolingNameShadowIssues(resolution),
+    ...eventContainerAvailabilityIssues(resolution),
+    ...toolingNameShadowIssues(resolution, aliasPolicy),
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
@@ -253,23 +257,23 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const earlier = [...result.violations, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
+  const { placement } = resolution;
   if (
     diagnostic === undefined &&
     !earlier.some((issue) => issue.severity === "error") &&
-    resolution.capabilities !== undefined
+    placement !== undefined
   ) {
     const policy = makeFileSyncPolicy({
       candidates: fileSyncMetadata(resolution.manifests),
       platform: pathsService?.platform ?? normalizeHostPlatform(),
     });
-    const planning = planApp({
+    const planning = planResolvedApp({
       dataName,
       kind: "user",
       identity: { ...identity, dataName },
       landofile,
-      providerCapabilities: resolution.capabilities,
       appRoot: resolution.appRoot,
-      resolution,
+      resolution: { ...resolution, placement },
       mode: "validate",
     }).pipe(Effect.provideService(FileSyncPolicy, policy));
     const planned = yield* (

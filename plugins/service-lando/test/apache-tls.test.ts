@@ -108,6 +108,17 @@ describe("generated Apache native TLS", () => {
     expect(directives.indexOf(forwarded[0] ?? "")).toBeLessThan(directives.indexOf("<VirtualHost *:443>"));
   });
 
+  test("php via apache leaves the request-body limit to PHP on the plain and TLS listeners", async () => {
+    // Given / When
+    const directives = phpDirectives(await composePhp({ type: "php:8.3", via: "apache", certs: true }));
+    // Then: one server-config directive, ahead of both virtual hosts, so each inherits it.
+    expect(directives.filter((directive) => directive.startsWith("LimitRequestBody"))).toEqual([
+      "LimitRequestBody 0",
+    ]);
+    expect(directives.indexOf("LimitRequestBody 0")).toBeLessThan(directives.indexOf("<VirtualHost *:80>"));
+    expect(directives.indexOf("LimitRequestBody 0")).toBeLessThan(directives.indexOf("<VirtualHost *:443>"));
+  });
+
   test("php via apache enables Debian ssl and retires ports.conf conditional listeners", async () => {
     // Given / When
     const plan = await composePhp({ type: "php:8.3", via: "apache", certs: true });

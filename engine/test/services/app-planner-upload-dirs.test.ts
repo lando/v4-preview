@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
@@ -36,12 +35,10 @@ const plan = (service: typeof ServiceConfig.Encoded) => {
       web: { home: false, certs: false, ...service },
     },
   });
-  return Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(literalTestLandofile(landofile, process.cwd()), {
-      ...TestRuntimeProvider.capabilities,
-      artifactBuild: true,
-    }),
-  ).pipe(
+  return planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {
+    ...TestRuntimeProvider.capabilities,
+    artifactBuild: true,
+  }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(Plugins.layer),
   );

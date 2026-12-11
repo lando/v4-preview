@@ -4,8 +4,8 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { AppResolveError, type NoProviderInstalledError } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
-  type AppPlan,
   type AppRef,
+  type AppliedAppPlan,
   type ResourceOwnership,
   appIdentityKey,
   normalizeAppSlug,
@@ -59,16 +59,21 @@ export const validateResolvedAppTarget = Effect.fnUntraced(function* (target: Re
   return target;
 });
 
-export const appliedStateTarget = (plan: AppPlan) =>
+/** The target of a provider's applied record: topology for teardown, never invocation-time steps. */
+export const appliedStateTarget = (plan: AppliedAppPlan) =>
   plan.identity === undefined
     ? Effect.fail(mismatch("identity"))
     : validateResolvedAppTarget({
+        phase: "applied",
         plan,
         root: plan.root,
         app: userAppRef(plan),
       } satisfies ResolvedAppTarget);
 
-export const missingRootAppliedTarget = Effect.fnUntraced(function* (plan: AppPlan, root: AbsolutePath) {
+export const missingRootAppliedTarget = Effect.fnUntraced(function* (
+  plan: AppliedAppPlan,
+  root: AbsolutePath,
+) {
   if (plan.identity === undefined) return yield* Effect.fail(mismatch("identity"));
   if (plan.identity.appRoot !== root || plan.root !== root) {
     return yield* Effect.fail(mismatch("canonical-root"));
@@ -79,7 +84,7 @@ export const missingRootAppliedTarget = Effect.fnUntraced(function* (plan: AppPl
   const registry = yield* RuntimeProviderRegistry;
   const provider = yield* registry.select(plan);
   if (provider.id !== String(plan.provider)) return yield* Effect.fail(mismatch("provider"));
-  return { plan, root: plan.root, app: userAppRef(plan) } satisfies ResolvedAppTarget;
+  return { phase: "applied", plan, root: plan.root, app: userAppRef(plan) } satisfies ResolvedAppTarget;
 });
 
 const appliedStateTargetForCwd = Effect.fnUntraced(function* (preferDiscoveredRoot: boolean) {
@@ -96,11 +101,13 @@ const appliedStateTargetForCwd = Effect.fnUntraced(function* (preferDiscoveredRo
           : Effect.fail(error),
       ),
     );
-  if (plan === undefined) return undefined;
-  return yield* appliedStateTarget(plan);
+  const target = plan === undefined ? undefined : yield* appliedStateTarget(plan);
+  return { target, root: cwdIdentity.appRoot, exact };
 });
 
-export const resolveAppliedStateTarget = appliedStateTargetForCwd(false);
+export const resolveAppliedStateTarget = appliedStateTargetForCwd(false).pipe(
+  Effect.map(({ target }) => target),
+);
 export const resolveAppliedLogsTarget = appliedStateTargetForCwd(true);
 
 /** What teardown may act on for the discovered app root, decided before any desired config loads. */
@@ -129,7 +136,7 @@ export type TeardownResolution =
 export const teardownResolutionAt = Effect.fnUntraced(function* <E, R>(
   root: AbsolutePath,
   landofilePresent: boolean,
-  targetFor: (plan: AppPlan) => Effect.Effect<ResolvedAppTarget, E, R>,
+  targetFor: (plan: AppliedAppPlan) => Effect.Effect<ResolvedAppTarget, E, R>,
   app?: Pick<AppRef, "kind" | "id">,
 ): Effect.fn.Return<
   TeardownResolution,
@@ -176,7 +183,7 @@ export const teardownResolutionAt = Effect.fnUntraced(function* <E, R>(
 export const teardownResolutionAtRoot = <E, R>(
   root: AbsolutePath,
   landofilePresent: boolean,
-  targetFor: (plan: AppPlan) => Effect.Effect<ResolvedAppTarget, E, R>,
+  targetFor: (plan: AppliedAppPlan) => Effect.Effect<ResolvedAppTarget, E, R>,
 ) =>
   teardownResolutionAt(root, landofilePresent, targetFor).pipe(
     Effect.catchIf(

@@ -281,12 +281,20 @@ describe("quiet task-tree grammar", () => {
             summary: "database ready · skipped",
             durationMs: 40,
           }),
+          makeTask({
+            id: "node",
+            label: "Build node",
+            status: "done",
+            summary: "node cached",
+            durationMs: 1,
+          }),
         ],
       }),
     );
 
     expect(frame).toContain("│ ✓ appserver ready  cached  40ms");
     expect(frame).toContain("│ – database ready  skipped  40ms");
+    expect(frame).toContain("│ ✓ node  cached  1ms");
     expect(frame.join("\n")).not.toMatch(/\[CACHED\]|\[SKIPPED\]|\[ONLINE\]/);
   });
 

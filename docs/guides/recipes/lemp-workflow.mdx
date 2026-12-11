@@ -53,13 +53,15 @@ lando mariadb -e 'SELECT 1 AS ok;'
 | Piece | What you get |
 | --- | --- |
 | `web` | `nginx`, `backend: appserver`, webroot `.`, HTTP and HTTPS routes, not primary |
-| `appserver` | `php:8.4`, `framework: none`, `via: fpm`, webroot `.`, primary, depends on `database` |
+| `appserver` | `php:8.4`, `via: fpm`, webroot `.`, primary, depends on `database` |
 | `database` | `type: mariadb` (MariaDB 11.4) |
-| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site on the LAMP recipe](./craft-workflow.mdx) shows `create-project` installing a project. |
+| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
 
 `web` owns the public URL. `appserver` runs PHP-FPM only, so `lando info` lists no HTTP endpoints on it. That split is the point of LEMP: nginx takes the requests, FPM runs the PHP.
+
+nginx puts no size limit on those requests. PHP accepts uploads of up to 100 MB per file.
 
 ## Connect PHP to MariaDB
 
@@ -149,10 +151,11 @@ The recipe has one database service, so neither command needs `--service`. A `.g
 
 ## Next
 
-- [LEMP recipe](../../../recipes/lemp/)
-- [Change a LAMP stack after init](../lamp-stack-variants/)
-- [Add PHP](../../services/php/)
-- [Add nginx](../../services/nginx/)
-- [Add MariaDB](../../services/mariadb/)
-- [Install an extra PHP extension](../../services/php-customization/)
-- [Import and export app databases](../../tooling/db-import-export/)
+- [LEMP recipe](../../../recipes/lemp/README.mdx)
+- [Change a LAMP stack after init](./lamp-stack-variants.mdx)
+- [Add PHP](../services/php.mdx)
+- [Add nginx](../services/nginx.mdx)
+- [Add MariaDB](../services/mariadb.mdx)
+- [Install an extra PHP extension](../services/php-customization.mdx)
+- [Change upload size limits](../services/php-upload-limits.mdx)
+- [Import and export app databases](../tooling/db-import-export.mdx)

@@ -74,7 +74,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   // Like rebuild, confirmation precedes the operation: a declined prompt is not an incomplete reset.
   if (booleanFlag(flags, "yes"))
     return yield* withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache(), resetAppStorage(options)),
+      Effect.andThen(refreshAppCache({ capabilities: "live" }), resetAppStorage(options)),
       notice,
     );
   const preview = yield* previewAppStorageReset(options);
@@ -83,7 +83,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   yield* requireConfirmation({ yes: false, message: storageResetConfirmation(preview, redactor) });
   return yield* withIncompleteStartNotice(
     Effect.andThen(
-      refreshAppCache({ cwd: preview.target.root }),
+      refreshAppCache({ capabilities: "live", cwd: preview.target.root }),
       resetAppStorage(options, undefined, undefined, { reviewed: preview }),
     ),
     notice,

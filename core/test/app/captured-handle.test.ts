@@ -44,7 +44,6 @@ test("public captured handle reuses configuration until resolution while emergen
                   RuntimeProviderRegistry,
                   makeTestRuntimeProviderRegistry({
                     list: Effect.succeed([ProviderId.make("test")]),
-                    capabilities: Effect.succeed(provider.capabilities),
                     select: () => Effect.succeed(provider),
                   }),
                 ),
@@ -66,7 +65,9 @@ test("public captured handle reuses configuration until resolution while emergen
             yield* Effect.gen(function* () {
               const selector = { root: AbsolutePath.make(root) };
               const app = yield* resolveApp(selector);
-              yield* provider.apply(yield* app.plan, { reconcile: true });
+              const plan = yield* app.plan;
+              if (plan.events === undefined) throw new Error("Expected a desired plan");
+              yield* provider.apply(plan, { reconcile: true });
               expect(discoveries).toBe(1);
               yield* Effect.promise(() => writeFile(file, document(false)));
               yield* app.exec({ command: ["env"] });

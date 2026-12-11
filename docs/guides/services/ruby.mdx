@@ -148,9 +148,13 @@ See the [Ruby listener reference](../../reference/service-listeners.mdx#ruby) fo
 
 Set `port:` to change the internal HTTP endpoint and `PORT` together. An authored `environment.PORT` must be a literal integer equal to the planned port; malformed or unequal values fail planning at `services.app.environment.PORT`, including inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. `BINDING` is an overridable host default, not a port setting.
 
-For Sinatra in development, pass `-o 0.0.0.0` when starting the app. Sinatra reads `PORT` but otherwise binds localhost in development, and non-Rails servers do not gain Rails' `BINDING` behavior. A tooling task keeps the flag in one place:
+Set `framework: sinatra` to use Sinatra's conventional port 4567 instead of Ruby's default 3000. For Sinatra in development, pass `-o 0.0.0.0` (or `set :bind, "0.0.0.0"`) when starting the app. Sinatra reads `PORT` but otherwise binds localhost in development, and non-Rails servers don't gain Rails' `BINDING` behavior. If Sinatra starts bound only to loopback, Lando's listener diagnostics report that bind hint on `lando start`, `lando check`, and `lando doctor --app`. A tooling task keeps the flag in one place:
 
 ```yaml
+services:
+  app:
+    type: "ruby:3.3"
+    framework: sinatra
 tooling:
   serve:
     service: app
@@ -174,8 +178,8 @@ services:
     webroot: frontend/public
 ```
 
-Rails defaults to `webroot: public`; without a framework, Ruby defaults to `.`.
-Your `webroot:` wins in either case. Relative paths resolve against
+`framework: rails` defaults to `webroot: public`; `framework: sinatra` and plain Ruby (`framework: none` or omitted) default to `.`.
+Your `webroot:` wins in every case. Relative paths resolve against
 `appMount.target` (default `/app`), so this sets `LANDO_WEBROOT` to
 `/app/frontend/public`. Set `appMount: /site` to get
 `/site/frontend/public`, or use an absolute container path such as `/srv/www`.
@@ -221,16 +225,15 @@ try {
     cwd: appRoot,
     config: {
       userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
       userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
       systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
     },
   });
   const plan = yield* Effect.gen(function* () {
     const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
-    const registry = yield* LandoCore.RuntimeProviderRegistry;
-    const capabilities = yield* registry.capabilities;
     const planner = yield* LandoCore.AppPlanner;
-    return yield* planner.plan(landofile, capabilities);
+    return yield* planner.plan(landofile);
   }).pipe(Effect.provide(layer));
   const appEnv = plan.services[ServiceName.make("app")]?.environment;
   const stagingEnv = plan.services[ServiceName.make("staging")]?.environment;
@@ -244,6 +247,45 @@ try {
   process.chdir(previousCwd);
 }
 }`} displayCode={`# Planned framework: rails environment omits RAILS_ENV and preserves authored overrides.`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="sinatra-preset" render={false} reason="Full planner applies Sinatra's default port and projects PORT from an explicit port override">
+    <Step name="plan-sinatra">
+      <UseFixture name="sinatra-preset" />
+      <Run runtime="library" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = join(context.testDir, "sinatra-preset");
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: appRoot,
+    plugins: { policy: "bundled-only" },
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const web = plan.services[ServiceName.make("web")];
+const custom = plan.services[ServiceName.make("custom")];
+expect(web?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 4567, primary: true }));
+expect(web?.environment.PORT).toBe("4567");
+expect(web?.environment.LANDO_WEBROOT).toBe("/app");
+expect(web?.environment.BINDING).toBeUndefined();
+expect(web?.environment.RAILS_ENV).toBeUndefined();
+expect(web?.environment.RACK_ENV).toBeUndefined();
+expect(web?.environment.RAILS_LOG_TO_STDOUT).toBeUndefined();
+expect(custom?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 8081, primary: true }));
+expect(custom?.environment.PORT).toBe("8081");
+}`} displayCode={`# Plan Sinatra defaults and explicit port`} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 

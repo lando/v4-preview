@@ -18,17 +18,14 @@ import {
   ContractFailure,
   type ToolingEngineContractHarness,
   type ToolingEngineUnderTest,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
   makeToolingEngineContractSuite,
   runToolingEngineContractSuite,
 } from "@lando/sdk/test";
-import { DateTime, Effect, Stream } from "effect";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("contract");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "tooling-engine.contract",
-  runtime: 4 as const,
-};
 
 const stubCapabilities = {
   artifactBuild: false,
@@ -64,37 +61,18 @@ const stubCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseServicePlan = (name: string): ServicePlan =>
+  makeServicePlanFixture({ name: ServiceName.make(name), type: "node", provider: providerId });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
+const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("tooling-contract"),
     name: "tooling-contract",
     slug: "tooling-contract",
     root: AbsolutePath.make("/tmp/tooling-contract"),
     provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
-};
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+  });
 
 interface RecordingProvider {
   readonly provider: RuntimeProviderShape;

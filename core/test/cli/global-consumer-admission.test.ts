@@ -13,7 +13,6 @@ import { globalDisable, globalEnable } from "@lando/engine/operations/global-pol
 import { rebuildApp } from "@lando/engine/operations/rebuild";
 import { restartApp } from "@lando/engine/operations/restart";
 import { startApp } from "@lando/engine/operations/start";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
 import * as Scratch from "@lando/engine/scratch-app/service";
@@ -30,12 +29,18 @@ import {
   GlobalAppService,
   LandofileService,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ScratchAppService,
   ShellRunner,
   StateStore,
 } from "@lando/sdk/services";
-import { makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
@@ -109,8 +114,7 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
   const harness = await makeHarness(join(root, "data"), modules, services);
   const appRoot = AbsolutePath.make(join(root, "app"));
   await mkdir(appRoot);
-  const metadata = { resolvedAt: new Date().toISOString(), source: "consumer-admission", runtime: 4 };
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("consumer"),
     name: "consumer",
     slug: "consumer",
@@ -119,27 +123,13 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
     router: { enabled: false },
     requires: { globalServices: ["traefik"] },
     services: {
-      [ServiceName.make("web")]: {
-        name: ServiceName.make("web"),
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "lando",
         provider: ProviderId.make("docker"),
         artifact: { kind: "ref", ref: "fixture:1" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { ...metadata, resolvedAt: DateTime.nowUnsafe(), runtime: 4 },
-        extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { ...metadata, resolvedAt: DateTime.nowUnsafe(), runtime: 4 },
-    extensions: {},
-  };
+  });
   const layer = Layer.mergeAll(
     harness.layer,
     layerTransactionGuard,
@@ -187,9 +177,9 @@ const scratchLayerFor = async (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, capabilities) =>
+        plan: (landofile, options) =>
           landofile.document.name === "global"
-            ? planner.plan(landofile, capabilities)
+            ? planner.plan(landofile, options)
             : Effect.succeed({
                 ...f.plan,
                 id: AppId.make(landofile.document.name ?? "source"),
@@ -572,7 +562,7 @@ test.each(["supported-disable", "direct-policy-write"] as const)(
       const builds = await Effect.runPromise(BuildOrchestrator.pipe(Effect.provide(f.layer)));
       let built = false;
       let published = 0;
-      const routed: AppPlan = {
+      const routed: AppPlan = makeAppPlanFixture({
         ...f.plan,
         router: { enabled: true },
         routes: [
@@ -585,7 +575,8 @@ test.each(["supported-disable", "direct-policy-write"] as const)(
             backend: { service: ServiceName.make("web"), port: 80, protocol: "http" },
           },
         ],
-      };
+        primaryService: f.plan.primaryService,
+      });
       const router = makeTestRouterService();
       const result = await Effect.runPromise(
         startApp({}, { ...f.target, plan: routed }).pipe(

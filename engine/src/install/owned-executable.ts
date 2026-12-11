@@ -9,12 +9,19 @@
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
+import type { StateStoreError } from "@lando/sdk/errors";
 
 import { Effect, Result, Schema } from "effect";
 
 import { writeFileAtomicViaRename } from "../cache/atomic";
-import { type InstallRecord, decodeInstallRecord, installRecordOwnsDestination } from "./record";
+import {
+  type InstallRecord,
+  decodeInstallRecord,
+  installRecordOwnsDestination,
+  withInstallRecordLock,
+} from "./record";
 
 // Earlier persisted install records used lando4. Keep those copies manageable
 // while every new install publishes the canonical lando command.
@@ -201,32 +208,51 @@ export interface RefreshInstallRecordOptions {
 /**
  * Re-point the record at the bytes now on disk. Without this an update leaves
  * the record describing the binary it just replaced, and the next update or
- * uninstall refuses to touch the copy Lando itself installed.
+ * uninstall refuses to touch the copy Lando itself installed. The rewrite holds
+ * the record's lock and keeps the shell profiles the record lists by then, so a
+ * setup that recorded one since `options.record` was read keeps it.
  */
 export const refreshInstallRecord = (
   options: RefreshInstallRecordOptions,
 ): Effect.Effect<void, InstallOwnershipError> => {
-  const next: InstallRecord = {
-    version: 1,
-    data: {
-      ...options.record.data,
-      executable: {
-        ...options.record.data.executable,
-        sha256: options.sha256,
-        size: options.size,
-        releaseVersion: options.releaseVersion,
+  const write = Effect.suspend(() => {
+    const current = readRecord(options.recordFile);
+    const data = options.record.data;
+    const next: InstallRecord = {
+      version: 1,
+      data: {
+        ...data,
+        executable: {
+          ...data.executable,
+          sha256: options.sha256,
+          size: options.size,
+          releaseVersion: options.releaseVersion,
+        },
+        shellProfiles: Result.isSuccess(current) ? current.success.data.shellProfiles : data.shellProfiles,
       },
-    },
-  };
-  return Effect.tryPromise({
-    try: () =>
-      writeFileAtomicViaRename(options.recordFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
-    catch: () =>
-      refuse(
-        "record-unreadable",
-        options.recordFile,
-        "Cannot rewrite the install record for the installed executable.",
-        options.record.data.executable.path,
-      ),
+    };
+    return Effect.tryPromise({
+      try: () =>
+        writeFileAtomicViaRename(options.recordFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
+      catch: () =>
+        refuse(
+          "record-unreadable",
+          options.recordFile,
+          "Cannot rewrite the install record for the installed executable.",
+          options.record.data.executable.path,
+        ),
+    });
   });
+  return withInstallRecordLock(options.recordFile, "refresh-install-record", write).pipe(
+    mapFailures((cause: InstallOwnershipError | StateStoreError) =>
+      cause instanceof InstallOwnershipError
+        ? cause
+        : refuse(
+            "record-unreadable",
+            options.recordFile,
+            "Cannot lock the install record to rewrite it.",
+            options.record.data.executable.path,
+          ),
+    ),
+  );
 };

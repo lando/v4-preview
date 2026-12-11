@@ -53,7 +53,7 @@ import type { LogFileAccess } from "@lando/sdk/log-follow";
 import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   ProviderId,
@@ -141,7 +141,6 @@ export type PodmanHttpResponse = EngineHttpResponse;
 export type { ImagePullFrame, PullImageDeps, PulledImage } from "@lando/container-runtime/image-pull";
 export type { BringDownOptions } from "@lando/container-runtime/podman/bring-down";
 export type { BringUpOptions, StartFailureRemediation } from "@lando/container-runtime/podman/bring-up";
-export type { EmitComposeOptions, EmitComposeResult } from "@lando/container-runtime/podman/compose";
 export type { ContainerDiedEventsOptions } from "@lando/container-runtime/podman/container-events";
 export type { ExecOptions } from "@lando/container-runtime/podman/exec";
 export type { InspectOptions } from "@lando/container-runtime/podman/inspect";
@@ -207,7 +206,6 @@ export {
   planPrerequisiteHostChanges,
   readLinuxHostRelease,
 } from "./prerequisite-provision.ts";
-export { composePath, emitCompose, renderCompose } from "./provider-context.ts";
 export type {
   RootlessPrerequisite,
   RootlessProbeResults,
@@ -333,10 +331,10 @@ const makeNoPlanError = noPlanErrorFactory({
   providerId: LANDO_CTX.providerId,
   implementer: "The provider",
   remediation:
-    "Run `lando start` (or `lando app:start`) to start the app, then retry. Alternatively, pass an AppPlan directly via `target.plan`.",
+    "Run `lando start` (or `lando app:start`) to start the app, then retry. Alternatively, pass an AppPlanBase directly via `target.plan`.",
 });
 
-const reapPlanExecConmons = (runtimeBinDir: string | undefined, plan: AppPlan): Effect.Effect<number> =>
+const reapPlanExecConmons = (runtimeBinDir: string | undefined, plan: AppPlanBase): Effect.Effect<number> =>
   runtimeBinDir === undefined
     ? Effect.succeed(0)
     : reapLingeringExecConmons({
@@ -352,7 +350,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
   readonly target: Parameters<RuntimeProviderShape["bringDown"]>[0];
   readonly requireReceipt: boolean;
   readonly resolveCachedPlan: CachedPlanResolver;
-}): Effect.fn.Return<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError> {
+}): Effect.fn.Return<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError> {
   const { providerId, state, target, requireReceipt, resolveCachedPlan } = input;
   if (state === undefined) {
     if (!requireReceipt) return target.plan ?? (yield* resolveCachedPlan(target.app));
@@ -442,7 +440,7 @@ export interface ProviderLayerOptions {
   readonly userDataRoot?: string;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
-  readonly sanitizeAppliedPlan: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan: (plan: AppPlanBase) => AppPlanBase;
 }
 
 interface RuntimeProviderServiceControls {
@@ -972,9 +970,9 @@ export const plugin = definePlugin({
         declaredCapabilities: (platform, arch) =>
           declaredProviderLandoCapabilities(platform, arch, systemDelegatedScopeHost),
         resourceOwnership: (ctx, root) => makeResourceOwnershipStore("lando", ctx.stateStore).summary(root),
-        appliedStateInventory: (ctx) =>
+        appliedStateInventory: (ctx, scope) =>
           Effect.flatMap(PathsService, (paths) =>
-            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
+            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME), scope),
           ),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),

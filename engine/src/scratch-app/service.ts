@@ -19,8 +19,11 @@ import {
 import {
   AbsolutePath,
   type AppPlan,
-  AppPlan as AppPlanSchema,
+  type AppPlanBase,
+  AppPlanBase as AppPlanSchema,
   type LandofileShape,
+  type LoadScopedLandofile,
+  type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
   type RouterConfig,
@@ -34,10 +37,13 @@ import {
   EventService,
   FileSystem,
   GlobalAppService,
+  InteractionService,
   ManagedFileTransactionGuard,
   PathsService,
   ProcessRunner,
+  type ProviderPlacement,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   type ScratchAcquireInput,
   ScratchAppService,
@@ -69,8 +75,8 @@ import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
+import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
-import { RuntimeCwd } from "../runtime/cwd.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
@@ -106,18 +112,25 @@ import { applyScratchStartup } from "./startup.ts";
 export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
 
 export interface ScratchInitAppInput {
+  /** The invocation's working directory; a relative local recipe ref resolves against it. */
   readonly cwd: string;
   readonly destination: string;
   readonly full: boolean;
   readonly recipe: string;
   readonly name: string;
-  readonly runPostInit: boolean;
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  readonly recipeTsConsent?: ScratchAcquireInput["recipeTsConsent"];
+  /**
+   * The acquiring fiber's interaction service. Consent for a local recipe.ts is asked through it,
+   * never through a service the port captured earlier, so a non-interactive caller stays silent.
+   */
+  readonly interaction?: Context.Service.Shape<typeof InteractionService>;
 }
 
 export interface ScratchInitAppPortShape {
+  /** Rejects with a ScratchAppError when it already explains the failure, e.g. a refused recipe.ts. */
   readonly initApp: (input: ScratchInitAppInput) => Promise<unknown>;
 }
 
@@ -183,7 +196,7 @@ const scratchAppError = (
     remediation: remediation ?? causeRemediation(cause) ?? scratchRemediationFor(operation),
   });
 
-export const decodeScratchPlan = (raw: unknown): AppPlan => {
+export const decodeScratchPlan = (raw: unknown): AppPlanBase => {
   if (
     Predicate.isObject(raw) &&
     Predicate.isObject(raw.services) &&
@@ -252,6 +265,7 @@ const mapInitError = (
   input: ScratchAcquireInput,
   cause: unknown,
 ): ScratchSourceUnresolvedError | ScratchAppError => {
+  if (cause instanceof ScratchAppError) return cause;
   const tag = causeTag(cause);
   if (tag !== undefined && RECIPE_RESOLUTION_ERROR_TAGS.has(tag)) {
     return scratchSourceUnresolvedError(input);
@@ -262,7 +276,7 @@ const mapInitError = (
   return scratchAppError("materialize", "Unable to render the recipe into the scratch app root.", cause);
 };
 
-const applyShareGlobalStorage = (plan: AppPlan): AppPlan => {
+const applyShareGlobalStorage = <P extends AppPlanBase>(plan: P): P => {
   const built = landoNetworkingPlan({
     slug: plan.slug,
     identity: plan.identity,
@@ -285,13 +299,13 @@ const applyShareGlobalStorage = (plan: AppPlan): AppPlan => {
   };
 };
 
-const applyScratchStartFlags = Effect.fnUntraced(function* (
-  plan: AppPlan,
+const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
   capabilities: ProviderCapabilities,
   hostCwd: string,
   sourceRoot: AbsolutePath,
-): Effect.fn.Return<AppPlan, ScratchAppError, EventService> {
+): Effect.fn.Return<P, ScratchAppError, EventService> {
   // The planner resolved mount sources against the canonical project root; compare against the same path.
   const { appRoot: projectRoot } = yield* resolveAppIdentity(sourceRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
@@ -384,7 +398,23 @@ const summaryFromEntry = (entry: ScratchRegistryEntry): ScratchSummary => ({
   status: lifetimeStatus(entry),
 });
 
-const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
+// An inline file is a read-only bind of a private copy: no host source, no content.
+const mountPointKind = (mount: MountPlan): Pick<ScratchMountPoint, "kind"> & { readonly source?: string } => {
+  switch (mount.type) {
+    case "bind":
+      return { kind: mount.role === "app" ? "app" : "bind", source: mount.source };
+    case "volume":
+      return { kind: "volume", source: mount.store };
+    case "tmpfs":
+      return { kind: "tmpfs" };
+    case "inline":
+      return { kind: "bind" };
+    default:
+      return mount satisfies never;
+  }
+};
+
+const planMountPoints = (plan: AppPlanBase): ReadonlyArray<ScratchMountPoint> => {
   const points: ScratchMountPoint[] = [];
   for (const [name, service] of Object.entries(plan.services)) {
     if (service === undefined) continue;
@@ -392,20 +422,15 @@ const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
       points.push({
         service: name,
         target: String(mount.target),
-        ...(mount.type === "bind"
-          ? { source: mount.source }
-          : mount.type === "volume"
-            ? { source: mount.store }
-            : {}),
-        kind: mount.type === "bind" && mount.role === "app" ? "app" : mount.type,
         readOnly: mount.readOnly,
+        ...mountPointKind(mount),
       });
     }
   }
   return points;
 };
 
-const planNetworkMembership = (plan: AppPlan): ScratchNetworkMembership => ({
+const planNetworkMembership = (plan: AppPlanBase): ScratchNetworkMembership => ({
   ...(plan.networking?.perAppBridge?.name === undefined
     ? {}
     : { perAppBridge: plan.networking.perAppBridge.name }),
@@ -414,7 +439,7 @@ const planNetworkMembership = (plan: AppPlan): ScratchNetworkMembership => ({
     : { sharedNetwork: plan.networking.sharedNetworkMembership.name }),
 });
 
-const planServiceEndpoints = (plan: AppPlan): ReadonlyArray<ScratchServiceEndpoints> =>
+const planServiceEndpoints = (plan: AppPlanBase): ReadonlyArray<ScratchServiceEndpoints> =>
   Object.entries(plan.services)
     .filter(([, service]) => service !== undefined)
     .map(([name, service]) => ({
@@ -427,7 +452,7 @@ const planServiceEndpoints = (plan: AppPlan): ReadonlyArray<ScratchServiceEndpoi
     }));
 
 const scratchPlanDetail = (
-  plan: AppPlan | undefined,
+  plan: AppPlanBase | undefined,
 ): Pick<ScratchInfo, "mounts" | "network" | "endpoints"> =>
   plan === undefined
     ? { mounts: [], network: {}, endpoints: [] }
@@ -484,6 +509,18 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               : scratchAppError("start", "Unable to resolve global app placement.", cause),
           ),
         );
+  // Starting a scratch app activates it: select its provider once, plan against that provider's
+  // capabilities, and apply start flags with the same ones.
+  const placeScratch = Effect.fnUntraced(
+    function* (landofile: LoadScopedLandofile) {
+      const provider = landofile.document.provider ?? (yield* hostProviderId.pipe(Effect.provide(context)));
+      const selected = yield* providerRegistry.select(provider);
+      return { provider, capabilities: selected.capabilities } satisfies ProviderPlacement;
+    },
+    mapFailures((cause) =>
+      scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
+    ),
+  );
   const root = Effect.succeed(AbsolutePath.make(configuredPaths.scratchDir));
 
   const ensureRoot = root.pipe(
@@ -548,7 +585,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
       readonly planCache: AbsolutePath;
       readonly landofileRouter?: RouterConfig;
     },
-    recordPlan: (plan: AppPlan) => void,
+    recordPlan: (plan: AppPlanBase) => void,
   ) {
     const { id: scratchId, plan: markedPlan, planCache, landofileRouter } = request;
     // A routed scratch start without a selectable router refuses before placement, builds, or certificates.
@@ -734,14 +771,12 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           document: { ...landofile.document, name: scratchId },
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
-        const capabilities = yield* providerRegistry.capabilities.pipe(
-          mapFailures((cause) =>
-            scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
-          ),
-        );
+        const placement = yield* placeScratch(forkLandofile);
         const planFork = withDiscoveryCwd(
           forkLandofile.context.appRoot,
-          planner.plan(forkLandofile, capabilities, { kind: "scratch" }),
+          planner
+            .plan(forkLandofile, { kind: "scratch", capabilities: { placed: placement } })
+            .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
         );
         const forkPlan = yield* planFork.pipe(
           mapFailures((cause) =>
@@ -754,7 +789,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,
-          capabilities,
+          placement.capabilities,
           hostCwd,
           AbsolutePath.make(String(forkLandofile.context.appRoot)),
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
@@ -795,18 +830,20 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        const interaction = yield* Effect.serviceOption(InteractionService);
         yield* Effect.tryPromise({
           try: () =>
             initAppPort.initApp({
-              cwd: scratchPaths.instanceRoot,
+              cwd: hostCwd,
               destination: scratchPaths.root,
               full: false,
               recipe: ref,
               name: scratchId,
-              runPostInit: input.runPostInit === true,
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
+              ...(input.recipeTsConsent === undefined ? {} : { recipeTsConsent: input.recipeTsConsent }),
+              ...(Option.isSome(interaction) ? { interaction: interaction.value } : {}),
             }),
           catch: (cause) => mapInitError(input, cause),
         });
@@ -829,21 +866,19 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
 
-        const capabilities = yield* providerRegistry.capabilities.pipe(
-          mapFailures((cause) =>
-            scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
-          ),
-        );
+        const placement = yield* placeScratch(recipeLandofile);
         const recipePlan = yield* withDiscoveryCwd(
           scratchPaths.root,
-          planner.plan(recipeLandofile, capabilities, { kind: "scratch" }),
+          planner
+            .plan(recipeLandofile, { kind: "scratch", capabilities: { placed: placement } })
+            .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
         ).pipe(
           mapFailures((cause) => scratchAppError("start", `Unable to plan scratch app ${scratchId}.`, cause)),
         );
         const startPlan = yield* applyScratchStartFlags(
           recipePlan,
           input,
-          capabilities,
+          placement.capabilities,
           hostCwd,
           scratchPaths.root,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
@@ -1002,7 +1037,7 @@ export const detachScratchApp = Effect.fnUntraced(function* (
 });
 
 /**
- * Acquires a scratch app and also returns its planned `AppPlan`. The plan is
+ * Acquires a scratch app and also returns its planned `AppPlanBase`. The plan is
  * read from the scratch instance's own plan cache written during acquisition;
  * the public {@link ScratchAppService.acquire} stays plan-free (returns only the
  * handle). Core-private: keeps plan-cache coupling inside the scratch module.

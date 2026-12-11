@@ -72,8 +72,8 @@ export const markSessionCommitted = (session: TaskTreeSession): TaskTreeSession 
   return { kind: "open", commandId: session.commandId, invocationId: session.invocationId, committed: true };
 };
 
-export const shouldFlushSessionOnDispose = (session: TaskTreeSession, hasTasks: boolean): boolean =>
-  session.kind === "open" && !session.committed && hasTasks;
+export const shouldFlushSessionOnDispose = (session: TaskTreeSession): boolean =>
+  session.kind === "open" && !session.committed;
 
 export type SessionBoundaryAction = "none" | "arm" | "commit" | "clear" | "ignore";
 

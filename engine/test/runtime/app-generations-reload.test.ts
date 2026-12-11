@@ -1,81 +1,17 @@
-import { expect, spyOn, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { appendFile, writeFile } from "node:fs/promises";
 
-import { withAppDiscovery } from "@lando/landofile/operation-discovery";
-import { makeLandoPaths } from "@lando/paths";
-import { PathsService } from "@lando/sdk/services";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Scheduler, Scope, Tracer } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Scheduler, Scope, Tracer } from "effect";
 
-import { loadInstalledPlugin } from "../../src/plugins/installed-plugin-loader.ts";
-import * as ModuleCache from "../../src/plugins/module-cache.ts";
-import { makeAppGenerations } from "../../src/runtime/app-generations.ts";
-
-const before = "before";
-const after = "changed implementation";
-
-const withPlugin = async (
-  run: (fixture: {
-    readonly app: string;
-    readonly plugin: string;
-    readonly entry: string;
-    readonly registry: string;
-    readonly pluginsDir: string;
-  }) => Promise<void>,
-) => {
-  const root = await mkdtemp(join(tmpdir(), "lando-generation-reload-"));
-  const app = join(root, "app");
-  const plugin = join(root, "plugin");
-  const entry = join(plugin, "index.ts");
-  const pluginsDir = join(root, "installed");
-  const registry = join(pluginsDir, "registry.json");
-  try {
-    for (const path of [app, plugin, pluginsDir]) await mkdir(path);
-    await writeFile(join(app, ".lando.yml"), "name: generation\n");
-    await writeFile(
-      join(plugin, "package.json"),
-      JSON.stringify({
-        landoPlugin: { name: "@example/reload", version: "1.0.0", api: 4, entry: "index.ts" },
-      }),
-    );
-    await writeFile(entry, `export const value = "${before}";`);
-    await writeFile(
-      registry,
-      JSON.stringify({ "@example/reload": { name: "@example/reload", version: "1.0.0", path: plugin } }),
-    );
-    await run({ app, plugin, entry, registry, pluginsDir });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-};
-
-const importValue = (plugin: string) =>
-  Effect.promise(async () => (await loadInstalledPlugin(plugin)).module?.value);
-
-const openGeneration = (
-  fixture: { readonly app: string; readonly plugin: string; readonly pluginsDir: string },
-  resources: Layer.Layer<never> = Layer.empty,
-) =>
-  Effect.map(
-    makeAppGenerations({
-      policy: {
-        discovery: { bundled: false, system: false, user: true, app: false, disable: [] },
-        manifests: [],
-        externalImports: true,
-      },
-      host: Context.make(PathsService, { ...makeLandoPaths(), pluginsDir: fixture.pluginsDir }),
-      build: () => resources,
-      project: ({ key, context }) =>
-        Effect.map(importValue(fixture.plugin), (value) => ({
-          key,
-          context: Context.makeUnsafe<unknown>(context.mapUnsafe),
-          value,
-        })),
-      refresh: Effect.succeed,
-    }),
-    (apps) => withAppDiscovery(fixture.app, apps.acquire(fixture.app)),
-  );
+import {
+  after,
+  before,
+  drainState,
+  importValue,
+  observeDrain,
+  openGeneration,
+  withPlugin,
+} from "./plugin-reload-fixture.ts";
 
 test("an acquire paused after selection cannot lease the old generation after reload drains it", () =>
   withPlugin((fixture) =>
@@ -182,15 +118,7 @@ test("reload waits for a superseded generation's in-progress teardown before evi
         Effect.gen(function* () {
           const closing = yield* Deferred.make<void>();
           const finishClose = yield* Deferred.make<void>();
-          const drain = yield* Deferred.make<Promise<void>>();
-          const register = ModuleCache.registerPluginReloadDrain;
-          const observe = spyOn(ModuleCache, "registerPluginReloadDrain").mockImplementation((callback) =>
-            register((previous) => {
-              const barrier = callback(previous);
-              Deferred.doneUnsafe(drain, Effect.succeed(barrier));
-              return barrier;
-            }),
-          );
+          const drain = yield* observeDrain;
           let builds = 0;
           const resources = Layer.effectDiscard(
             Effect.acquireRelease(
@@ -201,9 +129,7 @@ test("reload waits for a superseded generation's in-progress teardown before evi
                   : Effect.void,
             ),
           );
-          const acquire = yield* openGeneration(fixture, resources).pipe(
-            Effect.ensuring(Effect.sync(() => observe.mockRestore())),
-          );
+          const acquire = yield* openGeneration(fixture, resources);
           const lease = yield* Scope.fork(yield* Effect.scope);
           yield* acquire.pipe(Scope.provide(lease));
           yield* Effect.promise(() => writeFile(fixture.registry, "{}"));
@@ -217,9 +143,7 @@ test("reload waits for a superseded generation's in-progress teardown before evi
             const barrier = yield* Deferred.await(drain);
             yield* Effect.yieldNow;
             // Race the drain itself; eviction does filesystem work after the barrier.
-            const result = yield* Effect.promise(() =>
-              Promise.race([barrier.then(() => "drained"), Promise.resolve().then(() => "pending")]),
-            );
+            const result = yield* drainState(barrier);
             yield* Deferred.succeed(finishClose, undefined);
             expect(yield* Fiber.join(reload)).toBe(after);
             return result;

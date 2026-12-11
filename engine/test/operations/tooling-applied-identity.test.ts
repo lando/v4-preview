@@ -13,9 +13,17 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { executeToolingInvocations } from "../../src/operations/tooling-compile.ts";
+import {
+  type CompiledToolingInvocation,
+  executeToolingInvocations,
+} from "../../src/operations/tooling-compile.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 
@@ -25,37 +33,33 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "php:8.3",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  ...(projectUser === undefined ? {} : { projectUser }),
-  home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("web"),
+    type: "php:8.3",
+    provider: ProviderId.make("lando"),
+    environment: {},
+    ...(projectUser === undefined ? {} : { projectUser }),
+    home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
-const planAt = (root: string, web: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("tooling-exact"),
-  name: "Tooling Exact",
-  slug: "tooling-exact",
-  root: AbsolutePath.make(root),
-  provider: web.provider,
-  primaryService: web.name,
-  services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planAt = (root: string, web: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("tooling-exact"),
+    name: "Tooling Exact",
+    slug: "tooling-exact",
+    root: AbsolutePath.make(root),
+    provider: web.provider,
+    primaryService: web.name,
+    services: { [web.name]: web },
+  });
 
 const nestedRoot = "/tmp/tooling-exact/nested";
 const nested = planAt(nestedRoot, service());
@@ -64,7 +68,6 @@ const enclosing = planAt("/tmp/tooling-exact", service({ name: "www-data", uid: 
 test("tooling identity never borrows an enclosing app's project user", async () => {
   const seen: ToolingInvocation[] = [];
   const registry = makeTestRuntimeProviderRegistry({
-    capabilities: Effect.die("unused"),
     list: Effect.succeed([nested.provider]),
     readAppliedPlanStrict: () => Effect.succeed(enclosing),
   });
@@ -89,7 +92,9 @@ test("tooling identity never borrows an enclosing app's project user", async () 
         provider: TestRuntimeProvider,
         plan: nested,
         tool: "check",
-        invocations: [{ tool: "check", service: ServiceName.make("web"), commands: [["true"]] }],
+        invocations: [
+          { tool: "check", service: ServiceName.make("web"), commands: [["true"]], whenStopped: "start" },
+        ],
         requiresProvider: true,
       }).pipe(
         Effect.provideService(RuntimeProviderRegistry, registry),
@@ -141,12 +146,13 @@ test.each([
   { label: "no stored evidence", before: undefined, warn: undefined },
   { label: "other provider", before: null, provider: "docker", warn: undefined },
 ])("tooling warning with $label", async ({ before, remove, provider, warn }) => {
-  const node = (packageManager: unknown, providerId: string): ServicePlan => ({
-    ...service(),
-    type: "node:22",
-    provider: ProviderId.make(providerId),
-    ...(packageManager === undefined ? {} : { provenance: { node: { packageManager } } }),
-  });
+  const node = (packageManager: unknown, providerId: string): ServicePlan =>
+    makeServicePlanFixture({
+      ...service(),
+      type: "node:22",
+      provider: ProviderId.make(providerId),
+      ...(packageManager === undefined ? {} : { provenance: { node: { packageManager } } }),
+    });
   const plan = planAt(nestedRoot, node(remove ? null : currentPin, "lando"));
   const applied = planAt(nestedRoot, node(before, provider ?? "lando"));
   const registry = makeTestRuntimeProviderRegistry({
@@ -154,10 +160,11 @@ test.each([
     readAppliedPlanStrict: () => Effect.succeed(applied),
   });
   const warnings = makeCommandWarnings();
-  const invocation: ToolingInvocation = {
+  const invocation: CompiledToolingInvocation = {
     tool: "check",
     service: ServiceName.make("web"),
     commands: [["true"]],
+    whenStopped: "start",
   };
   const result = await Effect.runPromise(
     Effect.scoped(

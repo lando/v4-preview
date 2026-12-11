@@ -1,4 +1,4 @@
-import { AppId, type AppPlan } from "@lando/sdk/schema";
+import { AppId, type AppPlanBase } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { GlobalPolicyReconciliationError } from "../global-app/errors.ts";
@@ -23,7 +23,7 @@ export const cleanupDisabledGlobalResources = Effect.fn("GlobalPolicy.cleanupDis
     readonly targets: ReadonlyArray<GlobalReconciliationTarget>;
     readonly priorRouteIds: ReadonlyArray<string>;
     readonly routesClearedRevision?: number;
-    readonly dependencyBlockers: (plan: AppPlan) => ReadonlyArray<string>;
+    readonly dependencyBlockers: (plan: AppPlanBase) => ReadonlyArray<string>;
   }) {
     let receipt = {
       ...input.receipt,

@@ -286,7 +286,6 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -822,7 +821,7 @@ describe("scratchRun", () => {
     });
   });
 
-  test("acquire input carries the recipe source, answers, cwd mount, and foreground lifetime", async () => {
+  test("acquire input carries the recipe source, answers, recipe.ts trust, cwd mount, and foreground lifetime", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const captured: ScratchAcquireInput[] = [];
@@ -834,6 +833,8 @@ describe("scratchRun", () => {
             mount: true,
             keep: false,
             answers: { name: "toolbox" },
+            recipeTsConsent: "granted",
+            nonInteractive: true,
           },
           {
             ...defaultScratchRunDeps,
@@ -850,6 +851,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.detached).toBe(false);
       expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
+      expect(captured[0]).toMatchObject({ recipeTsConsent: "granted", nonInteractive: true });
     });
   });
 

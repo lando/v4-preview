@@ -12,6 +12,7 @@
 
 import { replaceLiteralMatchesBounded, retainWithinBytes } from "./bounded-redaction.ts";
 import { redactedInspection } from "./inspection.ts";
+import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { LiteralMatcher, stringUnits } from "./literal-matcher.ts";
 
 /** Sentinel written in place of a redacted secret value. */
@@ -37,7 +38,7 @@ export const isUsableExactRedactionValue = (value: string): boolean => {
 
 export interface SecretRedactor {
   /** Replace every occurrence of a known secret value with {@link REDACTED}. */
-  readonly redact: (text: string) => string;
+  readonly redact: (text: string, onLineMerge?: LineMergeObserver) => string;
   readonly redactBounded?: (text: string, maxBytes: number) => string | undefined;
 }
 
@@ -87,11 +88,12 @@ export const createSecretRedactor = (
     text: string,
     maxBytes: number,
     onPass?: (replacements: readonly (readonly [number, number])[]) => void,
+    onLineMerge?: LineMergeObserver,
   ): string | undefined => {
     let result = text;
     for (let pass = 0; pass < 8; pass += 1) {
       const replacements: Array<readonly [number, number]> | undefined =
-        onPass === undefined ? undefined : [];
+        onPass === undefined && onLineMerge === undefined ? undefined : [];
       const replaced = replaceLiteralMatchesBounded(result, matcher, {
         replacement: REDACTED,
         maxBytes,
@@ -100,11 +102,20 @@ export const createSecretRedactor = (
           : { onReplacement: (start: number, end: number) => replacements.push([start, end]) }),
       });
       if (replaced === undefined) return undefined;
-      if (replacements !== undefined) onPass?.(replacements);
+      if (replacements !== undefined) {
+        onPass?.(replacements);
+        if (onLineMerge !== undefined) {
+          for (const [start, end] of [...replacements].reverse()) {
+            observeLineMerge(result, { start, end, replacement: REDACTED }, onLineMerge);
+          }
+        }
+      }
       if (!canCrossSentinel || replaced === result) return replaced;
       result = replaced;
     }
     onPass?.([[0, result.length]]);
+    if (onLineMerge !== undefined)
+      observeLineMerge(result, { start: 0, end: result.length, replacement: REDACTED }, onLineMerge);
     return retainWithinBytes(REDACTED, maxBytes);
   };
   // Suppress the entire detail rather than corrupt an ANSI sequence with a numeric replacement.
@@ -113,8 +124,14 @@ export const createSecretRedactor = (
   return {
     ...redactedInspection,
     crossesSentinel: canCrossSentinel,
-    redact: (text) =>
-      containsUnsafe(text) ? REDACTED : (redactWithin(text, Number.MAX_SAFE_INTEGER) ?? REDACTED),
+    redact: (text, onLineMerge) => {
+      if (containsUnsafe(text)) {
+        if (onLineMerge !== undefined)
+          observeLineMerge(text, { start: 0, end: text.length, replacement: REDACTED }, onLineMerge);
+        return REDACTED;
+      }
+      return redactWithin(text, Number.MAX_SAFE_INTEGER, undefined, onLineMerge) ?? REDACTED;
+    },
     redactBounded: (text, maxBytes) => {
       if (containsUnsafe(text)) return retainWithinBytes(REDACTED, maxBytes);
       return redactWithin(text, maxBytes);

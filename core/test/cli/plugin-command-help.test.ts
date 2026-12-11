@@ -56,7 +56,7 @@ const installLocalPlugin = async (
     join(path, "index.ts"),
     `import { writeFileSync } from "node:fs";
 import { Schema } from "effect";
-import { RuntimeCwd } from ${JSON.stringify(join(repo, "engine/src/runtime/cwd.ts"))};
+import { RuntimeCwd } from ${JSON.stringify(join(repo, "sdk/src/services/runtime-cwd.ts"))};
 writeFileSync(${JSON.stringify(marker)}, "acquired");
 export const commands = new Map([[${JSON.stringify(id)}, async () => ({
   id: ${JSON.stringify(id)}, namespace: ${JSON.stringify(id.split(":")[0])}, summary: ${JSON.stringify(options.summary ?? "Inspect local fixture.")},

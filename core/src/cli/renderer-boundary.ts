@@ -68,12 +68,7 @@ export {
   resolveCliDeprecationWarnings,
 } from "./renderer-deprecations";
 export type { StreamOutputFrame } from "./renderer-machine-output";
-export {
-  type ConfigCliGlobals,
-  type ResolveCliRendererModeOptions,
-  readConfigCliGlobals,
-  resolveCliRendererMode,
-} from "./renderer-mode-resolution";
+export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-mode-resolution";
 
 export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>;
@@ -98,6 +93,12 @@ export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly deprecationWarnings?: boolean;
   readonly suppressDeprecationDiagnostics?: boolean;
   readonly suppressInterruptionDiagnostics?: boolean;
+  /**
+   * The command runs the user's own process: a host SIGINT that interrupted it
+   * prints only a fresh line in human output. Machine output, events, warnings,
+   * and cleanup failures are unaffected.
+   */
+  readonly quietInterruption?: boolean;
   readonly signal?: AbortSignal;
   readonly render?: (value: A, ctx: RenderContext) => RenderedResult;
   /** A human render that writes through the `Renderer`; its output is captured into the terminal document. */
@@ -193,7 +194,9 @@ const commitFallback = <A, R, RE>(
     Effect.gen(function* () {
       yield* recordCliDefect(cause, redactor, run.output.io);
       if (run.committer.attempted()) return;
-      yield* run.committer.commit(yield* planTerminalFailure(cause, options, redactor));
+      yield* run.committer.commit(
+        yield* planTerminalFailure(cause, { ...options, io: run.output.io }, redactor),
+      );
     }).pipe(Effect.provide(layerPlainService(run.output.io))),
   );
 
@@ -339,6 +342,7 @@ const runInvocation = async <A, E, R, RE>(
     extraTokens,
     rendererMode: options.rendererMode,
     signal: options.signal,
+    quietInterruption: options.quietInterruption === true,
     documentOutput: options.documentOutput,
     render: options.render,
     formatError: options.formatError,

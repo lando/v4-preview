@@ -84,6 +84,8 @@ export * from "@lando/engine/operations/restart";
 export * from "@lando/engine/operations/share";
 export * from "@lando/engine/operations/start";
 export * from "@lando/engine/operations/stop";
+export { listAppStorage } from "@lando/engine/operations/storage-list";
+export { type StoragePruneError, pruneAppStorage } from "@lando/engine/operations/storage-prune";
 export { type StorageResetAppError, resetAppStorage } from "@lando/engine/operations/storage-reset-app";
 export * from "@lando/engine/operations/tooling";
 export * from "@lando/engine/operations/update";

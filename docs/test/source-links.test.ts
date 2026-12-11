@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { VFile } from "vfile";
+import {
+  sourceLinkContractCases,
+  sourceLinkInventoryFixture,
+} from "../../test/fixtures/docs-source-links.ts";
 
 import {
   type SourceLinkInventory,
   createSourceLinkInventory,
+  describeSourceLink,
   docsPageId,
   publishSchemaAssets,
   resolveSourceLink,
@@ -39,6 +44,19 @@ afterEach(async () => {
 });
 
 describe("source links", () => {
+  test.each(sourceLinkContractCases)("shared contract: $name", (example) => {
+    const inventory = {
+      ...sourceLinkInventoryFixture,
+      base: example.base ?? sourceLinkInventoryFixture.base,
+      site: example.site ?? sourceLinkInventoryFixture.site,
+    };
+    const source = resolve(inventory.repoRoot, "docs/guides/services/example.mdx");
+    expect(resolveSourceLink(example.url, source, inventory)).toBe(example.rendered);
+    const tree = fromMarkdown(`[Target](${example.url})`);
+    remarkSourceLinks(inventory)(tree, new VFile({ path: source }));
+    expect(tree.children[0]).toMatchObject({ children: [{ type: "link", url: example.rendered }] });
+  });
+
   test("resolves source paths rather than browser directories and preserves suffixes", () => {
     // Given a root document and nested guide, when links render, then source-relative destinations retain their query and anchor.
     expect(from("./guides/library/embedding-runtime.mdx?view=all#supply-global-config")).toBe(
@@ -97,6 +115,28 @@ describe("source links", () => {
     );
   });
 
+  test("preserves malformed and external URLs normalized by the browser parser", () => {
+    const source = resolve(sourceLinkInventoryFixture.repoRoot, "docs/guides/services/example.mdx");
+    for (const url of [
+      " http://[",
+      "\t//[",
+      "http\n://[",
+      " https://elsewhere.test/v4-preview/guides/services/php/",
+      "\thttps://elsewhere.test/v4-preview/guides/services/php/",
+      "http\n://elsewhere.test/v4-preview/guides/services/php/",
+    ]) {
+      expect(describeSourceLink(url, source, sourceLinkInventoryFixture)).toEqual({ kind: "other", url });
+      expect(resolveSourceLink(url, source, sourceLinkInventoryFixture)).toBe(url);
+      const tree = fromMarkdown("[Target](./placeholder)");
+      const paragraph = tree.children[0];
+      if (paragraph?.type !== "paragraph" || paragraph.children[0]?.type !== "link")
+        throw new Error("Expected a link fixture");
+      paragraph.children[0].url = url;
+      remarkSourceLinks(sourceLinkInventoryFixture)(tree, new VFile({ path: source }));
+      expect(paragraph.children[0].url).toBe(url);
+    }
+  });
+
   test("uses Astro-compatible default IDs and authored slugs", () => {
     // Given filenames and metadata, when deriving IDs, then capitalization, nested index, and overrides match glob loading.
     expect(docsPageId("Guides/Hello World.mdx", {})).toBe("guides/hello-world");
@@ -117,9 +157,31 @@ describe("source links", () => {
     expect(serialized).toContain('"url":"./guides/library/embedding-runtime.mdx"');
   });
 
+  test.each(["tags: [broken", "tags: *missing", "title: one\ntitle: two"])(
+    "keeps build inventory strict and omits malformed pages only for lint: %s",
+    async (malformed) => {
+      const directory = await realpath(await mkdtemp(resolve(tmpdir(), "lando-doc-frontmatter-")));
+      temporary.push(directory);
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: directory }).exitCode).toBe(0);
+      await mkdir(resolve(directory, "docs/guides"), { recursive: true });
+      const bad = resolve(directory, "docs/guides/bad.mdx");
+      const good = resolve(directory, "docs/guides/good.mdx");
+      await writeFile(bad, `---\n${malformed}\n---\n`);
+      await writeFile(good, "---\nslug: custom/good\n---\n");
+
+      await expect(createSourceLinkInventory(directory, "/v4-preview/")).rejects.toThrow();
+      const inventory = await createSourceLinkInventory(directory, "/v4-preview/", undefined, {
+        skipInvalidFrontmatter: true,
+      });
+      expect([...inventory.pages]).toEqual([[good, "custom/good"]]);
+      expect(resolveSourceLink("./good.mdx", bad, inventory)).toBe("/v4-preview/custom/good/");
+      await expect(createSourceLinkInventory(directory, "/v4-preview/")).rejects.toThrow();
+    },
+  );
+
   test("inventories actual source files and publishes generated schema bytes without replacing editor schemas", async () => {
     // Given a miniature checkout with generated artifacts, when inventoried and published, then only real pages and assets get routes.
-    const directory = await mkdtemp(resolve(tmpdir(), "lando-doc-links-"));
+    const directory = await realpath(await mkdtemp(resolve(tmpdir(), "lando-doc-links-")));
     temporary.push(directory);
     const put = async (name: string, content: string): Promise<void> => {
       const target = resolve(directory, name);

@@ -254,6 +254,8 @@ export const apacheStartCommand = (
     "ServerName localhost",
     `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
     'CustomLog "|/bin/cat" vhost_combined',
+    // Server scope covers both plain and native TLS listeners.
+    "LimitRequestBody 0",
   ];
   if (tls === undefined) {
     directives.push(

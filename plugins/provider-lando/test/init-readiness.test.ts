@@ -17,6 +17,7 @@ import {
   catatonitFixture,
   singleFileTarGz,
 } from "./fixtures/catatonit.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const withRuntime = async (run: (paths: ReturnType<typeof runtimePaths>) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-init-ready-"));
@@ -183,11 +184,7 @@ describe("managed native init readiness", () => {
       await writeFile(`${paths.pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: spec.env }));
       await mkdir(paths.configDir);
       await writeFile(join(paths.configDir, "containers.conf"), "broken");
-      await mkdir(paths.runtimeBinDir, { recursive: true });
-      await writeFile(
-        join(paths.runtimeBinDir, ".runtime-installed-version"),
-        `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-      );
+      await installLinuxRuntimeFixture(paths.runtimeBinDir, LEGACY_NATIVE_INIT_BRIDGE_VERSION);
       await Effect.runPromise(
         ensureRuntime({
           ...paths,
@@ -245,11 +242,7 @@ describe("managed native init readiness", () => {
         buildPodmanServiceArgs({ ...paths, privateRuntimeDir }).env ?? {};
       await writeFile(paths.pidPath, "4321");
       await writeFile(`${paths.pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: oldEnv }));
-      await mkdir(paths.runtimeBinDir, { recursive: true });
-      await writeFile(
-        join(paths.runtimeBinDir, ".runtime-installed-version"),
-        `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-      );
+      await installLinuxRuntimeFixture(paths.runtimeBinDir, LEGACY_NATIVE_INIT_BRIDGE_VERSION);
       const sentinel = join(paths.runRoot, "container-state");
       await writeFile(sentinel, "preserve");
       let marker: string | null = null;

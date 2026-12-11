@@ -52,7 +52,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("laravel"),
+        ...phpAppserver(),
         uploadDirs: ["storage"],
         allowOverride: true,
         port: 80,
@@ -81,7 +81,6 @@ export const source = {
         services: {
           worker: {
             type: "php:{{ recipe.php }}",
-            framework: "laravel",
             via: "cli",
             command: "php artisan queue:work",
             restart: "unless-stopped",
@@ -144,9 +143,8 @@ export const source = {
       ];
     }),
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists.",
     },
   ],

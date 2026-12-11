@@ -35,6 +35,8 @@ jobs:
       broad: ${{ steps.select.outputs.broad }}
       reason: ${{ steps.select.outputs.reason }}
       provider_changes: ${{ steps.select.outputs.provider_changes }}
+      merge_queue: ${{ steps.select.outputs.merge_queue }}
+      arm64_planning_changes: ${{ steps.select.outputs.arm64_planning_changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -251,9 +253,6 @@ jobs:
       - name: Test native process signal handling
         run: bun run test:selection process-signals
 
-      - name: Test exec umask behavior
-        run: bun run test:selection exec-umask
-
       - name: Test loopback forwarder shapes
         run: bun run test:selection loopback-forwarder-darwin
 
@@ -398,7 +397,7 @@ jobs:
           retention-days: 14
   container-helper-arm64:
     needs: [selection, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -630,6 +629,10 @@ jobs:
   guide-scenarios-darwin-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -683,16 +686,16 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts --non-live
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts --non-live --shard=${{ matrix.shard }}/2
 
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::guide-scenarios-darwin-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          echo "::notice title=ci-timing::guide-scenarios-darwin-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-linux-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -755,7 +758,7 @@ jobs:
 
   guide-scenarios-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -810,6 +813,9 @@ jobs:
           export GUIDE_DRIFT_PR_BODY
           bun run check:guide-drift
 
+      - name: Run guide fixture parity tests
+        run: bun run test:selection guide-fixtures
+
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
@@ -822,7 +828,7 @@ jobs:
 
   guide-e2e-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -832,6 +838,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Isolate Lando roots
         shell: bash
@@ -1016,7 +1024,10 @@ jobs:
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3
+          # A pull request checks out its merge commit, whose first parent is the current base branch.
+          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
 
       - name: Teardown guide e2e provider
         if: always()
@@ -1066,7 +1077,11 @@ jobs:
 
   guide-scenarios-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -1120,16 +1135,20 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/2
 
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::guide-scenarios-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          echo "::notice title=ci-timing::guide-scenarios-windows-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-windows-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -1183,12 +1202,12 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3
 
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::guide-scenarios-windows-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          echo "::notice title=ci-timing::guide-scenarios-windows-arm64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-darwin-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
@@ -1232,7 +1251,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1265,6 +1283,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload darwin-arm64 binary
         if: always()
@@ -1324,7 +1347,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-darwin-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1357,6 +1379,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload darwin-x64 binary
         if: always()
@@ -1416,7 +1443,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1450,6 +1476,11 @@ jobs:
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
+
       - name: Upload linux-arm64 binary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1468,7 +1499,7 @@ jobs:
 
   build-linux-x64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1508,7 +1539,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1541,6 +1571,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload linux-x64 binary
         if: always()
@@ -1600,7 +1635,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-x64.exe
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1630,6 +1664,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-x64.exe
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload windows-x64 binary
         if: always()
@@ -1689,7 +1728,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-windows-arm64 --outfile ./dist/lando-windows-arm64.exe --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-arm64.exe
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -1719,6 +1757,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-arm64.exe
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload windows-arm64 binary
         if: always()
@@ -1906,6 +1949,9 @@ jobs:
 
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
+
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
 
       - name: Report job timing
         if: always()
@@ -2135,7 +2181,7 @@ jobs:
       fail-fast: false
       matrix:
         runs-on: [ubuntu-26.04]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 50
     steps:
@@ -2413,8 +2459,11 @@ jobs:
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
               bun run test:selection providers-engine-parity 2>&1 | tee /tmp/lando-provider-test-logs/engine-parity.log || status=$?
-              bun run test:selection providers-core-live 2>&1 | tee /tmp/lando-provider-test-logs/core-live.log || status=$?
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              bun run test:selection providers-core-live-1 2>&1 | tee /tmp/lando-provider-test-logs/core-live-1.log || status=$?
+              ;;
+            core-live)
+              bun run test:selection providers-core-live-2 2>&1 | tee /tmp/lando-provider-test-logs/core-live-2.log || status=$?
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi
@@ -2426,6 +2475,7 @@ jobs:
               bun run test:selection providers-ephemeral-data 2>&1 | tee /tmp/lando-provider-test-logs/ephemeral-data-helpers.log || status=$?
               bun run test:selection providers-host-reachability 2>&1 | tee /tmp/lando-provider-test-logs/host-reachability.log || status=$?
               bun run test:selection providers-listener-observation 2>&1 | tee /tmp/lando-provider-test-logs/listener-observation.log || status=$?
+              bun run test:selection providers-create-roundtrip 2>&1 | tee /tmp/lando-provider-test-logs/create-roundtrip.log || status=$?
               bun run test:selection proxy-traefik-certificate-live 2>&1 | tee /tmp/lando-provider-test-logs/proxy-traefik-certificate-live.log || status=$?
               bun run test:selection file-sync-mutagen-live 2>&1 | tee /tmp/lando-provider-test-logs/file-sync-mutagen-live.log || status=$?
               bun run test:selection providers-sqlite-integrity 2>&1 | tee /tmp/lando-provider-test-logs/sqlite-integrity.log || status=$?
@@ -2703,5 +2753,82 @@ jobs:
         env:
           CI_PROFILE: ${{ needs.selection.outputs.profile }}
           CI_BROAD: ${{ needs.selection.outputs.broad }}
+          CI_MERGE_QUEUE: ${{ needs.selection.outputs.merge_queue }}
+          CI_ARM64_PLANNING_CHANGES: ${{ needs.selection.outputs.arm64_planning_changes }}
           CI_NEEDS: ${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
+
+  report-failure:
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, deploy-docs, ci]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      NEEDS_JSON: ${{ toJSON(needs) }}
+    steps:
+      - name: Report automation failure
+        run: |
+          set -euo pipefail
+          FAILED_JOBS="$(jq -r '
+            [to_entries[] | .value.result as $result
+              | select($result != "success" and $result != "skipped")
+              | .key + (if $result == "failure" then ""
+                        elif $result == "cancelled" then " (timed out or cancelled)"
+                        else " (\($result))" end)] | join(", ")
+          ' <<< "$NEEDS_JSON")"
+          if [ -z "$FAILED_JOBS" ]; then
+            echo "No unsuccessful jobs."
+            exit 0
+          fi
+          SUMMARY_FILE="$RUNNER_TEMP/failure-summary.md"
+          BODY_FILE="$RUNNER_TEMP/failure-issue.md"
+          printf 'Workflow run failed: %s\n\nFailed jobs: %s\n' "$RUN_URL" "$FAILED_JOBS" > "$SUMMARY_FILE"
+          cp "$SUMMARY_FILE" "$BODY_FILE"
+          # Log evidence is best effort: the issue is filed even when job details or logs are unreadable.
+          # Log text is untrusted, so it only moves through files and is fenced in the body.
+          JOBS_FILE="$RUNNER_TEMP/failed-jobs.tsv"
+          if timeout 20 gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" --paginate --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | [.id, .name, ([.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name][0] // "")] | @tsv' > "$JOBS_FILE"; then
+            SHOWN=0
+            ATTEMPTS=0
+            while IFS=$'\t' read -r -u 3 JOB_ID JOB_NAME STEP_NAME; do
+              if [ "$SHOWN" -eq 5 ] || [ "$ATTEMPTS" -eq 8 ]; then
+                printf '\nLogs for the remaining failed jobs are in the run.\n' >> "$BODY_FILE"
+                break
+              fi
+              ATTEMPTS=$((ATTEMPTS + 1))
+              LOG_FILE="$RUNNER_TEMP/job-$JOB_ID.log"
+              TAIL_FILE="$RUNNER_TEMP/job-$JOB_ID.tail"
+              # gh rejects colored logs even with redirected stdout. Keep raw bytes off the terminal.
+              timeout 20 gh api "repos/$GH_REPO/actions/jobs/$JOB_ID/logs" --allow-escape-sequences > "$LOG_FILE" || continue
+              awk '{ sub(/\r$/, ""); sub(/^(\357\273\277)?[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z ?/, ""); gsub(/\033\[[0-9;]*[A-Za-z]/, ""); gsub(/[[:cntrl:]]/, ""); if ($0 ~ /^##\[endgroup\]$/ || $0 ~ /^[[:space:]]*$/) next; sub(/^##\[group\]/, ""); line[++count] = substr($0, 1, 240); if (!exited && $0 ~ /^##\[error\]Process completed with exit code/) exited = count; if ($0 ~ /^##\[error\]/) last = count }; END { end = exited ? exited : (last ? last : count); for (i = (end > 30 ? end - 29 : 1); i <= end; i++) print line[i] }' "$LOG_FILE" > "$TAIL_FILE" || continue
+              FENCE='```'
+              while grep -qF -- "$FENCE" "$TAIL_FILE"; do FENCE="$FENCE\`"; done
+              {
+                printf '\n### %s' "$JOB_NAME"
+                if [ -n "$STEP_NAME" ]; then printf ': %s' "$STEP_NAME"; fi
+                printf '\n\n%s\n' "$FENCE"
+                cat "$TAIL_FILE"
+                printf '%s\n' "$FENCE"
+              } >> "$BODY_FILE"
+              SHOWN=$((SHOWN + 1))
+            done 3< "$JOBS_FILE"
+          fi
+          TITLE='main CI failure'
+          ISSUE_NUMBER="$(gh issue list --state open --search 'in:title "main CI failure" sort:created-asc' --limit 100 --json number,title --jq '[.[] | select(.title == "main CI failure")] | .[0].number // ""')"
+          post() {
+            if [ -n "$ISSUE_NUMBER" ]; then
+              gh issue comment "$ISSUE_NUMBER" --body-file "$1"
+            else
+              gh issue create --title "$TITLE" --body-file "$1" --assignee 'AaronFeledy'
+            fi
+          }
+          # Quoted log bytes can make GitHub reject the body; the summary alone must still land.
+          post "$BODY_FILE" || post "$SUMMARY_FILE"

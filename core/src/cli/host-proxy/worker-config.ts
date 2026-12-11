@@ -1,10 +1,10 @@
 import { HostProxyWorkerPaths } from "@lando/engine/subsystems/host-proxy/worker-records";
-import { AppPlan } from "@lando/sdk/schema";
+import { AppPlanBase } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 export const WorkerInput = Schema.Struct({
   app: Schema.Struct({ kind: Schema.Literals(["user", "scratch"]), id: Schema.String, root: Schema.String }),
-  plan: AppPlan,
+  plan: AppPlanBase,
   paths: HostProxyWorkerPaths,
   shimArtifactPath: Schema.String,
   configDigest: Schema.String,

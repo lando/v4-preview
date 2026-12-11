@@ -6,6 +6,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { versionedService } from "./data-version-support.ts";
@@ -26,15 +27,16 @@ import {
 test("service reset keeps a shared store while a path reset discloses and replaces both holders", async () => {
   const sharedStore = "shared-data";
   const sharedMount = volumeMount(sharedStore, "/shared");
-  const wanted: AppPlan = {
+  const wanted: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: { ...database, mounts: [...database.mounts, sharedMount] },
-      [queue]: { ...prerequisite, mounts: [...prerequisite.mounts, sharedMount] },
+      [db]: makeServicePlanFixture({ ...database, mounts: [...database.mounts, sharedMount] }),
+      [queue]: makeServicePlanFixture({ ...prerequisite, mounts: [...prerequisite.mounts, sharedMount] }),
     },
     stores: [...desired.stores, { name: sharedStore, kind: "data", scope: "service" }],
-  };
+    primaryService: desired.primaryService,
+  });
   const app = fixture({ wanted });
   await app.seed();
   const sharedBefore = await app.generation(sharedStore);
@@ -86,32 +88,33 @@ test.each(["targets", "service"] as const)(
   async (scope) => {
     const provider = resetProvider();
     const consumers = scope === "targets" ? [web.name, worker] : [web.name];
-    const job: ServicePlan = {
+    const job: ServicePlan = makeServicePlanFixture({
       ...prerequisite,
       name: prepare,
       command: ["install-dependencies", ...packages],
       mounts: [venvMount],
       provenance: { clonedBy: { feature: "dependency-environment", from: web.name } },
       extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers } },
-    };
-    const wanted: AppPlan = {
+    });
+    const wanted: AppPlan = makeAppPlanFixture({
       ...desired,
       services: {
         ...Object.fromEntries(
           consumers.map((name) => [
             name,
-            {
+            makeServicePlanFixture({
               ...web,
               name,
               mounts: [venvMount],
               dependsOn: [{ service: prepare, condition: "service_completed_successfully", required: true }],
-            } satisfies ServicePlan,
+            }),
           ]),
         ),
         [prepare]: job,
       },
       stores: [{ name: venv, kind: "data", scope: "app" }],
-    };
+      primaryService: desired.primaryService,
+    });
     const mounted = {
       owner: { app: wanted.id, plan: wanted },
       image: "alpine:3.20",
@@ -187,21 +190,23 @@ test("plain start and a home-only reset refuse a downgrade that a data reset adm
   const provider = resetProvider();
   const home = "db-home";
   const homePath = "/home/lando";
-  const versioned = (image: string): AppPlan => ({
-    ...desired,
-    services: {
-      ...desired.services,
-      [db]: versionedService(
-        {
-          ...database,
-          mounts: [volumeMount(home, homePath)],
-          home: { state: "persisted", target: AbsoluteContainerPath.make(homePath), store: home },
-        },
-        { image, store: dbStore },
-      ),
-    },
-    stores: [...desired.stores, { name: home, kind: "data", scope: "service" }],
-  });
+  const versioned = (image: string): AppPlan =>
+    makeAppPlanFixture({
+      ...desired,
+      services: {
+        ...desired.services,
+        [db]: versionedService(
+          {
+            ...database,
+            mounts: [volumeMount(home, homePath)],
+            home: { state: "persisted", target: AbsoluteContainerPath.make(homePath), store: home },
+          },
+          { image, store: dbStore },
+        ),
+      },
+      stores: [...desired.stores, { name: home, kind: "data", scope: "service" }],
+      primaryService: desired.primaryService,
+    });
   const wanted = versioned("10.11");
   const prior = versioned("11.4");
   const observeBoundVolume = provider.observeBoundVolume;

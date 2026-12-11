@@ -8,10 +8,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+const execTestNonce = "0123456789abcdef0123456789abcdef"
 
 // Each exec-run owns Wait4; run it in a child process so it never competes
 // with the Go test runner's subprocess reaper.
@@ -19,7 +22,7 @@ func TestExecRunProcess(t *testing.T) {
 	if os.Getenv("LANDO_TEST_EXEC_RUN") != "1" {
 		return
 	}
-	syscall.Umask(0)
+	execTestInheritUmask()
 	for i, arg := range os.Args {
 		if arg == "--" {
 			scan := execDescendants
@@ -32,11 +35,42 @@ func TestExecRunProcess(t *testing.T) {
 	os.Exit(125)
 }
 
+// execTestBuffer is a mutex-guarded buffer: the fixture's copier goroutine
+// writes while the test reads a failure message.
+type execTestBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *execTestBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *execTestBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *execTestBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Bytes()
+}
+
+func (b *execTestBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
 type execRunFixture struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser
 	done           chan error
-	stdout, stderr *bytes.Buffer
+	stdout, stderr *execTestBuffer
 }
 
 func execRunStart(t *testing.T, argv ...string) *execRunFixture {
@@ -53,14 +87,14 @@ func execRunStartArgs(t *testing.T, helperArgs ...string) *execRunFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"-test.run=^TestExecRunProcess$", "--"}, helperArgs...)
+	args := append([]string{"-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce}, helperArgs...)
 	cmd := exec.Command(binary, args...)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
+	out, stderr := new(execTestBuffer), new(execTestBuffer)
 	cmd.Stdout, cmd.Stderr = out, stderr
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -71,9 +105,14 @@ func execRunStartArgs(t *testing.T, helperArgs ...string) *execRunFixture {
 		_ = stdin.Close()
 		select {
 		case <-f.done:
+			return
 		case <-time.After(7 * time.Second):
-			_ = cmd.Process.Kill()
-			<-f.done
+		}
+		_ = cmd.Process.Kill()
+		select {
+		case <-f.done:
+		case <-time.After(3 * time.Second):
+			// A descendant still holds the output pipes; do not hang the suite.
 		}
 	})
 	return f
@@ -101,7 +140,7 @@ func execRunWait(t *testing.T, f *execRunFixture, timeout time.Duration) *os.Pro
 		}
 		t.Fatalf("wait: %v", err)
 	case <-time.After(timeout):
-		t.Fatal("exec-run did not exit")
+		t.Fatalf("exec-run did not exit; stderr=%q", f.stderr.String())
 	}
 	return nil
 }
@@ -226,7 +265,7 @@ func TestExecRunNaturalExitPreservesBackgroundAndUnrelatedProcesses(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-test.run=^TestExecRunProcess$", "--", "--", "/bin/sh", "-c",
+	args := []string{"-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--", "/bin/sh", "-c",
 		setsid + " /bin/sh -c 'trap \"\" TERM; echo $$ > " + marker + "; while :; do sleep 1; done' & while [ ! -s " + marker + " ]; do sleep 0.01; done; exit 7"}
 	cmd := exec.Command(binary, args...)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1")
@@ -334,6 +373,29 @@ func TestExecRunResolvesThroughARelativePathEntry(t *testing.T) {
 	}
 }
 
+func TestExecRunResolvesPATHInOrderPastANonExecutableMatch(t *testing.T) {
+	blocked, usable := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(blocked, "ordered-payload"), []byte("exit 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(usable, "ordered-payload"), []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", blocked+string(os.PathListSeparator)+usable)
+	f := execRunStart(t, "ordered-payload")
+	if st := execRunWait(t, f, 5*time.Second); st.ExitCode() != 7 {
+		t.Fatalf("exit=%d stderr=%q", st.ExitCode(), f.stderr.String())
+	}
+}
+
+func TestExecRunRejectsResizeFrame(t *testing.T) {
+	f := execRunStart(t, "/bin/sh", "-c", "while :; do sleep 1; done")
+	execRunWrite(t, f, execEncodeFrame(execFrameEOF, nil), execEncodeFrame(execFrameResize, []byte{0, 80, 0, 24}))
+	if st := execRunWait(t, f, 6*time.Second); st.ExitCode() != 128+int(syscall.SIGTERM) {
+		t.Fatalf("exit=%d, want a protocol-error cancel", st.ExitCode())
+	}
+}
+
 func TestExecRunDataBackpressureDoesNotBlockSignal(t *testing.T) {
 	// Child never reads stdin, so DATA writes block on the pipe. A later SIGNAL
 	// must still be observed and terminate the tree (see run-loop comment).
@@ -368,13 +430,18 @@ func TestExecRunDataBackpressureDoesNotBlockSignal(t *testing.T) {
 
 func TestExecRunDispatchArgv(t *testing.T) {
 	var out, stderr bytes.Buffer
-	code := dispatch("helper", []string{"exec-run"}, helperIO{stdout: &out, stderr: &stderr})
-	if code != 64 {
-		t.Fatalf("code=%d", code)
-	}
-	code = dispatch("helper", []string{"exec-run", "no-dashdash", "true"}, helperIO{stdout: &out, stderr: &stderr})
-	if code != 64 {
-		t.Fatalf("code=%d", code)
+	for _, helperArgs := range [][]string{
+		{"exec-run"},
+		{"exec-run", "no-dashdash", "true"},
+		{"exec-run", "--", "true"},
+		{"exec-run", "--tty", "80x24", "--nonce", execTestNonce, "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "0x24", "--", "true"},
+		{"exec-run", "--nonce", execTestNonce, "--tty", "80x24", "true"},
+	} {
+		if code := dispatch("helper", helperArgs, helperIO{stdout: &out, stderr: &stderr}); code != 64 {
+			t.Fatalf("%q code=%d", helperArgs, code)
+		}
 	}
 }
 
@@ -385,7 +452,7 @@ func TestExecRunRefusesUnsupportedProcBeforePayload(t *testing.T) {
 	os.WriteFile(filepath.Join(procRoot, "self", "status"), []byte("NStgid:\t74\n"), 0600)
 	binary, _ := os.Executable()
 	marker := filepath.Join(t.TempDir(), "spawned")
-	cmd := exec.Command(binary, "-test.run=^TestExecRunProcess$", "--", "--", "/bin/sh", "-c", "touch "+marker)
+	cmd := exec.Command(binary, "-test.run=^TestExecRunProcess$", "--", "--nonce", execTestNonce, "--", "/bin/sh", "-c", "touch "+marker)
 	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_RUN=1", "LANDO_TEST_EXEC_PROC_ROOT="+procRoot)
 	err := cmd.Run()
 	if err == nil {

@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { pinnedAction, pinnedActionRef } from "../../../scripts/action-pins.ts";
+import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
 import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
+import { createMaintenanceFixture } from "./support/maintenance-workflow-harness.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const appLifecycleGuidePath = resolve(repoRoot, "docs/guides/tutorial/app-lifecycle.mdx");
@@ -67,7 +69,7 @@ describe("ci workflow", () => {
     expect(end).toBeGreaterThan(start);
     expect(step).toContain("LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando");
     expect(step).toContain('LANDO_NATIVE_INIT_E2E: "1"');
-    expect(step).toContain("bun run test:selection providers-core-live");
+    expect(step).toContain("bun run test:selection providers-core-live-2");
   });
 
   test("runs deterministic cross-file isolation regressions in one Bun process", async () => {
@@ -503,9 +505,6 @@ describe("ci workflow", () => {
         `          bun run scripts/build-compiled-binary.ts --target ${target} --version "$VERSION" --minify --sourcemap=external`,
       );
     }
-    expect(rehearsal).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-linux-x64",
-    );
     expect(rehearsal).toContain("          ./dist/bundle/lando-linux-x64 --version");
 
     expect(rehearsal).toContain("      - name: Package distribution bundle");
@@ -786,6 +785,20 @@ describe("ci workflow", () => {
     }
   });
 
+  test("every platform build tests Git acquisition without host Git on its own binary", async () => {
+    const jobs = findIndentedBlock(await readWorkflow(), "jobs");
+    for (const platform of CI_PLATFORMS) {
+      const job = findIndentedBlock(jobs, `build-${platform.id}`, 2);
+      const command = "        run: bun run test:selection compiled-git-sources";
+      const step = `      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+${command}`;
+      expect(job).toContain(step);
+      expect(job.indexOf(`Build ${platform.id} binary`)).toBeLessThan(job.indexOf(step));
+    }
+  });
+
   test("builds the container helper once with Lando and hands it to every binary build", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
@@ -850,7 +863,6 @@ describe("ci workflow", () => {
     expect(buildLinux).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinux).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinux).toContain("          test -f dist/lando");
     expect(buildLinux).toContain("          ./dist/lando --version");
     expect(buildLinux).toContain("          ./dist/lando --help");
@@ -887,7 +899,6 @@ describe("ci workflow", () => {
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -930,9 +941,6 @@ describe("ci workflow", () => {
     expect(buildWindows).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildWindows).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-x64.exe",
-    );
     expect(buildWindows).not.toContain("test -f dist/lando-windows-x64.exe");
     expect(buildWindows).toContain(
       "          bun run scripts/smoke-windows-binary.ts ./dist/lando-windows-x64.exe",
@@ -971,7 +979,6 @@ describe("ci workflow", () => {
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -1008,7 +1015,6 @@ describe("ci workflow", () => {
     expect(buildLinuxArm).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinuxArm).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinuxArm).toContain("          test -f dist/lando");
     expect(buildLinuxArm).toContain("          ./dist/lando --version");
     expect(buildLinuxArm).toContain("          ./dist/lando --help");
@@ -1079,6 +1085,8 @@ describe("ci workflow", () => {
     expect(guideScenariosRunner).toContain("          bun run check:guide-drift");
     // The assignment stands alone so bash -e stops on a failed PR-body lookup.
     expect(guideScenariosRunner).not.toContain('--jq .body)" bun run check:guide-drift');
+    expect(guideScenariosRunner).toContain("      - name: Run guide fixture parity tests");
+    expect(guideScenariosRunner).toContain("        run: bun run test:selection guide-fixtures");
     expect(guideScenariosRunner).toContain(guideScenarioRunLine);
     expect(guideScenariosRunner).toContain(guideScenarioStepWithLiveOutput);
     expect(guideScenariosRunner).not.toContain("Run e2e smoke guide scenarios");
@@ -1097,6 +1105,9 @@ describe("ci workflow", () => {
       guideScenariosRunner.indexOf("bun run check:guide-drift"),
     );
     expect(guideScenariosRunner.indexOf("bun run check:guide-drift")).toBeLessThan(
+      guideScenariosRunner.indexOf("bun run test:selection guide-fixtures"),
+    );
+    expect(guideScenariosRunner.indexOf("bun run test:selection guide-fixtures")).toBeLessThan(
       guideScenariosRunner.indexOf(guideScenarioRunCommand),
     );
   });
@@ -1113,6 +1124,7 @@ describe("ci workflow", () => {
     expect(guideE2eRunner).toContain("        shard: [1, 2, 3]");
     expect(guideE2eRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(guideE2eRunner).toContain("    timeout-minutes: 30");
+    expect(guideE2eRunner).toContain("          fetch-depth: 0");
     expect(guideE2eRunner).toContain("        run: bun install --frozen-lockfile");
     expect(guideE2eRunner).toContain("        run: bun run codegen");
     expect(guideE2eRunner).not.toContain("bun run lint:guides");
@@ -1136,7 +1148,10 @@ describe("ci workflow", () => {
         "        env:",
         '          LANDO_GUIDE_E2E: "1"',
         guideScenarioLiveOutputEnvLine,
-        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        "          # A pull request checks out its merge commit, whose first parent is the current base branch.",
+        "          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}",
+        "          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}",
+        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       ].join("\n"),
     );
     expect(guideE2eRunner).toContain("      - name: Teardown guide e2e provider");
@@ -1189,6 +1204,7 @@ describe("ci workflow", () => {
       expect(guideScenarios).toContain("        run: bun run check:guide-coverage");
       expect(guideScenarios).toContain("        run: bun run check:public-transcripts");
       expect(guideScenarios).toContain("      - name: Check guide drift");
+      expect(guideScenarios).not.toContain("bun run test:selection guide-fixtures");
       if (jobId === "guide-scenarios-darwin-x64") {
         expect(guideScenarios).toContain(
           guideScenarioStepWithLiveOutput.replace("test/scenarios/generated/guides/**", "--non-live"),
@@ -1203,6 +1219,43 @@ describe("ci workflow", () => {
       expect(guideScenarios).not.toContain("      - name: Download Linux x64 binary artifact");
     }
     expect(workflow.split("run-guide-scenarios.ts --non-live").length - 1).toBe(1);
+  });
+
+  test("a split guide scenario cell runs one leg per --shard index of the same selection", () => {
+    const GuideScenarioJob = Schema.Struct({
+      strategy: Schema.optionalKey(
+        Schema.Struct({
+          "fail-fast": Schema.Boolean,
+          matrix: Schema.Struct({ shard: Schema.optionalKey(Schema.Array(Schema.Number)) }),
+        }),
+      ),
+      steps: Schema.Array(
+        Schema.Struct({ name: Schema.optionalKey(Schema.String), run: Schema.optionalKey(Schema.String) }),
+      ),
+    });
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Unknown) }),
+    )(Bun.YAML.parse(renderCiWorkflow()));
+
+    for (const platform of CI_PLATFORMS) {
+      const jobId =
+        platform.id === "linux-x64" ? "guide-scenarios-linux-x64-runner" : `guide-scenarios-${platform.id}`;
+      const job = Schema.decodeUnknownSync(GuideScenarioJob)(jobs[jobId]);
+      const run = job.steps.find((step) => step.name === "Run generated guide scenarios")?.run ?? "";
+      const shards = platform.guideScenarioShards;
+
+      expect({
+        jobId,
+        legs: job.strategy?.matrix.shard ?? [],
+        shardArgs: run.match(/--shard(?:\$\{\{[^}]*\}\}|\S)*/g) ?? [],
+        failFast: job.strategy?.["fail-fast"] ?? false,
+      }).toEqual({
+        jobId,
+        legs: shards === 1 ? [] : Array.from({ length: shards }, (_, index) => index + 1),
+        shardArgs: shards === 1 ? [] : [`--shard=\${{ matrix.shard }}/${shards}`],
+        failFast: false,
+      });
+    }
   });
 
   test("runs startup and tooling perf budgets as a branch-protectable Linux x64 gate", async () => {
@@ -1221,6 +1274,8 @@ describe("ci workflow", () => {
     expect(perfBudget).toContain("        run: bun run bench:tooling-hot-path -- --binary dist/lando");
     expect(perfBudget).toContain("      - name: Run OpenTUI startup benchmark");
     expect(perfBudget).toContain("        run: bun run bench:opentui-startup -- --binary dist/lando");
+    expect(perfBudget).toContain("      - name: Run command alias routing benchmark");
+    expect(perfBudget).toContain("        run: bun run bench:command-alias-routing -- --binary dist/lando");
 
     expect(perfBudget.indexOf("Download Linux x64 binary artifact")).toBeLessThan(
       perfBudget.indexOf("Restore binary executable bit"),
@@ -1230,6 +1285,9 @@ describe("ci workflow", () => {
     );
     expect(perfBudget.indexOf("Run OpenTUI startup benchmark")).toBeLessThan(
       perfBudget.indexOf("Run tooling hot-path benchmark"),
+    );
+    expect(perfBudget.indexOf("Run tooling hot-path benchmark")).toBeLessThan(
+      perfBudget.indexOf("Run command alias routing benchmark"),
     );
   });
 
@@ -1242,7 +1300,7 @@ describe("ci workflow", () => {
       "    needs: [selection, build-linux-x64, runtime-bundle-linux-x64, container-helper]",
     );
     expect(providerIntegration).toContain("        runs-on: [ubuntu-26.04]");
-    expect(providerIntegration).toContain("        suite: [providers, engine, services]");
+    expect(providerIntegration).toContain("        suite: [providers, core-live, engine, services]");
     expect(providerIntegration).toContain("      fail-fast: false");
     expect(providerIntegration).toContain("          LANDO_PROVIDER_TEST_SUITE: ${{ matrix.suite }}");
     expect(providerIntegration).toContain("    runs-on: ${{ matrix.runs-on }}");
@@ -1338,7 +1396,7 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain("      - name: Restore binary executable bit");
     expect(providerIntegration).toContain("        run: chmod +x dist/lando");
     expect(providerIntegration).toContain(
-      "          bun run test:selection providers-core-live 2>&1 | tee /tmp/lando-provider-test-logs/core-live.log",
+      "          bun run test:selection providers-core-live-2 2>&1 | tee /tmp/lando-provider-test-logs/core-live-2.log",
     );
     expect(providerIntegration).not.toContain("LANDO_MVP_BINARY_PATH");
     for (const selection of [
@@ -1409,6 +1467,25 @@ describe("ci workflow", () => {
     );
   });
 
+  test("runs every core live file exactly once across the two core live CI selections", async () => {
+    const firstHalf = TEST_SELECTIONS.find(({ id }) => id === "providers-core-live-1");
+    const secondHalf = TEST_SELECTIONS.find(({ id }) => id === "providers-core-live-2");
+    if (firstHalf === undefined || secondHalf === undefined) throw new Error("Missing core live selection");
+
+    const files = await collectTestFiles(repoRoot);
+    const separatelySelected = TEST_SELECTIONS.filter(({ id }) => !id.startsWith("providers-core-live-"))
+      .filter(({ jobs }) => jobs.some(({ job }) => job === "provider-integration-linux-x64-runner"))
+      .flatMap((selection) => resolveTestSelection(selection, files));
+    const liveFiles = files.filter(
+      (file) => file.startsWith("core/test/live/") && !separatelySelected.includes(file),
+    );
+    const firstFiles = resolveTestSelection(firstHalf, files);
+    const secondFiles = resolveTestSelection(secondHalf, files);
+    expect(firstFiles).toContain("core/test/live/poweroff-live.integration.test.ts");
+    expect(secondFiles).toContain("core/test/live/nginx-route-cli-live.integration.test.ts");
+    expect([...firstFiles, ...secondFiles].sort()).toEqual(liveFiles);
+  });
+
   test("runs every service integration file exactly once across the two CI selections", async () => {
     const services = TEST_SELECTIONS.find(({ id }) => id === "services-lando");
     const installs = TEST_SELECTIONS.find(({ id }) => id === "services-lando-package-installs");
@@ -1453,7 +1530,7 @@ describe("ci workflow", () => {
             `bun() {
               printf "%s\\n" "$*" >> "$TEST_RECEIPT"
               echo "simulated Bun stderr" >&2
-              if [[ "$*" == "run test:selection providers-core-live" && "$TEST_PRIVATE_NGINX" == true ]]; then
+              if [[ "$*" == "run test:selection providers-core-live-2" && "$TEST_PRIVATE_NGINX" == true ]]; then
                 echo 'NGINX_ROUTE_CLI_EVIDENCE {"privateFiles":true}'
               fi
               if [[ -z "$TEST_FAIL_SELECTION" || "$*" == "run test:selection $TEST_FAIL_SELECTION" ]]; then
@@ -1490,9 +1567,12 @@ describe("ci workflow", () => {
         expect(providers.status).toBe(0);
         const providerCommands = [
           "run test:selection providers-engine-parity",
-          "run test:selection providers-core-live",
+          "run test:selection providers-core-live-1",
         ];
         expect(providers.commands).toEqual(providerCommands);
+        const coreLive = await runSuite("core-live");
+        expect(coreLive.status).toBe(0);
+        expect(coreLive.commands).toEqual(["run test:selection providers-core-live-2"]);
         const engine = await runSuite("engine");
         expect(engine.status).toBe(0);
         expect(engine.commands).toEqual([
@@ -1502,6 +1582,7 @@ describe("ci workflow", () => {
           "run test:selection providers-ephemeral-data",
           "run test:selection providers-host-reachability",
           "run test:selection providers-listener-observation",
+          "run test:selection providers-create-roundtrip",
           "run test:selection proxy-traefik-certificate-live",
           "run test:selection file-sync-mutagen-live",
           "run test:selection providers-sqlite-integrity",
@@ -1513,6 +1594,8 @@ describe("ci workflow", () => {
         const services = await runSuite("services");
         expect(services.status).toBe(0);
         expect(services.commands).toEqual(["run test:selection services-lando"]);
+        const cellCommands = [providers, coreLive, engine, services].flatMap(({ commands }) => commands);
+        expect(new Set(cellCommands).size).toBe(cellCommands.length);
         const failedEngine = await runSuite("engine", 19, true, "services-lando-package-installs");
         expect(failedEngine.status).toBe(19);
         expect(failedEngine.commands).toEqual(engine.commands);
@@ -1522,7 +1605,7 @@ describe("ci workflow", () => {
         expect(failed.status).toBe(23);
         expect(failed.commands).toEqual(providerCommands);
         expect(failed.stream).toContain("simulated Bun stderr");
-        const missingEvidence = await runSuite("providers", 0, false);
+        const missingEvidence = await runSuite("core-live", 0, false);
         expect(missingEvidence.status).toBe(1);
         const unknown = await runSuite("unknown");
         expect(unknown.status).toBe(1);
@@ -1575,7 +1658,7 @@ describe("ci workflow", () => {
     expect(providerIntegration).not.toContain("      - name: Pre-pull container images");
     expect(providerIntegration).not.toContain("          docker pull node:22-alpine");
     expect(providerIntegration).not.toContain("      - name: Run provider integration tests");
-    expect(providerIntegration).not.toContain("          bun run test:selection providers-core-live");
+    expect(providerIntegration).not.toContain("          bun run test:selection providers-core-live-");
     expect(providerIntegration).not.toContain("          bun run test:selection providers-lando");
     expect(providerIntegration).not.toContain("          bun run test:selection providers-docker");
     expect(providerIntegration).not.toContain("          bun run test:selection services-lando");
@@ -1799,3 +1882,74 @@ test.skipIf(process.platform === "win32")(
   },
   20000,
 );
+
+describe("main CI failure reporter", () => {
+  const CiJobs = Schema.Struct({
+    permissions: Schema.Record(Schema.String, Schema.String),
+    jobs: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        if: Schema.optionalKey(Schema.String),
+        needs: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+        permissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        "continue-on-error": Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  });
+  const parsed = () => Schema.decodeUnknownSync(CiJobs)(Bun.YAML.parse(renderCiWorkflow()));
+
+  test("waits for every job that may not fail and is the only job with issue permission", () => {
+    const { jobs, permissions } = parsed();
+    const reporter = jobs["report-failure"];
+    expect([...(Array.isArray(reporter?.needs) ? reporter.needs : [])].sort()).toEqual(
+      Object.entries(jobs)
+        .filter(([id, job]) => id !== "report-failure" && job["continue-on-error"] !== true)
+        .map(([id]) => id)
+        .sort(),
+    );
+    expect(permissions).toEqual({ contents: "read", "pull-requests": "read" });
+    expect(reporter?.permissions).toEqual({ actions: "read", issues: "write" });
+    expect(
+      Object.entries(jobs)
+        .filter(([, job]) => job.permissions?.issues !== undefined)
+        .map(([id]) => id),
+    ).toEqual(["report-failure"]);
+  });
+
+  test.each([
+    ["push", "refs/heads/main", false, true],
+    ["push", "refs/heads/main", true, false],
+    ["pull_request", "refs/pull/1/merge", false, false],
+    ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1", false, false],
+    ["workflow_dispatch", "refs/heads/main", false, false],
+  ] as const)("reports for %s on %s (run cancelled: %p): %p", (event, ref, runCancelled, expected) => {
+    const condition = parsed().jobs["report-failure"]?.if;
+    if (condition === undefined) throw new TypeError("Missing reporter condition");
+    const evaluate = new Function("cancelled", "github", `return (${condition.slice(3, -2)});`);
+    expect(evaluate(() => runCancelled, { event_name: event, ref })).toBe(expected);
+  });
+
+  test.skipIf(process.platform === "win32")("files main failures under their own issue title", async () => {
+    await using fixture = await createMaintenanceFixture({ domain: "tomcat" });
+    const result = await fixture.failure(
+      renderCiWorkflow(),
+      [{ number: 7, title: "nightly automation failure" }],
+      {
+        "guide-scenarios-linux-arm64": { result: "failure" },
+        ci: { result: "failure" },
+        "build-linux-x64": { result: "success" },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const commands = await fixture.commands();
+    expect(commands.match(/^gh issue (create|comment) /gm)).toEqual(["gh issue create "]);
+    expect(commands).toContain("gh issue create --title main CI failure --body");
+    expect(commands).toContain("--assignee AaronFeledy");
+    expect(
+      (await fixture.issueBody())
+        .match(/^Failed jobs: (.+)$/m)?.[1]
+        ?.split(", ")
+        .sort(),
+    ).toEqual(["ci", "guide-scenarios-linux-arm64"]);
+  });
+});

@@ -1,5 +1,9 @@
 import type { AppCommandCacheReadResult } from "@lando/engine/cache/command-index-writer";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import type { ToolingCommandUnavailableError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
+import { TaggedErrorJson, type ValidationIssue } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 /** A typed failure from the automatic index rebuild; the original tagged error instance. */
 export interface ToolingRebuildFailure {
@@ -10,13 +14,25 @@ export interface ToolingRebuildFailure {
 
 export type CliAppCommandCacheReadResult =
   | AppCommandCacheReadResult
-  | { readonly status: "rebuild-failed"; readonly sourcePath: string; readonly error: ToolingRebuildFailure };
+  | {
+      readonly status: "rebuild-failed";
+      readonly sourcePath: string;
+      readonly error: ToolingRebuildFailure;
+      /** The app policy the stale index recorded before the rebuild failed, which routing still applies. */
+      readonly aliasPolicy?: Extract<AppCommandCacheReadResult, { readonly status: "stale" }>["aliasPolicy"];
+    };
 
 type CacheRecovery = {
   readonly reason: ToolingCommandUnavailableError["reason"];
   readonly remediation: string;
   readonly staleReason?: ToolingCommandUnavailableError["staleReason"];
   readonly sourcePath?: string;
+};
+
+type RebuildFailureSummary = {
+  readonly _tag: string;
+  readonly message: string;
+  readonly issues?: readonly ValidationIssue[];
 };
 
 export type ToolingMetadataStatus =
@@ -27,7 +43,7 @@ export type ToolingMetadataStatus =
       readonly reason: "rebuild-failed";
       readonly sourcePath?: string;
       readonly remediation: string;
-      readonly error: { readonly _tag: string; readonly message: string };
+      readonly error: RebuildFailureSummary & { readonly failures?: readonly RebuildFailureSummary[] };
     };
 
 export const toolingCacheRecovery = (
@@ -60,16 +76,30 @@ export const toolingCacheRecovery = (
   }
 };
 
+const isTaggedErrorJson = (value: unknown): value is typeof TaggedErrorJson.Type =>
+  Schema.is(TaggedErrorJson)(value);
+
+const failureSummary = ({ _tag, message, issues }: typeof TaggedErrorJson.Type): RebuildFailureSummary => ({
+  _tag,
+  message,
+  ...(issues === undefined ? {} : { issues }),
+});
+
 export const toolingMetadataStatus = (receipt: CliAppCommandCacheReadResult): ToolingMetadataStatus => {
   switch (receipt.status) {
-    case "rebuild-failed":
+    case "rebuild-failed": {
+      const projected = taggedErrorJson(receipt.error);
+      const failures = Array.isArray(projected.failures)
+        ? projected.failures.flatMap((member) => (isTaggedErrorJson(member) ? [failureSummary(member)] : []))
+        : [];
       return {
         status: "unavailable",
         reason: "rebuild-failed",
         sourcePath: receipt.sourcePath,
         remediation: receipt.error.remediation ?? "Fix the reported problem, then run the command again.",
-        error: { _tag: receipt.error._tag, message: receipt.error.message },
+        error: { ...failureSummary(projected), ...(failures.length === 0 ? {} : { failures }) },
       };
+    }
     case "fresh":
       return { status: "fresh" };
     case "missing":
@@ -83,16 +113,28 @@ export const toolingMetadataStatus = (receipt: CliAppCommandCacheReadResult): To
   }
 };
 
-export const toolingMetadataNotice = (metadata?: ToolingMetadataStatus): readonly string[] => {
-  if (metadata?.status !== "unavailable") return [];
-  if (metadata.reason === "rebuild-failed")
+export const toolingMetadataNotice = (
+  metadata: ToolingMetadataStatus,
+  redact: (text: string) => string,
+): readonly string[] => {
+  if (metadata.status !== "unavailable") return [];
+  if (metadata.reason === "rebuild-failed") {
+    const { headline, ownIssueLines, failureLines } = describeFailure(
+      { ...metadata.error, remediation: metadata.remediation },
+      redact,
+    );
+    const issueLines = [...ownIssueLines, ...failureLines];
+    const shown = issueLines.slice(0, 5);
     return [
       "",
-      `This app's commands are unavailable: ${metadata.error.message}`,
-      `  ↳ ${metadata.remediation}`,
+      `This app's commands are unavailable: ${headline}`,
+      ...shown.map((line) => `  ${line}`),
+      ...(issueLines.length > shown.length ? [`  ...and ${issueLines.length - shown.length} more.`] : []),
+      `  ↳ ${redact(metadata.remediation)}`,
     ];
+  }
   return [
     "",
-    `Tooling metadata unavailable (${metadata.reason}${metadata.staleReason === undefined ? "" : `: ${metadata.staleReason}`}): ${metadata.remediation}`,
+    `Tooling metadata unavailable (${metadata.reason}${metadata.staleReason === undefined ? "" : `: ${metadata.staleReason}`}): ${redact(metadata.remediation)}`,
   ];
 };

@@ -2,7 +2,7 @@ import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { type AdoptionReceipt, adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import {
   type AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   type UnreadableAppliedState,
@@ -44,7 +44,7 @@ export interface HostInventory {
   readonly dataRoot: string | undefined;
   readonly providerIds: ReadonlyArray<ProviderId>;
   readonly snapshots: ReadonlyArray<ProviderRuntimeSnapshot>;
-  readonly appliedPlans: ReadonlyArray<AppPlan>;
+  readonly appliedPlans: ReadonlyArray<AppPlanBase>;
   readonly confirmedProviderIds: ReadonlyArray<ProviderId>;
   readonly idleProviderIds: ReadonlyArray<ProviderId>;
   readonly newerVersionIssues: ReadonlyArray<AppliedStateNewerVersionRecord>;
@@ -55,7 +55,7 @@ export interface HostInventory {
   readonly listError: unknown | undefined;
 }
 
-const planRoot = (plan: AppPlan): AbsolutePath => plan.identity?.appRoot ?? plan.root;
+const planRoot = (plan: AppPlanBase): AbsolutePath => plan.identity?.appRoot ?? plan.root;
 
 const collectReceiptRoots = (snapshot: ProviderRuntimeSnapshot): ReadonlySet<AbsolutePath> => {
   const roots = new Set<AbsolutePath>();
@@ -72,9 +72,9 @@ const collectReceiptRoots = (snapshot: ProviderRuntimeSnapshot): ReadonlySet<Abs
   return roots;
 };
 
-const dedupeAppliedPlans = (plans: ReadonlyArray<AppPlan>): ReadonlyArray<AppPlan> => {
+const dedupeAppliedPlans = (plans: ReadonlyArray<AppPlanBase>): ReadonlyArray<AppPlanBase> => {
   const seen = new Set<string>();
-  const unique: AppPlan[] = [];
+  const unique: AppPlanBase[] = [];
   for (const plan of plans) {
     const key = `${String(plan.provider)}\0${String(plan.id)}\0${planRoot(plan)}`;
     if (seen.has(key)) continue;
@@ -101,7 +101,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
   const listError = Result.isFailure(listResult) ? listResult.failure : undefined;
 
   const rawSnapshots: ProviderRuntimeSnapshot[] = [];
-  const persistedPlans: AppPlan[] = [];
+  const persistedPlans: AppPlanBase[] = [];
   const observedProviders = new Set<ProviderId>();
   const idleProviders = new Set<ProviderId>();
   const newerVersionIssues: AppliedStateNewerVersionRecord[] = [];
@@ -113,7 +113,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
     Effect.fnUntraced(function* (id) {
       const providerAppliedStateErrors: ProviderAppliedStateReadError[] = [];
       const providerNewerVersionIssues: AppliedStateNewerVersionRecord[] = [];
-      const providerPersistedPlans: AppPlan[] = [];
+      const providerPersistedPlans: AppPlanBase[] = [];
       const providerUnobservedFailures: InventoryIssueRecord[] = [];
 
       const state = yield* registry.appliedStateInventory(id).pipe(Effect.result);
@@ -242,7 +242,6 @@ export const observeHostInventory = Effect.fnUntraced(function* (
 
   const scope = yield* Effect.result(currentDataRoot);
   const dataRoot = Result.isSuccess(scope) ? scope.success : undefined;
-  const dataRootError = Result.isFailure(scope) ? scope.failure : undefined;
   const ownershipErrors = new Map<ProviderId, unknown>();
 
   const scopedSnapshots =
@@ -291,23 +290,20 @@ export const observeHostInventory = Effect.fnUntraced(function* (
     ...snapshots.flatMap((snapshot) => snapshot.appliedPlans),
   ]);
 
-  const confirmedProviderIds = [...observedProviders].filter((id) => !ownershipErrors.has(id));
-  const idleProviderIds = [...idleProviders].filter(
-    (id) => !observedProviders.has(id) && !ownershipErrors.has(id),
-  );
+  const hasScopedEvidence = (id: ProviderId) => dataRoot !== undefined && !ownershipErrors.has(id);
 
   return {
     dataRoot,
     providerIds,
     snapshots,
     appliedPlans,
-    confirmedProviderIds,
-    idleProviderIds,
+    confirmedProviderIds: [...observedProviders].filter(hasScopedEvidence),
+    idleProviderIds: [...idleProviders].filter((id) => !observedProviders.has(id) && hasScopedEvidence(id)),
     newerVersionIssues,
     appliedStateErrors,
     ownershipErrors,
     unobservedHoldingsFailures,
-    dataRootError,
+    dataRootError: Result.isFailure(scope) ? scope.failure : undefined,
     listError,
   };
 });
@@ -319,7 +315,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
  */
 export const deduplicateObservedServices = (
   snapshots: readonly ProviderRuntimeSnapshot[],
-  appliedPlans: readonly AppPlan[],
+  appliedPlans: readonly AppPlanBase[],
 ): ReadonlyArray<ServiceRuntimeInfo> => {
   const planned = new Set(
     appliedPlans.map((plan) => `${String(plan.provider)}\0${String(plan.id)}\0${planRoot(plan)}`),
@@ -358,7 +354,7 @@ export const deduplicateObservedServices = (
 
 export const serviceEffectiveProviderId = (
   service: ServiceRuntimeInfo,
-  appliedPlans: readonly AppPlan[],
+  appliedPlans: readonly AppPlanBase[],
 ): ProviderId => {
   const planOwner = appliedPlans.some(
     (plan) =>

@@ -46,6 +46,21 @@ test("host maintenance teardown receives the contributing plugin's confined stat
   );
 });
 
+test("yamlMappingKeyText requires the continuation indent", () => {
+  const file = join(repoRoot, "sdk/src/yaml/scalar.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const declaration = source.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((member) => member.name.getText(source) === "yamlMappingKeyText");
+  const initializer = declaration?.initializer;
+  if (initializer === undefined || !ts.isArrowFunction(initializer)) {
+    throw new Error("Missing yamlMappingKeyText declaration");
+  }
+  const signature = `(${initializer.parameters.map((parameter) => parameter.getText(source)).join(", ")}) => ${initializer.type?.getText(source)}`;
+  expect(normalizeSignature(signature)).toBe(normalizeSignature(publicSurface.yamlMappingKeyTextSignature));
+});
+
 // Every `Context.Service` contract lives in its own module under `sdk/src/services/`; `index.ts`
 // only re-exports them. Parse the whole directory so a shape extracted into a named interface in
 // one module still resolves when the class that references it sits in the same or another module.
@@ -81,7 +96,7 @@ const serviceShapeMembers = (typeNode: ts.TypeNode): ReadonlyArray<string> => {
     return interfaceDeclaration.members.map((member) => normalizeSignature(member.getText())).sort();
   }
 
-  return [];
+  return [normalizeSignature(typeNode.getText())];
 };
 
 const tagTypeArguments = (expression: ts.Expression): ts.NodeArray<ts.TypeNode> | undefined => {

@@ -1,6 +1,7 @@
 import * as sdk from "@lando/sdk";
 import * as abortablePromise from "@lando/sdk/abortable-promise";
 import * as app from "@lando/sdk/app";
+import * as appFeatures from "@lando/sdk/app-features";
 import * as certificates from "@lando/sdk/certificates";
 import * as commandResult from "@lando/sdk/command-result";
 import * as databaseCreds from "@lando/sdk/database-creds";
@@ -38,6 +39,7 @@ import * as varnish from "@lando/sdk/schema/services/varnish";
 import * as standard from "@lando/sdk/schema/standard";
 import * as secrets from "@lando/sdk/secrets";
 import * as services from "@lando/sdk/services";
+import * as settings from "@lando/sdk/settings";
 import * as taskProgress from "@lando/sdk/task-progress";
 import * as template from "@lando/sdk/template";
 import * as toolProvisioning from "@lando/sdk/tool-provisioning";
@@ -64,6 +66,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk": sdk,
   "@lando/sdk/abortable-promise": abortablePromise,
   "@lando/sdk/app": app,
+  "@lando/sdk/app-features": appFeatures,
   "@lando/sdk/certificates": certificates,
   "@lando/sdk/command-result": commandResult,
   "@lando/sdk/database-creds": databaseCreds,
@@ -101,6 +104,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/schema/standard": standard,
   "@lando/sdk/secrets": secrets,
   "@lando/sdk/services": services,
+  "@lando/sdk/settings": settings,
   "@lando/sdk/task-progress": taskProgress,
   "@lando/sdk/template": template,
   "@lando/sdk/tool-provisioning": toolProvisioning,

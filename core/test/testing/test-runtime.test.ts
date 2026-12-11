@@ -32,8 +32,9 @@ import {
 } from "@lando/core/testing";
 import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
+import { CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
+import { planWithCapabilities, runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Fiber, Layer, Queue, Schema } from "effect";
 
@@ -269,24 +270,27 @@ describe("@lando/core/testing", () => {
     expect(result.fileAfterMkdir).toBeUndefined();
   });
 
-  test("PluginTrustStore double rejects authoring-root path traversal", async () => {
-    const runtime = makeTestRuntime({ bootstrap: "minimal" });
+  test.each(["sub", "..workspace"])(
+    "PluginTrustStore double accepts %s below the authoring root but rejects traversal",
+    async (name) => {
+      const runtime = makeTestRuntime({ bootstrap: "minimal" });
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const trustStore = yield* PluginTrustStore;
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const trustStore = yield* PluginTrustStore;
 
-        yield* trustStore.trustAuthoringRoot("/trusted");
-        const root = yield* trustStore.isAuthoringRootTrusted("/trusted");
-        const child = yield* trustStore.isAuthoringRootTrusted("/trusted/sub");
-        const escaped = yield* trustStore.isAuthoringRootTrusted("/trusted/../evil");
+          yield* trustStore.trustAuthoringRoot("/trusted");
+          const root = yield* trustStore.isAuthoringRootTrusted("/trusted");
+          const child = yield* trustStore.isAuthoringRootTrusted(`/trusted/${name}`);
+          const escaped = yield* trustStore.isAuthoringRootTrusted("/trusted/../evil");
 
-        return { root, child, escaped };
-      }).pipe(Effect.provide(runtime.layer)),
-    );
+          return { root, child, escaped };
+        }).pipe(Effect.provide(runtime.layer)),
+      );
 
-    expect(result).toEqual({ root: true, child: true, escaped: false });
-  });
+      expect(result).toEqual({ root: true, child: true, escaped: false });
+    },
+  );
 
   describe("bootstrap levels provide every tag", () => {
     const bootstrapCases = [
@@ -427,6 +431,33 @@ describe("@lando/core/testing", () => {
     for (const { bootstrap, verify } of bootstrapCases) {
       test(`${bootstrap} provides every expected tag`, verify);
     }
+
+    test("default app test runtime plans its in-memory Landofile with decoded metadata", async () => {
+      const runtime = makeTestRuntime({ bootstrap: "app" });
+      const plan = await Effect.runPromise(
+        Effect.gen(function* () {
+          const landofile = yield* LandofileService;
+          return yield* planWithCapabilities(yield* landofile.discover, TestRuntimeProvider.capabilities);
+        }).pipe(Effect.provide(runtime.layer)),
+      );
+
+      expect(plan.name).toBe("test-runtime-app");
+      expect(plan.primaryService).toBe(ServiceName.make("appserver"));
+      expect(Object.keys(plan.services)).toEqual(["appserver"]);
+      const encoded = Schema.encodeSync(CurrentExecutableAppPlan)(plan);
+      const metadata = {
+        resolvedAt: "2026-06-01T00:00:00.000Z",
+        source: "@lando/core/testing",
+        runtime: 4,
+      } as const;
+      expect(encoded.metadata).toEqual(metadata);
+      expect(encoded.services.appserver?.metadata).toEqual(metadata);
+      expect(
+        Schema.encodeSync(CurrentExecutableAppPlan)(
+          Schema.decodeUnknownSync(CurrentExecutableAppPlan)(encoded, { onExcessProperty: "error" }),
+        ),
+      ).toEqual(encoded);
+    });
 
     test("independent runtimes are deterministic and stay in memory", async () => {
       const virtualPath = "/__lando-test-runtime-deterministic__/file.txt";

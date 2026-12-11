@@ -21,18 +21,6 @@ export class RecipeInitCommitError extends Schema.TaggedError<RecipeInitCommitEr
     transactionState: Schema.optionalKey(Schema.String),
   },
 ) {}
-export class RecipeInitPostInitError extends Schema.TaggedError<RecipeInitPostInitError>()(
-  "RecipeInitPostInitError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    committedLandofile: Schema.String,
-    committedAuxiliaryFiles: Schema.Array(Schema.String),
-    failedAction: Schema.String,
-    rolledBack: Schema.Literal(false),
-  },
-) {}
-
 export const blocked = (stage: RecipeInitBlockedError["stage"]) =>
   new RecipeInitBlockedError({
     stage,

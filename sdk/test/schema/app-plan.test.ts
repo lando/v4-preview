@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   AbsolutePath,
+  AnyAppPlan,
   AppId,
   AppPlan,
   AppRef,
+  AppliedAppPlan,
   CurrentExecutableAppPlan,
   DataStorePlan,
   PortablePath,
@@ -11,7 +13,9 @@ import {
   ServiceName,
   ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   planDataId,
+  validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { DateTime, Result, Schema, SchemaIssue } from "effect";
 
@@ -66,6 +70,7 @@ const appPlanFixture: typeof AppPlan.Encoded = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata: {
     resolvedAt: DateTime.formatIso(FIXED_RESOLVED_AT),
     source: planMetadataFixture.source,
@@ -288,6 +293,37 @@ describe("AppPlan", () => {
       Schema.decodeUnknownSync(CurrentExecutableAppPlan)({ ...historical, valueModel: 1 }).valueModel,
     ).toBe(1);
   });
+
+  test("refuses an environment name containing = for execution but keeps the applied record readable", () => {
+    // Given a plugin-contributed name beside a dotted name whose value contains =
+    const recorded = {
+      ...appPlanFixture,
+      valueModel: 1,
+      services: {
+        web: { ...servicePlanFixture, environment: { "EXAMPLE=": "value-canary", "app.mode-name": "a=b" } },
+      },
+    } as const;
+    // When
+    const { events: _events, ...appliedWire } = recorded;
+    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(appliedWire);
+    const executable = Schema.decodeUnknownResult(CurrentExecutableAppPlan)(recorded, { errors: "all" });
+    const assignable = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
+      ...recorded,
+      services: { web: { ...servicePlanFixture, environment: { "app.mode-name": "a=b" } } },
+    });
+    // Then
+    expect(Result.isSuccess(applied)).toBe(true);
+    if (Result.isSuccess(executable)) throw new Error("expected the executable decode to fail");
+    expect(validationIssuesFromCause(executable.failure)).toEqual([
+      expect.objectContaining({
+        path: ["services", "web", "environment", "EXAMPLE="],
+        reason: "environment.equals-in-name",
+      }),
+    ]);
+    expect(JSON.stringify(validationIssuesFromCause(executable.failure))).not.toContain("value-canary");
+    expect(assignable.services[ServiceName.make("web")]?.environment).toEqual({ "app.mode-name": "a=b" });
+  });
+
   test("decodes data stores with default data kind and explicit cache keys", () => {
     const dataStore = Schema.decodeUnknownSync(DataStorePlan)({
       name: "myapp-db-data",
@@ -362,5 +398,33 @@ describe("planDataId", () => {
     expect(
       planDataId({ id: AppId.make("store"), root, identity: { ...identity, dataName: "My Shop" } }),
     ).toBe(AppId.make("my-shop"));
+  });
+});
+
+describe("AnyAppPlan", () => {
+  const desired = Schema.decodeUnknownSync(AppPlan)({
+    ...appPlanFixture,
+    events: {
+      "pre-start": [{ step: "echo ready", source: "project", sourceIndex: 0, status: "active" }],
+    },
+  });
+
+  test("keeps a desired plan's events through encoding", () => {
+    // The desired member must win: the applied shape would accept the same value as excess
+    // properties and silently drop the steps.
+    const encoded = Schema.encodeSync(AnyAppPlan)(desired);
+    expect(Object.hasOwn(encoded, "events")).toBe(true);
+    expect(Schema.decodeUnknownSync(AnyAppPlan)(encoded)).toMatchObject({
+      events: {
+        "pre-start": [{ step: "echo ready", source: "project", sourceIndex: 0, status: "active" }],
+      },
+    });
+  });
+
+  test("round-trips an applied record without inventing events", () => {
+    const record = appliedPlanRecord(desired);
+    const encoded = Schema.encodeSync(AnyAppPlan)(record);
+    expect(Object.hasOwn(encoded, "events")).toBe(false);
+    expect(Object.hasOwn(Schema.decodeUnknownSync(AnyAppPlan)(encoded), "events")).toBe(false);
   });
 });

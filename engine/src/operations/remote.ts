@@ -16,7 +16,7 @@ import {
 } from "@lando/sdk/errors";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import {
-  type AppPlan,
+  type AppPlanBase,
   AppRemoteEntry,
   type AppRemoteMutationResult,
   type DataEndpoint,
@@ -38,7 +38,7 @@ import {
   LandofileService,
   RemoteSource,
   type RemoteSourceShape,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -212,14 +212,11 @@ const resolveRemoteSource = Effect.fnUntraced(function* (entry: AppRemoteEntry) 
 const resolvePlan = Effect.fnUntraced(function* (
   cwd: string | undefined,
   target: ResolvedAppTarget | undefined,
-): Effect.fn.Return<AppPlan, AppPlanResolutionError, RemoteSyncServices> {
+): Effect.fn.Return<AppPlanBase, AppPlanResolutionError, RemoteSyncServices> {
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  const capabilities = yield* registry.capabilities;
-  return yield* planner.plan(landofile, capabilities);
+  return yield* AppPlanner.use((planner) => planner.plan(landofile));
 });
 
 const validDatasetKinds = [
@@ -285,7 +282,7 @@ const defaultRemoteEnv = Effect.fnUntraced(function* (source: RemoteSourceShape,
   return environments.find((candidate) => candidate.default === true)?.id ?? environments[0]?.id ?? "dev";
 });
 
-const datasetContext = (plan: AppPlan, kind: DatasetKind, landofile: typeof LandofileShape.Type) => ({
+const datasetContext = (plan: AppPlanBase, kind: DatasetKind, landofile: typeof LandofileShape.Type) => ({
   app: plan.id,
   plan,
   ...(landofile.sync?.[kind]?.service === undefined ? {} : { service: landofile.sync[kind].service }),
@@ -425,7 +422,7 @@ export const appRemoteSetup = Effect.fn("AppOperation.remoteSetup")(function* (
 
 const appPullWithPlan = Effect.fnUntraced(function* <E, R>(
   options: RemoteSyncOptions,
-  planEffect: Effect.Effect<AppPlan, E, R>,
+  planEffect: Effect.Effect<AppPlanBase, E, R>,
   confirm?: RemoteSyncConfirmation,
 ): Effect.fn.Return<SyncResultType, PullAppError | E, R> {
   const loaded = yield* loadRemoteLandofile(options.cwd);
@@ -498,7 +495,7 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
 
 const appPushWithPlan = Effect.fnUntraced(function* <E, R>(
   options: RemoteSyncOptions,
-  planEffect: Effect.Effect<AppPlan, E, R>,
+  planEffect: Effect.Effect<AppPlanBase, E, R>,
   confirm?: RemoteSyncConfirmation,
 ): Effect.fn.Return<SyncResultType, PushAppError | E, R> {
   const loaded = yield* loadRemoteLandofile(options.cwd);

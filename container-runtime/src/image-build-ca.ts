@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
 import {
-  type ArtifactBuildContextTree,
+  type ArtifactBuildRequest,
   ServiceBuildAcquisition,
   ServiceBuildDirectoryCommand,
   ServiceCaFileDescriptor,
@@ -11,7 +11,13 @@ import {
 import { Effect, Predicate, Result, Schema } from "effect";
 
 import type { BuildContextEntry } from "./build-context.ts";
-import { packVerifiedBuildTrees, treeArchivePath } from "./image-build-tree.ts";
+import {
+  fileArchivePath,
+  imageTarget,
+  matchRealizedInputs,
+  packVerifiedBuildInputs,
+  treeArchivePath,
+} from "./image-build-tree.ts";
 import { validateDockerfileUser } from "./image-build-user.ts";
 
 export interface PreparedBuildStep {
@@ -137,7 +143,7 @@ const readCaEntry = (
 export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuild")(function* (
   service: ServicePlan,
   providerId: string,
-  contextTrees: readonly ArtifactBuildContextTree[] = [],
+  realized: Pick<ArtifactBuildRequest, "contextTrees" | "contextFiles"> = {},
 ): Effect.fn.Return<PreparedDerivedBuild, ProviderInternalError> {
   const extension = service.extensions["@lando/core/service-features"];
   const rawSteps =
@@ -151,29 +157,26 @@ export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuil
   const destinations = descriptorsForCopy(steps);
   const names = new Set<string>();
   for (const acquisition of acquisitions) {
+    const target = imageTarget(acquisition);
     if (
       names.has(acquisition.contextName) ||
-      destinations.some((destination) => overlap(destination, acquisition.destination))
+      destinations.some((destination) => overlap(destination, target))
     ) {
       return yield* Effect.fail(
         internalError(providerId, "Conflicting derived build context name or destination."),
       );
     }
     names.add(acquisition.contextName);
-    destinations.push(acquisition.destination);
+    destinations.push(target);
   }
-  const byName = new Map(contextTrees.map((tree) => [tree.contextName, tree]));
-  if (
-    contextTrees.length !== acquisitions.length ||
-    byName.size !== contextTrees.length ||
-    acquisitions.some(({ contextName, destination }) => byName.get(contextName)?.destination !== destination)
-  ) {
+  const inputs = matchRealizedInputs(acquisitions, realized);
+  if (inputs === undefined) {
     return yield* Effect.fail(
-      internalError(providerId, "Realized build trees do not match declared acquisitions."),
+      internalError(providerId, "Realized build inputs do not match declared acquisitions."),
     );
   }
-  const treeEntries = yield* Effect.tryPromise({
-    try: () => packVerifiedBuildTrees(contextTrees),
+  const inputEntries = yield* Effect.tryPromise({
+    try: () => packVerifiedBuildInputs(inputs),
     catch: (cause) =>
       internalError(
         providerId,
@@ -189,7 +192,7 @@ export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuil
   )
     ? [{ kind: "directory", name: ".lando-empty/", mode: 0o755 }]
     : [];
-  return { steps, entries: [...caEntries, ...directoryEntries, ...treeEntries] };
+  return { steps, entries: [...caEntries, ...directoryEntries, ...inputEntries] };
 });
 
 const caDestination = (name: string) => `/usr/local/share/ca-certificates/${name}`;
@@ -199,13 +202,34 @@ const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
     ...(typeof step.command === "object" && "directories" in step.command ? step.command.directories : []),
   ]);
 
+/**
+ * One `COPY` of the empty context directory per declared directory that no other
+ * declared directory lies under. Every instruction commits a layer, and copying
+ * into a nested directory creates its missing parents exactly as copying into the
+ * parent would (root-owned `0755`), leaving an existing parent, or the directory a
+ * symlinked parent points to, untouched.
+ */
+export const directoryCopyInstructions = (command: ServiceBuildDirectoryCommand): ReadonlyArray<string> =>
+  [...new Set(command.directories)]
+    .filter((directory, _, all) => !all.some((other) => other.startsWith(`${directory}/`)))
+    .map((directory) => `COPY ${JSON.stringify([".lando-empty/", `${directory}/`])}`);
+
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
   [...new Set(step.caFiles.map(({ archiveName }) => archiveName))]
     .sort()
     .map((archiveName) => `COPY .lando-ca/${archiveName} ${caDestination(archiveName)}`)
     .concat(
-      step.acquisitions.map(
-        ({ contextName, destination }) =>
-          `COPY ${JSON.stringify([treeArchivePath(contextName), `${destination}/`])}`,
-      ),
+      step.acquisitions.map((acquisition) => {
+        switch (acquisition.kind) {
+          case "npm":
+          case "git":
+            return `COPY ${JSON.stringify([treeArchivePath(acquisition.contextName), `${acquisition.destination}/`])}`;
+          case "file":
+            return `COPY ${JSON.stringify([fileArchivePath(acquisition.contextName), acquisition.path])}`;
+          default: {
+            const exhaustive: never = acquisition;
+            return exhaustive;
+          }
+        }
+      }),
     );

@@ -30,6 +30,7 @@ import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
+import { phpIniMount } from "./php-settings.ts";
 import {
   PHP_CLI_KEEP_ALIVE,
   PHP_LISTENERS,
@@ -79,8 +80,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     if (service.environment?.COMPOSER_CACHE_DIR === undefined) ctx.addEnv("COMPOSER_CACHE_DIR", target);
   }
   if (stock) {
-    const baseline = phpBaselineBuildStep();
-    if (baseline !== undefined) ctx.addBuildStep(baseline);
+    ctx.addBuildStep(phpBaselineBuildStep());
     for (const step of phpPrerequisiteBuildSteps(service.composer)) ctx.addBuildStep(step);
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);
@@ -93,6 +93,8 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     composerStepId: PHP_COMPOSER_STEP_ID,
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
+  const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
+  if (iniMount !== undefined) ctx.addMount(iniMount);
   if (xdebug !== false) {
     addEnvRecord(ctx, phpXdebugConfigEnv());
     ctx.addHostAlias({ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET });
@@ -167,8 +169,12 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     const { webroot, via, policy } = Schema.decodeUnknownSync(PhpFeatureConfig)(ctx.config);
     return {
       handledServiceFields: [
+        "ini",
+        "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
-        ...(via === "apache" && policy.processAuthority === "lando" ? ["uploadDirs" as const] : []),
+        ...(via === "apache" && policy.processAuthority === "lando"
+          ? (["uploadDirs", "allowOverride"] as const)
+          : []),
       ],
     };
   }),

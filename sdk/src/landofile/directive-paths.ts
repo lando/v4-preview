@@ -75,6 +75,7 @@ export const directivePathProblem = (input: unknown, path: DirectivePath): strin
             "endpoint-name": ["name"],
             "port-name": ["name"],
             "log-id": ["id", "path"],
+            "schedule-name": ["name"],
           };
           if (identityFields[rule.identity].includes(segment))
             return "Cannot change a keyed-list identity field; override the containing collection.";

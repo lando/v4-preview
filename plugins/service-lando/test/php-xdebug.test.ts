@@ -7,7 +7,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { ServiceType } from "@lando/sdk/services";
+import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 import {
@@ -35,6 +35,7 @@ const BuildSteps = Schema.Struct({
         command: Schema.Unknown,
         user: Schema.optionalKey(Schema.String),
         buildKeyInputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+        acquisitions: Schema.optionalKey(Schema.Array(ServiceBuildAcquisition)),
       }),
     ),
   ),
@@ -284,12 +285,11 @@ describe("PHP xdebug option", () => {
       const plan = await composePhpPlan({ xdebug: true }, phpTypes[phpVersion]);
       const step = buildStepsFor(plan).find(({ id }) => id === "service-lando.php:xdebug");
 
-      expect(step?.command).toContain(url);
-      expect(step?.command).toContain(sha256);
-      expect(step?.command).toContain("tar -xzf /tmp/xdebug.tgz -C /tmp");
-      expect(step?.command).toContain(`cd /tmp/xdebug-${version} && phpize`);
+      expect(step?.acquisitions).toMatchObject([
+        { kind: "file", url, sha256, path: `/tmp/lando-xdebug-${version}.tgz`, executable: false },
+      ]);
       expect(step?.buildKeyInputs).toEqual({
-        xdebug: { version, sha256, url, phpVersion, mode: "debug" },
+        xdebug: { version, sha256, phpVersion, mode: "debug" },
       });
     },
   );

@@ -1,4 +1,4 @@
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Duration, Effect } from "effect";
 
@@ -8,6 +8,8 @@ export const SERVICE_OBSERVATION_BUDGET = Duration.seconds(1);
 export interface ServiceObservation {
   readonly status: ServiceRuntimeInfo["status"];
   readonly containerId?: string;
+  /** The container holds Lando's process in place of the service's own. */
+  readonly parked?: true;
 }
 
 /**
@@ -18,7 +20,7 @@ export interface ServiceObservation {
  */
 export const observeServices = <E, R>(
   acquireProvider: Effect.Effect<Pick<RuntimeProviderShape, "inspect">, E, R>,
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<ServiceName>,
 ): Effect.Effect<ReadonlyMap<string, ServiceObservation>, never, R> =>
   Effect.suspend(() => {
@@ -30,10 +32,11 @@ export const observeServices = <E, R>(
         (service) =>
           Effect.suspend(() => provider.inspect({ app: plan.id, service, plan })).pipe(
             Effect.map(
-              (runtime): ServiceObservation =>
-                runtime.containerId === undefined
-                  ? { status: runtime.status }
-                  : { status: runtime.status, containerId: runtime.containerId },
+              (runtime): ServiceObservation => ({
+                status: runtime.status,
+                ...(runtime.containerId === undefined ? {} : { containerId: runtime.containerId }),
+                ...(runtime.parked === true ? { parked: true } : {}),
+              }),
             ),
             Effect.catchTag("ServiceNotFoundError", () =>
               Effect.succeed<ServiceObservation>({ status: "absent" }),

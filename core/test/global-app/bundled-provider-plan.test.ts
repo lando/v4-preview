@@ -20,7 +20,8 @@ import {
   ServiceName,
   landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 
 const bundledProviders: ReadonlyArray<readonly [string, (platform: HostPlatform) => ProviderCapabilities]> = [
@@ -64,7 +65,7 @@ describe("bundled global services on bundled providers", () => {
           appRoot: root,
           file: `${root}/.lando.yml`,
         });
-        const plan = yield* (yield* AppPlanner).plan(compiled, capabilities);
+        const plan = yield* planWithCapabilities(compiled, capabilities);
         return { contributed, planned: Object.keys(plan.services), plan };
       }).pipe(
         // The global app is always planned on the host provider.

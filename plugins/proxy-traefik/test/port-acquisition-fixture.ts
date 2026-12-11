@@ -53,6 +53,12 @@ export const fixture = (
   const own = new Set<number>();
   const foreign = new Set<number>();
   const ownershipRequests: number[][] = [];
+  const probedPorts: number[] = [];
+  const procReads: string[] = [];
+  const record = async (path: string) => {
+    procReads.push(path);
+    return undefined;
+  };
   const applied: AcquisitionState[] = [];
   let ownershipFails = false;
   let refusePreferred = false;
@@ -75,14 +81,16 @@ export const fixture = (
     paths,
     fileSystem,
     certificateAuthority: makeTestCertificateAuthority(),
+    procWalk: { names: record, text: record, link: record },
     probeBind: (_host, port) =>
-      Effect.succeed(
-        options.hostDeniesPreferred && (port === 781 || port === 782)
+      Effect.sync(() => {
+        probedPorts.push(port);
+        return options.hostDeniesPreferred && (port === 781 || port === 782)
           ? { kind: "EACCES" as const, code: "EACCES" }
           : foreign.has(port) || (platform !== "win32" && own.has(port))
             ? { kind: "EADDRINUSE" as const, code: "EADDRINUSE" }
-            : { kind: "success" as const },
-      ),
+            : { kind: "success" as const };
+      }),
     probeTcpOpen: () => (options.onTcpProbe ?? Effect.void).pipe(Effect.as(options.unreachable !== true)),
     probeForward: () => Effect.succeed({ kind: "success" as const }),
     globalApp: {
@@ -150,6 +158,8 @@ export const fixture = (
     foreign,
     applied,
     ownershipRequests,
+    probedPorts,
+    procReads,
     refusePreferred: (refuse = true) => {
       refusePreferred = refuse;
     },

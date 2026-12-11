@@ -2,10 +2,10 @@
  * Location proves the owner root and generation, not that the volume belongs to the current
  * data root or store. An adoption receipt can cover a missing data-root label.
  */
-import { type AppPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 
 import { type AdoptionReceipt, decideDataRootOwnership } from "./data-root-ownership.ts";
-import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
+import { AGENT_SESSION_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { type VolumeFilterMap, volumeMatchesFilters } from "./podman/volume-prune.ts";
 import {
   STORAGE_SCOPE_LABEL,
@@ -16,7 +16,7 @@ import {
 import { coherentVolumeOwnership, planVolumeFilters } from "./volume-ownership.ts";
 
 const ownedByPlan =
-  (plan: AppPlan, receipts: readonly AdoptionReceipt[]) =>
+  (plan: AppPlanBase, receipts: readonly AdoptionReceipt[]) =>
   (name: string, labels: Readonly<Record<string, string>>): boolean => {
     const dataRoot = plan.identity?.dataRoot;
     return (
@@ -33,7 +33,7 @@ const ownedByPlan =
 
 /** Teardown also matches volumes whose stores are no longer in the plan. */
 export const plannedVolumeMatcher = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   filters: readonly VolumeFilterMap[],
   receipts: readonly AdoptionReceipt[],
 ) => {
@@ -42,10 +42,21 @@ export const plannedVolumeMatcher = (
     owned(name, labels) && filters.some((filter) => volumeMatchesFilters(labels, filter));
 };
 
+/** An owned data volume no longer declared in the reconciled plan, not an agent relay. */
+export const unusedAppVolumeMatcher = (plan: AppPlanBase, receipts: readonly AdoptionReceipt[]) => {
+  const ownedData = plannedVolumeMatcher(plan, [planVolumeFilters(plan, ["data"])], receipts);
+  const stores = new Set<string>(plan.stores.map(({ name }) => name));
+  return (name: string, labels: Readonly<Record<string, string>>): boolean =>
+    labels[STORE_LABEL] === name &&
+    !stores.has(name) &&
+    !Object.hasOwn(labels, AGENT_SESSION_LABEL) &&
+    ownedData(name, labels);
+};
+
 /** Derive the expected class from the store, never from the observed labels. */
 export const plannedStoreVolumeMatcher = (
-  plan: AppPlan,
-  store: AppPlan["stores"][number],
+  plan: AppPlanBase,
+  store: AppPlanBase["stores"][number],
   receipts: readonly AdoptionReceipt[],
 ) => {
   const volumeClass = volumeClassForStore(store);

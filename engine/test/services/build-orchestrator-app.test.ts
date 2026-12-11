@@ -21,9 +21,14 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { DateTime, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 
@@ -33,47 +38,32 @@ import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.t
 import * as LandoEventService from "../../src/services/event-service.ts";
 
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "build-orchestrator-app.test",
-  runtime: 4 as const,
-};
 
-const service = (name: string, milliseconds: number): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  artifact: { kind: "ref" as const, ref: `test/${name}:latest` },
-  environment: name === "node" ? { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" } : {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [
-        { id: "dependencies", phase: "app", command: { command: ["sleep", String(milliseconds)] } },
-      ],
+const service = (name: string, milliseconds: number): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact: { kind: "ref" as const, ref: `test/${name}:latest` },
+    environment: name === "node" ? { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" } : {},
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          { id: "dependencies", phase: "app", command: { command: ["sleep", String(milliseconds)] } },
+        ],
+      },
     },
-  },
-});
+  });
 
 const services = [service("appserver", 500), service("node", 500), service("python", 350)];
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("three-service-build"),
   name: "Three service build",
   slug: "three-service-build",
   root: AbsolutePath.make("/tmp/three-service-build"),
   provider: providerId,
   services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const withTempRoots = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-app-build-")));
@@ -100,7 +90,6 @@ const makeLayer = (provider: RuntimeProviderShape) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -130,14 +119,14 @@ describe("BuildOrchestrator app phase", () => {
       remediation: "Choose an existing image tag.",
     });
     const failing = service("appserver", 0);
-    const sibling: ServicePlan = {
+    const sibling: ServicePlan = makeServicePlanFixture({
       ...service("node", 0),
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "dependencies", phase: "build", command: { command: ["true"] } }],
         },
       },
-    };
+    });
     const provider = {
       ...TestRuntimeProvider,
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
@@ -346,7 +335,7 @@ describe("BuildOrchestrator app phase", () => {
 describe("BuildOrchestrator artifact phase", () => {
   test("interrupts in-flight siblings on the first artifact failure", async () => {
     // Given
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: Object.fromEntries(
         services.map((entry) => [
@@ -361,7 +350,8 @@ describe("BuildOrchestrator artifact phase", () => {
           },
         ]),
       ),
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let siblingInterrupted = false;
     const failure = new ProviderInternalError({

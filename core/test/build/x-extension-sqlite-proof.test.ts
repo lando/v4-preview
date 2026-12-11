@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 
-import { isJsonObject, jsonEquals } from "../../../scripts/schema-compatibility/model.ts";
+import { isJsonObject } from "../../../scripts/schema-compatibility/model.ts";
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
+import { assertProofEquals } from "./x-extension-proof-assertion.ts";
 import {
   AUTHORING_SQLITE,
   BARE_SQLITE,
@@ -27,8 +28,8 @@ test("inserts the bare sqlite object onto a closed service config", () => {
     properties: serviceProperties,
   };
   const evolved = evolveHistoricalSqliteTarget(historical);
-  expect(jsonEquals(sqliteProperty(evolved), BARE_SQLITE)).toBe(true);
-  expect(jsonEquals(evolveHistoricalSqliteTarget(evolved), evolved)).toBe(true);
+  assertProofEquals(sqliteProperty(evolved), BARE_SQLITE);
+  assertProofEquals(evolveHistoricalSqliteTarget(evolved), evolved);
 });
 
 test("inserts the authoring sqlite union when a sibling object field is already a union", () => {
@@ -46,7 +47,7 @@ test("inserts the authoring sqlite union when a sibling object field is already 
     },
   };
   const evolved = evolveHistoricalSqliteTarget(historical);
-  expect(jsonEquals(sqliteProperty(evolved), AUTHORING_SQLITE)).toBe(true);
+  assertProofEquals(sqliteProperty(evolved), AUTHORING_SQLITE);
 });
 
 test("inserts the directive sqlite envelope when a sibling field already carries override", () => {
@@ -72,7 +73,7 @@ test("inserts the directive sqlite envelope when a sibling field already carries
     },
   };
   const evolved = evolveHistoricalSqliteTarget(historical);
-  expect(jsonEquals(sqliteProperty(evolved), DIRECTIVE_SQLITE)).toBe(true);
+  assertProofEquals(sqliteProperty(evolved), DIRECTIVE_SQLITE);
 });
 
 test("does not insert sqlite onto an unrelated closed object", () => {
@@ -81,5 +82,5 @@ test("does not insert sqlite onto an unrelated closed object", () => {
     additionalProperties: false,
     properties: { path: { type: "string" }, type: { type: "string" } },
   });
-  expect(jsonEquals(evolveHistoricalSqliteTarget(historical), historical)).toBe(true);
+  assertProofEquals(evolveHistoricalSqliteTarget(historical), historical);
 });

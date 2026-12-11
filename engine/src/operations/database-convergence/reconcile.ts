@@ -2,8 +2,8 @@ import { classifyCredentialLiterals, planCredentialClassification } from "@lando
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
-import { SqlCredentialApplyError } from "@lando/sdk/errors";
-import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
+import { SqlCredentialApplyError, type SqlCredentialFailureKind } from "@lando/sdk/errors";
+import type { AppPlanBase, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
   type DatabaseCredentialConvergenceRequest,
   type DatabaseCredentialConvergenceResult,
@@ -19,6 +19,7 @@ import { settleOrdinaryFailure } from "../../lifecycle/failure-compensation.ts";
 import { chooseAdmin, validPassword } from "./admin.ts";
 import { credentialClient } from "./client.ts";
 import { containerAddress } from "./container-address.ts";
+import type { CredentialClock } from "./credential-clock.ts";
 import { matchedBatch } from "./matched-probe.ts";
 import { mongodb } from "./mongodb.ts";
 import { mssql } from "./mssql.ts";
@@ -29,15 +30,36 @@ import {
 } from "./mutation-evidence.ts";
 import { mysqlFamily } from "./mysql-family.ts";
 import { postgres } from "./postgres.ts";
+import { retryTransientRead } from "./probe-policy.ts";
 import { type ActivatedDatabaseTarget, observeTarget, targetError } from "./target.ts";
 import type { AdapterContext, CredentialStep } from "./types.ts";
 
 const adapters = { postgres, mysql: mysqlFamily, mariadb: mysqlFamily, mongodb, mssql };
+
+/** Advice for a database that did not answer, or was still starting, before the credential work gave up. */
+export const databaseNotReadyRemediation =
+  "The database did not accept connections in time. Check the database service's logs and health.";
+
+/** Remediation for a failure before any database write may have been dispatched. */
+const remediationBeforeWrite = (kind: SqlCredentialFailureKind | undefined): string => {
+  switch (kind) {
+    case "transient":
+      return databaseNotReadyRemediation;
+    case "credential-reference":
+      return "Check the database service's `creds` references: each must resolve, for example from its secret store, to a non-empty value without control characters.";
+    case "credential-config":
+      return "Correct the database service's `creds`: set every member the database needs, and use a login and database name the database can represent.";
+    case "volume-lock":
+      return "Another Lando operation may be holding the database volume. Wait for other Lando commands on this app to finish.";
+    case undefined:
+      return "Check database authentication and administrator privileges.";
+  }
+};
 const changed = (delta: readonly CredentialStep[]) =>
   credentialMembers.filter((member) => delta.some((step) => step.members.includes(member)));
 
 export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly provider: RuntimeProviderShape;
   readonly desired: DatabaseConnection;
@@ -49,6 +71,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   readonly applying?: ActivatedDatabaseTarget;
   readonly retained?: readonly ServicePlan[];
   readonly mutationEvidence?: CredentialMutationEvidence;
+  readonly clock?: CredentialClock;
 }) {
   const {
     plan,
@@ -111,32 +134,41 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   });
   if (systemDatabase !== undefined) return yield* systemDatabase;
   const observed = yield* observeTarget(input);
-  let phase: SqlCredentialApplyError["phase"] = "preflight";
   const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();
-  const failure: AdapterContext["failure"] = (message, exitCode, kind) => {
-    const snapshot = evidence.snapshot();
-    return new SqlCredentialApplyError({
-      service: service.name,
-      family,
-      phase,
-      message,
-      ...snapshot,
-      ...(kind === "transient" && phase === "preflight" && snapshot.mutation === "none"
-        ? { retryable: true }
-        : {}),
-      ...(exitCode === undefined ? {} : { exitCode }),
-      remediation:
-        snapshot.mutation !== "none"
-          ? "Preview the database state before retrying; do not reset the volume."
-          : "Check database authentication and administrator privileges before retrying.",
-    });
-  };
+  // The write evidence, not the code position, decides whether a failure may be retried:
+  // until a write is dispatched every failure is preflight, afterwards apply. Verification
+  // builds its own failures, so a check after the writes always reports `verify`.
+  const failureIn =
+    (stage: "converge" | "verify"): AdapterContext["failure"] =>
+    (message, exitCode, kind) => {
+      const snapshot = evidence.snapshot();
+      const phase = stage === "verify" ? "verify" : snapshot.mutation === "none" ? "preflight" : "apply";
+      return new SqlCredentialApplyError({
+        service: service.name,
+        family,
+        phase,
+        message,
+        ...snapshot,
+        ...(kind === undefined ? {} : { kind }),
+        ...(kind === "transient" && phase === "preflight" ? { retryable: true } : {}),
+        ...(exitCode === undefined ? {} : { exitCode }),
+        remediation:
+          snapshot.mutation !== "none"
+            ? "Preview the database state before retrying; do not reset the volume."
+            : remediationBeforeWrite(kind),
+      });
+    };
+  const failure = failureIn("converge");
   const resolve = Effect.fnUntraced(function* (value: typeof creds.rootPassword, required: boolean) {
     if (value === undefined) return undefined;
     const result = yield* settleOrdinaryFailure(
       session
         .resolveEnvironment({ value })
-        .pipe(mapFailures(() => failure("A database credential could not be resolved."))),
+        .pipe(
+          mapFailures(() =>
+            failure("A database credential could not be resolved.", undefined, "credential-reference"),
+          ),
+        ),
     );
     if (
       Result.isSuccess(result) &&
@@ -146,16 +178,30 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       yield* registerCredential(value, result.success.value);
       return result.success.value;
     }
-    if (required) return yield* failure("A desired credential could not be resolved or represented safely.");
+    if (required)
+      return yield* failure(
+        "A desired credential could not be resolved or represented safely.",
+        undefined,
+        "credential-reference",
+      );
     return undefined;
   });
   const password = yield* resolve(creds.password, true);
-  if (password === undefined) return yield* failure("The desired password is absent.");
+  if (password === undefined)
+    return yield* failure("The desired password is absent.", undefined, "credential-config");
   const rootPassword = yield* resolve(creds.rootPassword, true);
   const oldPassword = yield* resolve(old.password, false);
   const oldRoot = yield* resolve(old.rootPassword, false);
   const target = { app: plan.id, service: service.name, plan, expectedContainerId: observed.containerId };
-  const run = credentialClient({ provider, target, family, failure });
+  const clientFor = (stageFailure: AdapterContext["failure"]) =>
+    credentialClient({
+      provider,
+      target,
+      family,
+      failure: stageFailure,
+      ...(input.clock === undefined ? {} : { clock: input.clock }),
+    });
+  const run = clientFor(failure);
   let managedPassword: string | undefined;
   if (family === "postgres") managedPassword = "";
   else {
@@ -214,6 +260,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
         `${containerAddress}\naddress=$(container_address); test -n "$address"; timeout 2 bash -c ': >"/dev/tcp/$1/$2"' _ "$address" "$PORT"`,
       ],
       env: { PORT: String(input.desired.port) },
+      helper: true,
     });
     if (listener.exitCode !== 0) {
       return yield* failure("The final MongoDB listener is not ready.", listener.exitCode, "transient");
@@ -229,6 +276,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     const address = yield* run({
       argv: ["sh", "-ec", `${ping}${containerAddress}\ncontainer_address`],
       env: { PORT: String(input.desired.port) },
+      helper: true,
     });
     if (address.exitCode !== 0)
       return yield* failure("The final database TCP listener is not ready.", address.exitCode, "transient");
@@ -280,16 +328,19 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     managedWorks = yield* managedAccess.prove(managed);
     if (managedWorks) admin = managed;
   }
-  const delta = yield* adapter.delta(admin);
-  const adoption =
-    managed !== undefined && managedAccess !== undefined && !managedWorks
-      ? yield* managedAccess.adoption(admin, managed)
-      : undefined;
+  const stale = targetError(
+    "target-changed",
+    "The database target or pending changes no longer match the preview.",
+    service.name,
+  );
+  const adopt = managed !== undefined && managedAccess !== undefined && !managedWorks ? managed : undefined;
+  const adoptRequest = adopt === undefined ? {} : { adopt };
+  const observation = yield* adapter.observe(admin, { ...adoptRequest, siblings: true });
+  // Only an observation that proves its own login can be unproven; this one asks for no proof.
+  if (observation.kind === "unproven") return yield* stale;
+  const { delta, adoption } = observation;
   const changedMembers = changed(delta);
-  const siblings =
-    changedMembers.includes("database") && adapter.listSiblings !== undefined
-      ? (yield* adapter.listSiblings(admin)).filter((name) => name !== creds.database).sort()
-      : undefined;
+  const siblings = observation.siblings?.filter((name) => name !== creds.database).sort();
   const databaseCreation =
     siblings === undefined
       ? undefined
@@ -305,11 +356,6 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     ...(adoption === undefined ? {} : { adminAdoption: true }),
     ...(databaseCreation === undefined ? {} : { databaseCreation }),
   };
-  const stale = targetError(
-    "target-changed",
-    "The database target or pending changes no longer match the preview.",
-    service.name,
-  );
   const sameObservation = Effect.fnUntraced(function* () {
     const current = yield* observeTarget(input);
     if (!Equal.equals(current, observed)) return yield* stale;
@@ -326,18 +372,30 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       },
       Effect.gen(function* () {
         yield* sameObservation();
-        const authenticated =
-          managedWorks && managedAccess !== undefined
-            ? yield* managedAccess.prove(admin)
-            : (yield* adapter.admin(admin)) === "accepted";
-        if (!authenticated || !Equal.equals(yield* adapter.delta(admin), delta)) return yield* stale;
-        phase = "apply";
-        if (adoption !== undefined && managedAccess !== undefined && managed !== undefined) {
-          const confirmedAdoption = yield* managedAccess.adoption(admin, managed);
-          if (!Equal.equals(adoption, confirmedAdoption)) return yield* stale;
+        // Read the catalog again under the lock; nothing observed before it is reused.
+        const confirmed = yield* adapter.observe(admin, {
+          ...adoptRequest,
+          proof: managedWorks ? "managed" : "administrator",
+        });
+        if (
+          confirmed.kind === "unproven" ||
+          !Equal.equals(confirmed.delta, delta) ||
+          !Equal.equals(confirmed.adoption, adoption)
+        )
+          return yield* stale;
+        const confirmedAdoption = confirmed.adoption;
+        if (confirmedAdoption !== undefined && managedAccess !== undefined && managed !== undefined) {
           yield* sameObservation();
           const result = yield* evidence.run(run(confirmedAdoption));
-          if (result.exitCode !== 0 || !(yield* managedAccess.prove(managed))) {
+          const proven =
+            result.exitCode === 0 &&
+            (yield* retryTransientRead({
+              id: `database-admin-adoption:${service.name}`,
+              family,
+              read: managedAccess.prove(managed),
+              unfinished: failure("Could not prove the Lando-owned database administrator in time."),
+            }));
+          if (!proven) {
             return yield* failure(
               "Could not establish the Lando-owned database administrator.",
               result.exitCode,
@@ -350,8 +408,13 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           if (response.exitCode !== 0)
             return yield* failure("The database declined a credential change.", response.exitCode);
         }
-        phase = "verify";
         yield* sameObservation();
+        const verifyFailure = failureIn("verify");
+        const verification = adapters[family]({
+          ...context,
+          failure: verifyFailure,
+          run: clientFor(verifyFailure),
+        });
         const verifier =
           (family === "mssql" && admin.user === "sa" && changedMembers.includes("password")) ||
           ((family === "postgres" || family === "mongodb") &&
@@ -364,13 +427,14 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
                 changedMembers.includes("rootPassword")
               ? { ...admin, password: rootPassword }
               : admin;
-        if (
-          !(managed !== undefined && managedAccess !== undefined
-            ? yield* managedAccess.prove(managed)
-            : (yield* adapter.admin(verifier)) === "accepted") ||
-          (yield* adapter.delta(managed ?? verifier)).length !== 0
-        ) {
-          return yield* failure("The database catalog or fresh login did not match the requested changes.");
+        const verified =
+          managed !== undefined && verification.managed !== undefined
+            ? yield* verification.verify(managed, "managed")
+            : yield* verification.verify(verifier, "administrator");
+        if (verified.kind === "unproven" || verified.delta.length !== 0) {
+          return yield* verifyFailure(
+            "The database catalog or fresh login did not match the requested changes.",
+          );
         }
         return {
           ...preview,
@@ -379,7 +443,9 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       }),
     ).pipe(
       mapFailures((error) =>
-        error._tag === "StateStoreError" ? failure("Could not lock the database volume.") : error,
+        error._tag === "StateStoreError"
+          ? failure("Could not lock the database volume.", undefined, "volume-lock")
+          : error,
       ),
     );
   });

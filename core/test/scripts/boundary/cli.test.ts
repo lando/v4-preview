@@ -33,6 +33,7 @@ describe("check-boundaries CLI", () => {
       "effect-idioms",
       "env-helper",
       "import-cycle",
+      "invocation-cwd",
       "machine-output",
       "managed-file",
       "network",
@@ -44,6 +45,7 @@ describe("check-boundaries CLI", () => {
       "spec-reference",
       "state-store",
       "generated-output",
+      "cli-spawn-env",
     ];
 
     // When

@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect } from "effect";
+import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import {
+  MANAGED_VERSION_PROBE_TIMEOUT_MS,
   type UninstallRuntime,
   type UninstallRuntimeSeams,
   availableUninstallRuntimes,
   defaultRuntimeExec,
+  formatRuntimeProbeCause,
   runUninstallRuntime,
   uninstallRuntimes,
 } from "../../src/install/uninstall-runtime.ts";
@@ -268,7 +271,10 @@ test("cleanup passes prepared XDG_RUNTIME_DIR and injected host env to every man
   const userDataRoot = join(root, "data");
   const userCacheRoot = join(root, "cache");
   const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
-  mkdirSync(runtimeDir, { recursive: true });
+  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+  writeFileSync(join(runtimeDir, "bin", "podman"), "fixture");
+  mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+  writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
   const privateDir = join(root, "injected-xdg");
   const calls: Array<{ readonly args: readonly string[]; readonly env?: NodeJS.ProcessEnv }> = [];
   const exec = async (
@@ -349,4 +355,462 @@ test.each(["reused", "replaced", "verified"] as const)(
       rmSync(root, { recursive: true, force: true });
     }
   },
+);
+
+const withTempDir = async (prefix: string, body: (root: string) => Promise<void>): Promise<void> => {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    await body(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+const expectRejection = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => new Error("expected rejection"),
+    (cause: unknown) => cause,
+  );
+
+test.each(["helpers-only", "empty-storage"] as const)(
+  "Linux runtime dir with %s and no podman is skipped without preparing private dir",
+  (scenario) =>
+    withTempDir(`lando-uninstall-${scenario}-`, async (root) => {
+      const userDataRoot = join(root, "data");
+      const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+      if (scenario === "helpers-only") {
+        mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+        mkdirSync(join(runtimeDir, "config"), { recursive: true });
+        mkdirSync(join(runtimeDir, "run"), { recursive: true });
+        writeFileSync(join(runtimeDir, "bin", "nft"), "helper");
+        writeFileSync(join(runtimeDir, "config", "containers.conf"), "[engine]\n");
+        writeFileSync(join(runtimeDir, "run", "service.log"), "setup failed\n");
+      } else {
+        mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+      }
+      const execCalls: string[][] = [];
+      const prepareCalls: string[] = [];
+      const runtimes = await availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async (_file, args) => {
+          execCalls.push([...args]);
+          throw new Error(`${scenario} runtime must not be spawned`);
+        },
+        seams: {
+          prepareRuntimeDir: (dir) => {
+            prepareCalls.push(dir);
+            return Effect.fail(new Error("XDG_RUNTIME_DIR unavailable"));
+          },
+        },
+      });
+      expect(runtimes).toEqual([]);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+    }),
+);
+
+test("Linux runtime dir with non-empty storage and missing podman fails closed without preparing private dir", () =>
+  withTempDir("lando-uninstall-missing-podman-", async (root) => {
+    const userDataRoot = join(root, "data");
+    const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+    mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+    writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const failure = await expectRejection(
+      availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async (_file, args) => {
+          execCalls.push([...args]);
+          return { stdout: "podman" };
+        },
+        seams: {
+          prepareRuntimeDir: (dir) => {
+            prepareCalls.push(dir);
+            return Effect.succeed(join(root, "private-xdg"));
+          },
+        },
+      }),
+    );
+    expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+    expect(failure).toMatchObject({
+      _tag: "UninstallResourceCleanupError",
+      message:
+        "Cannot inspect existing managed runtime storage because its Podman binary is missing; preserve storage and state.",
+    });
+    expect(execCalls).toEqual([]);
+    expect(prepareCalls).toEqual([]);
+  }));
+
+test.each(["dangling-symlink", "file"] as const)(
+  "Linux runtime dir with uninspectable storage (%s) fails closed without preparing private dir",
+  (kind) =>
+    withTempDir(`lando-uninstall-storage-${kind}-`, async (root) => {
+      const userDataRoot = join(root, "data");
+      const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+      const storageDir = join(runtimeDir, "storage");
+      mkdirSync(runtimeDir, { recursive: true });
+      if (kind === "dangling-symlink") {
+        symlinkSync(join(root, "missing-external-storage"), storageDir);
+      } else {
+        writeFileSync(storageDir, "not a directory");
+      }
+      const execCalls: string[][] = [];
+      const prepareCalls: string[] = [];
+      const failure = await expectRejection(
+        availableUninstallRuntimes({
+          userDataRoot,
+          platform: "linux",
+          exec: async (_file, args) => {
+            execCalls.push([...args]);
+            return { stdout: "podman" };
+          },
+          seams: {
+            prepareRuntimeDir: (dir) => {
+              prepareCalls.push(dir);
+              return Effect.succeed(join(root, "private-xdg"));
+            },
+          },
+        }),
+      );
+      expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+      expect(failure).toMatchObject({
+        _tag: "UninstallResourceCleanupError",
+        message: "Cannot inspect managed runtime storage; preserve storage and state.",
+      });
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+    }),
+);
+
+test.each(["symlinked-runtime", "symlinked-storage"] as const)(
+  "Linux %s pointing to a real directory still queries a working Podman binary",
+  (kind) =>
+    withTempDir(`lando-uninstall-${kind}-`, async (root) => {
+      const userDataRoot = join(root, "data");
+      mkdirSync(userDataRoot, { recursive: true });
+      const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+      if (kind === "symlinked-runtime") {
+        const realRuntime = join(root, "real-runtime");
+        mkdirSync(join(realRuntime, "bin"), { recursive: true });
+        mkdirSync(join(realRuntime, "storage"), { recursive: true });
+        writeFileSync(join(realRuntime, "bin", "podman"), "fixture");
+        writeFileSync(join(realRuntime, "storage", "storage.lock"), "");
+        symlinkSync(realRuntime, runtimeDir);
+      } else {
+        const externalStorage = join(root, "external-storage");
+        mkdirSync(externalStorage, { recursive: true });
+        writeFileSync(join(externalStorage, "storage.lock"), "");
+        mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+        writeFileSync(join(runtimeDir, "bin", "podman"), "fixture");
+        symlinkSync(externalStorage, join(runtimeDir, "storage"));
+      }
+      const runtimes = await availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async () => ({ stdout: "podman" }),
+        seams: { prepareRuntimeDir: () => Effect.succeed(privateRuntimeDir) },
+      });
+      expect(runtimes).toHaveLength(1);
+    }),
+);
+
+test("dangling symlinked runtime/ fails closed instead of looking absent", () =>
+  withTempDir("lando-uninstall-dangling-runtime-", async (root) => {
+    const userDataRoot = join(root, "data");
+    mkdirSync(userDataRoot, { recursive: true });
+    symlinkSync(join(root, "missing-runtime"), makeLandoPaths({ userDataRoot }).runtimeDir);
+    const failure = await expectRejection(
+      availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async () => ({ stdout: "podman" }),
+      }),
+    );
+    expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+    expect((failure as UninstallResourceCleanupError).message).toContain(
+      "Cannot inspect symlinked managed runtime directory",
+    );
+  }));
+
+test("runUninstallRuntime on a partial Linux runtime without podman fails ENOENT without preparing private dir", () =>
+  withTempDir("lando-uninstall-partial-run-", async (root) => {
+    const runtimeDir = join(root, "data", "runtime");
+    mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+    writeFileSync(join(runtimeDir, "bin", "nft"), "helper");
+    const prepareCalls: string[] = [];
+    const execCalls: string[][] = [];
+    const runtime: UninstallRuntime = {
+      cmd: join(runtimeDir, "bin", "podman"),
+      providerId: "lando",
+      managedSpawn: "linux",
+      runtimeDir,
+      argsPrefix: [],
+    };
+    await expect(
+      runUninstallRuntime(
+        async (_file, args) => {
+          execCalls.push([...args]);
+          return { stdout: "" };
+        },
+        runtime,
+        { args: ["--version"] },
+        {
+          prepareRuntimeDir: (dir) => {
+            prepareCalls.push(dir);
+            return Effect.succeed(privateRuntimeDir);
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(prepareCalls).toEqual([]);
+    expect(execCalls).toEqual([]);
+  }));
+
+test("availableUninstallRuntimes prepares private runtime dir once on Linux and preserves prepare error message", () =>
+  withTempDir("lando-uninstall-prepare-once-", async (root) => {
+    const userDataRoot = join(root, "data");
+    const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+    mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+    writeFileSync(join(runtimeDir, "bin", "podman"), "fixture");
+    mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+    writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
+    const prepareCalls: string[] = [];
+    const runtimes = await availableUninstallRuntimes({
+      userDataRoot,
+      platform: "linux",
+      exec: async () => ({ stdout: "podman" }),
+      seams: {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.succeed(privateRuntimeDir);
+        },
+      },
+    });
+    expect(runtimes).toHaveLength(1);
+    expect(prepareCalls).toEqual([runtimeDir]);
+
+    const failure = await expectRejection(
+      availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async () => {
+          throw new Error("exec must not run when private runtime dir fails");
+        },
+        seams: {
+          prepareRuntimeDir: () => Effect.fail(new Error("no /run/user")),
+        },
+      }),
+    );
+    expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+    expect(failure).toMatchObject({ _tag: "UninstallResourceCleanupError" });
+    expect((failure as UninstallResourceCleanupError).message).toContain(
+      "Cannot prepare the private runtime directory",
+    );
+    expect((failure as UninstallResourceCleanupError).message).not.toContain(
+      "Cannot query installed runtime",
+    );
+  }));
+
+test.each([
+  ["win32", "Windows"],
+  ["darwin", "macOS"],
+] as const)(
+  "connection spawn on %s reports missing machine binary even when a runtime/ directory exists on disk",
+  (platform, label) =>
+    withTempDir(`lando-uninstall-conn-${platform}-`, async (root) => {
+      const state = join(root, "providers", "provider-lando");
+      mkdirSync(state, { recursive: true });
+      writeFileSync(
+        join(state, "setup-state.json"),
+        JSON.stringify({ machine: { name: "lando", createdByLando: true, createdAt: "recorded" } }),
+      );
+      mkdirSync(join(root, "runtime", "storage"), { recursive: true });
+      writeFileSync(join(root, "runtime", "storage", "storage.lock"), "");
+      const failure = await expectRejection(
+        availableUninstallRuntimes({
+          userDataRoot: root,
+          platform,
+          exec: async () => {
+            throw Object.assign(new Error("missing"), { code: "ENOENT" });
+          },
+        }),
+      );
+      expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+      expect(failure).toMatchObject({
+        _tag: "UninstallResourceCleanupError",
+        message: `Cannot inspect the recorded ${label} managed machine because its Podman binary is missing; preserve its machine and state.`,
+      });
+    }),
+);
+
+test
+  .skipIf(process.platform !== "linux")
+  .each(["partial-runtime", "non-empty-storage-missing-podman"] as const)(
+  "availableUninstallRuntimes under default Linux seams never creates a private runtime dir when %s",
+  (scenario) =>
+    withTempDir(`lando-uninstall-default-seams-${scenario}-`, async (root) => {
+      const userDataRoot = join(root, "data");
+      const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+      mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      writeFileSync(join(runtimeDir, "bin", "nft"), "helper");
+      if (scenario === "non-empty-storage-missing-podman") {
+        mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+        writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
+      }
+      const privateDir = await Effect.runPromise(resolveManagedRuntimeDir(runtimeDir));
+      try {
+        const outcome = await availableUninstallRuntimes({
+          userDataRoot,
+          platform: "linux",
+          exec: async () => {
+            throw new Error("must not spawn podman");
+          },
+        }).then(
+          (runtimes) => ({ ok: true as const, runtimes }),
+          (cause: unknown) => ({ ok: false as const, cause }),
+        );
+        if (scenario === "partial-runtime") {
+          expect(outcome).toEqual({ ok: true, runtimes: [] });
+        } else {
+          expect(outcome.ok).toBe(false);
+          if (!outcome.ok) {
+            expect(outcome.cause).toBeInstanceOf(UninstallResourceCleanupError);
+          }
+        }
+        if (typeof privateDir === "string") expect(existsSync(privateDir)).toBe(false);
+      } finally {
+        if (typeof privateDir === "string" && existsSync(privateDir)) rmdirSync(privateDir);
+      }
+    }),
+);
+
+test("formatRuntimeProbeCause classifies timeouts, signals, nonzero exits, spawn errors, and fallbacks", () => {
+  expect(formatRuntimeProbeCause({ killed: true, signal: "SIGTERM" }, 15_000)).toBe(
+    "timed out after 15000 ms (SIGTERM)",
+  );
+  expect(formatRuntimeProbeCause({ killed: true, signal: "SIGKILL" }, 15_000)).toBe(
+    "timed out after 15000 ms (SIGKILL)",
+  );
+  expect(formatRuntimeProbeCause({ killed: true, signal: null }, 15_000)).toBe(
+    "timed out after 15000 ms (SIGTERM)",
+  );
+  expect(formatRuntimeProbeCause(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }), 15_000)).toBe(
+    "timed out after 15000 ms (SIGTERM)",
+  );
+  expect(formatRuntimeProbeCause({ killed: false, signal: "SIGSEGV" }, 15_000)).toBe(
+    "terminated by signal SIGSEGV",
+  );
+  expect(
+    formatRuntimeProbeCause(
+      { killed: false, signal: "SIGABRT", stderr: "fatal: corrupt binary\nstack trace" },
+      15_000,
+    ),
+  ).toBe("terminated by signal SIGABRT: fatal: corrupt binary");
+  expect(formatRuntimeProbeCause({ signal: "SIGKILL" }, 15_000)).toBe("terminated by signal SIGKILL");
+  expect(formatRuntimeProbeCause({ code: 125, stderr: "first line\nsecond line" }, 15_000)).toBe(
+    "exited 125: first line",
+  );
+  expect(
+    formatRuntimeProbeCause({ code: 125, stderr: "\n  \n", stdout: "  stdout detail \nmore" }, 15_000),
+  ).toBe("exited 125: stdout detail");
+  expect(formatRuntimeProbeCause({ code: 125 }, 15_000)).toBe("exited 125");
+  expect(formatRuntimeProbeCause({ code: "EACCES" }, 15_000)).toBe("spawn failed (EACCES)");
+  expect(formatRuntimeProbeCause(new Error("  unexpected error  "), 15_000)).toBe("unexpected error");
+  expect(formatRuntimeProbeCause(new Error("   "), 15_000)).toBe("unknown error");
+});
+
+const probeFailureCases = [
+  {
+    name: "timeout",
+    cause: Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM" }),
+    expected: "timed out after 15000 ms (SIGTERM)",
+  },
+  {
+    name: "signal-crash",
+    cause: Object.assign(new Error("Command failed"), { killed: false, signal: "SIGSEGV" }),
+    expected: "terminated by signal SIGSEGV",
+  },
+  {
+    name: "nonzero-exit",
+    cause: Object.assign(new Error("Command failed"), {
+      code: 125,
+      stderr: "first line\nsecond line",
+    }),
+    expected: "exited 125: first line",
+  },
+  {
+    name: "spawn-failure",
+    cause: Object.assign(new Error("spawn EACCES"), { code: "EACCES" }),
+    expected: "spawn failed (EACCES)",
+  },
+] as const;
+
+test.each(probeFailureCases)(
+  "availableUninstallRuntimes uses 15_000 ms version probe timeout and surfaces classified cause on Linux: $name",
+  ({ cause, expected }) =>
+    withTempDir("lando-uninstall-probe-linux-", async (root) => {
+      const userDataRoot = join(root, "data");
+      const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
+      const podmanBin = join(runtimeDir, "bin", "podman");
+      mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      writeFileSync(podmanBin, "fixture");
+      mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+      writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
+
+      const seenTimeouts: number[] = [];
+      const failure = await expectRejection(
+        availableUninstallRuntimes({
+          userDataRoot,
+          platform: "linux",
+          exec: async (_file, _args, options) => {
+            seenTimeouts.push(options.timeout);
+            throw cause;
+          },
+          seams: { prepareRuntimeDir: () => Effect.succeed(privateRuntimeDir) },
+        }),
+      );
+      expect(MANAGED_VERSION_PROBE_TIMEOUT_MS).toBe(15_000);
+      expect(seenTimeouts).toEqual([MANAGED_VERSION_PROBE_TIMEOUT_MS]);
+      expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+      expect((failure as UninstallResourceCleanupError).message).toBe(
+        `Cannot query installed runtime ${podmanBin} (${expected}); preserve runtime storage and retry.`,
+      );
+    }),
+);
+
+test.each(probeFailureCases)(
+  "availableUninstallRuntimes uses 15_000 ms version probe timeout and surfaces classified cause on connection: $name",
+  ({ cause, expected }) =>
+    withTempDir("lando-uninstall-probe-conn-", async (root) => {
+      const state = join(root, "providers", "provider-lando");
+      mkdirSync(state, { recursive: true });
+      writeFileSync(
+        join(state, "setup-state.json"),
+        JSON.stringify({ machine: { name: "lando", createdByLando: true, createdAt: "recorded" } }),
+      );
+      const podmanBin = join(makeLandoPaths({ userDataRoot: root }).runtimeBinDir, "podman");
+
+      const versionTimeouts: number[] = [];
+      const failure = await expectRejection(
+        availableUninstallRuntimes({
+          userDataRoot: root,
+          platform: "darwin",
+          exec: async (_file, args, options) => {
+            if (args[0] === "machine") {
+              return { stdout: JSON.stringify([{ Created: "recorded" }]) };
+            }
+            versionTimeouts.push(options.timeout);
+            throw cause;
+          },
+        }),
+      );
+      expect(versionTimeouts).toEqual([MANAGED_VERSION_PROBE_TIMEOUT_MS]);
+      expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+      expect((failure as UninstallResourceCleanupError).message).toBe(
+        `Cannot query installed runtime ${podmanBin} (${expected}); preserve runtime storage and retry.`,
+      );
+    }),
 );

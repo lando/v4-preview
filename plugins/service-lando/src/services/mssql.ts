@@ -1,4 +1,4 @@
-import { ServiceTypeError } from "@lando/sdk/errors";
+import { CapabilityError } from "@lando/sdk/errors";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { MssqlServiceConfig } from "@lando/sdk/schema/services/mssql";
 import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
@@ -120,22 +120,19 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
   toolingForConnection: mssqlToolingForConnection,
   resolve: (input) => {
     const arch = input.host?.arch ?? process.arch;
+    const { placement } = input;
     if (
-      input.capabilities !== undefined &&
+      placement !== undefined &&
       !hostRunsMssqlWithoutEmulation(arch) &&
-      input.capabilities.architectureEmulation !== true
+      placement.capabilities.architectureEmulation !== true
     ) {
       return Effect.fail(
-        new ServiceTypeError({
+        new CapabilityError({
           message: "Upstream SQL Server images are amd64-only.",
-          issues: [
-            {
-              path: ["type"],
-              message: "Upstream SQL Server images are amd64-only.",
-              suggestion: "Use an amd64 host or a provider with architecture emulation.",
-            },
-          ],
-          serviceType: id,
+          service: input.name,
+          key: "type",
+          capability: "architectureEmulation",
+          providerId: placement.provider,
           remediation: "Use an amd64 host or a provider with architecture emulation.",
         }),
       );

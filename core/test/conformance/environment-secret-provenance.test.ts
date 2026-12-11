@@ -17,14 +17,13 @@ import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   type CommandSpec,
   EnvironmentValueResolver,
   PathsService,
   SecretStore,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 
@@ -40,7 +39,7 @@ const planFile = async (file: string, env: Readonly<Record<string, string>> = {}
     }),
   );
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(loaded, TestRuntimeProvider.capabilities)).pipe(
+    planWithCapabilities(loaded, TestRuntimeProvider.capabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),

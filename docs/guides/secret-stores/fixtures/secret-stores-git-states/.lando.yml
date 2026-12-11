@@ -1,0 +1,17 @@
+name: git-states
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      STRIPE_SECRET_KEY: sk_test_committed_example
+tooling:
+  git-init:
+    service: ":host"
+    cmd: git init -q
+  git-track:
+    service: ":host"
+    cmd: git add .lando.yml .lando.local.yml
+  git-ignore-local:
+    service: ":host"
+    cmd: git rm -q --cached .lando.local.yml && echo .lando.local.yml > .gitignore

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { type SqlPlanService, toSqlLandofile, toSqlPlan } from "../src/views.ts";
 
 describe("toSqlPlan", () => {
@@ -82,39 +81,18 @@ describe("toSqlPlan", () => {
   });
 
   test("preserves real AppPlan reference for classification without casting", () => {
-    const provider = ProviderId.make("test");
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-      source: "fixture",
-      runtime: 4 as const,
-    };
-    const appPlan = AppPlan.make({
+    const appPlan = makeAppPlanFixture({
       id: AppId.make("app"),
       name: "app",
       slug: "app",
       root: AbsolutePath.make("/app"),
-      provider,
       committedLiteralDigests: ["a".repeat(64)],
       services: {
-        [ServiceName.make("database")]: ServicePlan.make({
+        [ServiceName.make("database")]: makeServicePlanFixture({
           name: ServiceName.make("database"),
           type: "mysql",
-          provider,
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
         }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
     });
     const plan = toSqlPlan(appPlan);
     expect(plan.extensions).toEqual(appPlan.extensions);

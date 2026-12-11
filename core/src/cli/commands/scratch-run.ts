@@ -21,7 +21,7 @@ import {
   ScratchRunTargetError,
   type ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type ConfigService,
   type FileSystem,
@@ -111,7 +111,7 @@ const usageError = (message: string): ScratchAppError =>
 
 const resolveRunService = (
   requested: string | undefined,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ScratchRunTargetError> => {
   const available = Object.keys(plan.services).sort();
   if (requested !== undefined && requested.length > 0) {
@@ -159,6 +159,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         isolate: options.mount ? "cwd" : "baked",
         detached: false,
         ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
+        ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
+        ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
       });
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(

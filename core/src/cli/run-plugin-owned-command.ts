@@ -35,10 +35,10 @@ import { validateEventCommandInput } from "./event-command-input";
 import { specOwnerPolicy } from "./flag-claims";
 import {
   type PluginCommandCatalog,
-  type PluginCommandDiagnostic,
   type PluginCommandRow,
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
 
@@ -81,9 +81,14 @@ type PluginOwnedRuntime = Layer.Layer<unknown, ConfigError | LandoRuntimeBootstr
 const defaultPluginRuntime = (
   bootstrap: ExecutableCommandSpec["bootstrap"],
   cwd: string,
+  context?: CliInvocationContext,
 ): PluginOwnedRuntime =>
   makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap, cwd, plugins: { policy: "discovery" } }),
+    cliRuntimeOptions(
+      { bootstrap, cwd, plugins: { policy: "discovery" } },
+      context?.env,
+      context?.coldConfig,
+    ),
   ) as PluginOwnedRuntime;
 
 const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOwnedCommandOptions) => ({
@@ -247,27 +252,32 @@ const runPluginOwnedCommand = (
         return yield* withGrantedStdio(spec, normalizedInput, stdio);
       });
       const cwd = options.context?.cwd ?? (await Effect.runPromise(discoveryCwd()));
-      await runCompiledCommand(operation, defaultPluginRuntime(spec.bootstrap, cwd), () => undefined, {
-        ...compiledPluginOptions(spec, options),
-        payloadStdout: request.stdout === true,
-        signal,
-        ...(completion === undefined
-          ? {}
-          : { completion: (value: unknown) => completion(value, normalizedInput) }),
-        renderEffect: (completed) =>
-          spec.render === undefined
-            ? Effect.void
-            : withRedactedRenderer(
-                spec.render({
-                  input: normalizedInput,
-                  result: completed.value,
-                  stdout: "",
-                  stderr: "",
-                  exitCode: completed.exitCode,
-                }),
-                { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
-              ),
-      });
+      await runCompiledCommand(
+        operation,
+        defaultPluginRuntime(spec.bootstrap, cwd, options.context),
+        () => undefined,
+        {
+          ...compiledPluginOptions(spec, options),
+          payloadStdout: request.stdout === true,
+          signal,
+          ...(completion === undefined
+            ? {}
+            : { completion: (value: unknown) => completion(value, normalizedInput) }),
+          renderEffect: (completed) =>
+            spec.render === undefined
+              ? Effect.void
+              : withRedactedRenderer(
+                  spec.render({
+                    input: normalizedInput,
+                    result: completed.value,
+                    stdout: "",
+                    stderr: "",
+                    exitCode: completed.exitCode,
+                  }),
+                  { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
+                ),
+        },
+      );
     },
     options.signal === undefined ? {} : { signal: options.signal },
   );
@@ -277,7 +287,7 @@ const dispatchPluginOwnedCommand = async (
   token: string,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<"dispatched" | "not-found"> => {
   if (signal?.aborted) return "dispatched";
   const spec = row.spec;
@@ -349,6 +359,6 @@ export const tryPluginOwnedCommand = async (
   row: PluginCommandRow,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<boolean> =>
   (await dispatchPluginOwnedCommand(row, token, tokens, signal, catalog)) === "dispatched";

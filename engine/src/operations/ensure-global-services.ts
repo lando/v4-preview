@@ -14,7 +14,7 @@ import type {
 } from "@lando/sdk/errors";
 import { GlobalAppError, GlobalServiceMissingError } from "@lando/sdk/errors";
 import { PostGlobalStartEvent, PreGlobalStartEvent } from "@lando/sdk/events";
-import type { AppPlan, AppRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -65,7 +65,7 @@ import { publishStartWarnings } from "./start-warnings.ts";
 
 const now = () => DateTime.nowUnsafe();
 
-const globalAppRef = (plan: AppPlan): AppRef => ({ kind: "global", id: plan.id, root: plan.root });
+const globalAppRef = (plan: AppPlanBase): AppRef => ({ kind: "global", id: plan.id, root: plan.root });
 
 export interface EnsureGlobalServicesOptions {
   readonly services: ReadonlyArray<string>;
@@ -117,7 +117,7 @@ export type EnsureGlobalServicesServices =
   | PluginRegistry
   | RuntimeProviderRegistry;
 
-export const requiredGlobalServicesForPlan = (plan: Pick<AppPlan, "requires">): ReadonlyArray<string> =>
+export const requiredGlobalServicesForPlan = (plan: Pick<AppPlanBase, "requires">): ReadonlyArray<string> =>
   plan.requires?.globalServices ?? [];
 
 export const includeAvailableDependencies = (

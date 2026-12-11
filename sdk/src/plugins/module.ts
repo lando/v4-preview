@@ -15,7 +15,7 @@ import type { HostUninstallOutcome, HostUninstallStep } from "../schema/host-mai
 import type {
   AbsolutePath,
   AppId,
-  AppPlan,
+  AppliedAppPlan,
   AppliedStateInventory,
   HostPlatform,
   PluginManifest,
@@ -135,8 +135,13 @@ export type ProviderPurgeHook = (input: {
 
 export interface RuntimeProviderContribution {
   readonly purge?: ProviderPurgeHook;
+  /**
+   * Strict host-wide inventory. With `scope`, a provider may read only that app's records; the result
+   * must still hold every record of that app and every unreadable entry that protects it.
+   */
   readonly appliedStateInventory: (
     ctx: LandoPluginContext,
+    scope?: { readonly appId: AppId },
   ) => Effect.Effect<
     AppliedStateInventory,
     ProviderUnavailableError | AppliedStateVersionError,
@@ -146,7 +151,11 @@ export interface RuntimeProviderContribution {
   readonly readAppliedPlanStrict: (
     ctx: LandoPluginContext,
     appId: AppId,
-  ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError, PathsService>;
+  ) => Effect.Effect<
+    AppliedAppPlan | undefined,
+    ProviderUnavailableError | AppliedStateVersionError,
+    PathsService
+  >;
   /** Prune one stale applied-plan record when its stored id and app root both match `target`. */
   readonly pruneAppliedPlan?: (
     ctx: LandoPluginContext,

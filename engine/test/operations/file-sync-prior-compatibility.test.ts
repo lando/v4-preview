@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath, type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { fileSyncPriorIsCompatibleWithDesired } from "../../src/operations/file-sync-plan.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
-const base: AppPlan = { ...plan, services: { [web.name]: web, [worker.name]: worker } };
+const worker: ServicePlan = makeServicePlanFixture({
+  ...web,
+  name: ServiceName.make("worker"),
+  endpoints: [],
+});
+const base: AppPlan = makeAppPlanFixture({
+  ...plan,
+  services: { [web.name]: web, [worker.name]: worker },
+  primaryService: plan.primaryService,
+});
 const bind = (mountKey: string, source: string, target: string) => ({
   type: "bind" as const,
   source: AbsolutePath.make(source),

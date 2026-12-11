@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { placedAs } from "../plan-app.ts";
 
 test("lint reports DNS violations and planning fails with aggregated validation errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-dns-lint-"));
@@ -29,6 +31,7 @@ test("lint reports DNS violations and planning fails with aggregated validation 
           configService: undefined,
           fileSystem: undefined,
           pathsService: undefined,
+          placement: placedAs(TestRuntimeProvider.capabilities),
           appRoot: root,
           file: join(root, ".lando.yml"),
         });

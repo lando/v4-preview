@@ -15,6 +15,22 @@ import type { ServiceImageIdentity } from "@lando/sdk/services";
 
 import { plannedContainerDestination } from "./storage.ts";
 
+type HomeMountKind = Extract<ServiceHomePlan, { readonly state: "authored" }>["mount"];
+
+/** Providers realize an inline file as a read-only bind. */
+const homeMountKind = (mount: ServicePlan["mounts"][number]): HomeMountKind => {
+  switch (mount.type) {
+    case "bind":
+    case "inline":
+      return "bind";
+    case "volume":
+    case "tmpfs":
+      return mount.type;
+    default:
+      return mount satisfies never;
+  }
+};
+
 /** What planning knows about one service's home before the plan is finalized. */
 export interface ServiceHomeIntent {
   /** Service type id. */
@@ -158,9 +174,12 @@ export const applyServiceHome = (input: {
       "home",
       "path",
     ]) === target;
-  const occupied = input.servicePlan.mounts.find((mount) => matches(mount.target))?.type;
+  const occupied = input.servicePlan.mounts.find((mount) => matches(mount.target));
   if (occupied !== undefined)
-    return { ...input.servicePlan, home: { state: "authored", target: homeTarget, mount: occupied } };
+    return {
+      ...input.servicePlan,
+      home: { state: "authored", target: homeTarget, mount: homeMountKind(occupied) },
+    };
 
   const store = landoServiceHomeStoreName(input.appSlug, input.storeOwner ?? input.serviceName, principal);
 

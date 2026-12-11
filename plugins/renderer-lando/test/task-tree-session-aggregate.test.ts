@@ -129,6 +129,24 @@ describe("TaskTreeCollection session aggregate", () => {
     expect(closed).toContain("╰─ done");
   });
 
+  test("retire drops a finished tree unless the reader expanded one of its tasks", () => {
+    const collection = makeCollection();
+    collection.openSession("app:start");
+    for (const id of ["kept", "gone"]) {
+      collection.consume(treeStart(id, id, [`${id}-step`]));
+      collection.consume(taskStart(`${id}-step`, `${id}-step`, id, "/lando/builds/step.log"));
+      collection.consume(taskComplete(`${id}-step`, `${id} cached`));
+      collection.consume(treeComplete(id, id));
+    }
+    collection.expandTask("kept-step");
+
+    expect([collection.retire("kept"), collection.retire("gone")]).toEqual([false, true]);
+    collection.collapse();
+    const frame = plainFrame(collection);
+    expect(frame).toContain("✓ kept  cached");
+    expect(frame).not.toContain("gone");
+  });
+
   test("without a session, tree.complete still returns per-tree lines", () => {
     const collection = makeCollection();
     collection.consume(treeStart("build", "Building", ["web"]));

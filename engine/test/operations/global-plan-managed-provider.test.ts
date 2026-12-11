@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 import { loadGlobalPlan } from "../../src/operations/global-plan.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
@@ -70,7 +70,6 @@ describe("loadGlobalPlan host provider", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-            capabilities: Effect.succeed({} as never),
             select: (plan) => {
               selected.push(typeof plan === "string" ? plan : plan?.provider);
               return Effect.succeed({
@@ -88,24 +87,14 @@ describe("loadGlobalPlan host provider", () => {
                 planned.push(
                   landofile.document.provider === undefined ? undefined : String(landofile.document.provider),
                 );
-                return {
+                return makeExecutableAppPlanFixture({
                   id: AppId.make("global"),
                   name: "global",
                   slug: "global",
                   root: AbsolutePath.make(globalRoot),
                   provider: landofile.document.provider ?? ProviderId.make("docker"),
-                  valueModel: 1 as const,
                   services: {},
-                  routes: [],
-                  stores: [],
-                  fileSync: [],
-                  metadata: {
-                    resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-                    source: "test",
-                    runtime: 4,
-                  },
-                  extensions: {},
-                } satisfies AppPlan;
+                });
               }),
           }),
         ),

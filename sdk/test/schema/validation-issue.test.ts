@@ -12,6 +12,7 @@ import {
   deriveAuthoringAst,
   formatValidationIssueLine,
   formatValidationIssuePath,
+  parseConfigSelector,
   parseValidationIssuePath,
   schemaIssueLeaves,
   suggestionForUnknownKey,
@@ -75,6 +76,8 @@ describe("validation issues", () => {
     const issue = {
       path: ["services", "web", "dependsOn", 1, "condition"],
       message: "Invalid dependency condition.",
+      line: 12,
+      column: 9,
       source: {
         file: ".lando.local.yml",
         layer: "local",
@@ -222,8 +225,83 @@ describe("validation issues", () => {
     expect(parseValidationIssuePath(text)).toEqual(path);
   });
 
-  test.each(["services..web", "services.", 'services.["x"]', 'services["\\q"]', "services[0]routes"])(
-    "rejects malformed path %j",
+  test.each([
+    "services..web",
+    "services.",
+    'services.["x"]',
+    'services["\\q"]',
+    "services[0]routes",
+    "list[+]",
+  ])("rejects malformed path %j", (text) => expect(parseValidationIssuePath(text)).toBeUndefined());
+
+  test.each([
+    ["list[+]", [{ _tag: "Key", key: "list", bare: true }, { _tag: "Append" }]],
+    [
+      'a.0["1"][2][+]',
+      [
+        { _tag: "Key", key: "a", bare: true },
+        { _tag: "Key", key: "0", bare: true },
+        { _tag: "Key", key: "1", bare: false },
+        { _tag: "Index", index: 2 },
+        { _tag: "Append" },
+      ],
+    ],
+    ['["+"]', [{ _tag: "Key", key: "+", bare: false }]],
+    [
+      "list.+",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Key", key: "+", bare: true },
+      ],
+    ],
+    [
+      "schedule[name=report].every",
+      [
+        { _tag: "Key", key: "schedule", bare: true },
+        { _tag: "Match", field: "name", value: "report" },
+        { _tag: "Key", key: "every", bare: true },
+      ],
+    ],
+    ["[hostname=api.lndo.site]", [{ _tag: "Match", field: "hostname", value: "api.lndo.site" }]],
+    ["[name=a=b c]", [{ _tag: "Match", field: "name", value: "a=b c" }]],
+    ["[x-id=[1]", [{ _tag: "Match", field: "x-id", value: "[1" }]],
+    [String.raw`["a.b\"c"=v]`, [{ _tag: "Match", field: 'a.b"c', value: "v" }]],
+    [String.raw`[name="x]\"y \u0041"]`, [{ _tag: "Match", field: "name", value: 'x]"y A' }]],
+    ['[name=""]', [{ _tag: "Match", field: "name", value: "" }]],
+    ['["name=x"]', [{ _tag: "Key", key: "name=x", bare: false }]],
+    [
+      "list[name=a][0][name=b]",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Match", field: "name", value: "a" },
+        { _tag: "Index", index: 0 },
+        { _tag: "Match", field: "name", value: "b" },
+      ],
+    ],
+  ] as const)("reads the written segments of selector %j", (text, segments) => {
+    expect(parseConfigSelector(text)).toEqual(segments);
+  });
+
+  test.each([
+    "list.[+]",
+    "list[ + ]",
+    "list[+1]",
+    "list[+]x",
+    "list.[name=a]",
+    "list[name=]",
+    "list[name= a]",
+    "list[name=a ]",
+    'list[name=a"b]',
+    "list[=a]",
+    "list[0name=a]",
+    "list[na.me=a]",
+    'list[name="a]',
+    String.raw`list[name="\q"]`,
+    "list[name=a]x",
+  ])("rejects malformed selector %j", (text) => expect(parseConfigSelector(text)).toBeUndefined());
+
+  test.each(["list[name=a]", "list[name=a].every", 'list["name"="a"]'])(
+    "gives %j no diagnostic path until a document resolves it",
     (text) => expect(parseValidationIssuePath(text)).toBeUndefined(),
   );
 });

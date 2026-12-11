@@ -73,7 +73,7 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: laravel`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache` |
+| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache` |
 | `database` | `type: mariadb:11.4` |
 | `cache` | `type: redis` |
 | `node` | `node:22`, no `command`, idle until `lando npm` runs |
@@ -254,7 +254,7 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Laravel recipe](/recipes/laravel/)
+- [Laravel recipe](../../../recipes/laravel/README.mdx)
 - [Run Laravel tests](./laravel-testing.mdx)
 - [Run Laravel Reverb websockets behind the Lando proxy](./laravel-reverb.mdx)
 - [Run a Statamic site on the Laravel recipe](./statamic-workflow.mdx)

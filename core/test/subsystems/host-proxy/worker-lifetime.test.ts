@@ -25,7 +25,7 @@ test.skipIf(process.platform === "win32").each(["app directory moves", "SIGTERM"
     await writeFile(shim, "fixture");
     const proc = Bun.spawn(
       [process.execPath, resolve(import.meta.dir, "../../../bin/lando.ts"), "__internal:host-proxy-worker"],
-      { detached: true, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+      { detached: true, env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
     );
     try {
       await proc.stdin.write(

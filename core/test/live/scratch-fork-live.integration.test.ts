@@ -14,6 +14,7 @@ import {
   landoAppNetworkName,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 
@@ -44,36 +45,24 @@ const webScript = [
   `}).listen(${webPort}, '0.0.0.0');`,
 ].join("\n");
 
-const webService = (): ServicePlan => ({
-  name: webName,
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "docker.io/library/node:22-alpine" },
-  command: ["node", "-e", webScript],
-  environment: { PORT: String(webPort) },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const webService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: webName,
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "docker.io/library/node:22-alpine" },
+    command: ["node", "-e", webScript],
+    environment: { PORT: String(webPort) },
+  });
 
-const postgresService = (): ServicePlan => ({
-  name: dbName,
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "docker.io/library/postgres:16-alpine" },
-  environment: { POSTGRES_PASSWORD: "lando" },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const postgresService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: dbName,
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "docker.io/library/postgres:16-alpine" },
+    environment: { POSTGRES_PASSWORD: "lando" },
+  });
 
 const appPlan = (slug: string): CurrentExecutableAppPlan => {
   const web = webService();
@@ -94,16 +83,17 @@ const appPlan = (slug: string): CurrentExecutableAppPlan => {
   });
 };
 
-const cloneService = (service: ServicePlan): ServicePlan => ({
-  ...service,
-  environment: { ...service.environment },
-  mounts: [...service.mounts],
-  endpoints: [...service.endpoints],
-  routes: [...service.routes],
-  dependsOn: [...service.dependsOn],
-  hostAliases: [...service.hostAliases],
-  extensions: { ...service.extensions },
-});
+const cloneService = (service: ServicePlan): ServicePlan =>
+  makeServicePlanFixture({
+    ...service,
+    environment: { ...service.environment },
+    mounts: [...service.mounts],
+    endpoints: [...service.endpoints],
+    routes: [...service.routes],
+    dependsOn: [...service.dependsOn],
+    hostAliases: [...service.hostAliases],
+    extensions: { ...service.extensions },
+  });
 
 const requireService = (plan: AppPlan, serviceName: ServiceName): ServicePlan => {
   const service = plan.services[serviceName];
@@ -114,13 +104,14 @@ const requireService = (plan: AppPlan, serviceName: ServiceName): ServicePlan =>
 const rewritePlanIdentity = (plan: CurrentExecutableAppPlan, slug: string): CurrentExecutableAppPlan => {
   const web = cloneService(requireService(plan, webName));
   const db = cloneService(requireService(plan, dbName));
-  return {
+  return makeExecutableAppPlanFixture({
     ...plan,
     id: AppId.make(slug),
     name: slug,
     slug,
     services: { [web.name]: web, [db.name]: db },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const containerName = (plan: AppPlan, service: ServicePlan): string =>

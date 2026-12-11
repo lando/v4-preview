@@ -13,13 +13,14 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/paths.ts",
   "types": "./src/paths.ts",
   "exports": {
     ".": "./src/paths.ts",
     "./exclusion-matcher": "./src/exclusion-matcher.ts",
+    "./host-directory": "./src/host-directory.ts",
     "./overlay": "./src/overlay.ts",
     "./config-sources": "./src/config-sources.ts",
     "./yaml-min": "./src/yaml-min.ts"

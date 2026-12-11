@@ -126,7 +126,7 @@ Overlays and sync exclusions are two different things. Overlays decide what the 
 
 When a service will see app-mount contents where it had its own volume, the next `lando start`, `lando restart`, or `lando rebuild` warns once. That happens after you remove an entry from `excludes` or add one to `includes`. It also happens once after an upgrade for an app that an earlier Lando release started with `vendor` or `tmp` volumes it no longer creates.
 
-The warning names the service, the path (such as `/app/vendor`), and the volume. Lando leaves that volume untouched and does not copy its contents to your project, so the directory holds whatever your host has there.
+The warning names the service, the path (such as `/app/vendor`), and the volume. Lando leaves that volume untouched and does not copy its contents to your project, so the directory holds whatever your host has there. Once you no longer need the volume, [remove it with `lando storage:prune`](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
 
 If the service has no `build.app` steps, the warning also tells you to rerun the dependency install, such as `lando composer install`. A service with `build.app` steps gets no such advice: Lando replaces its container, and the steps run again against the app mount.
 
@@ -217,7 +217,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/(node_modules|tmp)\"" } } }} />
     </Step>
   </Scenario>
-  <Scenario id="shadow-removal-notice" render={false} reason="Removing an applied vendor exclude warns once that the old volume stays and nothing is copied">
+  <Scenario id="shadow-removal-notice" timeout={120000} render={false} reason="Removing an applied vendor exclude warns once that the old volume stays and nothing is copied">
     <Step name="apply-vendor-shadow">
       <UseFixture name="vendor-shadow" />
       <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />

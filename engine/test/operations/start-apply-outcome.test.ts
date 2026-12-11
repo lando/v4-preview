@@ -41,6 +41,15 @@ describe("apply outcome notices", () => {
     expect(result.servicesStarted[0]?.container).toEqual({ action: "replaced", reason: "config" });
   });
 
+  test.each([
+    ["unpark", "Lando replaced web's container to run its own command."],
+    ["park", "Lando replaced web's container to park it."],
+  ] as const)("a %s replacement says what the new container runs", async (reason, notice) => {
+    const harness = makeHarness({ applyOutcome: outcome({ web: { action: "replaced", reason } }) });
+    await runStart(harness);
+    expect(noticeBodies(harness)).toEqual([notice]);
+  });
+
   test("a start replacement names the anonymous volumes that went with it", async () => {
     const harness = makeHarness({
       applyOutcome: outcome({

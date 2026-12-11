@@ -226,6 +226,7 @@ describe("phpmyadmin ServiceType", () => {
           retries: 5,
           startPeriodSeconds: 20,
         });
+        expect(plan.environment?.UPLOAD_LIMIT).toBe("512M");
         expect(plan.environment?.PMA_HOST).toBeUndefined();
         expect(plan.environment?.PMA_HOSTS).toBeUndefined();
       });
@@ -269,6 +270,15 @@ describe("phpmyadmin ServiceType", () => {
       });
     });
   }
+
+  test.each(["1G", ""])("keeps an authored UPLOAD_LIMIT of %p", async (uploadLimit) => {
+    const plan = await planPhpMyAdminService(phpmyadminServiceType, {
+      type: "phpmyadmin",
+      environment: { UPLOAD_LIMIT: uploadLimit },
+    });
+
+    expect(plan.environment?.UPLOAD_LIMIT).toBe(uploadLimit);
+  });
 
   test("declares supported versions and artifacts", () => {
     expect(phpmyadminServiceType.versions).toEqual(["5", "latest"]);

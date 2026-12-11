@@ -20,38 +20,49 @@ const smokeE2eColocated: readonly (readonly [string, ...string[]])[] = [
 // Each CI leg gets a greedy longest-first share of the recorded scenario durations in
 // GUIDE_E2E_TIMINGS_FILE (refresh it with scripts/update-guide-e2e-timings.ts). A
 // co-located group is planned as its first file carrying the group's total time.
+// Stale-timing and co-located-group checks run against `smokeFiles` alone so extra
+// changed-guide files cannot mask a removed @smoke scenario.
 export const selectSmokeE2eShard = async (
-  files: readonly string[],
+  smokeFiles: readonly string[],
   root: string,
   shard: { readonly index: number; readonly count: number },
+  extraFiles: readonly string[] = [],
+  extraWeights?: ReadonlyMap<string, number>,
 ): Promise<readonly string[]> => {
   const timings = parseTestTimings(
     await Bun.file(join(root, GUIDE_E2E_TIMINGS_FILE)).json(),
     GUIDE_E2E_TIMINGS_FILE,
   );
-  const stale = [...timings.keys()].filter((file) => !files.includes(file));
+  const smokeSet = new Set(smokeFiles);
+  const stale = [...timings.keys()].filter((file) => !smokeSet.has(file));
   if (stale.length > 0) {
     throw new Error(
       `Timed scenarios missing from the @smoke [e2e] inventory: ${stale.join(", ")}. Regenerate guides or refresh ${GUIDE_E2E_TIMINGS_FILE}.`,
     );
   }
-  const missing = smokeE2eColocated.flat().filter((file) => !files.includes(file));
+  const missing = smokeE2eColocated.flat().filter((file) => !smokeSet.has(file));
   if (missing.length > 0) {
     throw new Error(
       `Co-located scenarios missing from the @smoke [e2e] inventory: ${missing.join(", ")}. Regenerate guides or update the co-located groups.`,
     );
   }
+  const allFiles = [...new Set([...smokeFiles, ...extraFiles])].sort();
   const groups = new Map(smokeE2eColocated.map((group) => [group[0], group]));
   const grouped = new Set(smokeE2eColocated.flat());
-  const units = files.filter((file) => groups.has(file) || !grouped.has(file));
-  // An untimed group member weighs the median, as an untimed file on its own would.
-  const median = medianTiming(files, timings);
+  const units = allFiles.filter((file) => groups.has(file) || !grouped.has(file));
+  // An untimed group member or extra changed scenario weighs at least the smoke median.
+  const median = medianTiming(smokeFiles, timings);
   const unitTimings = new Map(timings);
   for (const [lead, group] of groups) {
     unitTimings.set(
       lead,
       group.reduce((total, file) => total + (timings.get(file) ?? median), 0),
     );
+  }
+  for (const file of extraFiles) {
+    if (!unitTimings.has(file)) {
+      unitTimings.set(file, Math.max(median, extraWeights?.get(file) ?? median));
+    }
   }
   const selected = planTimedShards(units, shard.count, unitTimings)[shard.index - 1];
   if (selected === undefined) throw new RangeError(`shard index ${shard.index} is not in the plan`);

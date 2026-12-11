@@ -34,7 +34,7 @@ export const withFifoChild = async (
         const child = Bun.spawn({
           cmd,
           cwd: options.cwd,
-          ...(options.env === undefined ? {} : { env: options.env }),
+          env: options.env ?? { ...process.env },
           stdin: "ignore",
           stdout: write,
           stderr: write,

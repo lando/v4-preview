@@ -1,16 +1,18 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
+import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { VOLUME_INSTANCE_LABEL, scratchLabelsForPlan } from "@lando/container-runtime/labels";
 import { forgetAppliedPlanUnlessKept, rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
+import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { isPathWithin } from "@lando/paths";
 import type { ScenarioProps } from "@lando/sdk/docs/components";
 import { ProxyApplyError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, ProviderId } from "@lando/sdk/schema";
 import {
   RouterService,
   RuntimeProviderRegistry,
@@ -36,12 +38,7 @@ const canonicalPath = (path: string): Effect.Effect<string> =>
     ),
   );
 
-const planAppRoot = (plan: AppPlan): string => plan.identity?.appRoot ?? plan.root;
-
-const planMatchesRoot = (appRoot: string, root: string): boolean => {
-  const child = relative(appRoot, root);
-  return child === "" || (!child.startsWith("..") && !isAbsolute(child));
-};
+const planAppRoot = (plan: AppPlanBase): string => plan.identity?.appRoot ?? plan.root;
 
 const appliedPlanStateRoot = AbsolutePath.make("/lando-scenario-provider-state");
 
@@ -82,7 +79,7 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
       Effect.map(
         ([canonical, plans]) =>
           plans
-            .filter((plan) => planMatchesRoot(planAppRoot(plan), canonical))
+            .filter((plan) => isPathWithin(planAppRoot(plan), canonical))
             .sort((left, right) => planAppRoot(right).length - planAppRoot(left).length)[0],
       ),
     );
@@ -92,15 +89,25 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
     );
   const provider: RuntimeProviderShape = {
     ...testProvider,
-    // Guides show resource limits and GPU requests, so the scenario provider realizes those knobs too.
+    // Guides show resource limits, GPU requests, stop settings, and logging drivers, so the
+    // scenario provider realizes those knobs too.
     capabilities: {
       ...testProvider.capabilities,
       artifactBuild: true,
       composeKnobs: {
-        supported: [...(testProvider.capabilities.composeKnobs?.supported ?? []), "deploy.resources", "gpus"],
+        supported: [
+          ...(testProvider.capabilities.composeKnobs?.supported ?? []),
+          "deploy.resources",
+          "gpus",
+          "stop_signal",
+          "stop_grace_period",
+          "logging",
+        ],
       },
     },
     appliedPlans,
+    // The default `lando` provider speaks libpod; guides read its create requests through the same lowering.
+    describeCreateConfig: (plan, service) => describeServiceCreate(plan, service, libpodLifecycleDialect),
     apply: (plan, options) =>
       testProvider
         .apply(plan, options)
@@ -145,7 +152,6 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
         ),
       ),
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: (target) =>
       Effect.succeed({
         ...provider,

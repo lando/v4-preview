@@ -1,61 +1,29 @@
-import { canonicalJson } from "@lando/sdk/digest";
+import { type AppFeatureMutationLedger, appFeatureServiceView } from "@lando/sdk/app-features";
 import { AppFeatureMutationConflictError } from "@lando/sdk/errors";
 import type { AppFeatureContext, AppFeatureServiceMutators } from "@lando/sdk/services";
-import {
-  type AppFeatureApplicationInput,
-  type AppFeatureServiceDraft,
-  type OrderedAppFeature,
-  type RecordedClonedService,
-  viewOf,
+import type {
+  AppFeatureApplicationInput,
+  AppFeatureServiceDraft,
+  OrderedAppFeature,
+  RecordedClonedService,
 } from "./app-feature-types.ts";
 import { writeServiceCommand } from "./draft.ts";
 
-type WriteLedger = Map<string, unknown>;
-const sameMutationValue = (a: unknown, b: unknown): boolean =>
-  a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
-const recordWrite = (
-  ledger: WriteLedger,
-  write: {
-    readonly feature: string;
-    readonly serviceName: string;
-    readonly field: string;
-    readonly key?: string;
-    readonly value: unknown;
-  },
-): void => {
-  const ledgerKey = `${write.serviceName}\u0000${write.field}${write.key === undefined ? "" : `\u0000${write.key}`}`;
-  if (ledger.has(ledgerKey)) {
-    const existing = ledger.get(ledgerKey);
-    const equal =
-      write.key === undefined ? sameMutationValue(existing, write.value) : existing === write.value;
-    if (!equal)
-      throw new AppFeatureMutationConflictError({
-        message: `App feature ${write.feature} wrote a conflicting ${write.field} value for service ${write.serviceName}`,
-        feature: write.feature,
-        service: write.serviceName,
-        field: write.key === undefined ? write.field : `${write.field}.${write.key}`,
-        existing,
-        incoming: write.value,
-        remediation: "Resolve the conflicting app-feature mutations so they agree on the value.",
-      });
-  }
-  ledger.set(ledgerKey, write.value);
-};
 const makeMutators = (
   draft: AppFeatureServiceDraft,
   feature: string,
-  ledger: WriteLedger,
+  ledger: AppFeatureMutationLedger,
 ): AppFeatureServiceMutators => ({
-  service: viewOf(draft),
+  service: appFeatureServiceView(draft),
   addEnv: (name, value) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "environment", key: name, value });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "environment", key: name, value });
     draft.environment[name] = value;
   },
   addMount: (mount) => {
     draft.mounts.push({ ...mount });
   },
   setAppMount: (mount) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "appMount", value: mount });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "appMount", value: mount });
     draft.appMount = { ...mount };
   },
   addBuildStep: (step) => {
@@ -71,45 +39,40 @@ const makeMutators = (
     draft.hostAliases.push({ ...alias });
   },
   setHealthcheck: (healthcheck) => {
-    recordWrite(ledger, {
-      feature,
-      serviceName: draft.serviceName,
-      field: "healthcheck",
-      value: healthcheck,
-    });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "healthcheck", value: healthcheck });
     draft.healthcheck = { ...healthcheck };
   },
   setReadiness: (readiness) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "readiness", value: readiness });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "readiness", value: readiness });
     draft.readiness = { ...readiness };
     draft.readinessSource = "contributed";
   },
   setCerts: (certs) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "certs", value: certs });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "certs", value: certs });
     draft.certs = { ...certs };
   },
   setEntrypoint: (entrypoint) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "entrypoint", value: entrypoint });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "entrypoint", value: entrypoint });
     draft.entrypoint = Array.isArray(entrypoint) ? [...entrypoint] : entrypoint;
   },
   setCommand: (command, options) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "command", value: command });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "command", value: command });
     writeServiceCommand(draft, command, options);
   },
   setInit: (init) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "init", value: init });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "init", value: init });
     draft.init = draft.normalizedConfig.init ?? init;
   },
   setArtifact: (artifact) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "artifact", value: artifact });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "artifact", value: artifact });
     draft.artifact = { ...artifact };
   },
   setUser: (user) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "user", value: user });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "user", value: user });
     draft.user = user;
   },
   setWorkingDirectory: (path) => {
-    recordWrite(ledger, { feature, serviceName: draft.serviceName, field: "workingDirectory", value: path });
+    ledger.record({ feature, serviceName: draft.serviceName, field: "workingDirectory", value: path });
     draft.workingDirectory = path;
   },
 });
@@ -118,7 +81,7 @@ export const makeAppFeatureContext = (input: {
   readonly composition: AppFeatureApplicationInput;
   readonly config: Readonly<Record<string, unknown>>;
   readonly selectedNames: readonly string[];
-  readonly ledger: WriteLedger;
+  readonly ledger: AppFeatureMutationLedger;
   readonly clones: RecordedClonedService[];
 }): AppFeatureContext => {
   const byName = new Map(input.composition.services.map((service) => [service.serviceName, service]));
@@ -140,7 +103,7 @@ export const makeAppFeatureContext = (input: {
     appName: input.composition.appName,
     appRoot: input.composition.appRoot,
     config: input.config,
-    selected: selected.map(viewOf),
+    selected: selected.map(appFeatureServiceView),
     forEachSelected: (mutate) => {
       for (const draft of selected) mutate(makeMutators(draft, input.feature.definition.id, input.ledger));
     },
@@ -159,6 +122,7 @@ export const makeAppFeatureContext = (input: {
           ? {}
           : { extraBuildSteps: request.extraBuildSteps.map((step) => ({ ...step })) }),
         ...(request.user === undefined ? {} : { user: request.user }),
+        ...(request.requiresShell === undefined ? {} : { requiresShell: request.requiresShell }),
         ...(request.extraEnv === undefined ? {} : { extraEnv: { ...request.extraEnv } }),
         ...(request.omitConfigKeys === undefined ? {} : { omitConfigKeys: [...request.omitConfigKeys] }),
       });

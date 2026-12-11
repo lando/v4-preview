@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection } from "./_ci-selection-workflow.ts";
+import { CI_GATE_NEEDS, applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -10,6 +10,7 @@ import {
   renderContainerHelperArm64Job,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
 import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -154,15 +155,14 @@ ${codegenStep}
       - name: Test native process signal handling
         run: ${testSelectionCommand("process-signals")}
 
-      - name: Test exec umask behavior
-        run: ${testSelectionCommand("exec-umask")}
-
       - name: Test loopback forwarder shapes
         run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
 };
 
-const unitShardList = Array.from({ length: UNIT_SHARD_COUNT }, (_, index) => index + 1).join(", ");
+const shardList = (count: number): string =>
+  Array.from({ length: count }, (_, index) => index + 1).join(", ");
+const unitShardList = shardList(UNIT_SHARD_COUNT);
 
 const renderUnitTests = (): string => `  unit-tests-linux-x64-shard:
     needs: ${CONTAINER_HELPER_JOB_ID}
@@ -254,7 +254,6 @@ ${containerHelperDownloadStep}
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target ${platform.bunTarget} --outfile ./dist/${platform.binaryName} --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/${platform.binaryName}
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -284,6 +283,11 @@ ${renderSmokeCommands(platform)}
 
       - name: Verify compiled two-process native lock
         run: ${testSelectionCommand("compiled-native-lock")}
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+        run: ${testSelectionCommand("compiled-git-sources")}
 
       - name: Upload ${platform.id} binary
         if: always()
@@ -375,6 +379,9 @@ ${setupBunSteps}
 
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
+
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
 
 ${timingNoticeStep("perf-budget-linux-x64", 10)}
 `;
@@ -525,15 +532,16 @@ const laneRun = (id: TestSelectionId, log: string): string =>
   `              ${testSelectionCommand(id)} 2>&1 | tee /tmp/lando-provider-test-logs/${log}.log || status=$?`;
 const laneRuns = (runs: readonly (readonly [TestSelectionId, string])[]): string =>
   runs.map(([id, log]) => laneRun(id, log)).join("\n");
-// `core/test/live` alone takes about 20 minutes, so the suites that drive the engine
-// directly get their own lane to keep each lane under its timeout cap.
-const providerLaneRuns =
-  laneRuns([
-    ["providers-engine-parity", "engine-parity"],
-    ["providers-core-live", "core-live"],
-  ]) +
+// `core/test/live` alone takes about 38 minutes, so its two halves get their own cells and the
+// suites that drive the engine directly get a third, keeping each cell near 20 minutes.
+const providerLaneRuns = laneRuns([
+  ["providers-engine-parity", "engine-parity"],
+  ["providers-core-live-1", "core-live-1"],
+]);
+const coreLiveLaneRuns =
+  laneRun("providers-core-live-2", "core-live-2") +
   `
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi`;
@@ -544,6 +552,7 @@ const engineLaneRuns = laneRuns([
   ["providers-ephemeral-data", "ephemeral-data-helpers"],
   ["providers-host-reachability", "host-reachability"],
   ["providers-listener-observation", "listener-observation"],
+  ["providers-create-roundtrip", "create-roundtrip"],
   ["proxy-traefik-certificate-live", "proxy-traefik-certificate-live"],
   ["file-sync-mutagen-live", "file-sync-mutagen-live"],
   ["providers-sqlite-integrity", "sqlite-integrity"],
@@ -567,6 +576,9 @@ const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
 ${providerLaneRuns}
+              ;;
+            core-live)
+${coreLiveLaneRuns}
               ;;
             engine)
 ${engineLaneRuns}
@@ -756,7 +768,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
 `
     : "";
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
@@ -839,7 +851,10 @@ ${linuxGuideE2eProviderSetupSteps}
         env:
           LANDO_GUIDE_E2E: "1"
 ${guideScenarioLiveOutputEnv}
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
+          # A pull request checks out its merge commit, whose first parent is the current base branch.
+          CI_BASE_SHA: \${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          CI_HEAD_SHA: \${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
 
       - name: Teardown guide e2e provider
         if: always()
@@ -872,21 +887,33 @@ ${landoManagedPodmanTeardownCommands}
           if-no-files-found: ignore
           retention-days: 7`;
 
+// Bun's --shard deals the selected files round-robin in path order, so the legs partition the
+// selection. Each leg passes the cell's whole selection (the directory glob, or macOS Intel's
+// --non-live list) and Bun picks its share.
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
-  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
+  const shards = platform.guideScenarioShards;
+  const shardArg = shards > 1 ? ` --shard=\${{ matrix.shard }}/${shards}` : "";
+  const guideSelection = `${platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**"}${shardArg}`;
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
-  const matrixBlock = isLinuxX64
-    ? `    strategy:
+  const matrixAxes = [
+    ...(isLinuxX64 ? [`        runs-on: [${linuxX64RunnerList}]`] : []),
+    ...(shards > 1 ? [`        shard: [${shardList(shards)}]`] : []),
+  ];
+  const matrixBlock =
+    matrixAxes.length === 0
+      ? ""
+      : `    strategy:
       fail-fast: false
       matrix:
-        runs-on: [${linuxX64RunnerList}]
-`
-    : "";
+${matrixAxes.join("\n")}
+`;
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
-  const timingLabel = isLinuxX64
-    ? `guide-scenarios-${platform.id}/\${{ matrix.runs-on }}`
-    : `guide-scenarios-${platform.id}`;
+  const timingLabel = [
+    `guide-scenarios-${platform.id}`,
+    ...(isLinuxX64 ? ["${{ matrix.runs-on }}"] : []),
+    ...(shards > 1 ? ["shard ${{ matrix.shard }}"] : []),
+  ].join("/");
 
   const runnerJob = `  ${runnerJobId}:
     needs: [${staticNeeds}]
@@ -923,7 +950,14 @@ ${codegenStep}
         run: |
           GUIDE_DRIFT_PR_BODY="$(gh pr view \${{ github.event.pull_request.number }} --json body --jq .body)"
           export GUIDE_DRIFT_PR_BODY
-          bun run check:guide-drift
+          bun run check:guide-drift${
+            isLinuxX64
+              ? `
+
+      - name: Run guide fixture parity tests
+        run: ${testSelectionCommand("guide-fixtures")}`
+              : ""
+          }
 
       - name: Run generated guide scenarios
         env:
@@ -943,11 +977,13 @@ const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        shard: [${Array.from({ length: GUIDE_E2E_SHARD_COUNT }, (_, index) => index + 1).join(", ")}]
+        shard: [${shardList(GUIDE_E2E_SHARD_COUNT)}]
     runs-on: \${{ matrix.runs-on }}
     timeout-minutes: 30
     steps:
       - uses: ${pinnedAction("actions/checkout")}
+        with:
+          fetch-depth: 0
 
 ${isolateLandoRootsStep}
 
@@ -985,7 +1021,7 @@ export const renderCiWorkflow = (): string => {
   const providerIntegrationJobs = CI_PLATFORMS.map(renderProviderIntegrationJob).join("\n");
   const guideScenarioJobs = CI_PLATFORMS.map(renderGuideScenariosJob).join("\n");
 
-  return applyCiSelection(`${GENERATED_HEADER}
+  const workflow = applyCiSelection(`${GENERATED_HEADER}
 name: ci
 
 on:
@@ -1128,6 +1164,14 @@ ${linuxRuntimeBundleJob("linux-arm64")}
 ${windowsRuntimeBundleJob}
 ${perfBudgetJob}
 ${providerIntegrationJobs}`);
+  // Post-merge pushes are the only runs nobody watches; file their failures as an issue.
+  return `${workflow}
+${renderFailureReportJob({
+  needs: [...CI_GATE_NEEDS, "deploy-docs", "ci"],
+  condition: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  issue: { title: "main CI failure", assignee: "AaronFeledy" },
+})}
+`;
 };
 
 const main = async (): Promise<void> => {

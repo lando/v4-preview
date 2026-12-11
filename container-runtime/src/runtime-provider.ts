@@ -1,5 +1,5 @@
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppId, AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import type { AppId, AppPlanBase, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { planDataId } from "@lando/sdk/schema";
 import type {
   AppSelector,
@@ -26,38 +26,38 @@ export interface ResolvedProviderOpsInput {
   readonly ctx: ProviderErrorContext;
   readonly resolvePlan: (
     app: AppId,
-  ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError>;
+  ) => Effect.Effect<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError>;
   readonly beforeMutation?: (
     app: AppId,
   ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly noPlanError: (app: AppId, operation: string) => ProviderError;
   readonly before?: (
     operation: ResolvedProviderOperation,
-    plan?: AppPlan,
+    plan?: AppPlanBase,
     service?: ServiceName,
   ) => Effect.Effect<void, ProviderError>;
   readonly readAppEnvironment: RuntimeProviderShape["readAppEnvironment"];
   readonly service: {
-    readonly restart: (plan: AppPlan, target: ServiceSelector) => Effect.Effect<void, ProviderError>;
+    readonly restart: (plan: AppPlanBase, target: ServiceSelector) => Effect.Effect<void, ProviderError>;
     readonly resume?: NonNullable<RuntimeProviderShape["resume"]>;
     readonly suspend?: NonNullable<RuntimeProviderShape["suspend"]>;
     readonly waitForExit: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ServiceSelector,
       options?: WaitForExitOptions,
     ) => Effect.Effect<ServiceExitResult, ProviderError, Scope.Scope>;
     readonly exec: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
     readonly inspect: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ServiceSelector,
     ) => Effect.Effect<ServiceRuntimeInfo, ProviderError>;
   };
@@ -97,7 +97,7 @@ export type ResolvedProviderOps = Pick<
 export type ResolvedProviderOperation = keyof ResolvedProviderOps;
 
 export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): ResolvedProviderOps => {
-  const before = (operation: ResolvedProviderOperation, plan?: AppPlan, service?: ServiceName) =>
+  const before = (operation: ResolvedProviderOperation, plan?: AppPlanBase, service?: ServiceName) =>
     input.before?.(operation, plan, service) ?? Effect.void;
   const beforeMutation = (app: AppId) => input.beforeMutation?.(app) ?? Effect.void;
   const unavailable = (operation: string) =>
@@ -110,7 +110,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
   const resolveTarget = <A, E extends ProviderError, R>(
     target: AppSelector & { readonly service?: ServiceName },
     operation: ResolvedProviderOperation,
-    delegate: (plan: AppPlan) => Effect.Effect<A, E, R>,
+    delegate: (plan: AppPlanBase) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, ProviderError | E, R> => {
     const observational =
       operation === "inspect" ||
@@ -141,7 +141,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
   const resolveTargetStream = <A, E extends ProviderError, R>(
     target: AppSelector,
     operation: ResolvedProviderOperation,
-    delegate: (plan: AppPlan) => Stream.Stream<A, E, R>,
+    delegate: (plan: AppPlanBase) => Stream.Stream<A, E, R>,
   ): Stream.Stream<A, ProviderError | E, R> =>
     Stream.unwrap(resolveTarget(target, operation, (plan) => Effect.succeed(delegate(plan))));
   const requireDataPlane = (operation: string): Effect.Effect<ProviderDataPlane, ProviderUnavailableError> =>
@@ -311,10 +311,10 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           ),
         ),
       ),
-    listVolumes: (filter) =>
+    listVolumes: (filter, options) =>
       requireDataPlane("listVolumes").pipe(
         Effect.flatMap((dataPlane) =>
-          before("listVolumes").pipe(Effect.flatMap(() => dataPlane.listVolumes(filter))),
+          before("listVolumes").pipe(Effect.flatMap(() => dataPlane.listVolumes(filter, options))),
         ),
       ),
     removeVolume: (ref, expectedGeneration) =>

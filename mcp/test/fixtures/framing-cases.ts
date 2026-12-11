@@ -21,6 +21,7 @@ export const pong = (id: number): Schema.JsonObject => ({ jsonrpc: "2.0", id, re
 const pingLine = (id: number) => `${JSON.stringify(ping(id))}\n`;
 const parseError = { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
 const malformed = '{"jsonrpc":"2.0","id":12,"method":"tools/list",}\n';
+const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
 
 const oversize: Fault = {
   _tag: "McpTransportError",
@@ -98,6 +99,15 @@ export const FRAMING_CASES: readonly FramingCase[] = [
   recover("malformed-separate-writes", [pingLine(19), malformed, pingLine(20)], 1),
   recover("malformed-two-mixed", [`${pingLine(19)}${malformed}\f\n${pingLine(20)}`], 2),
   {
+    id: "invalid-request-non-messages",
+    writes: [write(`${pingLine(19)}42\n{"id":5}\n${pingLine(20)}`)],
+    replies: [pong(19), invalidRequest, invalidRequest, pong(20)],
+    exit: "clean",
+    closeInput: "after-replies",
+    usabilityPing: true,
+    pipe: "both",
+  },
+  {
     id: "oversize-content",
     writes: [
       {
@@ -162,6 +172,14 @@ export const FRAMING_CASES: readonly FramingCase[] = [
     pipe: "source",
   },
   { id: "eof-clean", writes: [], replies: [], exit: "clean", closeInput: "before-replies" },
+  {
+    id: "eof-drains-read-requests",
+    writes: [write(pingLine(30) + pingLine(31))],
+    replies: [pong(30), pong(31)],
+    exit: "clean",
+    closeInput: "before-replies",
+    pipe: "both",
+  },
 ];
 
 export const expectedReplies = (row: FramingCase) =>

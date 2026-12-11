@@ -19,6 +19,7 @@ import {
   AbsolutePath,
   type AppId,
   type DataEndpoint,
+  type MountPlan,
   PortablePath,
   ProviderId,
   type ServiceName,
@@ -99,6 +100,20 @@ const requireGenericVolumeFallback = (
 
 const nextContractRunId = (): string => {
   return `contract-data-${randomUUID()}`;
+};
+
+const plannedFileBytes = (mount: MountPlan): Uint8Array | undefined => {
+  switch (mount.type) {
+    case "bind":
+      return mount.fileMode === undefined ? undefined : cloneBytes(readFileSync(mount.source));
+    case "inline":
+      return new TextEncoder().encode(mount.content);
+    case "volume":
+    case "tmpfs":
+      return undefined;
+    default:
+      return mount satisfies never;
+  }
 };
 
 const dataStoreMount = (store: string): VolumeMountPlan => ({
@@ -264,7 +279,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     mapFailures(mapProviderOrContractFailure("volume import via EphemeralRunSpec.stdinStream succeeds")),
   );
   const targetVolumes = yield* provider
-    .listVolumes({ app: TEST_APP_ID, store })
+    .listVolumes({ app: TEST_APP_ID, store }, { requireComplete: true })
     .pipe(mapFailures(mapProviderFailure("listVolumes succeeds")));
   const targetGeneration = targetVolumes.find((volume) => volume.ref.store === store)?.instanceId;
   if (targetGeneration === undefined) {
@@ -618,13 +633,14 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
             const resolved = new Map(environments);
             testAppliedEnvironments.set(plan.id, resolved);
             let changed = false;
-            // Planned file binds (Compose config grants compile to read-only binds) expose their bytes.
+            // Planned private file copies (file-mode binds and inline files) expose their bytes.
             for (const service of Object.values(plan.services)) {
               for (const mount of service.mounts) {
-                if (mount.type !== "bind" || mount.fileMode === undefined) continue;
+                const bytes = plannedFileBytes(mount);
+                if (bytes === undefined) continue;
                 testServicePathBytes.set(
                   servicePathKey({ app: plan.id, service: service.name }, mount.target),
-                  cloneBytes(readFileSync(mount.source)),
+                  bytes,
                 );
                 changed = true;
               }
@@ -705,6 +721,12 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           ),
       );
     },
+    // A one-off needs no running service container: it echoes its argv like exec does.
+    runEphemeralService: (_target, command) =>
+      Stream.make<ReadonlyArray<ExecChunk>>(
+        { kind: "stdout", chunk: new TextEncoder().encode(`${command.command.join(" ")}\n`) },
+        { exitCode: 0 },
+      ),
     run: (spec) => runTestEphemeral(volumes, spec),
     runStream: (spec) => {
       const command = spec.command.join(" ");
@@ -735,9 +757,11 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     },
     logs: (target, options) => {
       const planned = target.plan?.services[target.service];
-      const lines = runsContractServiceScript(planned)
-        ? ["ready", CONTRACT_SPLIT_LINE, CONTRACT_LONG_LINE]
-        : ["ready"];
+      // A parked container never runs the planned program, so it writes none of its lines.
+      const lines =
+        runsContractServiceScript(planned) && planned?.parked !== true
+          ? ["ready", CONTRACT_SPLIT_LINE, CONTRACT_LONG_LINE]
+          : ["ready"];
       const consoleChunks: LogChunk[] = lines.map((line) => ({
         service: target.service,
         stream: "stdout",

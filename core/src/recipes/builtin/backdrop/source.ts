@@ -12,7 +12,6 @@ export const source = {
   config: {
     services: {
       appserver: {
-        framework: "backdrop",
         uploadDirs: ["files"],
         allowOverride: true,
         environment: { BACKDROP_SETTINGS: backdropSettings("{{ services.database.creds.database }}") },
@@ -27,7 +26,5 @@ export const source = {
       },
     },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring Backdrop up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring Backdrop up." }],
 } as const satisfies RecipeSource;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName, StartedService } from "@lando/sdk/schema";
 import { UrlScanner } from "@lando/sdk/services";
-import { makeTestUrlScanner } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestUrlScanner } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { startApp } from "../../src/operations/start.ts";
@@ -116,16 +116,16 @@ test.each([{ selected: false }, { selected: true }])(
 test("initial full start keeps completed routed jobs out of addresses and URL scans", async () => {
   // Given a routed job already exited successfully before its first inspection.
   const consumer = ServiceName.make("consumer");
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     router: { enabled: true },
     services: {
       [web.name]: web,
-      [consumer]: {
+      [consumer]: makeServicePlanFixture({
         ...web,
         name: consumer,
         dependsOn: [{ service: web.name, condition: "service_completed_successfully", required: true }],
-      },
+      }),
     },
     routes: [
       {
@@ -136,7 +136,8 @@ test("initial full start keeps completed routed jobs out of addresses and URL sc
         backend: { service: web.name, protocol: "http", port: 3000 },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   const scanner = makeTestUrlScanner();
   const harness = makeHarness({
     plannedApp,
@@ -181,10 +182,10 @@ test("initial full start keeps completed routed jobs out of addresses and URL sc
 });
 
 test("projects the latest binding only after readiness changes the final observation", async () => {
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         endpoints: [{ kind: "published", protocol: "http", port: 3000, publication: {} }],
         healthcheck: {
@@ -194,9 +195,10 @@ test("projects the latest binding only after readiness changes the final observa
           timeoutSeconds: 1,
           intervalSeconds: 1,
         },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   let hostPort = 8080;
   const harness = makeHarness({
     plannedApp,

@@ -10,10 +10,12 @@ import {
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   fileSyncVolumeName,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -24,9 +26,9 @@ import {
   session as acceleratedSession,
   recoveryHarness,
 } from "./accelerated-start-recovery-support.ts";
-import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const adminer: ServicePlan = {
+const adminer: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("adminer"),
   endpoints: [],
@@ -39,15 +41,16 @@ const adminer: ServicePlan = {
       readOnly: false,
     },
   ],
-};
+});
 
-const desired: AppPlan = { ...plan };
+const desired: AppPlan = makeAppPlanFixture({ ...plan, primaryService: plan.primaryService });
 
-const withAdminer: AppPlan = {
+const withAdminer: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: web, [adminer.name]: adminer },
   stores: [{ name: "adminer-data", scope: "app", kind: "data" }],
-};
+  primaryService: plan.primaryService,
+});
 
 const target = {
   plan: desired,
@@ -79,7 +82,7 @@ const observedAdminer = (
 
 /** The provider record as a fresh read sees it after every successful apply. */
 const appliedRecord = (initial: AppPlan) => {
-  const { events: _events, ...realized } = initial;
+  const realized = appliedPlanRecord(initial);
   let persisted: AppliedAppPlan | undefined = realized;
   const cache = makeAppliedPlanCache({
     providerId: plan.provider,
@@ -121,6 +124,7 @@ test("a whole-app start removes a removed service's owned container and drops it
   const seen: Array<ApplyOptions | undefined> = [];
   const harness = makeHarness({
     plannedApp: desired,
+    resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(withAdminer)),
     providerOverrides: containers.providerOverrides,
     onApply: (appliedPlan, options) => {
       seen.push(options);
@@ -143,13 +147,60 @@ test("a whole-app start removes a removed service's owned container and drops it
   const notices = byTag(harness.events, "message.info");
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
   expect(notices[0]?.body).not.toContain("lando destroy --volumes");
   // The full desired plan replaces the applied record instead of carrying the removed service.
   expect(seen[0]?.complete).toBe(true);
   expect(seen[0]?.recordedPlan).toBeUndefined();
   expect(Object.keys(record.read()?.services ?? {})).toEqual([String(web.name)]);
   expect(record.read()?.stores).toEqual([]);
+});
+
+test("removing a service keeps its shared data store in use without suggesting prune", async () => {
+  const shared = { ...web, mounts: adminer.mounts };
+  const applied: AppPlan = makeAppPlanFixture({
+    ...withAdminer,
+    services: {
+      [web.name]: shared,
+      [adminer.name]: makeServicePlanFixture({
+        ...adminer,
+        mounts: [
+          ...adminer.mounts,
+          { type: "volume", store: "global-data", target: PortablePath.make("/global"), readOnly: false },
+          { type: "volume", store: "shared-cache", target: PortablePath.make("/cache"), readOnly: false },
+        ],
+      }),
+    },
+    stores: [
+      ...withAdminer.stores,
+      { name: "global-data", kind: "data", scope: "global" },
+      { name: "shared-cache", kind: "cache", scope: "global" },
+      { name: "unmounted-data", kind: "data", scope: "app" },
+    ],
+    primaryService: withAdminer.primaryService,
+  });
+  const remaining = { ...desired, services: { [web.name]: shared }, stores: withAdminer.stores };
+  const containers = runningContainer();
+  const harness = makeHarness({
+    plannedApp: remaining,
+    resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(applied)),
+    providerOverrides: containers.providerOverrides,
+  });
+
+  const result = await Effect.runPromise(
+    startApp({}, { ...target, plan: remaining }).pipe(Effect.provide(harness.layer)),
+  );
+
+  expect(result.servicesRemoved).toEqual([String(adminer.name)]);
+  const notices = removalNotices(harness);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("in use");
+  expect(notices[0]?.body).toContain("global-data");
+  expect(notices[0]?.body).not.toContain("shared-cache");
+  expect(notices[0]?.body).not.toContain("unmounted-data");
+  expect(notices[0]?.body).not.toContain("lando storage:prune");
 });
 
 test("upgrade removes an unlabeled service dropped from the recorded plan's successor", async () => {
@@ -394,7 +445,7 @@ test("whole-app rebuild replaces the record through the complete start apply", a
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) => {
@@ -414,7 +465,8 @@ test("whole-app rebuild replaces the record through the complete start apply", a
   const notices = removalNotices(harness);
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
   expect(seen.at(-1)?.complete).toBe(true);
   expect(Object.keys(record.read()?.services ?? {})).toEqual([String(web.name)]);
 });
@@ -430,7 +482,7 @@ test("a whole-app restart removes, reports, and announces a service the Landofil
     providerOverrides: containers.providerOverrides,
     // The halt stops the container and keeps it.
     onDestroy: () => {
-      const { health: _health, healthCheckedAt: _checkedAt, ...kept } = observedAdminer();
+      const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...kept } = observedAdminer();
       containers.containers.splice(0, 1, { ...kept, status: "exited" });
     },
     onApply: (appliedPlan, options) =>
@@ -447,7 +499,8 @@ test("a whole-app restart removes, reports, and announces a service the Landofil
   const notices = removalNotices(harness);
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain(String(adminer.name));
-  expect(notices[0]?.body).toContain("Named volumes were kept");
+  expect(notices[0]?.body).toContain("adminer-data");
+  expect(notices[0]?.body).toContain("lando storage:prune");
 });
 
 test("a selected restart omits servicesRemoved and publishes no removal notice", async () => {
@@ -528,11 +581,11 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
   );
   const acceleratedWeb = acceleratedPlan.services[web.name];
   if (acceleratedWeb === undefined) throw new TypeError("Missing accelerated web fixture");
-  const changedPlan: AppPlan = {
+  const changedPlan: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     services: {
       ...acceleratedPlan.services,
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...acceleratedWeb,
         mounts: [
           ...acceleratedWeb.mounts,
@@ -547,7 +600,7 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
             mountKey: "data-mount",
           },
         ],
-      },
+      }),
     },
     fileSync: [
       ...acceleratedPlan.fileSync,
@@ -564,7 +617,8 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
         },
       },
     ],
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
 
   // When start runs against a different mount plan.
   const result = await Effect.runPromise(

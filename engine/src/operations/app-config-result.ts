@@ -1,4 +1,5 @@
 import {
+  ConfigAffectedPaths,
   LandofileShape,
   LandofileSourceDocument,
   LandofileSourceProjection,
@@ -85,6 +86,7 @@ export const AppConfigResultSchema = Schema.Union([
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("set"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     value: LandofileSourceValue,
     changed: Schema.Boolean,
@@ -92,6 +94,7 @@ export const AppConfigResultSchema = Schema.Union([
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("unset"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     changed: Schema.Boolean,
   }),
@@ -99,6 +102,7 @@ export const AppConfigResultSchema = Schema.Union([
     ...write,
     subcommand: Schema.Literal("edit"),
     changed: Schema.Boolean,
+    merged: Schema.Boolean,
     valid: Schema.Literal(true),
   }),
   Schema.Struct({

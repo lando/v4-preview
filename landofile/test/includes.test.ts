@@ -163,6 +163,8 @@ describe("resolveLandofileIncludes", () => {
       issues: expect.arrayContaining([
         {
           path: ["services", "api", "imgae"],
+          line: 3,
+          column: 5,
           kind: "unexpected",
           message: "Expected no excess property",
           suggestion: 'Did you mean "image"?',
@@ -172,7 +174,7 @@ describe("resolveLandofileIncludes", () => {
             path: ["services", "api", "imgae"],
           },
         },
-        expect.objectContaining({ path: ["services", "api", "home"] }),
+        expect.objectContaining({ path: ["services", "api", "home"], line: 4, column: 5 }),
       ]),
     });
   });

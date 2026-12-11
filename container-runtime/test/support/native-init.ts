@@ -64,7 +64,7 @@ const waitFor = async (label: string, predicate: () => Promise<boolean>): Promis
   }
 };
 
-const ensureImage = async (call: FixtureCall, provider: "docker" | "podman") => {
+export const ensureImage = async (call: FixtureCall, provider: "docker" | "podman") => {
   const prefix = provider === "podman" ? "/libpod" : "";
   const image = await call(
     { method: "GET", path: `${prefix}/images/${encodeURIComponent(NATIVE_INIT_IMAGE)}/json` },

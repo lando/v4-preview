@@ -11,7 +11,7 @@ import {
 } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -21,8 +21,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
@@ -58,18 +58,13 @@ const fixtureId = `exec-umask-mode-${crypto.randomUUID()}`;
 const appId = AppId.make(fixtureId);
 const serviceName = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-20T00:00:00Z"),
-  source: "provider-docker/exec-umask.integration.test.ts",
-  runtime: 4 as const,
-};
 
 const makeProviderLayer = () =>
   providerLayer({
     platform: "linux",
     env: {},
     resolveContainerHelper: resolveBuiltContainerHelperForTest,
-    dockerApi: makeDockerApiClient(dockerHost ?? ""),
+    dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-exec-umask-${crypto.randomUUID()}`)),
@@ -77,36 +72,22 @@ const makeProviderLayer = () =>
     ),
   });
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "alpine:3.20" },
   command: ["sleep", "3600"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Exec Umask Mode",
   slug: fixtureId,
   root: AbsolutePath.make(join(tmpdir(), fixtureId)),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 describe("docker exec umask mode", () => {
   test.skipIf(!supportsContainerUmask)(
@@ -125,17 +106,20 @@ describe("docker exec umask mode", () => {
       };
       const loose = ServiceName.make("loose");
       const strict = ServiceName.make("strict");
-      const scopedPlan: AppPlan = {
+      const scopedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         slug: `${fixtureId}-scoped`,
         services: {
           [serviceName]: service,
-          [loose]: { ...service, name: loose },
-          [strict]: { ...service, name: strict },
+          [loose]: makeServicePlanFixture({ ...service, name: loose }),
+          [strict]: makeServicePlanFixture({ ...service, name: strict }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const masks = { [serviceName]: "0022", [loose]: "0000", [strict]: "0077" };
-      const helperOptions = await Effect.runPromise(containerHelperTestOptions(makeDockerApiClient(cliHost)));
+      const helperOptions = await Effect.runPromise(
+        containerHelperTestOptions(makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT })),
+      );
       const helper = containerHelperDelivery(
         await Effect.runPromise(helperOptions.resolveContainerHelper(helperOptions.helperTarget)),
       );
@@ -184,7 +168,7 @@ describe("docker exec umask mode", () => {
           [serviceName, loose, strict],
           [loose, strict, serviceName],
         ].entries()) {
-          const api = makeDockerApiClient(cliHost);
+          const api = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
           for (const name of order) {
             const raw = await run(api, name, ["cat", "/proc/self/status"], true);
             expect(raw.exitCode).toBe(0);
@@ -198,7 +182,7 @@ describe("docker exec umask mode", () => {
             );
           }
         }
-        const recreatedApi = makeDockerApiClient(cliHost);
+        const recreatedApi = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
         expect(
           parseProcSelfStatusUmask(
             (await run(recreatedApi, serviceName, ["cat", "/proc/self/status"])).stdout,
@@ -217,7 +201,7 @@ describe("docker exec umask mode", () => {
           ),
         ).toBe("0022");
 
-        const usersApi = makeDockerApiClient(cliHost);
+        const usersApi = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
         await expect(run(usersApi, loose, ["id"], false, "invalid-lando-user")).rejects.toBeDefined();
         expect(
           parseProcSelfStatusUmask((await run(usersApi, loose, ["cat", "/proc/self/status"])).stdout),

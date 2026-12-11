@@ -25,6 +25,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRouteOwner,
   type ProviderCapabilities,
   ProviderId,
@@ -55,7 +56,6 @@ import * as AppCacheService from "@lando/engine/cache/service";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import { ScratchRegistry, makeScratchRegistry } from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
@@ -71,7 +71,13 @@ import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { RuntimeCwd } from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
@@ -255,7 +261,7 @@ const makeScratchForkLayer = (
   options: {
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
-    readonly onCapabilities?: () => void;
+    readonly onSelect?: (target: AppPlanBase | ProviderId | undefined) => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
     readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;
@@ -357,9 +363,9 @@ const makeScratchForkLayer = (
     AppPlanner,
     Effect.map(AppPlanner, (planner) =>
       AppPlanner.of({
-        plan: (landofile, capabilities, planOptions) =>
+        plan: (landofile, planOptions) =>
           planner
-            .plan(landofile, capabilities, planOptions)
+            .plan(landofile, planOptions)
             .pipe(
               Effect.map((plan) =>
                 options.requiredGlobalServices === undefined
@@ -384,11 +390,11 @@ const makeScratchForkLayer = (
         options.onProviderList?.();
         return [providerId];
       }),
-      capabilities: Effect.sync(() => {
-        options.onCapabilities?.();
-        return capabilities;
-      }),
-      select: () => Effect.succeed(provider),
+      select: (target) =>
+        Effect.sync(() => {
+          options.onSelect?.(target);
+          return provider;
+        }),
     }),
   );
   const scratchRegistryLive = (() => {
@@ -768,7 +774,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     "rejects an unsatisfied version constraint for the %s before provider capabilities",
     async (_label, source) => {
       await withTempProject(['lando: "<0.0.0"', forkLandofile].join("\n"), async (dir) => {
-        let capabilitiesCalls = 0;
+        let selectCalls = 0;
         const { outcome, scratches } = await Effect.runPromise(
           Effect.gen(function* () {
             const service = yield* ScratchAppService;
@@ -780,8 +786,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             Effect.scoped,
             Effect.provide(
               makeScratchForkLayer(dir, [], [], {
-                onCapabilities: () => {
-                  capabilitiesCalls += 1;
+                onSelect: () => {
+                  selectCalls += 1;
                 },
               }),
             ),
@@ -790,7 +796,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
 
         expect(outcome._tag).toBe("Failure");
         if (outcome._tag === "Failure") expect(outcome.failure._tag).toBe("LandofileVersionConstraintError");
-        expect(capabilitiesCalls).toBe(0);
+        expect(selectCalls).toBe(0);
         expect(scratches).toEqual([]);
       });
     },
@@ -803,11 +809,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         Effect.gen(function* () {
           const landofileService = yield* LandofileService;
           const planner = yield* AppPlanner;
-          const registry = yield* RuntimeProviderRegistry;
           const service = yield* ScratchAppService;
           const landofile = yield* withDiscoveryCwd(dir, landofileService.discover);
-          const sourceCapabilities = yield* registry.capabilities;
-          const sourcePlan = yield* planner.plan(landofile, sourceCapabilities);
+          const sourcePlan = yield* planner.plan(landofile);
           const sourceSnapshot = JSON.stringify(sourcePlan);
           const handle = yield* Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true }));
           return { handle, sourcePlan, sourceSnapshot };
@@ -833,6 +837,28 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(result.sourcePlan.slug).toBe("forkme");
       expect(result.sourcePlan.name).toBe("forkme");
       expect(JSON.stringify(result.sourcePlan)).toBe(result.sourceSnapshot);
+    });
+  });
+
+  test("plans and starts a fork on the provider it names", async () => {
+    await withTempProject(forkLandofile, async (dir) => {
+      const appliedPlans: AppPlan[] = [];
+      const selectedById: Array<ProviderId | undefined> = [];
+      await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (service) =>
+          Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true })),
+        ).pipe(
+          Effect.provide(
+            makeScratchForkLayer(dir, appliedPlans, [], {
+              onSelect: (target) => {
+                if (typeof target !== "object") selectedById.push(target);
+              },
+            }),
+          ),
+        ),
+      );
+      expect(appliedPlans.map((plan) => plan.provider)).toEqual([providerId]);
+      expect(new Set(selectedById)).toEqual(new Set([providerId]));
     });
   });
 
@@ -1002,7 +1028,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await withTempProject(dependency === "routes" ? routedForkLandofile : forkLandofile, async (dir) => {
         const applied: AppPlan[] = [];
         const globalRoot = AbsolutePath.make(join(makeLandoPaths().roots.userDataRoot, "global"));
-        const globalPlan: AppPlan = {
+        const globalPlan: AppPlan = makeAppPlanFixture({
           id: AppId.make("global"),
           name: "global",
           slug: "global",
@@ -1010,12 +1036,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           identity: { appRoot: globalRoot, ownerKey: "global-owner" },
           provider: ProviderId.make("docker"),
           services: {},
-          stores: [],
-          routes: [],
-          fileSync: [],
-          extensions: {},
-          metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-        };
+        });
         const result = await Effect.runPromise(
           Effect.flatMap(ScratchAppService, (service) =>
             Effect.scoped(
@@ -1873,7 +1894,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const applied: AppPlan[] = [];
       const destroyCalls: DestroyCall[] = [];
       const routes: RouteRecorder = { applied: [], removed: [] };
-      let capabilitiesCalls = 0;
+      let selectCalls = 0;
       let providerListCalls = 0;
       try {
         const { outcome, listing } = await Effect.runPromise(
@@ -1891,8 +1912,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             Effect.scoped,
             Effect.provide(
               makeScratchForkLayer(dir, applied, destroyCalls, {
-                onCapabilities: () => {
-                  capabilitiesCalls += 1;
+                onSelect: () => {
+                  selectCalls += 1;
                 },
                 onProviderList: () => {
                   providerListCalls += 1;
@@ -1910,8 +1931,15 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             cause: { _tag: "AppIdReservedError" },
           },
         });
-        expect({ capabilitiesCalls, providerListCalls, applied, destroyCalls, listing, routes }).toEqual({
-          capabilitiesCalls: 0,
+        expect({
+          selectCalls,
+          providerListCalls,
+          applied,
+          destroyCalls,
+          listing,
+          routes,
+        }).toEqual({
+          selectCalls: 0,
           providerListCalls: 0,
           applied: [],
           destroyCalls: [],

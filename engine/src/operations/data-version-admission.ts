@@ -1,7 +1,7 @@
 import { ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type PortablePath,
   type ServiceDataVersion,
   type ServiceName,
@@ -22,7 +22,7 @@ export interface DataUpgrade {
   readonly service: ServiceName;
   readonly target: PortablePath;
   readonly store: string;
-  readonly appliedPlan: AppPlan;
+  readonly appliedPlan: AppPlanBase;
   readonly label: string;
   readonly from: string;
   readonly to: string;
@@ -45,7 +45,7 @@ const immutableImageId = (value: string | undefined) =>
 const versionEvidence = Effect.fnUntraced(
   function* (input: {
     readonly provider: PreparedRuntimeProvider;
-    readonly appliedPlan: AppPlan;
+    readonly appliedPlan: AppPlanBase;
     readonly service: ServicePlan;
     readonly mount: VolumeMountPlan;
     readonly contract: ServiceDataVersion;
@@ -131,8 +131,8 @@ const versionEvidence = Effect.fnUntraced(
 );
 
 export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(function* (
-  desired: AppPlan,
-  appliedPlans: readonly AppPlan[],
+  desired: AppPlanBase,
+  appliedPlans: readonly AppPlanBase[],
   provider: Effect.Effect<PreparedRuntimeProvider, ProviderError>,
   discardedStores: ReadonlySet<string>,
 ) {

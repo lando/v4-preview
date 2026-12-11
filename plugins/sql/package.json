@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -54,13 +54,11 @@
   "dependencies": {
     "@lando/container-runtime": "workspace:*",
     "@lando/data-mover": "workspace:*",
+    "@lando/paths": "workspace:*",
     "@lando/redaction": "workspace:*",
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
     "effect": "catalog:"
-  },
-  "devDependencies": {
-    "@lando/paths": "workspace:*"
   },
   "scripts": {
     "build": "tsc -b",

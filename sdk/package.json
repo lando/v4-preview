@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -21,6 +21,7 @@
     ".": "./src/index.ts",
     "./abortable-promise": "./src/abortable-promise.ts",
     "./app": "./src/app/index.ts",
+    "./app-features": "./src/app-features/index.ts",
     "./certificates": "./src/certificates/index.ts",
     "./command-result": "./src/command-result/index.ts",
     "./database-creds": "./src/database-creds/index.ts",
@@ -61,6 +62,7 @@
     "./renderer": "./src/renderer/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./secrets": "./src/secrets/index.ts",
+    "./settings": "./src/settings/index.ts",
     "./template": "./src/template/index.ts",
     "./tool-provisioning": "./src/tool-provisioning/index.ts",
     "./verified-stream": "./src/verified-stream/index.ts",
@@ -88,6 +90,7 @@
   },
   "devDependencies": {
     "@types/semver": "^7.8.0",
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "yaml": "2.9.1"
   }
 }

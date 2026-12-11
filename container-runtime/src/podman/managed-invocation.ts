@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { delimiter } from "node:path";
+import { isManagedPodmanSocketArg, managedPodmanSocketUrl } from "./socket-url.ts";
+
+export { isManagedPodmanSocketArg, managedPodmanSocketUrl };
 
 /** Linux `sockaddr_un.sun_path` cap for a plain net.Listen API socket. */
 export const MANAGED_SOCKET_PATH_MAX_BYTES = 107;
@@ -134,6 +137,39 @@ export const managedPodmanChildEnv = (
   return { ...child, ...overlay };
 };
 
+export interface ManagedPodmanVersionProbeEnvParts {
+  readonly probeDir: string;
+  readonly runtimeBinDir: string;
+  readonly hostPath?: string;
+}
+
+/**
+ * Isolated environment for probing the bundled Linux `podman --version`: strips host Podman
+ * overrides/config and redirects home/temp/XDG paths to an ephemeral probe directory.
+ */
+export const managedPodmanVersionProbeEnv = (
+  parts: ManagedPodmanVersionProbeEnvParts,
+  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+): Readonly<Record<string, string>> => {
+  const hostPath = parts.hostPath ?? "";
+  const pathValue =
+    hostPath.length === 0 ? parts.runtimeBinDir : `${parts.runtimeBinDir}${delimiter}${hostPath}`;
+  return managedPodmanChildEnv(
+    {
+      HOME: parts.probeDir,
+      TMPDIR: parts.probeDir,
+      XDG_CONFIG_HOME: `${parts.probeDir}/config`,
+      XDG_DATA_HOME: `${parts.probeDir}/data`,
+      XDG_RUNTIME_DIR: parts.probeDir,
+      CONTAINERS_CONF: "/dev/null",
+      CONTAINERS_STORAGE_CONF: "/dev/null",
+      CONTAINERS_REGISTRIES_CONF: "/dev/null",
+      PATH: pathValue,
+    },
+    hostEnv,
+  );
+};
+
 /**
  * Drop Podman/container redirect and pause-control variables for macOS/Windows
  * `podman machine` / `--connection` CLI spawns. Does not apply Linux XDG/config overlay.
@@ -149,8 +185,11 @@ export const withoutPodmanRedirectsDefined = (
   return cleaned;
 };
 
-/** Host `env` that restores the private runtime dir between the scope launcher and Podman. */
-export const MANAGED_SCOPE_ENV_BIN = "/usr/bin/env";
+/** Host POSIX shell that restores the private runtime dir between the scope launcher and Podman. */
+export const MANAGED_SCOPE_SH_BIN = "/bin/sh";
+// `/bin/sh` avoids `env` misparsing `=` in podmanArgv[0]; omit `--` after `exec` because dash rejects `exec --`.
+const MANAGED_SCOPE_SH_SCRIPT = 'export XDG_RUNTIME_DIR="$1"; shift; exec "$@"';
+const MANAGED_SCOPE_SH_ARGV0 = "lando-podman-scope";
 const MANAGED_SCOPE_DESCRIPTION = "Lando managed Podman runtime";
 
 /** A delegated user-scope launch of the managed service on Linux. */
@@ -164,7 +203,7 @@ export interface ManagedPodmanScopeLaunch {
 
 /**
  * `systemd-run --user --scope` registers its own PID in a delegated scope and then execs the
- * command, so the launched PID becomes `env`, then Podman with exactly `podmanArgv`.
+ * command, so the launched PID becomes `/bin/sh`, then Podman with exactly `podmanArgv`.
  */
 export const managedPodmanScopeArgv = (
   launch: ManagedPodmanScopeLaunch,
@@ -180,8 +219,11 @@ export const managedPodmanScopeArgv = (
   ...(launch.expandEnvironmentFlag ? ["--expand-environment=no"] : []),
   `--description=${MANAGED_SCOPE_DESCRIPTION}`,
   "--",
-  MANAGED_SCOPE_ENV_BIN,
-  `XDG_RUNTIME_DIR=${launch.privateRuntimeDir}`,
+  MANAGED_SCOPE_SH_BIN,
+  "-c",
+  MANAGED_SCOPE_SH_SCRIPT,
+  MANAGED_SCOPE_SH_ARGV0,
+  launch.privateRuntimeDir,
   ...podmanArgv,
 ];
 
@@ -194,37 +236,72 @@ export const managedPodmanScopeLauncherEnv = (
   userRuntimeDir: string,
 ): Readonly<Record<string, string>> => ({ ...childEnv, XDG_RUNTIME_DIR: userRuntimeDir });
 
-const sameArgv = (actual: ReadonlyArray<string>, expected: ReadonlyArray<string>): boolean =>
-  actual.length === expected.length && actual.every((arg, index) => arg === expected[index]);
+const samePodmanArgv = (
+  actual: ReadonlyArray<string>,
+  expected: ReadonlyArray<string>,
+  socketPath?: string,
+): boolean => {
+  if (actual.length !== expected.length) return false;
+  const lastIndex = expected.length - 1;
+  return actual.every((arg, index) => {
+    const expectedArg = expected[index];
+    if (arg === expectedArg) return true;
+    return (
+      socketPath !== undefined &&
+      index === lastIndex &&
+      expectedArg !== undefined &&
+      isManagedPodmanSocketArg(expectedArg, socketPath) &&
+      isManagedPodmanSocketArg(arg, socketPath)
+    );
+  });
+};
 
 /**
  * Whether `actual` is the managed service at any exec stage of its launch: the scope launcher,
- * the `env` that follows it, or Podman itself. The launched PID passes through all three, so
- * ownership checks that run before the exec chain completes still recognize it.
+ * the `/bin/sh` wrapper that follows it, or Podman itself. The launched PID passes through all
+ * three, so ownership checks that run before the exec chain completes still recognize it.
  */
 export const isManagedPodmanLaunchStage = (
   actual: ReadonlyArray<string>,
   podmanArgv: ReadonlyArray<string>,
   privateRuntimeDir?: string,
+  socketPath?: string,
 ): boolean => {
-  if (sameArgv(actual, podmanArgv)) return true;
-  const envIndex = actual.indexOf(MANAGED_SCOPE_ENV_BIN);
-  if (envIndex < 0 || !sameArgv(actual.slice(envIndex + 2), podmanArgv)) return false;
-  const assignment = actual[envIndex + 1] ?? "";
+  if (samePodmanArgv(actual, podmanArgv, socketPath)) return true;
+  let shIndex: number;
+  if (actual[0] === MANAGED_SCOPE_SH_BIN) {
+    shIndex = 0;
+  } else {
+    const dashDash = actual.indexOf("--");
+    const launcher = actual[0] ?? "";
+    if (
+      dashDash <= 0 ||
+      actual[dashDash + 1] !== MANAGED_SCOPE_SH_BIN ||
+      !launcher.startsWith("/") ||
+      !launcher.endsWith("/systemd-run") ||
+      !actual.slice(1, dashDash).includes("--scope")
+    ) {
+      return false;
+    }
+    shIndex = dashDash + 1;
+  }
+  if (actual.length < shIndex + 5) return false;
+  if (
+    actual[shIndex + 1] !== "-c" ||
+    actual[shIndex + 2] !== MANAGED_SCOPE_SH_SCRIPT ||
+    actual[shIndex + 3] !== MANAGED_SCOPE_SH_ARGV0
+  ) {
+    return false;
+  }
+  const recordedPrivateDir = actual[shIndex + 4] ?? "";
   if (
     privateRuntimeDir === undefined
-      ? !assignment.startsWith("XDG_RUNTIME_DIR=")
-      : assignment !== `XDG_RUNTIME_DIR=${privateRuntimeDir}`
-  )
+      ? recordedPrivateDir.length === 0
+      : recordedPrivateDir !== privateRuntimeDir
+  ) {
     return false;
-  if (envIndex === 0) return true;
-  const launcher = actual[0] ?? "";
-  return (
-    actual[envIndex - 1] === "--" &&
-    launcher.startsWith("/") &&
-    launcher.endsWith("/systemd-run") &&
-    actual.slice(1, envIndex).includes("--scope")
-  );
+  }
+  return samePodmanArgv(actual.slice(shIndex + 5), podmanArgv, socketPath);
 };
 
 /** Launch record written next to the service pid file; scripts read `.env.XDG_RUNTIME_DIR` from it. */

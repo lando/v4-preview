@@ -1,4 +1,5 @@
 import type { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { DoctorOptions } from "../../commands/doctor";
@@ -12,6 +13,7 @@ import {
   renderDoctorReport,
 } from "../../commands/doctor-report";
 import { type DoctorViewOptions, selectDoctorView } from "../../commands/doctor-view";
+import type { RenderedResult } from "../../diagnostic-report";
 import { isMachineResultFormat } from "../../format-flags";
 import type { RenderContext } from "../../renderer-boundary";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../spec/command-base";
@@ -77,9 +79,13 @@ export const inputDoctorOptions = (input: unknown): DoctorOptions & DoctorViewOp
   };
 };
 
-const renderDoctorReportForInput = (report: DoctorReport, input: unknown, ctx?: RenderContext): string => {
+const renderDoctorReportForInput = (
+  report: DoctorReport,
+  input: unknown,
+  ctx?: RenderContext,
+): RenderedResult => {
   const options = inputDoctorOptions(input);
-  return renderDoctorReport(report, ctx, {
+  const renderOptions = {
     all: options.all || options.statuses !== undefined || options.limit !== undefined,
     selection: [
       ...(options.sections ?? []).flatMap((section) => ["--section", section]),
@@ -88,7 +94,31 @@ const renderDoctorReportForInput = (report: DoctorReport, input: unknown, ctx?: 
       ...(options.flagProviderId === undefined ? [] : ["--provider", options.flagProviderId]),
       ...(options.statuses ?? []).flatMap((status) => ["--status", status]),
     ],
-  });
+  };
+  if (
+    !report.checks.some(
+      (check) =>
+        check.details !== undefined &&
+        "_tag" in check.details &&
+        check.details._tag === "ConfigError" &&
+        (check.details.issues?.length ?? 0) > 0,
+    )
+  ) {
+    return renderDoctorReport(report, ctx, renderOptions);
+  }
+  return {
+    _tag: "DiagnosticReport",
+    compose: (redact) => {
+      // The projection retains the report's structure; masked display strings need not satisfy
+      // the original value refinements. Do not decode the redacted report as new input.
+      const safe = redactValueWithPolicy(
+        { redactString: redact },
+        structuralRedaction(DoctorReportSchema, "type"),
+        report,
+      ) as DoctorReport;
+      return renderDoctorReport(safe, ctx, renderOptions);
+    },
+  };
 };
 
 const suppressDeprecationDiagnosticsForInput = (input: unknown): boolean =>

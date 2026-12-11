@@ -12,13 +12,21 @@ type LoginContext = Extract<
   { code: "LANDO_DATABASE_CREDENTIALS_REJECTED" | "LANDO_DATABASE_MISSING" }
 >["context"];
 
+const observationWindowMs = 8_000;
+const observationDelayMs = 250;
+
 export const observeUnmanagedCredentials = Effect.fn("Activation.observeUnmanagedCredentials")(function* (
   input: DatabaseCredentialCheckInput,
 ) {
   const { last } = yield* runProbeDetailed(
     {
       id: "unmanaged-database-credentials",
-      policy: { maxAttempts: 10, delay: Duration.millis(250), timeout: Duration.seconds(8) },
+      // Attempts are at least one delay apart, so the window, not the count, ends the retries.
+      policy: {
+        maxAttempts: observationWindowMs / observationDelayMs + 1,
+        delay: Duration.millis(observationDelayMs),
+        timeout: Duration.millis(observationWindowMs),
+      },
       classify: (outcomes) =>
         outcomes.length > 0 && outcomes.every(({ state }) => state === "unverified") ? "red" : "green",
     },

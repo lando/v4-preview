@@ -9,7 +9,7 @@ import {
 } from "../../src/recipes/builtin/node-postgres/scaffold.ts";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const APP_NAME = "parity-app";
 const ASSETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -35,10 +35,13 @@ test.each(["eleventy", "hugo", "mean", "node-postgres", "rails"])(
     // When / Then
     expect(auxiliary.length).toBeGreaterThan(0);
     for (const [dest, expected] of auxiliary) {
-      const raw = await source({ src: `templates/${dest}`, dest, template: true });
+      const raw = await source({ src: `templates/${dest}`, dest });
       if (raw === undefined) throw new Error(`Bundled source has no bytes for ${recipeId}/${dest}`);
       expect(raw).toBe(expected);
-      expect(renderAuxiliaryScaffold(raw, APP_NAME)).toBe(expected.replaceAll("{{ app.name }}", APP_NAME));
+      if (expected.includes("{{ app.name }}"))
+        expect(await renderRecipeTemplate(raw, APP_NAME)).toBe(
+          expected.replaceAll("{{ app.name }}", APP_NAME),
+        );
     }
   },
 );
@@ -48,7 +51,7 @@ test("bundled content source declines a recipe it does not carry", async () => {
   const source = bundledRecipeContentSource("lamp");
 
   // When
-  const content = await source({ src: "templates/anything", dest: "anything", template: false });
+  const content = await source({ src: "templates/anything", dest: "anything" });
 
   // Then
   expect(content).toBeUndefined();

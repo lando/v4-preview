@@ -14,11 +14,16 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import {
@@ -99,7 +104,6 @@ const fixture = () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -174,7 +178,7 @@ const realStoreFixture = async () => {
       }),
       identity,
     );
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: "app",
     slug: "app",
@@ -182,27 +186,14 @@ const realStoreFixture = async () => {
     identity: { appRoot: root, ownerKey: hints.ownerKey },
     provider: providerId,
     services: {
-      [ServiceName.make("web")]: {
-        name: ServiceName.make("web"),
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "compose",
         provider: providerId,
         artifact: { kind: "ref", ref: "alpine:3.20" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
-        extensions: {},
-      },
+      }),
     },
     stores: [{ name: "data", kind: "data", scope: "app" }],
-    routes: [],
-    fileSync: [],
-    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
-    extensions: {},
-  };
+  });
   await Effect.runPromise(storeFor(engineA).prepare(plan));
   await Effect.runPromise(storeFor(engineC).prepare(plan));
   const warnings = makeCommandWarnings();
@@ -237,7 +228,6 @@ const realStoreFixture = async () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

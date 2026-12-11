@@ -10,7 +10,7 @@ import {
 import { Schema } from "effect";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 
-export const validateSuppliedInitSecretAnswers = (
+export const validateInitSecretReferences = (
   prompts: readonly RecipePrompt[],
   answers: PromptAnswers,
 ): void => {
@@ -27,10 +27,9 @@ export const validateSuppliedInitSecretAnswers = (
     throw new RecipePromptValidationError({
       promptName: prompt.name,
       promptType: "secret",
-      issue: "Secret answer transport is not permitted.",
-      message: `Invalid answer transport for secret recipe option ${prompt.name}.`,
-      remediation:
-        "Answer init-only secrets through secure interactive prompting; supply only existing ${secret:...} references for stored secrets.",
+      issue: "Expected one stored-secret reference.",
+      message: `Invalid answer for secret recipe option ${prompt.name}.`,
+      remediation: "Supply an existing ${secret:...} reference, not the secret value.",
     });
   }
 };

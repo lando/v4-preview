@@ -10,9 +10,9 @@ tags: [docs, recipes, typescript, programmatic]
 
 Ship `recipe.ts` instead of `recipe.yml`. Default-export the same recipe shape you'd write in YAML, wrapped in `defineRecipe` for type checking: metadata, an ordinary Landofile-shaped `config`, and optional `options`, `variants`, and `files`. Lando compiles it and derives every digest and producer identity itself; there is no snapshot, expression tree, or hash to author.
 
-Lando evaluates `recipe.ts` from a local directory only: `lando init --recipe=./<dir>`, `lando meta recipes validate ./<dir>`, `lando meta recipes describe ./<dir>`, and a local recipe that extends it. Remote sources (git, tarball, npm, registry) read `recipe.yml` only, so publish YAML for anything you install remotely. A directory ships one file or the other, never both, and its basename must match `id`.
+Lando evaluates `recipe.ts` from a local directory only: `lando init --recipe=./<dir>`, `lando meta:recipes:validate ./<dir>`, `lando meta:recipes:describe ./<dir>`, and a local recipe that extends it. Remote sources (git, tarball, npm, registry) read `recipe.yml` only, so publish YAML for anything you install remotely. A directory ships one file or the other, never both, and its basename must match `id`.
 
-Only load TypeScript recipes you trust. Even `validate` and `describe` evaluate local recipe code on your host; import checks are not a security sandbox. Use YAML when the recipe only needs declarative configuration.
+`recipe.ts` is code that runs on your host, so Lando evaluates it only with your consent, even for `validate` and `describe`. In a terminal, Lando asks first; for an unattended command, review the source and its imports, then pass `--trust`. [Consent to run recipe.ts](#consent-to-run-recipets) covers when Lando asks and when it refuses. Use YAML when you only need declarative configuration.
 
 ## Write recipe.ts
 
@@ -34,7 +34,7 @@ export default defineRecipe({
       tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" },
     },
   },
-  files: [{ src: "README.tmpl", dest: "README.md", template: true }],
+  files: [{ src: "README.tmpl", dest: "README.md" }],
 });
 ```
 
@@ -46,16 +46,16 @@ export default defineRecipe({
 Run `lando start`, then `lando exec tools -- busybox --help`.
 ```
 
-`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so the recipe declares no `name` option. `files` is optional; a `template: true` file gets only `{{ app.name }}` replaced, and a static file is copied byte for byte. Lando digests each file at init time.
+`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so the recipe declares no `name` option. `files` is optional. The `.tmpl` suffix selects the Lando engine, with `app` and `options` in scope. Plain files copy byte for byte. Use `when` with an options-only expression to include a file for some answers and omit it for others. Lando reports a missing variable in `.tmpl` files. A registered engine can use its own rules: for example, Mustache renders a missing variable as empty text.
 
 `defineRecipe` is an identity helper that pins the export to `Recipe` or `RecipeFactory`. Import it from `@lando/sdk/schema`, not the `@lando/sdk` root. Lando provides `@lando/sdk` (root and public subpaths except `test` and `docs/components`) and `effect` when it loads the file, so the recipe directory needs no `node_modules` for those imports. Lando doesn't install anything else. An import of another package resolves from a `node_modules` directory the importing file can reach, through the entry points that package publishes, `exports` in its `package.json` included.
 
 ## Validate before you init
 
-From the parent directory:
+In your host terminal, run this from the parent directory of `tool-runner-ts`.
 
 ```sh
-lando meta recipes validate ./tool-runner-ts --format=json
+lando meta:recipes:validate ./tool-runner-ts --trust --format=json
 ```
 
 `readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview.
@@ -67,23 +67,37 @@ Both commands fail before anything is written, but the tag tells you where. A mo
 ## Init from the directory
 
 ```sh
-lando init --recipe=./tool-runner-ts --name=demo-app --yes
+lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust
 ```
 
 Init creates `demo-app/` in the current directory with `.lando.yml` and `README.md`. Verify from inside the new app directory with `lando app:config --format=json`.
 
+## Consent to run recipe.ts
+
+Run in a terminal without `--trust` and Lando asks before it evaluates the file. The question names the recipe's real path, lists up to ten of the modules it imports directly, and reminds you that those modules and their own dependencies run too. Lando checks imports for host shell-outs, remote fetches, and paths outside the recipe directory, but those checks are not a security sandbox.
+
+When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequiredError` before it writes anything. Its `reason` says why:
+
+| `reason` | When | What to do |
+| --- | --- | --- |
+| `declined` | You answered no at the prompt. | Run it again and confirm, or pass `--trust` after reviewing the source. |
+| `non-interactive` | Lando couldn't ask: there's no terminal, you passed `--yes` or `--no-interactive`, or `lando init` runs with a machine-readable `--format`. | Pass `--trust` after reviewing the source, or run the command in a terminal without those flags. |
+| `caller-not-authorized` | An MCP tool call or a Landofile event step asked for the recipe, including through `scratch:start` or `lando run`. Neither can grant trust, even with `--trust`, and Lando doesn't ask anyone on their behalf. | Run the command with `--trust` in a host terminal, or publish the recipe as `recipe.yml`. |
+
+`--yes` accepts recipe defaults but never grants trust. `validate` and `describe` still ask on stderr when you redirect stdout or pass `--format=json` in a terminal; add `--no-interactive` for a run that must never prompt.
+
 <Guide>
   <Scenario id="init-from-recipe-ts" render>
     <Step name="validate-before-init">
-      <UseFixture name="ts-recipe" />
-      <Run command="lando meta recipes validate ./tool-runner-ts --format=json" />
-      <Verify command="lando meta recipes validate ./tool-runner-ts --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
-      <Verify command="lando meta recipes validate ./tool-runner-ts --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" />
+      <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
+      <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
     </Step>
     <Step name="init-from-directory">
-      <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes" />
-      <Verify file="ts-recipe/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
-      <Verify file="ts-recipe/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
+      <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust" />
+      <Verify file="tool-runner-recipes/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
     </Step>
     <Step name="read-generated-config">
       <Run command="lando app:config --format=json" />
@@ -98,8 +112,27 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
   <Scenario id="rejects-missing-default-export" render={false} reason="Missing default export is RecipeManifestParseError">
     <Step name="validate-missing-default-export">
       <UseFixture name="missing-default-export" />
-      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
+      <Run command="lando meta recipes validate ./ --trust --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestParseError" expect={{ regex: "missing a default export" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="requires-local-recipe-trust" render={false} reason="Noninteractive inspection and init never assume local TypeScript trust">
+    <Step name="validation-without-trust">
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Step name="validation-no-interactive">
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Step name="describe-without-trust">
+      <Run command="lando meta:recipes:describe ./tool-runner-ts --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Step name="init-yes-is-not-trust">
+      <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
     </Step>
   </Scenario>
 </Guide>
@@ -138,7 +171,7 @@ export default defineRecipe({
 });
 ```
 
-Answer it with `lando init --recipe=./tool-runner-worker-ts --answer worker=true --yes`, or let `--yes` take the default.
+Answer it with `lando init --recipe=./tool-runner-worker-ts --answer worker=true --yes --trust`, or let `--yes` take the default.
 
 ## Factory export
 

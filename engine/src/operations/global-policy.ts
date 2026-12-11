@@ -1,6 +1,6 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import { GlobalAppService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 
@@ -85,7 +85,7 @@ type Operation = GlobalPolicyChangeResult["operation"];
 const dependencyBlockers = (
   resolution: GlobalResolution,
   selected: ReadonlySet<string>,
-  applied?: AppPlan,
+  applied?: AppPlanBase,
   authored?: Readonly<Record<string, ServiceConfig>>,
 ): ReadonlyArray<string> => {
   const enabled = new Map(resolution.entries.map((entry) => [entry.id, entry.enabled]));

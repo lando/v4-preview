@@ -48,7 +48,7 @@ export const buildMeasuredCommands = (input: {
 }): readonly WorkflowPerformanceCommand[] => {
   const { lane, binary, appRoot, fixturePath, env } = input;
   const diagnosticEnv = withWorkflowPerformanceDiagnostics(env);
-  if (lane.id === "cold-first-start")
+  if (lane.id === "cold-first-start" || lane.id === "noop-start")
     return [performanceCommand("start", [binary, "start"], appRoot, diagnosticEnv)];
   if (lane.id === "warm-stop-start") {
     return [

@@ -2,51 +2,31 @@ import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk } from "@lando/sdk/services";
-import { DateTime, Effect, Schema, Stream } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { exec, execStream } from "../src/podman/exec.ts";
-import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
 import { ContainerTransportError } from "../src/transport.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 
 const ctx = { providerId: "podman", remediation: "Run `lando doctor`.", env: {} } as const;
 const provider = ProviderId.make("podman");
 const app = AppId.make("crun-exec");
 const service = ServiceName.make("app");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
-  source: "container-runtime/exec-crun-oom-score-adj.test.ts",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "crun-exec",
   slug: "crun-exec",
   root: AbsolutePath.make("/tmp/crun-exec"),
   provider,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "compose",
       provider,
       artifact: { kind: "ref", ref: "alpine:3.20" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const target = { app, service };
 const helperTarget = { os: "linux", arch: "x64" } as const;
 const helper = {
@@ -123,9 +103,6 @@ const execApi = (input: {
         );
       }),
   };
-  installNonCompensatingExecUmask(api);
-  rememberExecUmask(api, "container", { status: "ok", umask: "0022" });
-  rememberContainerHasShell(api, "container", true);
   return { api, requests };
 };
 
@@ -184,12 +161,6 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
 
     expectCrunDenial(error);
     expect(stderr).toEqual([CRUN_DENIAL]);
-  });
-
-  test("recognizes the denial on a TTY exec", async () => {
-    const { api } = execApi({ output: [new TextEncoder().encode(CRUN_DENIAL)], exitCode: 126 });
-
-    expectCrunDenial(await runFailure(api, { command: ["sh"], tty: true }));
   });
 
   test("recognizes the denial when the attach socket resets under stdin", async () => {

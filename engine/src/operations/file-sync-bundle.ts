@@ -1,7 +1,7 @@
 import { sameRealpath } from "@lando/paths";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type FileSyncSessionSpec,
   hasStructuralFileSyncCoverage,
@@ -14,7 +14,7 @@ export type FileSyncExecutionBundle =
   | { readonly kind: "accelerated"; readonly id: string; readonly sessions: readonly FileSyncSessionSpec[] };
 
 export const normalizeFileSyncBundle = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   kind: AppRef["kind"] = "user",
 ): Result.Result<FileSyncExecutionBundle, FileSyncStartError> => {
   const expected = plannedFileSyncSessions(plan);
@@ -56,7 +56,7 @@ export const normalizeFileSyncBundle = (
 };
 
 export const fileSyncBundle = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   kind: AppRef["kind"] = "user",
 ): Effect.Effect<FileSyncExecutionBundle, FileSyncStartError> =>
   Result.match(normalizeFileSyncBundle(plan, kind), {

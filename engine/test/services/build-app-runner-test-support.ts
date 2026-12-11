@@ -17,9 +17,9 @@ import {
   type RuntimeProviderShape,
   type StateStore,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { DateTime, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
@@ -29,50 +29,34 @@ import * as LandoEventService from "../../src/services/event-service.ts";
 
 export const providerId = ProviderId.make("test");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "build-app-runner-regression.test",
-  runtime: 4 as const,
-};
-
 export const planWith = (
   stepsByService: Readonly<Record<string, ReadonlyArray<unknown>>>,
   overridesByService: Readonly<Record<string, Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds">>> = {},
-): AppPlan => ({
-  id: AppId.make("app-build-runner"),
-  name: "App build runner",
-  slug: "app-build-runner",
-  root: AbsolutePath.make("/tmp/app-build-runner"),
-  provider: providerId,
-  services: Object.fromEntries(
-    Object.entries(stepsByService).map(([rawName, buildSteps]) => {
-      const name = ServiceName.make(rawName);
-      return [
-        name,
-        {
+): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("app-build-runner"),
+    name: "App build runner",
+    slug: "app-build-runner",
+    root: AbsolutePath.make("/tmp/app-build-runner"),
+    provider: providerId,
+    services: Object.fromEntries(
+      Object.entries(stepsByService).map(([rawName, buildSteps]) => {
+        const name = ServiceName.make(rawName);
+        return [
           name,
-          type: "test",
-          provider: providerId,
-          artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: { "@lando/core/service-features": { buildSteps } },
-          ...overridesByService[rawName],
-        },
-      ];
-    }),
-  ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+          makeServicePlanFixture({
+            name,
+            type: "test",
+            provider: providerId,
+            artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
+            extensions: { "@lando/core/service-features": { buildSteps } },
+            ...overridesByService[rawName],
+          }),
+        ];
+      }),
+    ),
+    primaryService: undefined,
+  });
 
 export const makeLayer = (
   provider: RuntimeProviderShape,
@@ -83,7 +67,6 @@ export const makeLayer = (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

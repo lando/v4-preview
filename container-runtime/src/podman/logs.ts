@@ -1,6 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogFileAccess, followLogSources, logFollowLineChunks } from "@lando/sdk/log-follow";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, ProviderError } from "@lando/sdk/services";
 import { Cause, DateTime, Effect, Option, type Scope, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../engine-api.ts";
@@ -75,7 +75,7 @@ const fileSourceSince = (value: string | undefined): number | undefined => {
 };
 
 export const logs = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: LogTarget,
   options: Partial<LogOptions>,
   runtime: LogsOptions,
