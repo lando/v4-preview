@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
@@ -7,6 +7,20 @@ import { Effect } from "effect";
 import { appConfigFindings, appConfigForReport } from "../../src/cli/commands/doctor-app-config";
 import { appVersionConstraintsForReport } from "../../src/cli/commands/doctor-version-constraint";
 import { withCwd } from "../_support/temp-cwd.ts";
+
+test("version constraint sources inside a dot-prefixed directory are displayed relative to the app", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-doctor-version-dot-child-"));
+  try {
+    await mkdir(join(dir, "..shared"));
+    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nincludes:\n  - ./..shared/config.yml\n");
+    await writeFile(join(dir, "..shared", "config.yml"), "lando: '>=99'\n");
+    const result = await withCwd(dir, () => Effect.runPromise(appVersionConstraintsForReport()));
+    expect(result?.checks[0]?.context.declared).toEqual([expect.stringMatching(/^>=99 \(canonical#\d+: /)]);
+    expect(result?.checks[0]?.context.declared?.[0]).toEndWith(`: ${join("..shared", "config.yml")})`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("an unloadable Landofile skips the version check and lists each problem as an app-config check", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lando-doctor-version-invalid-"));

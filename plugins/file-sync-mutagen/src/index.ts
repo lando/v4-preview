@@ -6,7 +6,7 @@ import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
  */
 
 import path from "node:path";
-import { sameRealpath } from "@lando/paths";
+import { isPathWithin, sameRealpath } from "@lando/paths";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import type { LandoPluginContext } from "@lando/sdk/plugins";
 import {
@@ -69,10 +69,7 @@ const usesWin32Path = (value: string): boolean => /^[a-z]:[\\/]/iu.test(value) |
 
 const sourceIsInsideAppRoot = (spec: FileSyncSessionSpec): boolean => {
   const pathApi = usesWin32Path(spec.app.root) || usesWin32Path(spec.source) ? path.win32 : path.posix;
-  const root = pathApi.normalize(spec.app.root);
-  const source = pathApi.normalize(spec.source);
-  const relative = pathApi.relative(root, source);
-  return relative === "" || (!relative.startsWith("..") && !pathApi.isAbsolute(relative));
+  return isPathWithin(spec.app.root, spec.source, pathApi);
 };
 
 const filterMatches = (info: FileSyncSessionInfo, filter: FileSyncSessionFilter): boolean => {
