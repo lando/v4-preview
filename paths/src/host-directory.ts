@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 
-interface HostDirectoryInput {
+interface HostPathInput {
   readonly requestedCwd: string;
   readonly baseCwd: string;
   readonly platform: NodeJS.Platform;
@@ -12,7 +12,7 @@ interface HostDirectoryInput {
 export const hostPathIsAbsolute = (path: string, platform: NodeJS.Platform = process.platform): boolean =>
   platform === "win32" ? win32.isAbsolute(path) && win32.parse(path).root.length > 1 : posix.isAbsolute(path);
 
-const qualifyHostPath = (captured: HostDirectoryInput): string => {
+const qualifyHostPath = (captured: HostPathInput): string => {
   if (captured.platform === "win32") {
     const drive = win32.parse(captured.baseCwd).root;
     const requested = captured.requestedCwd;
@@ -35,7 +35,7 @@ const qualifyHostPath = (captured: HostDirectoryInput): string => {
 };
 
 /** Resolve an authored host path without consulting ambient cwd or a drive's ambient directory. */
-export const resolveHostPath = (input: HostDirectoryInput): string => {
+export const resolveHostPath = (input: HostPathInput): string => {
   if (hostPathIsAbsolute(input.requestedCwd, input.platform)) return input.requestedCwd;
   const path = qualifyHostPath(input);
   return (input.platform === "win32" ? win32 : posix).normalize(path);
@@ -43,7 +43,7 @@ export const resolveHostPath = (input: HostDirectoryInput): string => {
 
 /** Resolve an existing directory against explicit host context, without consulting process cwd. */
 export const resolveHostDirectory = async (
-  captured: HostDirectoryInput,
+  captured: HostPathInput,
   lookup: (path: string) => Promise<string> = realpath,
 ): Promise<string> => {
   const anchored = qualifyHostPath(captured);

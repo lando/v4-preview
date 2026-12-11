@@ -30,7 +30,7 @@ Levels form a chain `none` → `minimal` → `plugins` → `commands`; `tooling`
 
 | Level | Meaning | Service membership |
 |---|---|---|
-| `none` | Command-base depth with no prebuilt runtime; dispatcher-routed commands receive the internal runtime-factory and captured-config-source ports but no decoded configuration or minimal runtime; the static fast-path subset skips dispatcher and Effect entirely and constructs no services | none |
+| `none` | Command-base depth with no prebuilt runtime; dispatcher-routed commands receive the internal runtime-factory and captured-config-source ports but no decoded configuration or minimal runtime; the static fast-path subset skips dispatcher and Effect entirely and constructs no services | dispatcher: `RuntimeCwd`; static fast path: none |
 | `minimal` | Host configuration and safe local primitives | eager: `PathsService`, `ConfigService`, `FileSystem`, `ProcessRunner`, `PrivilegeService`, `EmbeddedAssetService`, `CacheService`, `StateStore`, `EventService`, `DeprecationService`, `RedactionService`, `TemplateEngineRegistry`, `TemplateRenderer`, `HttpClient`, `Downloader`; lazy: `Logger`, `Renderer`, `Telemetry`, `ShellRunner`, `InteractionService`, `ManagedFileService`, `ExecutionSessionService` |
 | `plugins` | Plugin discovery, manifest validation, and contribution graph | `minimal` + eager `PluginRegistry`, `ConfigTranslatorRegistry`, `DoctorService`; plugin implementations register here |
 | `commands` | Complete native command registry and command-cache refresh | `plugins` + `CommandRegistry` and `UserAppResolver` |
@@ -107,6 +107,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `EmbeddedAssetService` | Unified compiled-binary and library asset access; host/test-overridable, never plugin-contributed |
 | `ContainerHelperAssets` | Resolves the static in-container helper executable for a Linux target (§17.3), extracting it under `PathsService` roots; host/test-overridable, never plugin-contributed |
 | `PathsService` | Authoritative Lando roots and derived paths (§7.5.1) |
+| `RuntimeCwd` | Absolute directory of the current Effect-backed command or embedding invocation; supplied at all runtime tiers and overridden for nested MCP calls and event steps (§8.3) |
 | `HostEnvironment` | Invocation-scoped process environment map (`@lando/sdk/services`, defaulting when unset); governs runtime provider construction, `ContainerHelperAssets`, and the built-in `env` `SecretStore` (§5.3, §16.5) |
 | `Logger` | Structured Effect logging |
 | `Renderer` | User-facing output strategy (§8.9) |

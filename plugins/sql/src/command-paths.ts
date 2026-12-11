@@ -25,7 +25,7 @@ export type BoundDbCommandInput = CommonInput &
       }
   );
 
-/** Bind host paths and stream grants before selecting the database implementation. */
+/** Bind host paths and stream grants once for the selected database target. */
 export const bindDbCommandPaths = Effect.fn("Sql.bindDbCommandPaths")(function* (
   deps: Pick<SqlCommandDeps, "invocationDirectory" | "canonicalizeSourcePath" | "hostEnvironment">,
   input: DbCommandInput,
