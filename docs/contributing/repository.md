@@ -173,6 +173,9 @@ sources, and building the helper when the selected tests need it.
 
 The pre-PR gate does not replace tests. Root typechecking covers source,
 non-docs test trees, and repository scripts; the docs checks are separate.
+Each non-docs workspace test tree has a `test/tsconfig.json` for editor
+diagnostics. It extends the root `tsconfig.test.json`; add one when creating a
+test tree, but do not add it to the root project references.
 Fetch `origin/main` before checking guide drift: the gate compares your
 working tree, uncommitted files included, with the point where your branch
 left `origin/main`, and it fails if that ref is missing. Use the [CI runbook](./ci.md)

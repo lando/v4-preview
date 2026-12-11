@@ -10,6 +10,10 @@ tags: [docs, plugins, authoring]
 
 Run these from the plugin root (or a nested cwd). Lando walks up to the nearest plugin `package.json`.
 
+Your development project needs its declared dependencies, including compatible
+`@lando/sdk`, `effect`, and `@types/bun` declarations for the TypeScript build.
+Lando's runtime-provided SDK and Effect modules do not supply those declarations.
+
 ```sh
 lando meta:plugin:test
 lando meta:plugin:build

@@ -12,8 +12,8 @@ const removeFixture = async (destination: string, links: readonly string[]): Pro
   // Unlink only the directory links created by this fixture before recursive cleanup.
   // If removing a link fails, leave the fixture alone rather than risk traversing its target.
   for (const link of links) {
-    await unlink(link).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
+    await unlink(link).catch((error: unknown) => {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     });
   }
   await rm(destination, { recursive: true, force: true });
@@ -98,8 +98,8 @@ describe("plugin scaffold", () => {
         for (const dependency of ["@lando/sdk", "effect", "@types/bun"]) {
           const target = join(destination, "node_modules", dependency);
           await mkdir(dirname(target), { recursive: true });
-          await symlink(await realpath(join(repositoryRoot, "node_modules", dependency)), target, "junction");
           links.push(target);
+          await symlink(await realpath(join(repositoryRoot, "node_modules", dependency)), target, "junction");
         }
         expect(await Bun.file(join(destination, "tsconfig.json")).json()).toMatchObject({
           compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },

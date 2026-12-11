@@ -35,7 +35,10 @@ describe("aggregate test tsconfig graph", () => {
       const testDirectory = resolve(directory, "test");
       const exists = await stat(testDirectory).then(
         (entry) => entry.isDirectory(),
-        () => false,
+        (error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+          throw error;
+        },
       );
       if (!exists) continue;
       const configPath = resolve(testDirectory, "tsconfig.json");
