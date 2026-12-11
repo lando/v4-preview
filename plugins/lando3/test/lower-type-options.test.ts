@@ -179,6 +179,13 @@ describe("lowerTypeOptions", () => {
       diagnostics: [],
     },
     {
+      name: "nginx webroot with foreign allowOverride",
+      id: "nginx",
+      service: { webroot: "public", allowOverride: true },
+      patch: { webroot: "public" },
+      diagnostics: [diagnostic("dropped", "allowOverride")],
+    },
+    {
       name: "Apache options",
       id: "apache",
       service: { webroot: ".", allowOverride: false },

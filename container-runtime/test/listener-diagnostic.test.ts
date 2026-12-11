@@ -147,3 +147,54 @@ test("suggests a different non-loopback port for an author-owned primary listene
   );
   expect(diagnostic.action).toContain("or set `port: 3001`");
 });
+
+test("adds Sinatra bind hint when a Sinatra listener binds only loopback", () => {
+  const sinatraService: ServicePlan = {
+    ...service,
+    type: "ruby:3.3",
+    endpoints: [{ kind: "internal", protocol: "http", port: 4567, primary: true }],
+    listenerAuthority: { owner: "application", daemon: "Sinatra", port: 4567, variables: ["PORT"] },
+  };
+  const loopback = listenerDiagnostic(
+    {
+      service: "app",
+      port: 4567,
+      transport: "tcp",
+      basis: "primary-endpoint",
+      state: "loopback-only",
+      listening: [{ port: 4567, address: "127.0.0.1" }],
+    },
+    sinatraService,
+  );
+  expect(loopback.action).toBe(
+    'Bind it to all interfaces (0.0.0.0) instead of loopback (for Sinatra in development, pass -o 0.0.0.0 or set :bind, "0.0.0.0").',
+  );
+  expect(loopback.authority).toContain("PORT");
+
+  const notListening = listenerDiagnostic(
+    {
+      service: "app",
+      port: 4567,
+      transport: "tcp",
+      basis: "primary-endpoint",
+      state: "not-listening",
+      listening: [],
+    },
+    sinatraService,
+  );
+  expect(notListening.action).toBe("Make app listen on 4567.");
+
+  const otherPort = listenerDiagnostic(
+    {
+      service: "app",
+      port: 9000,
+      transport: "tcp",
+      basis: "primary-endpoint",
+      state: "loopback-only",
+      listening: [{ port: 9000, address: "127.0.0.1" }],
+    },
+    sinatraService,
+  );
+  expect(otherPort.action).toBe("Bind it to all interfaces (0.0.0.0) instead of loopback.");
+  expect(otherPort.authority).toBeUndefined();
+});

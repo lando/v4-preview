@@ -12,7 +12,6 @@ export const source = {
   config: {
     services: {
       appserver: {
-        framework: "backdrop",
         uploadDirs: ["files"],
         allowOverride: true,
         environment: { BACKDROP_SETTINGS: backdropSettings("{{ services.database.creds.database }}") },

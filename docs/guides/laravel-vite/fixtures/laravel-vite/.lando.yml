@@ -3,7 +3,6 @@ primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    framework: laravel
     webroot: public
     composer: "2"
     allowOverride: true

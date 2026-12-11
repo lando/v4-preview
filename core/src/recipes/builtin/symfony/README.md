@@ -18,7 +18,7 @@ argument, and `--no-scripts` to skip the hooks and install scripts.
 
 ## Generated services
 
-- `appserver`: `php:<8.1-8.6>`, `framework: symfony`, app-relative webroot `public`.
+- `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
 - `database`: `postgres:16` or `mariadb:11.4` (prompt: `database`).
 - `cache`: `redis`.
 

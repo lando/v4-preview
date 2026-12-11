@@ -170,8 +170,11 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     return {
       handledServiceFields: [
         "ini",
+        "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
-        ...(via === "apache" && policy.processAuthority === "lando" ? ["uploadDirs" as const] : []),
+        ...(via === "apache" && policy.processAuthority === "lando"
+          ? (["uploadDirs", "allowOverride"] as const)
+          : []),
       ],
     };
   }),

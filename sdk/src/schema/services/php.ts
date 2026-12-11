@@ -8,6 +8,7 @@ import { catalogServiceConfig } from "./_catalog.ts";
 
 export const PhpServiceConfig = catalogServiceConfig({
   extraKeys: [
+    "framework",
     "webroot",
     "uploadDirs",
     "allowOverride",
