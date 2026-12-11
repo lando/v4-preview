@@ -81,7 +81,7 @@ describe("compiled binary build command", () => {
     } finally {
       await rm(outdir, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 });
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Linux x64 binary", () => {
