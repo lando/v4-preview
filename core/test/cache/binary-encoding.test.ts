@@ -4,7 +4,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-import { AbsolutePath, AppId, type AppPlan, PortNumber, ProviderId, ServiceName } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  PortNumber,
+  ProviderId,
+  ServiceName,
+} from "@lando/core/schema";
 import type { CacheService } from "@lando/core/services";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -55,7 +62,8 @@ const appCommandPayload = {
   ],
 };
 
-const appPlanFixture: AppPlan = {
+const appPlanFixture: CurrentExecutableAppPlan = {
+  events: {},
   valueModel: 1,
   id: AppId.make("fixture-app"),
   name: "fixture-app",

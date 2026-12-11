@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { renderRestartAppResult, restartApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
-  appliedPlanRecord,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -14,6 +13,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -171,7 +171,7 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
 
 const makeRestartLayer = (
   options: {
-    readonly buildEffect?: Effect.Effect<AppPlan, ProviderUnavailableError>;
+    readonly buildEffect?: Effect.Effect<never, ProviderUnavailableError>;
     readonly plannedApp?: AppPlan;
   } = {},
 ) => {

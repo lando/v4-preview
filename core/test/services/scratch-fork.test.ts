@@ -25,6 +25,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRouteOwner,
   type ProviderCapabilities,
   ProviderId,
@@ -260,7 +261,7 @@ const makeScratchForkLayer = (
   options: {
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
-    readonly onSelect?: (target: AppPlan | ProviderId | undefined) => void;
+    readonly onSelect?: (target: AppPlanBase | ProviderId | undefined) => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
     readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;

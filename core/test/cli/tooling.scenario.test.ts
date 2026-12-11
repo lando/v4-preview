@@ -489,7 +489,7 @@ describe("runTooling — CLI rendering", () => {
           appName: "scenario",
           appRoot: root,
           key: await cachedPlanKey(landofile, root, provider),
-          plan: cachedPlan,
+          plan: currentTestPlan(cachedPlan),
           now: () => 1,
         }).pipe(Effect.provide(AppCacheService.layer)),
       );
@@ -578,7 +578,7 @@ describe("runTooling — CLI rendering", () => {
           appName: "scenario",
           appRoot: root,
           key: staleKey,
-          plan: stalePlan,
+          plan: currentTestPlan(stalePlan),
           now: () => 1,
         }).pipe(Effect.provide(AppCacheService.layer)),
       );

@@ -5,10 +5,9 @@ import { join } from "node:path";
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
 import { persistAppliedPlan } from "@lando/provider-lando";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type FileSyncSessionSpec,
   PortablePath,
   ProviderId,
@@ -204,7 +203,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     const session = base.fileSync[0]?.session;
     if (session === undefined) throw new Error("expected session");
 
-    const withSession = (next: FileSyncSessionSpec): AppPlan =>
+    const withSession = (next: FileSyncSessionSpec): AppliedAppPlan =>
       makeAppliedAppPlanFixture({
         ...base,
         fileSync: [

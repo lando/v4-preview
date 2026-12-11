@@ -91,6 +91,7 @@ const withRefreshFixture = async <T>(
   } satisfies LandofileShape;
   const plan: AppPlan = attachEffectiveTooling(
     {
+      events: {},
       id: AppId.make("alias-refresh"),
       name: "alias-refresh",
       slug: "alias-refresh",
