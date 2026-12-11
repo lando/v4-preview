@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { providerImages } from "@lando/container-runtime/provider-images";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "../../../scripts/compiled-binary-bundle.ts";
 import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
 import corePackage from "../../package.json";
@@ -61,27 +62,32 @@ describe("compiled binary build command", () => {
     );
   });
 
-  test("bundles no tsc build-info artifact into the compiled entry", async () => {
-    // Given: the library entry the compile wrapper bundles.
-    const entry = resolve(coreRoot, "bin", "lando.ts");
-    const outdir = await mkdtemp(resolve(tmpdir(), "lando-compile-inputs-"));
-    try {
-      // When: the entry graph is bundled, with Bun reporting every module it reads.
-      const output = await Bun.build({
-        ...compiledBinaryBundleConfig("linux-x64", "0.0.0-test", [entry]),
-        outdir,
-        metafile: true,
-      });
+  const hostTarget = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+  test.skipIf(!CI_PLATFORMS.some((platform) => platform.id === hostTarget))(
+    "bundles no tsc build-info artifact into the compiled entry",
+    async () => {
+      // Given: the library entry the compile wrapper bundles.
+      const entry = resolve(coreRoot, "bin", "lando.ts");
+      const outdir = await mkdtemp(resolve(tmpdir(), "lando-compile-inputs-"));
+      try {
+        // When: the entry graph is bundled, with Bun reporting every module it reads.
+        const output = await Bun.build({
+          ...compiledBinaryBundleConfig(hostTarget, "0.0.0-test", [entry]),
+          outdir,
+          metafile: true,
+        });
 
-      // Then: the CLI entry is in the graph and no build-info artifact file is.
-      expect(output.success).toBe(true);
-      const inputs = Object.keys(output.metafile?.inputs ?? {});
-      expect(inputs.some((input) => input.endsWith("/bin/lando.ts"))).toBe(true);
-      expect(inputs.filter((input) => input.endsWith(".tsbuildinfo"))).toEqual([]);
-    } finally {
-      await rm(outdir, { recursive: true, force: true });
-    }
-  }, 120_000);
+        // Then: the CLI entry is in the graph and no build-info artifact file is.
+        expect(output.success).toBe(true);
+        const inputs = Object.keys(output.metafile?.inputs ?? {}).map((input) => input.replaceAll("\\", "/"));
+        expect(inputs.some((input) => input.endsWith("/bin/lando.ts"))).toBe(true);
+        expect(inputs.filter((input) => input.endsWith(".tsbuildinfo"))).toEqual([]);
+      } finally {
+        await rm(outdir, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 });
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Linux x64 binary", () => {
