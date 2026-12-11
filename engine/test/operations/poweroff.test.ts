@@ -6,10 +6,10 @@ import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runti
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
@@ -164,7 +164,7 @@ const makeHarness = async (input: {
         calls.push(`${containers}:${service.appRoot}`);
         return { service: service.service, action: containers === "stop" ? "stopped" : "removed" } as const;
       }),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.gen(function* () {
         const stop = options.containers === "stop";
         calls.push(`${stop ? "stop" : "destroy"}:${target.plan?.root ?? "global"}`);
@@ -202,7 +202,9 @@ const makeHarness = async (input: {
         : Effect.fail(input.observationFailure),
     appliedPlansFor: (root, { providerId: scope } = {}) => {
       const user =
-        (scope === undefined || scope === providerId) && plans.has(root) ? [plans.get(root) as AppPlan] : [];
+        (scope === undefined || scope === providerId) && plans.has(root)
+          ? [plans.get(root) as AppliedAppPlan]
+          : [];
       const global = (input.globalPlans ?? []).filter(
         (plan) =>
           (scope === undefined || plan.provider === scope) &&
@@ -213,7 +215,7 @@ const makeHarness = async (input: {
     resolveTeardownEvidence: (root: AbsolutePath) =>
       Effect.succeed(
         plans.has(root)
-          ? { kind: "applied" as const, plan: plans.get(root) as AppPlan }
+          ? { kind: "applied" as const, plan: plans.get(root) as AppliedAppPlan }
           : { kind: "absent" as const },
       ),
     resourceOwnership: (_id: ProviderId, root: AbsolutePath) =>

@@ -2,9 +2,9 @@ import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   PluginManifest,
   ProviderId,
   ServiceName,
@@ -57,7 +57,7 @@ export const observation = (status: ServiceRunStatus = "running", id = "sibling"
 
 export const fixture = (
   options: {
-    readonly prior?: AppPlan;
+    readonly prior?: AppliedAppPlan;
     readonly desired?: AppPlan;
     readonly observed?: readonly ServiceRuntimeInfo[];
     readonly disabled?: boolean;

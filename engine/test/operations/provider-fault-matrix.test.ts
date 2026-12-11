@@ -17,7 +17,7 @@ const applied = appliedPlanRecord({
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
 });
 const target = {
-  plan: applied,
+  plan: { ...applied, events: {} },
   root: applied.root,
   app: { kind: "user" as const, id: applied.id, root: applied.root },
 };
@@ -48,7 +48,7 @@ for (const operation of operations) {
   for (const [tag, fault] of Object.entries(providerFaults)) {
     test(`${operation.name} preserves ${tag} from provider.${operation.member} as primary`, async () => {
       // Given an ownership-matched applied record and the real registry's output policy.
-      const harness = makeHarness({ plannedApp: applied });
+      const harness = makeHarness({ plannedApp: target.plan });
       const baseline = await Effect.runPromise(harness.runtimeProviderRegistry.select());
       const calls: string[] = [];
       const fail = () =>

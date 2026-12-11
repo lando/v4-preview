@@ -3,8 +3,12 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AbsolutePath,
+  type AppliedAppPlan,
+  appIdentityKey,
   appliedPlanRecord,
-  type AppliedAppPlan, AbsolutePath, type AppPlan, appIdentityKey, landoCacheStoreName } from "@lando/sdk/schema";
+  landoCacheStoreName,
+} from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
@@ -90,7 +94,7 @@ test("halt does not look up a retained global cache", async () => {
   });
   const located: string[] = [];
   const harness = makeHarness({
-    plannedApp: applied,
+    plannedApp: { ...applied, events: {} },
     appliedPlans: [applied],
     providerOverrides: {
       locateVolume: ({ store }) =>
@@ -101,6 +105,7 @@ test("halt does not look up a retained global cache", async () => {
     },
   });
   const target = {
+    phase: "applied" as const,
     plan: applied,
     root: applied.root,
     app: { kind: "user" as const, id: applied.id, root: applied.root },

@@ -70,12 +70,12 @@ test.each(
               ),
               Effect.asVoid,
             )
-          : stopAppForTarget({}, { plan: applied, root, app }).pipe(
+          : stopAppForTarget({}, { phase: "applied", plan: applied, root, app }).pipe(
               Effect.provideService(RouterService, router),
               Effect.provideService(PathsService, paths),
               Effect.provide(
                 makeHarness({
-                  plannedApp: applied,
+                  plannedApp: { ...applied, events: {} },
                   appliedPlans: [applied],
                   providerCanInspectFileSync: false,
                   providerOverrides: {

@@ -16,6 +16,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
@@ -1653,7 +1654,7 @@ describe("pre-apply accelerated mount preparation", () => {
       isAvailable: Effect.succeed(true),
       createSession: () => Effect.die(new Error("Shared engine used for creation.")),
       bindPreparedTargets: (
-        boundPlan: AppPlan,
+        boundPlan: AppPlanBase,
         targets: ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>,
       ) =>
         Effect.sync(() => {

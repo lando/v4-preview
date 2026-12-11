@@ -9,6 +9,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
@@ -16,6 +18,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   type ApplyOptions,
@@ -312,7 +315,7 @@ const failure = (name: string, remediation?: string) =>
       remediation ??
       `Inspect \`lando logs -s ${name}\`, fix the service configuration or image, and start the app again.`,
   });
-const refs = (plan: AppPlan) => Object.values(plan.services).map((service) => service.artifact);
+const refs = (plan: AppPlanBase) => Object.values(plan.services).map((service) => service.artifact);
 
 describe("global service groups", () => {
   test("a failed group retains its created containers and leaves successful groups running", async () => {
@@ -551,14 +554,14 @@ describe("global service groups", () => {
     // Given a loaded unbuilt plan and an existing built record.
     const selected = service("mailpit");
     const plan = planWith([selected, service("traefik")]);
-    let recorded = await Effect.runPromise(build(plan));
+    let recorded = appliedPlanRecord(await Effect.runPromise(build(plan)));
     const optionsSeen: ApplyOptions[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (plan, options) =>
         Effect.sync(() => {
           optionsSeen.push(options);
-          const incoming = options.recordedPlan ?? plan;
+          const incoming = options.recordedPlan ?? appliedPlanRecord(plan);
           recorded = { ...incoming, services: { ...recorded.services, ...incoming.services } };
           return { changed: true };
         }),
@@ -594,12 +597,12 @@ describe("global service groups", () => {
   test("reconcile applies cumulative built plans when each apply replaces the record", async () => {
     // Given independent services whose recorded plan is replaced on each apply.
     const plan = planWith([service("mailpit"), service("traefik")]);
-    const records: AppPlan[] = [];
+    const records: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (plan, options) =>
         Effect.sync(() => {
-          records.push(options.recordedPlan ?? plan);
+          records.push(options.recordedPlan ?? appliedPlanRecord(plan));
           return { changed: true };
         }),
     };
@@ -651,7 +654,7 @@ describe("global service groups", () => {
     ]);
     const built: AppPlan[] = [];
     const applied: AppPlan[] = [];
-    const recorded: AppPlan[] = [];
+    const recorded: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       apply: (group, options) =>
@@ -679,7 +682,7 @@ describe("global service groups", () => {
       ),
     );
     // Then only the provider receives the resolved address.
-    const alias = (value: AppPlan) => value.services[ServiceName.make("debuggable")]?.hostAliases[0]?.ip;
+    const alias = (value: AppPlanBase) => value.services[ServiceName.make("debuggable")]?.hostAliases[0]?.ip;
     expect(outcome.failures).toEqual([]);
     expect(applied.map(alias)).toEqual(["192.0.2.40"]);
     expect(built.map(alias)).toEqual([HOST_GATEWAY_TARGET]);

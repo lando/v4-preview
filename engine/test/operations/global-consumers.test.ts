@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServiceRunObservation } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  ProviderId,
+  type ServiceRunObservation,
+} from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   type ServiceRuntimeFields,
@@ -32,7 +38,7 @@ const app = (
     routing?: boolean;
     provider?: string;
   } = {},
-): AppPlan =>
+): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     ...base,
     id: AppId.make(id),
@@ -47,7 +53,7 @@ const app = (
     primaryService: base.primaryService,
   });
 const row = (
-  plan: AppPlan,
+  plan: AppliedAppPlan,
   extra: Partial<ServiceRuntimeFields> | ServiceRunObservation = {},
 ): ServiceRuntimeInfo => ({
   app: plan.id,
@@ -60,7 +66,7 @@ const row = (
   ...extra,
 });
 const resolve = (
-  plans: AppPlan[],
+  plans: AppliedAppPlan[],
   services: ServiceRuntimeInfo[],
   selectedIds = ["mail"],
   routerId = "router-custom",

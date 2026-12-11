@@ -83,12 +83,17 @@ test.each(
         }),
     };
     const harness = makeHarness({
-      plannedApp: applied,
+      plannedApp: { ...applied, events: {} },
       appliedPlans: [applied],
       selectProvider: () => Effect.succeed(provider),
       resolveAppliedPlan: () => Effect.succeed(applied),
     });
-    const target = { plan: applied, root, app: { kind: "user" as const, id: applied.id, root } };
+    const target = {
+      phase: "applied" as const,
+      plan: applied,
+      root,
+      app: { kind: "user" as const, id: applied.id, root },
+    };
     const global =
       operation === "global-destroy"
         ? await globalTeardownHarness(base, {
@@ -197,7 +202,7 @@ test("destroy with an explicit provider reads only that provider's applied state
     });
     let running = false;
     const harness = makeHarness({
-      plannedApp: applied,
+      plannedApp: { ...applied, events: {} },
       appliedPlans: [applied],
       resolveAppliedPlan: () => Effect.succeed(applied),
       providerOverrides: {
@@ -219,7 +224,7 @@ test("destroy with an explicit provider reads only that provider's applied state
         const registry = yield* RuntimeProviderRegistry;
         return yield* destroyApp(
           { yes: true, providerId: ProviderId.make("lando") },
-          { plan: applied, root, app: { kind: "user", id: applied.id, root } },
+          { phase: "applied", plan: applied, root, app: { kind: "user", id: applied.id, root } },
         ).pipe(
           Effect.provideService(
             RuntimeProviderRegistry,

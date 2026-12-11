@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
-import { type AppPlan, type RoutePlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type RoutePlan,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectedAppliedRecord } from "../../src/operations/selected-relaunch-record.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
@@ -43,7 +49,7 @@ const appWith = (
     primaryService: plan.primaryService,
   });
 
-const hostnames = (applied: AppPlan, service: ServiceName) =>
+const hostnames = (applied: AppPlanBase, service: ServiceName) =>
   (applied.services[service]?.routes ?? []).map((ref) => applied.routes[ref.index]?.hostname);
 
 test("composes unselected applied routes with the selected service's desired routes", () => {

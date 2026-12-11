@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ArtifactBuildError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, AppliedAppPlan } from "@lando/sdk/schema";
 import {
   AbsolutePath,
   PortNumber,
@@ -91,7 +91,7 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
           origin: "created" as const,
         };
         const calls = { commands: 0, bound: 0 };
-        const providerRecords: (AppPlan | undefined)[] = [];
+        const providerRecords: (AppliedAppPlan | undefined)[] = [];
         const run = yield* globalStart({ loaded: { ...loaded, plan: target } }).pipe(
           Effect.provideService(RuntimeProviderRegistry, {
             ...registry,
@@ -241,7 +241,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         ...(kind === "legacy"
           ? [
               {
-                retired: result.recorded,
+                retired: appliedPlanRecord(result.recorded),
                 options: { containers: "remove", removeState: true, volumes: false },
               },
             ]
