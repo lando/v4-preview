@@ -191,7 +191,7 @@ test("resolves the applied plan when later commands use a symlink alias of the r
   );
 });
 
-test("prefers the longest matching applied plan the way production ancestor matching does", async () => {
+test.each(["nested", "..workspace"])("prefers the longest matching applied plan for %s", async (name) => {
   const provider = makeScenarioProvider();
   const parent = planAt("parent-app", AbsolutePath.make("/tmp/scenario-parent"));
   const child = planAt("child-app", AbsolutePath.make("/tmp/scenario-parent/child"));
@@ -201,7 +201,7 @@ test("prefers the longest matching applied plan the way production ancestor matc
   const planned = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* RuntimeProviderRegistry;
-      return yield* registry.resolveAppliedPlan(AbsolutePath.make("/tmp/scenario-parent/child/nested"));
+      return yield* registry.resolveAppliedPlan(AbsolutePath.make(join("/tmp/scenario-parent/child", name)));
     }).pipe(Effect.provide(provider.layer)),
   );
 

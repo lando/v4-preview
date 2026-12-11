@@ -2,7 +2,7 @@ import type { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lan
 import { PathsService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import { planDesiredApp } from "../landofile/app-resolution.ts";
+import { planExistingApp } from "../landofile/app-resolution.ts";
 import { advisoryAppSteps, appSteps } from "../services/build-app-plan.ts";
 import { openArtifactBuildResults } from "../services/build-artifact-results.ts";
 import { BuildOwner } from "../services/build-owner.ts";
@@ -48,7 +48,8 @@ const latestEntryFor = (
 
 /**
  * Print the recorded output of an app's most recent build. Plans from the current Landofile, so a
- * service whose first image build failed is still selectable; no provider is selected or contacted.
+ * service whose first image build failed is still selectable; no provider is selected or contacted,
+ * and nothing is created, so creation-only capability refusals do not apply.
  */
 export const buildLogsApp = Effect.fn("AppOperation.buildLogs")(function* (
   options: BuildLogsAppOptions = {},
@@ -57,7 +58,7 @@ export const buildLogsApp = Effect.fn("AppOperation.buildLogs")(function* (
   LogsAppError,
   AppPlanner | LandofileService | RuntimeProviderRegistry | PathsService | StateStore
 > {
-  const { plan } = yield* planDesiredApp;
+  const { plan } = yield* planExistingApp;
   const paths = yield* PathsService;
   const stateStore = yield* StateStore;
   const services = yield* selectLogServices(plan, options.services);

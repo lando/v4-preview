@@ -1,9 +1,9 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { ForeignRecordRelease, InventoryGroup } from "@lando/container-runtime/provider-assembly";
+import { isPathWithin } from "@lando/paths";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -225,11 +225,6 @@ const canonicalPath = (path: string): Effect.Effect<string> =>
     ),
   );
 
-const isSameOrDescendantPath = (ancestor: string, candidate: string): boolean => {
-  const child = relative(ancestor, candidate);
-  return child === "" || (!child.startsWith("..") && !isAbsolute(child));
-};
-
 const gatherProviderInventory = (provider: AppliedStateProvider) =>
   (
     provider.appliedStateInventory ??
@@ -334,7 +329,7 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
       .filter((plan) => {
         const appRoot = plan.identity?.appRoot;
         if (appRoot === undefined || !matchesAppPlanIdentity(plan, app)) return false;
-        return ownership === "exact" ? appRoot === lookupRoot : isSameOrDescendantPath(appRoot, lookupRoot);
+        return ownership === "exact" ? appRoot === lookupRoot : isPathWithin(appRoot, lookupRoot);
       })
       .sort((left, right) => String(right.identity?.appRoot).length - String(left.identity?.appRoot).length);
     const selected = matches[0];

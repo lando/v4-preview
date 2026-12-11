@@ -8,8 +8,10 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Clock, Effect, Exit, Option, Ref, Result, Semaphore } from "effect";
+import { Effect, Exit, Option, Ref, Result, Semaphore } from "effect";
 import { catalogCandidate, catalogDatabase } from "../operations/database-convergence/catalog.ts";
+import { makeCredentialClock } from "../operations/database-convergence/credential-clock.ts";
+import { readinessSupervisorBudgetMs } from "../operations/service-readiness-budget.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   attemptActivationCredential,
@@ -169,9 +171,22 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
     createdVolumes: ApplyResult["createdVolumes"],
     phase: CredentialPhase,
   ) {
+    const budgetMs = Math.min(yield* Ref.get(remaining), credentialBudgetMs(desired.family));
+    const clock = yield* makeCredentialClock({
+      budgetMs,
+      startupBudgetMs: readinessSupervisorBudgetMs(service),
+    });
+    // New early attempts share one active-work budget of post-answer time, so a cold wait for a
+    // sibling database cannot starve this one. Residual attempts run after apply and charge nothing.
+    const charge =
+      phase.kind === "inline"
+        ? Effect.flatMap(clock.chargedMs, (spent) =>
+            Ref.update(remaining, (value) => Math.max(0, value - spent)),
+          )
+        : Effect.void;
     return yield* boundCredentialAttempt({
       providerId: provider.id,
-      budgetMs: Math.min(yield* Ref.get(remaining), credentialBudgetMs(desired.family)),
+      clock,
       work: Effect.fnUntraced(function* (mutationEvidence) {
         const catalog =
           phase.kind === "observe-only"
@@ -208,6 +223,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           desired,
           retained,
           mutationEvidence,
+          clock,
           ...(previous?.family === desired.family ? { previous } : {}),
           ...admission,
           ...(createdVolumes === undefined ? {} : { createdVolumes }),
@@ -215,7 +231,11 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           onAdminSeedUnavailable,
         });
       }),
-    }).pipe(Effect.provideService(StateStore, store), Effect.provideService(RedactionService, redactor));
+    }).pipe(
+      Effect.provideService(StateStore, store),
+      Effect.provideService(RedactionService, redactor),
+      Effect.ensuring(charge),
+    );
   });
   const continueHealthyDependency: HealthyContinuation = (dependency) =>
     earlySlot.withPermit(
@@ -225,18 +245,10 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
         if (entry === undefined) {
           const target = targets.get(dependency.dependency);
           if (target === undefined || !target.isCatalogCandidate()) return undefined;
-          const start = yield* Clock.monotonicTimeNanos;
           result = yield* attempt(target, dependency.createdVolumes, {
             kind: "inline",
             containerId: dependency.containerId,
-          }).pipe(
-            Effect.onExit(settle(dependency.dependency)),
-            Effect.ensuring(
-              Effect.flatMap(Clock.monotonicTimeNanos, (end) =>
-                Ref.update(remaining, (ms) => Math.max(0, ms - Number(end - start) / 1_000_000)),
-              ),
-            ),
-          );
+          }).pipe(Effect.onExit(settle(dependency.dependency)));
           yield* Ref.update(early, (map) =>
             new Map(map).set(dependency.dependency, {
               containerId: dependency.containerId,
