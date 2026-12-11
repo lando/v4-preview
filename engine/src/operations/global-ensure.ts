@@ -458,6 +458,8 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
     const preparedOverlays = yield* prepareDebuggerOverlay(realizedPlan);
     const builtPlan = yield* withBuildProvider((yield* BuildOrchestrator).build(realizedPlan), provider);
     const removableDisabled = yield* removableDisabledGlobalIds(provider, prior, disabledIds);
+    const shrinkRecord =
+      prior !== undefined && [...removableDisabled].some((id) => Object.hasOwn(prior.services, id));
     const finalPlan = yield* mergeGlobalRecordedPlan(builtPlan, prior, removableDisabled);
     const applied = yield* applyActivation({
       provider,
@@ -467,6 +469,7 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
       ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
       certificates,
       reconcile: false,
+      ...(shrinkRecord ? { complete: true } : {}),
       recordedPlan: finalPlan,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(replacement === undefined

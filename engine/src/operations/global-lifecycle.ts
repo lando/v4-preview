@@ -237,6 +237,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     readonly previousPlan?: AppPlan;
     readonly volumeBaseline?: AppPlan;
     readonly disabledIds?: ReadonlySet<string>;
+    readonly shrinkRecord?: boolean;
     readonly routeExcludedIds?: ReadonlySet<string>;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
   },
@@ -281,7 +282,10 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
               ...apply.options,
               environment: session,
               ...(apply.options.reconcile === true || apply.recordedPlan !== undefined
-                ? { recordedPlan: nextRecorded }
+                ? {
+                    recordedPlan: nextRecorded,
+                    ...(apply.shrinkRecord === true ? { complete: true } : {}),
+                  }
                 : {}),
               completionPlan: nextRecorded,
               ...(apply.replacement === undefined
@@ -474,21 +478,20 @@ export const globalStart = Effect.fn("GlobalStart.start")(
             : [...disabledIds].filter(
                 (id) => Object.hasOwn(prior.services, id) && !removableDisabledIds.has(id),
               );
+        const droppedFromPrior =
+          prior === undefined
+            ? new Set<string>()
+            : new Set([...removableDisabledIds].filter((id) => Object.hasOwn(prior.services, id)));
         const recordedPlanOptions =
           prior === undefined
             ? {}
-            : options.services?.length
-              ? { recordedPlan: prior, disabledIds: removableDisabledIds }
-              : uncleanedDisabled.length > 0
-                ? {
-                    recordedPlan: prior,
-                    disabledIds: new Set(
-                      Object.keys(prior.services).filter(
-                        (id) => !uncleanedDisabled.includes(id) && !finalSelected.has(id),
-                      ),
-                    ),
-                  }
-                : {};
+            : options.services?.length || uncleanedDisabled.length > 0 || droppedFromPrior.size > 0
+              ? {
+                  recordedPlan: prior,
+                  disabledIds: droppedFromPrior,
+                  ...(droppedFromPrior.size > 0 ? { shrinkRecord: true } : {}),
+                }
+              : {};
         yield* requireSelectableGlobalRouter(loaded.plan, finalSelected);
         const applied = yield* applyGlobalServiceGroups(
           loaded.plan,
