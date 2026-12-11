@@ -570,8 +570,9 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
         });
         const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
         // `withGlobalMutation` stays held across rebuild, so checking exclusive admission locks
-        // before teardown and again before apply blocks concurrent consumer activations while
-        // still letting pre-rebuild and build hooks run nested policy changes cleanly.
+        // before teardown guarantees no already-admitted consumer is mid-activation, while any
+        // new consumer blocks on `withGlobalMutation` until rebuild completes and pre-rebuild /
+        // build hooks can still run nested policy changes cleanly.
         yield* withExclusiveGlobalServiceMutation(
           "rebuild",
           rebuildServiceNames,
@@ -592,7 +593,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
             ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
             routeExcludedIds: disabledIds,
             preparedOverlays,
-            beforeApply: withExclusiveGlobalServiceMutation("rebuild", rebuildServiceNames, verifyPolicy),
+            beforeApply: verifyPolicy,
             options: {
               reconcile: true,
               complete: true,
