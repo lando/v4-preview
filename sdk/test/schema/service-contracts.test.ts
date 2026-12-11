@@ -78,7 +78,9 @@ test.each([
   { handledServiceFields: [] },
   { handledServiceFields: ["webroot"] },
   { handledServiceFields: ["consolePort"] },
-  { handledServiceFields: ["webroot", "consolePort"] },
+  { handledServiceFields: ["allowOverride"] },
+  { handledServiceFields: ["framework"] },
+  { handledServiceFields: ["webroot", "consolePort", "allowOverride", "framework"] },
 ])("decodes successful effective field claims %j", ({ handledServiceFields }) => {
   // Given / When
   const result = Schema.decodeUnknownSync(ServiceFeatureValidationResult)({ handledServiceFields });

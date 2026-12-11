@@ -38,7 +38,6 @@ const expected = {
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      framework: "laravel",
       uploadDirs: ["storage"],
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
@@ -128,7 +127,6 @@ describe("Laravel deterministic decomposition", () => {
         },
         worker: {
           type: "php:{{ recipe.php }}",
-          framework: "laravel",
           via: "cli",
           command: "php artisan queue:work",
           restart: "unless-stopped",

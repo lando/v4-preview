@@ -6,7 +6,7 @@ import { DEFAULT_LANDOFILE_LOAD_POLICY } from "@lando/landofile/load-expression-
 import { loadLandofileFile } from "@lando/landofile/service";
 import { ConfigExpressionError } from "@lando/sdk/errors";
 import { AbsolutePath, type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
-import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { PluginRegistry, type ServiceFeatureDefinition, type ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import { effectiveToolingForPlan, internalToolingNamesForPlan } from "../../src/planner/effective-tooling.ts";
@@ -14,6 +14,14 @@ import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { planApp } from "../plan-app.ts";
 import { withAppRoot, withInternalToolingTasks } from "../provenance-support.ts";
+
+const frameworkFeature: ServiceFeatureDefinition = {
+  id: "expression-database.framework",
+  schema: Schema.Unknown,
+  priority: 600,
+  validateEffective: () => Effect.succeed({ handledServiceFields: ["framework"] }),
+  apply: () => Effect.void,
+};
 
 const serviceType: ServiceType = {
   id: "expression-database",
@@ -27,7 +35,7 @@ const serviceType: ServiceType = {
         ...input.service,
         environment: { ...input.service.environment, FRAMEWORK: String(input.service.framework) },
       },
-      features: [],
+      features: [{ id: frameworkFeature.id }],
     }),
 };
 
@@ -35,7 +43,12 @@ const plan = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const registry = yield* PluginRegistry;
   return yield* planApp(
     { landofile, providerCapabilities: TestRuntimeProvider.capabilities },
-    Layer.succeed(PluginRegistry, { ...registry, loadServiceType: () => Effect.succeed(serviceType) }),
+    Layer.succeed(PluginRegistry, {
+      ...registry,
+      loadServiceType: () => Effect.succeed(serviceType),
+      loadServiceFeature: (id) =>
+        id === frameworkFeature.id ? Effect.succeed(frameworkFeature) : registry.loadServiceFeature(id),
+    }),
   );
 }, Effect.provide(PluginRegistryLayer.layer));
 

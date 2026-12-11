@@ -38,7 +38,6 @@ const authoring = {
     },
     appserver: {
       type: "php:{{ recipe.php }}",
-      framework: "none",
       via: "fpm",
       webroot: ".",
       depends_on: ["database"],

@@ -22,7 +22,6 @@ const decomposer = lampDecomposer({
 const expectedServices = {
   appserver: {
     type: "php:{{ recipe.php }}",
-    framework: "none",
     allowOverride: true,
     webroot: "{{ recipe.webroot }}",
     composer: "{{ recipe.composer }}",

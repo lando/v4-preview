@@ -25,7 +25,6 @@ const expected = {
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      framework: "symfony",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       allowOverride: true,
