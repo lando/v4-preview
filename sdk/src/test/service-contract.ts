@@ -545,11 +545,21 @@ export interface AppFeatureContractService {
   readonly connection?: DatabaseConnection;
 }
 
+/**
+ * What an app feature does with the seeded services:
+ * - `contributes`: activation and selection match, and apply mutates a selected draft, queues a
+ *   clone, or the feature declares an endpoint.
+ * - `inactive`: activation matches no seeded service, so planning never applies the feature.
+ * - `active-no-op`: activation and selection match, but the feature contributes nothing.
+ */
+export type AppFeatureContractOutcome = "contributes" | "inactive" | "active-no-op";
+
 /** Input the app-feature contract uses to execute a single app feature. */
 export interface AppFeatureContractHarness {
   readonly feature: AppFeatureDefinition;
   readonly services: ReadonlyArray<AppFeatureContractService>;
-  readonly expectNoActivation?: boolean;
+  /** Defaults to `contributes`. */
+  readonly outcome?: AppFeatureContractOutcome;
   readonly appName?: string;
   readonly appRoot?: string;
   readonly config?: Readonly<Record<string, unknown>>;
@@ -694,12 +704,20 @@ const makeRecordingAppFeatureContext = (
   return { context: proxiedContext, records, selectedNames, conflicts, forbiddenReads, clones };
 };
 
+/** Selected services in order, with whether apply mutated each and the environment it left. */
+const selectedMutations = (run: ReturnType<typeof makeRecordingAppFeatureContext>) =>
+  run.selectedNames.map((name) => {
+    const record = run.records.get(name);
+    return { name, mutated: record?.mutated === true, env: Object.fromEntries(record?.env ?? []) };
+  });
+
 /**
  * Run the app-feature contract: a feature exposes a stable id/priority/apply
  * hook; its `apply` selects service drafts through the published selector
  * surface, mutates each selected draft idempotently (a divergent write is a
  * conflict), never inspects provider capabilities, and surfaces its
- * `requires.globalServices` declarations.
+ * `requires.globalServices` declarations. `outcome` states what the seeded
+ * services must make the feature do.
  */
 export const runAppFeatureContract = Effect.fnUntraced(function* (
   input: AppFeatureContractHarness,
@@ -724,12 +742,17 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     globalServices,
   );
 
-  const activatedServices = input.services.filter((service) => matchesActivation(feature, service));
-  const expectNoActivation =
-    input.expectNoActivation === true ||
-    (feature.activatedBy !== undefined && activatedServices.length === 0);
+  const outcome = input.outcome ?? "contributes";
+  const activatedServices = input.services
+    .filter((service) => matchesActivation(feature, service))
+    .map((service) => service.serviceName);
 
-  if (expectNoActivation) {
+  if (outcome === "inactive") {
+    yield* requireAppFeature(
+      activatedServices.length === 0,
+      "app feature activation matches no seeded service",
+      { activatedBy: feature.activatedBy, activatedServices },
+    );
     const { context, records, selectedNames, forbiddenReads, clones } = makeRecordingAppFeatureContext(
       input,
       { forceNoSelection: true },
@@ -757,13 +780,13 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
   }
 
   yield* requireAppFeature(
-    feature.activatedBy === undefined || activatedServices.length > 0,
+    activatedServices.length > 0,
     "app feature activation matches at least one seeded service",
     { activatedBy: feature.activatedBy },
   );
 
-  const { context, records, selectedNames, conflicts, forbiddenReads, clones } =
-    makeRecordingAppFeatureContext(input);
+  const first = makeRecordingAppFeatureContext(input);
+  const { context, selectedNames, conflicts, forbiddenReads, clones } = first;
   const declarations = yield* appEndpointDeclarations(feature, context);
 
   yield* requireAppFeature(
@@ -810,16 +833,40 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     "app feature clone requests are replay-safe",
     { first: clones, second: replay.clones },
   );
-
-  const mutatedSelected = selectedNames.some((name) => records.get(name)?.mutated === true);
+  const firstMutations = selectedMutations(first);
+  const replayMutations = selectedMutations(replay);
   yield* requireAppFeature(
-    selectedNames.length === 0 ||
-      mutatedSelected ||
-      clones.length > 0 ||
-      Object.values(declarations).some((endpoints) => endpoints.length > 0),
-    "app feature mutates at least one selected service draft or queues a clone",
-    { selectedNames, clones },
+    canonicalJson(firstMutations) === canonicalJson(replayMutations),
+    "app feature service mutations are replay-safe",
+    { first: firstMutations, second: replayMutations },
   );
+
+  // Declarations are proven deterministic and replay matches the first pass, so the first pass
+  // stands for both.
+  const contributes =
+    Object.values(declarations).some((endpoints) => endpoints.length > 0) ||
+    firstMutations.some((service) => service.mutated) ||
+    clones.length > 0;
+
+  switch (outcome) {
+    case "contributes":
+      yield* requireAppFeature(
+        contributes,
+        "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
+        { selectedNames, clones },
+      );
+      break;
+    case "active-no-op":
+      yield* requireAppFeature(!contributes, "active no-op feature makes no contributions", {
+        selectedNames,
+        declarations,
+        mutations: firstMutations,
+        clones,
+      });
+      break;
+    default:
+      outcome satisfies never;
+  }
 
   input.onRecordedClones?.(clones);
 });

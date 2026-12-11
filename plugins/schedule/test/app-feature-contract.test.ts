@@ -36,8 +36,7 @@ describe("schedule catalog × app-feature contract suite", () => {
   });
 
   test("an app with no scheduled service queues no clone", async () => {
-    // Given a selected service with no schedule. schedule.compile only mutates by
-    // cloning, so the contract's no-op path is the only legal shape for this app.
+    // Given an active, selected service with no schedule, there is nothing to clone.
     const recorded: Array<ClonedServiceRequest> = [];
 
     // When / Then
@@ -46,7 +45,7 @@ describe("schedule catalog × app-feature contract suite", () => {
         runAppFeatureContract({
           feature: scheduleCompileFeature,
           services: [{ serviceName: "web", serviceType: "php" }],
-          expectNoActivation: true,
+          outcome: "active-no-op",
           onRecordedClones: (clones) => recorded.push(...clones),
         }),
       ),

@@ -150,6 +150,108 @@ describe("runAppFeatureContract", () => {
     expect(result._tag).toBe("Success");
   });
 
+  test.each([{}, { php: [] }] as const)(
+    "accepts an expected active no-op with empty declarations %j",
+    async (declarations) => {
+      // Given an active feature that selects php but has nothing to contribute
+      const feature: AppFeatureDefinition = {
+        id: "conditional",
+        priority: 100,
+        activatedBy: { services: { type: "php" } },
+        selectors: { types: ["php"] },
+        declareEndpoints: () => Effect.succeed(declarations),
+        apply: () => Effect.void,
+      };
+      // When / Then
+      expect(
+        await Effect.runPromiseExit(runAppFeatureContract({ feature, services, outcome: "active-no-op" })),
+      ).toMatchObject({ _tag: "Success" });
+      await expectAppFeatureFailure(
+        { feature, services },
+        "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
+      );
+      await expectAppFeatureFailure(
+        { feature, services: [{ serviceName: "node", serviceType: "node" }], outcome: "active-no-op" },
+        "app feature activation matches at least one seeded service",
+      );
+    },
+  );
+
+  test("rejects contributions in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-contribution",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("X", "1"))),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "active-no-op" },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects an endpoint-only contribution in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-endpoint",
+      priority: 100,
+      selectors: { types: ["php"] },
+      declareEndpoints: () => Effect.succeed({ php: [{ kind: "internal", protocol: "http", port: 8080 }] }),
+      apply: () => Effect.void,
+    };
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "active-no-op" },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects a clone contribution in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-clone",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => ctx.addClonedService({ from: "php", name: "php-companion", command: ["true"] })),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "active-no-op" },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects an active no-op that mutates only on replay", async () => {
+    let calls = 0;
+    const feature: AppFeatureDefinition = {
+      id: "unstable-no-op",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          if (++calls === 2) ctx.forEachSelected((service) => service.addEnv("X", "1"));
+        }),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "active-no-op" },
+      "app feature service mutations are replay-safe",
+    );
+  });
+
+  test("rejects service mutations that change on replay", async () => {
+    // Given a feature whose environment value changes each time it is applied
+    let calls = 0;
+    const feature: AppFeatureDefinition = {
+      id: "drifting-env",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          calls += 1;
+          ctx.forEachSelected((service) => service.addEnv("X", String(calls)));
+        }),
+    };
+    // When / Then
+    await expectAppFeatureFailure({ feature, services }, "app feature service mutations are replay-safe");
+  });
+
   test("rejects unstable app endpoint declarations", async () => {
     // Given
     let port = 8080;
@@ -268,10 +370,29 @@ describe("runAppFeatureContract", () => {
     };
 
     const result = await Effect.runPromiseExit(
-      runAppFeatureContract({ feature: inactive, services, expectNoActivation: true }),
+      runAppFeatureContract({ feature: inactive, services, outcome: "inactive" }),
     );
 
     expect(result._tag).toBe("Success");
+    await expectAppFeatureFailure(
+      { feature: inactive, services },
+      "app feature activation matches at least one seeded service",
+    );
+  });
+
+  test("rejects an expected inactive outcome when activation matches a seeded service", async () => {
+    // Given a feature with no trigger, which every seeded service activates
+    const feature: AppFeatureDefinition = {
+      id: "always-active",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: () => Effect.void,
+    };
+    // When / Then
+    await expectAppFeatureFailure(
+      { feature, services, outcome: "inactive" },
+      "app feature activation matches no seeded service",
+    );
   });
 
   test("fails when inactive feature declares malformed global service requirements", async () => {
@@ -285,7 +406,7 @@ describe("runAppFeatureContract", () => {
     } as unknown as AppFeatureDefinition;
 
     await expectAppFeatureFailure(
-      { feature: inactive, services, expectNoActivation: true },
+      { feature: inactive, services, outcome: "inactive" },
       "app feature requires.globalServices entries are non-empty ids",
     );
   });
