@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus } from "@lando/sdk/test";
-import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import {
+  PLAIN_YAML_POLICY,
+  isYamlPlainSafe,
+  quoteYamlScalar,
+  readYamlDocument,
+  yamlDocumentValue,
+  yamlMappingKeyText,
+  yamlScalarText,
+} from "@lando/sdk/yaml";
 import { Arbitrary, Effect, Schema } from "effect";
 import { parse } from "yaml";
 
@@ -127,35 +135,68 @@ test("yamlMappingKeyText quotes ambiguous and non-allowlisted keys", () => {
   for (const key of plain) expect(yamlMappingKeyText(key, "")).toBe(key);
 });
 
-test("generated ordinary YAML keys and scalar values round-trip", async () => {
-  // Construct bounded, well-formed strings without discarding generated cases.
+test("generated well-formed YAML keys and scalar values round-trip across readers", async () => {
   const fragment = Arbitrary.schema(
-    Schema.Literals(["a", "blue", " ", "7", "true", "null", "é", "日本", "🌿", "-", "_", ".", '"', "\\"]),
+    Schema.Literals([
+      ...yamlRoundTripCorpus,
+      ...":?#[]{},&*!|>'\"\\%@`~- \t\n\r\0\u007f\u0085\u00a0\u2028\u2029\ufeff",
+      "0o7",
+      "0b1",
+      "1:30",
+      "e0",
+      "<<",
+      "é",
+      "日本",
+      "🌿",
+      "__proto__",
+    ]),
   );
-  const string = Arbitrary.map(Arbitrary.array(fragment, { maxLength: 6 }), (parts) => parts.join(""));
+  const ordinary = Arbitrary.schema(Schema.String).pipe(Arbitrary.map((value) => value.toWellFormed()));
+  const adversarial = Arbitrary.array(fragment, { maxLength: 5 }).pipe(
+    Arbitrary.map((parts) => parts.join("")),
+  );
+  const string = Arbitrary.schema(Schema.Boolean).pipe(
+    Arbitrary.flatMap((special) => (special ? adversarial : ordinary)),
+  );
+  const readers = [
+    { name: "YAML 1.2", read: (doc: string): unknown => parse(doc, { version: "1.2", uniqueKeys: false }) },
+    { name: "YAML 1.1", read: (doc: string): unknown => parse(doc, { version: "1.1", uniqueKeys: false }) },
+    { name: "Bun.YAML", read: (doc: string): unknown => Bun.YAML.parse(doc) },
+    { name: "Lando", read: (doc: string) => yamlDocumentValue(readYamlDocument(doc, PLAIN_YAML_POLICY)) },
+  ];
   const result = await Effect.runPromise(
     Arbitrary.checkEffect(
       Arbitrary.all([string, string]),
-      ([key, value]) => {
-        try {
-          const text = yamlScalarText(value);
-          return (
-            JSON.stringify(Bun.YAML.parse(`k: ${text}`)) === JSON.stringify({ k: value }) &&
-            JSON.stringify(Bun.YAML.parse(`- ${text}`)) === JSON.stringify([value]) &&
-            JSON.stringify(Bun.YAML.parse(`${yamlMappingKeyText(key, "")}: ${text}`)) ===
-              JSON.stringify(Object.fromEntries([[key, value]]))
-          );
-        } catch {
-          // Return a falsification so the property runner can shrink a serializer failure.
-          return false;
-        }
-      },
+      ([key, value]) =>
+        Effect.try({
+          try: () => {
+            const text = yamlScalarText(value);
+            for (const { name, read } of readers) {
+              const assertRead = (doc: string, expected: unknown) =>
+                expect(read(doc), `${name}: ${doc}`).toStrictEqual(expected);
+              const assertEntries = (doc: string) => {
+                const parsed = read(doc);
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+                  throw new Error(`${name}: expected mapping for ${doc}`);
+                expect(Object.entries(parsed), `${name}: ${doc}`).toStrictEqual([[key, value]]);
+              };
+              assertRead(`k: ${text}\n`, { k: value });
+              assertRead(
+                name === "Lando" ? `k:\n  - ${text}\n` : `- ${text}\n`,
+                name === "Lando" ? { k: [value] } : [value],
+              );
+              // Bun.YAML has a known quoted merge-key limitation (#3286).
+              if (name === "Bun.YAML" && key === "<<") continue;
+              assertEntries(`${yamlMappingKeyText(key, "")}: ${text}\n`);
+              if (name !== "Lando") assertEntries(`{${yamlMappingKeyText(key, "", "flow")}: ${text}}`);
+            }
+            return true;
+          },
+          catch: (error) => (error instanceof Error ? error.message : String(error)),
+        }),
       { seed: 2601, runs: 3000, concurrency: 1 },
     ),
   );
-  expect(result._tag, Arbitrary.formatCheckFailure(result)).toBe("Passed");
-  if (result._tag === "Passed") {
-    expect(result.runs).toBe(3000);
-    expect(result.discards).toBe(0);
-  }
+  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+  expect(result).toMatchObject({ runs: 3000, discards: 0 });
 });

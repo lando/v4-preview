@@ -25,43 +25,140 @@ describe("canonicalJson", () => {
     );
   });
 
-  test("generated ordinary JSON records have canonical ordering and round-trip", async () => {
+  test("canonicalJson is key-order independent, UTF-16 sorted, and round-trip idempotent for generated JSON", async () => {
+    type Tree =
+      | string
+      | number
+      | boolean
+      | null
+      | undefined
+      | { readonly kind: "array"; readonly items: readonly Tree[] }
+      | { readonly kind: "object"; readonly entries: readonly (readonly [string, Tree])[] };
     const leaf = Arbitrary.schema(
       Schema.Union([
-        Schema.Literals(["alpha", "two words", "é", "日本", "🌿", 0, 1, -1, 42, true, false]),
+        Schema.String,
+        Schema.Finite,
+        Schema.Boolean,
         Schema.Null,
+        Schema.Undefined,
+        Schema.Literals([
+          -0,
+          0,
+          1.5,
+          1e21,
+          1e-7,
+          Number.MAX_SAFE_INTEGER,
+          Number.MIN_SAFE_INTEGER,
+          "alpha",
+          "é",
+          "日本",
+          "🌿",
+          '"\\\\',
+        ]),
       ]),
     );
-    const items = Arbitrary.array(leaf, { minLength: 1, maxLength: 5 });
+    const key = Arbitrary.schema(
+      Schema.Union([
+        Schema.String,
+        Schema.Literals([
+          "",
+          "a",
+          "B",
+          "z",
+          "0",
+          "2",
+          "10",
+          "é",
+          "日本",
+          "🌿",
+          '"',
+          "\\",
+          "\n",
+          "\0",
+          "__proto__",
+        ]),
+      ]),
+    );
+    const tree = (depth: number): Arbitrary.Arbitrary<Tree> => {
+      if (depth === 0) return leaf;
+      const child = tree(depth - 1);
+      const array = Arbitrary.array(child, { maxLength: 4 }).pipe(
+        Arbitrary.map((items): Tree => ({ kind: "array", items })),
+      );
+      const object = Arbitrary.array(Arbitrary.all([key, child]), { maxLength: 5 }).pipe(
+        Arbitrary.map((entries): Tree => ({ kind: "object", entries })),
+      );
+      return Arbitrary.schema(Schema.Literals(["leaf", "array", "object"])).pipe(
+        Arbitrary.flatMap((kind): Arbitrary.Arbitrary<Tree> => ({ leaf, array, object })[kind]),
+      );
+    };
+    const materialize = (value: Tree, order: "forward" | "reversed" | "rotated"): unknown => {
+      if (value === null || typeof value !== "object") return value;
+      switch (value.kind) {
+        case "array":
+          return value.items.map((item) => materialize(item, order));
+        case "object": {
+          const entries = [...new Map(value.entries)];
+          switch (order) {
+            case "forward":
+              break;
+            case "reversed":
+              entries.reverse();
+              break;
+            case "rotated":
+              entries.push(...entries.splice(0, 1));
+              break;
+            default:
+              return order satisfies never;
+          }
+          const record: Record<string, unknown> = Object.create(null);
+          for (const [key, item] of entries) record[key] = materialize(item, order);
+          return record;
+        }
+        default:
+          return value satisfies never;
+      }
+    };
     const result = await Effect.runPromise(
       Arbitrary.checkEffect(
-        Arbitrary.all([leaf, leaf, leaf, leaf, items]),
-        ([ten, two, a, z, generatedItems]) => {
-          // Distinguishable endpoints make reordered arrays observable even when generated items repeat.
-          const sequence = ["first", ...generatedItems, "last"];
-          const forward = { meta: { z, a }, items: sequence, "2": two, "10": ten };
-          const reverse = { "10": ten, "2": two, items: sequence, meta: { a, z } };
-          // Spell out the expected key order instead of reproducing the production sorting algorithm.
-          const expected = `{"10":${JSON.stringify(ten)},"2":${JSON.stringify(two)},"items":${JSON.stringify(sequence)},"meta":{"a":${JSON.stringify(a)},"z":${JSON.stringify(z)}}}`;
-          try {
-            const actual = canonicalJson(forward);
-            return (
-              actual === expected &&
-              canonicalJson(reverse) === expected &&
-              canonicalJson(JSON.parse(actual)) === expected
-            );
-          } catch {
-            return false;
-          }
-        },
+        tree(2),
+        (value) =>
+          Effect.try({
+            try: () => {
+              const forward = materialize(value, "forward");
+              const text = canonicalJson(forward);
+              expect(canonicalJson(materialize(value, "reversed")), "reversed insertion order").toBe(text);
+              expect(canonicalJson(materialize(value, "rotated")), "rotated insertion order").toBe(text);
+              const parsed: unknown = JSON.parse(text);
+              // Scan tokens in wire order; JSON.parse would reorder integer-like keys.
+              const previous: (string | undefined)[] = [];
+              let consumed = 0;
+              for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^{}[\]:,"\s]+/gy)) {
+                consumed += token.length;
+                if (token === "{") previous.push(undefined);
+                else if (token === "}") previous.pop();
+                else if (token.startsWith('"') && text[consumed] === ":") {
+                  const key: string = JSON.parse(token);
+                  const prevKey = previous.at(-1);
+                  expect(prevKey === undefined || prevKey < key, `UTF-16 key order: ${text}`).toBe(true);
+                  previous[previous.length - 1] = key;
+                }
+              }
+              expect(consumed, `compact JSON: ${text}`).toBe(text.length);
+              expect(
+                Bun.deepEquals(parsed, JSON.parse(JSON.stringify(forward) ?? "null"), true),
+                "JSON semantics",
+              ).toBe(true);
+              expect(canonicalJson(parsed), "round-trip idempotence").toBe(text);
+              return true;
+            },
+            catch: (error) => (error instanceof Error ? error.message : String(error)),
+          }),
         { seed: 2602, runs: 3000, concurrency: 1 },
       ),
     );
-    expect(result._tag, Arbitrary.formatCheckFailure(result)).toBe("Passed");
-    if (result._tag === "Passed") {
-      expect(result.runs).toBe(3000);
-      expect(result.discards).toBe(0);
-    }
+    expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+    expect(result).toMatchObject({ runs: 3000, discards: 0 });
   });
 
   test("omits undefined properties and nulls undefined array slots", () => {
