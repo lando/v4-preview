@@ -271,25 +271,42 @@ export const reloadAppTarget = (
 
 /**
  * The desired target an operation runs in place of an applied record. The Landofile at the
- * record's pinned root is planned again, and a file that now describes another app is refused:
- * a rename is a new app, not a superseded realization. A changed provider is not an identity
- * mismatch; placement owns that refusal and its `AppPlacementError` remediation.
+ * record's pinned root is planned again, and a file that now describes another app or a root
+ * that now resolves to another directory is refused: a rename or retargeted path is a new
+ * app location, not a superseded realization. A changed provider is not an identity mismatch;
+ * placement owns that refusal and its `AppPlacementError` remediation.
+ *
+ * `capabilities` selects what the replan may consult: activation runs live, while tooling uses
+ * the same offline mode ordinary tooling planning uses so a host-only task needs no provider.
  */
 export const reloadAppliedTargetAsDesired = (
   target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
+  capabilities: PlanCapabilitySource,
 ) =>
-  reloadAppTarget(target, { readOnly: false, capabilities: "live" }).pipe(
-    Effect.flatMap((reloaded) =>
-      reloaded.plan.id === target.plan.id
-        ? Effect.succeed(reloaded)
-        : Effect.fail(
-            new AppResolveError({
-              reason: "mismatch",
-              detail: "app-identity",
-              message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
-              remediation:
-                "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
-            }),
-          ),
-    ),
+  reloadAppTarget(target, { readOnly: false, capabilities }).pipe(
+    Effect.flatMap((reloaded) => {
+      if (reloaded.plan.id !== target.plan.id) {
+        return Effect.fail(
+          new AppResolveError({
+            reason: "mismatch",
+            detail: "app-identity",
+            message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
+            remediation:
+              "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
+          }),
+        );
+      }
+      if (reloaded.plan.root !== target.plan.root) {
+        return Effect.fail(
+          new AppResolveError({
+            reason: "mismatch",
+            detail: "canonical-root",
+            message: `The recorded app root ${target.plan.root} now resolves to ${reloaded.plan.root}.`,
+            remediation:
+              "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
+          }),
+        );
+      }
+      return Effect.succeed(reloaded);
+    }),
   );
