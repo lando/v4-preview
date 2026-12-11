@@ -4,7 +4,12 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
-import { AtomicCommitAborted, writeFileAtomic, writeFileAtomicScoped } from "@lando/state-store/atomic";
+import {
+  AtomicCommitAborted,
+  type CreatedFileIdentity,
+  writeFileAtomic,
+  writeFileAtomicScoped,
+} from "@lando/state-store/atomic";
 import { findRealpathAncestor } from "@lando/state-store/paths";
 import { Effect, Exit, Schema } from "effect";
 
@@ -289,92 +294,71 @@ export const createContainedFiles = Effect.fn("AtomicFileWrites.createContainedF
           ),
   });
 
-  const attemptedCreated: (typeof planned.items)[number][] = [];
-  const rollbackCreated = async () => {
-    for (const item of [...attemptedCreated].reverse()) {
-      try {
-        const current = await readSnapshot(item.abs, item.rel, "commit");
-        if (current.present && current.digest === item.digest) {
-          await unlink(item.abs);
-        }
-      } catch {
-        // Best-effort rollback; original commit failure stays primary.
-      }
-    }
-  };
-
-  yield* Effect.gen(function* () {
-    for (const item of planned.items) {
-      yield* Effect.tryPromise({
-        try: async () => {
-          await containTargetPath(canonicalRoot, item.rel, "commit");
-          await mkdir(dirname(item.abs), { recursive: true });
-          await containTargetPath(canonicalRoot, item.rel, "commit");
-        },
-        catch: (cause) =>
-          cause instanceof AtomicFileWriteError
-            ? cause
-            : failWrite(
-                "commit",
-                "io",
-                item.rel,
-                `Failed to prepare parent directory for ${item.rel}.`,
-                "Check destination permissions and retry.",
-                cause,
-              ),
-      });
-      attemptedCreated.push(item);
-      yield* writeFileAtomicScoped(item.abs, item.bytes, {
-        mode: item.mode,
-        createOnly: true,
-        beforeCommit: async () => {
-          await containTargetPath(canonicalRoot, item.rel, "commit");
-          for (const absent of planned.absentTargets) {
-            await containTargetPath(canonicalRoot, absent.rel, "commit");
-            if ((await lstatIfExists(absent.abs)) !== null) {
-              throw failWrite(
-                "commit",
-                "conflict",
-                absent.rel,
-                `File ${absent.rel} appeared before publication completed.`,
-                "Remove the conflicting file or choose another destination.",
-              );
-            }
-          }
-        },
-      }).pipe(
-        Effect.catch((cause) => {
-          if (cause instanceof AtomicFileWriteError) {
-            attemptedCreated.pop();
-            return Effect.fail(cause);
-          }
-          if (cause instanceof AtomicCommitAborted) {
-            attemptedCreated.pop();
-            return Effect.fail(
-              failWrite(
-                "commit",
-                "conflict",
-                item.rel,
-                `Target ${item.rel} appeared before publication completed.`,
-                "Inspect the existing file and retry in a clean directory.",
-                cause,
-              ),
-            );
-          }
-          return Effect.fail(
-            failWrite(
+  for (const item of planned.items) {
+    yield* Effect.tryPromise({
+      try: async () => {
+        await containTargetPath(canonicalRoot, item.rel, "commit");
+        await mkdir(dirname(item.abs), { recursive: true });
+        await containTargetPath(canonicalRoot, item.rel, "commit");
+      },
+      catch: (cause) =>
+        cause instanceof AtomicFileWriteError
+          ? cause
+          : failWrite(
               "commit",
               "io",
               item.rel,
-              `Failed to write ${item.rel}.`,
-              "Check destination permissions and free disk space, then retry.",
+              `Failed to prepare parent directory for ${item.rel}.`,
+              "Check destination permissions and retry.",
+              cause,
+            ),
+    });
+    yield* writeFileAtomicScoped(item.abs, item.bytes, {
+      mode: item.mode,
+      createOnly: true,
+      beforeCommit: async () => {
+        await containTargetPath(canonicalRoot, item.rel, "commit");
+        for (const absent of planned.absentTargets) {
+          await containTargetPath(canonicalRoot, absent.rel, "commit");
+          if ((await lstatIfExists(absent.abs)) !== null) {
+            throw failWrite(
+              "commit",
+              "conflict",
+              absent.rel,
+              `File ${absent.rel} appeared before publication completed.`,
+              "Remove the conflicting file or choose another destination.",
+            );
+          }
+        }
+      },
+    }).pipe(
+      Effect.catch((cause) => {
+        if (cause instanceof AtomicFileWriteError) return Effect.fail(cause);
+        if (cause instanceof AtomicCommitAborted) {
+          return Effect.fail(
+            failWrite(
+              "commit",
+              "conflict",
+              item.rel,
+              `Target ${item.rel} appeared before publication completed.`,
+              "Inspect the existing file and retry in a clean directory.",
               cause,
             ),
           );
-        }),
-      );
-    }
-  }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.promise(rollbackCreated) : Effect.void)));
+        }
+        return Effect.fail(
+          failWrite(
+            "commit",
+            "io",
+            item.rel,
+            `Failed to write ${item.rel}.`,
+            "Check destination permissions and free disk space, then retry.",
+            cause,
+          ),
+        );
+      }),
+    );
+  }
 
   const created = [...planned.items]
     .map(({ rel, digest, mode }) => ({ path: rel, digest, mode }))
@@ -548,7 +532,10 @@ export const applyCheckedFileWrites = Effect.fn("AtomicFileWrites.applyCheckedFi
     const backups: string[] = [];
     const written: string[] = [];
     const removed: string[] = [];
-    const committedWrites: (typeof plan.plannedWrites)[number][] = [];
+    const committedWrites: {
+      readonly op: (typeof plan.plannedWrites)[number];
+      identity?: CreatedFileIdentity;
+    }[] = [];
     const committedRemovals: (typeof plan.plannedRemovals)[number][] = [];
 
     const writeBackup = async (backup: {
@@ -584,31 +571,35 @@ export const applyCheckedFileWrites = Effect.fn("AtomicFileWrites.applyCheckedFi
       );
     };
 
-    const rollbackCommitted = async () => {
-      for (const op of [...committedRemovals].reverse()) {
-        try {
-          const current = await readSnapshot(op.abs, op.rel, "commit");
-          if (!current.present) {
-            await writeFileAtomic(op.abs, op.before.bytes, { mode: op.before.mode });
-          }
-        } catch {
-          // Best-effort rollback; original commit failure stays primary.
-        }
-      }
-      for (const op of [...committedWrites].reverse()) {
-        try {
-          const current = await readSnapshot(op.abs, op.rel, "commit");
-          if (!current.present || current.digest !== op.afterDigest) continue;
-          if (op.before.present) {
-            await writeFileAtomic(op.abs, op.before.bytes, { mode: op.before.mode });
-          } else {
-            await unlink(op.abs);
-          }
-        } catch {
-          // Best-effort rollback; original commit failure stays primary.
-        }
-      }
+    const matchesPublishedInode = async (path: string, id: CreatedFileIdentity): Promise<boolean> => {
+      const stat = await lstatIfExists(path);
+      if (stat === null) return false;
+      return stat.isFile() && !stat.isSymbolicLink() && stat.dev === id.dev && stat.ino === id.ino;
     };
+
+    const rollbackCommitted = Effect.gen(function* () {
+      for (const op of [...committedRemovals].reverse()) {
+        yield* writeFileAtomicScoped(op.abs, op.before.bytes, {
+          mode: op.before.mode,
+          createOnly: true,
+        }).pipe(Effect.ignore);
+      }
+      for (const { op, identity } of [...committedWrites].reverse()) {
+        if (identity === undefined) continue;
+        if (op.before.present) {
+          yield* writeFileAtomicScoped(op.abs, op.before.bytes, {
+            mode: op.before.mode,
+            beforeCommit: async () => {
+              if (!(await matchesPublishedInode(op.abs, identity))) throw new AtomicCommitAborted();
+            },
+          }).pipe(Effect.ignore);
+        } else {
+          yield* Effect.tryPromise(async () => {
+            if (await matchesPublishedInode(op.abs, identity)) await unlink(op.abs);
+          }).pipe(Effect.ignore);
+        }
+      }
+    });
 
     // Write every backup before mutating any target so recovery copies always exist on disk.
     for (const op of plan.plannedWrites) {
@@ -648,10 +639,14 @@ export const applyCheckedFileWrites = Effect.fn("AtomicFileWrites.applyCheckedFi
 
     yield* Effect.gen(function* () {
       for (const op of plan.plannedWrites) {
-        committedWrites.push(op);
+        const entry: { readonly op: typeof op; identity?: CreatedFileIdentity } = { op };
+        committedWrites.push(entry);
         yield* writeFileAtomicScoped(op.abs, op.bytes, {
           mode: op.mode,
           createOnly: !op.before.present,
+          onTempCreated: (_path, identity) => {
+            entry.identity = identity;
+          },
           beforeCommit: () => verifyCommitState(op.rel, op.abs, op.before),
         }).pipe(
           Effect.catch((cause) => {
@@ -697,7 +692,11 @@ export const applyCheckedFileWrites = Effect.fn("AtomicFileWrites.applyCheckedFi
               try {
                 await unlink(op.abs);
               } catch (cause) {
-                if (!isErrnoCode(cause, "ENOENT")) throw cause;
+                if (isErrnoCode(cause, "ENOENT")) {
+                  committedRemovals.pop();
+                } else {
+                  throw cause;
+                }
               }
               committedPaths.set(op.abs, { present: false });
               removed.push(op.rel);
@@ -716,9 +715,7 @@ export const applyCheckedFileWrites = Effect.fn("AtomicFileWrites.applyCheckedFi
           }),
         );
       }
-    }).pipe(
-      Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.promise(rollbackCommitted) : Effect.void)),
-    );
+    }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? rollbackCommitted : Effect.void)));
 
     return {
       written: written.sort(),

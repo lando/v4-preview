@@ -16,7 +16,7 @@ export const syncDirectory = async (path: string): Promise<void> => {
   }
 };
 
-interface CreatedFileIdentity {
+export interface CreatedFileIdentity {
   readonly dev: number;
   readonly ino: number;
 }
@@ -122,6 +122,7 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
     readonly syncFile?: (handle: FileHandle) => Promise<void>;
     readonly syncDirectory?: (path: string) => Promise<void>;
     readonly beforeCommit?: () => Promise<void>;
+    readonly onTempCreated?: (path: string, identity: CreatedFileIdentity) => void;
     readonly linkFile?: (from: string, to: string) => Promise<void>;
     readonly removeFile?: (path: string) => Promise<void>;
     /** Publish at an absent name; without hard links, check absence before rename. */
@@ -147,8 +148,9 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
         writeFileAtomic(path, content, {
           ...options,
           randomId: () => id,
-          onTempCreated: (_path, createdIdentity) => {
+          onTempCreated: (createdPath, createdIdentity) => {
             identity = createdIdentity;
+            options.onTempCreated?.(createdPath, createdIdentity);
           },
           renameFile: async (from, to) => {
             if (options.createOnly) {
