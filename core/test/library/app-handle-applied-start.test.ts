@@ -141,6 +141,47 @@ describe("app handle start from applied state", () => {
     });
   }, 30_000);
 
+  test("refuses to start when the Landofile renames the applied app", async () => {
+    await withAppRoot(async (root) => {
+      const file = join(root, ".lando.yml");
+      const marker = join(root, "marker");
+      const provider = makeScenarioProvider();
+      await Bun.write(file, landofile("compose", marker));
+      await Effect.runPromise(startAndStop(root, provider));
+      await rename(file, `${file}.saved`);
+
+      const failure = await Effect.runPromise(
+        Effect.scoped(
+          openLandoRuntime({
+            cwd: root,
+            plugins: { policy: "bundled-only", layers: defaultLayers(provider) },
+          }).pipe(
+            Effect.flatMap((runtime) => runtime.app({ root: AbsolutePath.make(root) })),
+            Effect.flatMap((app) =>
+              Effect.gen(function* () {
+                // The handle holds applied state now, and the restored Landofile describes another app.
+                const applied = yield* app.plan;
+                expect("events" in applied).toBe(false);
+                yield* Effect.promise(() =>
+                  Bun.write(
+                    file,
+                    landofile("compose", marker).replace(`name: ${appName}`, `name: ${appName}-renamed`),
+                  ),
+                );
+                return yield* Effect.flip(app.start());
+              }),
+            ),
+          ),
+        ),
+      );
+
+      // Then a tagged app-resolution refusal, not a start under the new identity.
+      expect(failure._tag).toBe("AppResolveError");
+      expect(failure).toMatchObject({ reason: "mismatch" });
+      expect(await readFile(marker, "utf8")).toBe("started\n");
+    });
+  }, 30_000);
+
   test("fails before mutation when the Landofile cannot plan", async () => {
     await withAppRoot(async (root) => {
       const file = join(root, ".lando.yml");
