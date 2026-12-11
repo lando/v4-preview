@@ -1,61 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, realpath, rm, symlink, unlink } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 
-import rootManifest from "../../../package.json";
 import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "../../src/operations/plugin-scaffold";
 
-const repositoryRoot = resolve(import.meta.dirname, "../../..");
+const AUTHORING = {
+  devDependencies: {
+    "@lando/sdk": `file:./vendor/lando-sdk-${"a".repeat(64)}.tgz`,
+    effect: "4.2.1",
+    "@types/bun": "1.4.5",
+    typescript: "7.0.2",
+    "@types/node": "24.13.3",
+    "@typescript/typescript6": "6.0.2",
+  },
+  overrides: {
+    "@typescript/typescript6": { "@typescript/old": "npm:typescript@6.0.3" },
+  },
+} as const;
 
-const removeFixture = async (destination: string, links: readonly string[]): Promise<void> => {
-  // Unlink only the directory links created by this fixture before recursive cleanup.
-  // If removing a link fails, leave the fixture alone rather than risk traversing its target.
-  for (const link of links) {
-    await unlink(link).catch((error: unknown) => {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    });
-  }
-  await rm(destination, { recursive: true, force: true });
-};
+const scaffold = (destination: string, template: (typeof PLUGIN_NEW_TEMPLATE_IDS)[number]) =>
+  materializePluginScaffold({
+    name: "@lando/test-scaffold",
+    destination,
+    template,
+    cspace: "test",
+    description: "Scaffold test fixture",
+    authoring: AUTHORING,
+  });
 
 describe("plugin scaffold", () => {
-  test("fixture cleanup removes dependency links without deleting their targets", async () => {
-    const root = await mkdtemp(join(tmpdir(), "plugin-scaffold-cleanup-"));
-    const externalTarget = join(root, "disposable-dependency");
-    const destination = join(root, "project");
-    const dependencyLink = join(destination, "node_modules", "fixture-dependency");
-    const sentinel = join(externalTarget, "sentinel.txt");
-    const links: string[] = [];
-    try {
-      await mkdir(externalTarget);
-      await Bun.write(sentinel, "keep this dependency");
-      await mkdir(dirname(dependencyLink), { recursive: true });
-      await symlink(externalTarget, dependencyLink, "junction");
-      links.push(dependencyLink);
-      await removeFixture(destination, links);
-      expect(await Bun.file(sentinel).text()).toBe("keep this dependency");
-      await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await removeFixture(destination, links);
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test("fixture cleanup stops if a dependency link cannot be removed", async () => {
-    const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-cleanup-failure-"));
-    const directory = join(destination, "not-a-link");
-    const sentinel = join(directory, "sentinel.txt");
-    try {
-      await mkdir(directory);
-      await Bun.write(sentinel, "do not recurse");
-      await expect(removeFixture(destination, [directory])).rejects.toThrow();
-      expect(await Bun.file(sentinel).text()).toBe("do not recurse");
-    } finally {
-      await rm(destination, { recursive: true, force: true });
-    }
-  });
-
   test("writes a portable YAML description that matches the package manifest", async () => {
     const description = "a\u007f\u0085\u2028b";
     const destination = await mkdtemp(join(tmpdir(), "lando-portable-plugin-"));
@@ -66,6 +40,7 @@ describe("plugin scaffold", () => {
         template: "bare",
         cspace: "test",
         description,
+        authoring: AUTHORING,
       });
       const manifest = await Bun.file(join(destination, "plugin.yaml")).text();
       const pkg = await Bun.file(join(destination, "package.json")).json();
@@ -78,34 +53,51 @@ describe("plugin scaffold", () => {
   });
 
   for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
-    test(`generates a compiling Effect4 plugin with passing tests for ${template}`, async () => {
-      // Given: an external project with explicit local declaration dependencies, not ancestor workspace resolution.
+    test(`authors a self-contained package for ${template}`, async () => {
+      // Given: a new plugin destination with no dependency tree yet.
       const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-"));
-      const links: string[] = [];
       try {
         // When
-        const result = await materializePluginScaffold({
-          name: "@lando/test-scaffold",
-          destination,
-          template,
-          cspace: "test",
-          description: "Scaffold test fixture",
-        });
+        const result = await scaffold(destination, template);
 
-        // Then: compile and execute the generated plugin, not a source-text approximation.
+        // Then: the package declares only development pins, and every one names the kit.
         const packageJson = await Bun.file(join(destination, "package.json")).json();
-        expect(packageJson.devDependencies["@types/bun"]).toBeDefined();
-        for (const dependency of ["@lando/sdk", "effect", "@types/bun"]) {
-          const target = join(destination, "node_modules", dependency);
-          await mkdir(dirname(target), { recursive: true });
-          links.push(target);
-          await symlink(await realpath(join(repositoryRoot, "node_modules", dependency)), target, "junction");
-        }
+        expect(packageJson.dependencies).toBeUndefined();
+        expect(packageJson.devDependencies).toEqual(AUTHORING.devDependencies);
+        expect(packageJson.overrides).toEqual(AUTHORING.overrides);
+        expect(packageJson.scripts).toEqual({
+          test: "lando meta:plugin:test",
+          build: "lando meta:plugin:build",
+          link: "lando meta:plugin:link",
+          typecheck: "tsc -b",
+          clean: "rm -rf dist .tsbuildinfo",
+        });
+        expect(packageJson.landoPlugin).toMatchObject({
+          name: "@lando/test-scaffold",
+          api: 4,
+          entry: "./src/index.ts",
+          requires: { "@lando/core": "^4.0.0" },
+        });
         expect(await Bun.file(join(destination, "tsconfig.json")).json()).toMatchObject({
           compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },
           include: ["./src/**/*.ts", "./test/**/*.ts"],
         });
-        expect(packageJson.dependencies.effect).toBe(rootManifest.workspaces.catalog.effect);
+        expect(result.files).toEqual([
+          ".gitignore",
+          "README.md",
+          "package.json",
+          "plugin.yaml",
+          "src/config.ts",
+          "src/index.ts",
+          "src/service.ts",
+          "test/plugin.test.ts",
+          "tsconfig.json",
+        ]);
+        expect(await Bun.file(join(destination, ".gitignore")).text()).toBe(
+          "node_modules/\ndist/\n.tsbuildinfo\n",
+        );
+
+        // Then: the generated sources keep the documented Effect 4 shapes.
         const sources = (
           await Promise.all(
             result.files
@@ -133,41 +125,9 @@ describe("plugin scaffold", () => {
         ]) {
           expect(sources).not.toMatch(banned);
         }
-        expect(packageJson.devDependencies.typescript).toBe("^7.0.2");
-        const compiler = Bun.spawn(
-          [
-            process.execPath,
-            join(repositoryRoot, "node_modules/@typescript/native/bin/tsc"),
-            "-b",
-            "tsconfig.json",
-          ],
-          { cwd: destination, stdout: "pipe", stderr: "pipe" },
-        );
-        const [compileCode, compileOutput, compileErrors] = await Promise.all([
-          compiler.exited,
-          new Response(compiler.stdout).text(),
-          new Response(compiler.stderr).text(),
-        ]);
-        expect({ code: compileCode, stdout: compileOutput, stderr: compileErrors }).toEqual({
-          code: 0,
-          stdout: "",
-          stderr: "",
-        });
-        const runner = Bun.spawn([process.execPath, "test", "./test/plugin.test.ts"], {
-          cwd: destination,
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [testCode, testOutput, testErrors] = await Promise.all([
-          runner.exited,
-          new Response(runner.stdout).text(),
-          new Response(runner.stderr).text(),
-        ]);
-        expect({ code: testCode, output: `${testOutput}${testErrors}` }).toMatchObject({ code: 0 });
-        expect(`${testOutput}${testErrors}`).toContain("2 pass");
       } finally {
-        await removeFixture(destination, links);
+        await rm(destination, { recursive: true, force: true });
       }
-    }, 20_000);
+    });
   }
 });

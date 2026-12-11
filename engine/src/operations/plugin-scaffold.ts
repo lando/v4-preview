@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
 import { Schema } from "effect";
-import effectPackage from "effect/package.json";
 
 export const PLUGIN_NEW_TEMPLATE_IDS = [
   "service-type",
@@ -49,6 +48,10 @@ export interface PluginScaffoldInput {
   readonly template: PluginNewTemplateId;
   readonly cspace: string;
   readonly description: string;
+  readonly authoring: {
+    readonly devDependencies: Readonly<Record<string, string>>;
+    readonly overrides: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  };
 }
 
 const contributionForTemplate = (
@@ -97,14 +100,9 @@ const renderPackageJson = (input: PluginScaffoldInput): string => {
       keywords: ["lando", "lando-plugin", `lando-${input.template}`],
       lando: { manifest: "./plugin.yaml" },
       landoPlugin: manifest,
-      dependencies: {
-        "@lando/sdk": "^4.0.0",
-        effect: effectPackage.version,
-      },
-      devDependencies: {
-        "@types/bun": "^1.4.0",
-        typescript: "^7.0.2",
-      },
+      // Lando supplies its own SDK and Effect at runtime. These pins exist so the project
+      // typechecks, tests, and builds on its own, and nothing here is installed from a registry.
+      ...input.authoring,
       scripts: {
         test: "lando meta:plugin:test",
         build: "lando meta:plugin:build",
@@ -232,7 +230,7 @@ const renderTsconfig = (): string =>
   )}\n`;
 
 const renderReadme = (input: PluginScaffoldInput): string =>
-  `# ${input.name}\n\n${input.description}\n\nTemplate: \`${input.template}\`\nContribution namespace: \`${input.cspace}\`\n\n## Development\n\n- \`lando meta:plugin:test\` runs the plugin test suite.\n- \`lando meta:plugin:build\` builds publishable artifacts.\n- \`lando meta:plugin:link\` links this plugin into the local Lando plugin registry.\n`;
+  `# ${input.name}\n\n${input.description}\n\nTemplate: \`${input.template}\`\nContribution namespace: \`${input.cspace}\`\n\n## Development\n\n- \`lando bun run typecheck\` typechecks the plugin with Lando's own TypeScript.\n- \`lando meta:plugin:test\` runs the plugin test suite.\n- \`lando meta:plugin:build\` builds publishable artifacts.\n- \`lando meta:plugin:link\` links this plugin into the local Lando plugin registry.\n`;
 
 const renderFiles = (input: PluginScaffoldInput): Readonly<Record<string, string>> => ({
   "package.json": renderPackageJson(input),
@@ -243,6 +241,7 @@ const renderFiles = (input: PluginScaffoldInput): Readonly<Record<string, string
   "test/plugin.test.ts": renderTest(input.name),
   "tsconfig.json": renderTsconfig(),
   "README.md": renderReadme(input),
+  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n",
 });
 
 export const materializePluginScaffold = async (input: PluginScaffoldInput): Promise<PluginNewResult> => {

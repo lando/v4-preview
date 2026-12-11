@@ -2,27 +2,27 @@
 id: authoring-new-plugin
 provider: test
 platforms: [darwin, linux, win32, wsl]
-timeout: 60000
+timeout: 120000
 tags: [docs, plugins, authoring]
 ---
 
 # Scaffold a plugin
 
-Run `lando meta:plugin:new` to create a plugin checkout. From the directory that
-will contain it, use the example below to create `./demo` with the package name
+Run `lando meta:plugin:new` to create a plugin checkout. From an empty directory,
+use the example below to create the project in place with the package name
 `@acme/lando-plugin-demo` and contribution namespace `acme`. Choose an empty or
 new destination; Lando rejects a non-empty directory and does not overwrite it.
 
 ```sh
-lando meta:plugin:new @acme/lando-plugin-demo ./demo \
+lando meta:plugin:new @acme/lando-plugin-demo . \
   --template bare --cspace acme \
   --description Demo-plugin --no-interactive
 ```
 
 For a non-interactive run, supply every required value as shown above.
 `--no-interactive` does not choose a package name for you. After the command
-succeeds, check `demo/package.json` and `demo/src/index.ts` before adapting the
-plugin. The template is built into the CLI, not read from files on disk.
+succeeds, check `package.json` and `src/index.ts` before adapting the plugin.
+The template is built into the CLI, not read from files on disk.
 
 ## Pick a template
 
@@ -34,13 +34,24 @@ plugin. The template is built into the CLI, not read from files on disk.
 
 | Path | Why it is there |
 | --- | --- |
-| `package.json` | `landoPlugin.api: 4`, `requires["@lando/core"]: "^4.0.0"`, scripts for `meta:plugin:test` / `build` / `link` |
+| `package.json` | `landoPlugin.api: 4`, `requires["@lando/core"]: "^4.0.0"`, scripts for `typecheck` / `meta:plugin:test` / `build` / `link` |
 | `plugin.yaml` | Same manifest, YAML form |
 | `src/config.ts` | Effect Schema options (`enabled` defaults true) |
 | `src/service.ts` | `Greeter` service with a static Effect layer and a traced method |
 | `src/index.ts` | Decoded `PluginManifest`, config, and `definePlugin` wired to the service layer |
 | `test/plugin.test.ts` | Manifest assertions and a greeting executed through Effect |
 | `tsconfig.json`, `README.md` | Strict TypeScript for source and tests, plus a one-page README |
+| `.gitignore` | Keeps installed `node_modules` and build output out of version control |
+| `vendor/lando-sdk-<digest>.tgz` | The SDK archive pinned by content and kept with your project |
+| `node_modules/` | The SDK, Effect, Bun declarations, and TypeScript the project checks and builds with |
+
+The scaffold writes the authoring kit as ordinary local `node_modules`. Its
+`devDependencies` entry for `@lando/sdk` is a relative `file:` reference to a
+vendored archive. Keep that archive with the project so TypeScript and the generated tests resolve the same SDK that
+Lando itself runs. The dependency versions come from the Lando build that
+scaffolded the project, including the transitive declarations and compiler
+support packages. Those exact development pins also keep a normal package
+manager install on the same versions.
 
 The default destination, if you omit it, is the package basename with a leading `lando-plugin-` stripped to `plugin-`.
 
@@ -48,7 +59,7 @@ The default destination, if you omit it, is the package basename with a leading 
 
 You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods.
 
-When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` so your plugin shares Lando's service tags and schemas. Other runtime dependencies must ship in the plugin's `node_modules`. The scaffold declares but does not install dependencies. To typecheck your source and tests or emit declarations, your development project needs compatible SDK, Effect, and Bun declarations. See [Test and build a plugin](./test-and-build-plugin.mdx).
+When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` so your plugin shares Lando's service tags and schemas. Other runtime dependencies must ship in the plugin's `node_modules`. The scaffold already provides compatible SDK, Effect, Bun, and TypeScript versions for development. Run `lando bun run typecheck` to check source and tests with the local compiler, then `lando meta:plugin:test` and `lando meta:plugin:build` to run the tests and emit declarations. See [Test and build a plugin](./test-and-build-plugin.mdx).
 
 ```ts
 import { Context, Effect, Layer } from "effect";
@@ -736,15 +747,34 @@ A few rules keep warnings useful to scripts:
 
 ## Verify
 
-Check your generated service and package before you start replacing the example.
+Check the generated service, the local authoring kit, and the full authoring loop
+before you start replacing the example.
 
 <Guide>
   <Scenario id="scaffold-bare" render>
     <Step name="scaffold">
-      <Run command="lando meta:plugin:new @acme/lando-plugin-demo ./demo --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
-      <Verify file="demo/src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
-      <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"[\\s\\S]*\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"[\\s\\S]*\"typescript\":\\s*\"\\^7\\.0\\.2\"" }} />
-      <Verify file="demo/tsconfig.json" expect={{ regex: "\"types\":\\s*\\[\\s*\"bun\"\\s*\\][\\s\\S]*\"include\":\\s*\\[\\s*\"\\./src/\\*\\*/\\*\\.ts\",\\s*\"\\./test/\\*\\*/\\*\\.ts\"\\s*\\]" }} />
+      <Run command="lando meta:plugin:new @acme/lando-plugin-demo . --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
+      <Verify file="src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
+      <Verify file="package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"" }} />
+      <Verify file="package.json" expect={{ regex: "\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"" }} />
+      <Verify file="package.json" expect={{ regex: "\"@lando/sdk\":\\s*\"file:\\./vendor/lando-sdk-[a-f0-9]{64}\\.tgz\"" }} />
+      <Verify file="tsconfig.json" expect={{ regex: "\"types\":\\s*\\[\\s*\"bun\"\\s*\\][\\s\\S]*\"include\":\\s*\\[\\s*\"\\./src/\\*\\*/\\*\\.ts\",\\s*\"\\./test/\\*\\*/\\*\\.ts\"\\s*\\]" }} />
+      <Verify file=".gitignore" expect={{ regex: "node_modules" }} />
+      <Verify file="node_modules/@lando/sdk/package.json" expect={{ regex: "\"name\":\\s*\"@lando/sdk\"" }} />
+    </Step>
+    <Step name="typecheck">
+      <Run command="lando bun run typecheck" />
+    </Step>
+    <Step name="test">
+      <Run command="lando meta:plugin:test --format=json" />
+    </Step>
+    <Step name="build">
+      <Run command="lando meta:plugin:build --format=json" />
+      <Verify file="dist/index.js" expect={{ regex: "export" }} />
+      <Verify file="dist/index.d.ts" expect={{ regex: "export" }} />
+    </Step>
+    <Step name="publish-dry-run">
+      <Run command="lando meta:plugin:publish --dry-run --format=json" />
     </Step>
   </Scenario>
   <Scenario id="command-stop" render={false} reason="A plugin command that runs until stopped returns its result when an MCP client closes stdin">
