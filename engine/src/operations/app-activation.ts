@@ -1,5 +1,5 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import { AppResolveError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
+import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
@@ -8,6 +8,7 @@ import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
   reloadAppTarget,
+  reloadAppliedTargetAsDesired,
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
@@ -423,33 +424,12 @@ function activate<A, E, R, TE, TR>(
  * Landofile at the app root, so a handle that only holds applied state either runs with
  * the current authored configuration or fails before anything mutates: the Landofile
  * loader's own error when the file is missing or invalid, and an app-resolution refusal
- * when that file describes another app, root, or provider (a rename is a new app, not a
- * superseded realization of the applied one).
+ * when that file describes another app (a rename is a new app, not a superseded
+ * realization). A Landofile that only selects another provider passes this check and
+ * fails placement, which owns `AppPlacementError` and its remediation.
  */
 const requireDesiredTarget = (target: ResolvedAppTarget) =>
-  target.phase === "applied" ? reloadAppliedTarget(target) : Effect.succeed(target);
-
-const reloadAppliedTarget = (target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>) =>
-  reloadAppTarget(target, { readOnly: false, capabilities: "live" }).pipe(
-    Effect.flatMap((reloaded) => {
-      if (reloaded.plan.id === target.plan.id && reloaded.plan.provider === target.plan.provider) {
-        return Effect.succeed(reloaded);
-      }
-      const mismatch =
-        reloaded.plan.id !== target.plan.id
-          ? `describes app ${reloaded.plan.id} but ${target.plan.id} is applied`
-          : `selects provider ${reloaded.plan.provider} but ${target.plan.provider} is applied`;
-      return Effect.fail(
-        new AppResolveError({
-          reason: "mismatch",
-          detail: "app-identity",
-          message: `The Landofile at ${target.root} ${mismatch}.`,
-          remediation:
-            "Restore the Landofile that describes the applied app, or destroy it and open the renamed or moved app explicitly.",
-        }),
-      );
-    }),
-  );
+  target.phase === "applied" ? reloadAppliedTargetAsDesired(target) : Effect.succeed(target);
 
 /** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
 export const withAppActivation = <A, E, R>(

@@ -74,7 +74,7 @@ Author `readiness` independently of native `healthcheck`. Omitted readiness keep
 
 `app.info()` only observes runtime state and projects safe configuration metadata. Native `health` and lifecycle `readiness` are separate. Readiness is `disabled`, `not-configured`, or `not-observed`, not a retained proof that start passed. Native health is `unknown` when the provider's `capabilities.serviceHealth` is `none`, because nothing runs the check there. Info does not execute probes. Use the result of `app.start()` for the gate observed by that invocation; neither a running container nor native healthy state proves it.
 
-The handle retains the plan it captured. When that plan came from a Landofile, it also retains that Landofile snapshot. `exec`, deep `info`, and `logs` reuse the captured plan, including when `agentEnv` is omitted, so a later file edit does not change them. `start`, `restart`, `rebuild`, `tooling`, and the hook resolution of `stop` and `destroy` execute desired intent instead: when the handle's plan came from applied state, they plan the Landofile at the recorded root before any mutation, so an edit takes effect, and a missing or invalid Landofile fails the call or skips the hooks before anything runs, matching the CLI. A handle resolved from a Landofile keeps its snapshot for those operations too. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits for a desired handle and for the captured-plan operations; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
+The handle retains the plan it captured. When that plan came from a Landofile, it also retains that Landofile snapshot. `exec`, deep `info`, and `logs` reuse the captured plan, including when `agentEnv` is omitted, so a later file edit does not change them. `start`, `restart`, `rebuild`, `tooling`, and the hook resolution of `stop` and `destroy` execute desired intent instead: when the handle's plan came from applied state, they plan the Landofile at the recorded root before any mutation, so an edit takes effect. A missing or invalid Landofile fails the call or skips the hooks before anything runs, a file that now names another app fails with `AppResolveError`, and one that only selects another provider reaches the placement check and fails with `AppPlacementError`, as the CLI does. A handle resolved from a Landofile keeps its snapshot for those operations too. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits for a desired handle and for the captured-plan operations; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
 
@@ -1045,7 +1045,17 @@ expect(toolingMarker.split(newline).filter((line) => line.length > 0)).toEqual([
   "started",
   "started",
   "new-task",
-]);`} />
+]);
+yield* Effect.promise(() => rename(file, file + ".renamed"));
+const renamedToolingHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent-other", "other-task", "test")));
+const toolingRefusal = yield* Effect.flip(renamedToolingHandle.tooling("mark", {}));
+expect(toolingRefusal._tag).toBe("AppResolveError");
+yield* Effect.promise(() => rename(file, file + ".other"));
+const providerHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "docker")));
+const placementFailure = yield* Effect.flip(providerHandle.start());
+expect(placementFailure._tag).toBe("AppPlacementError");`} />
     </Step>
   </Scenario>
   <Scenario id="applied-handle-stop-hooks" render={false} reason="Stop runs the tooling its current Landofile declares and reports a mismatched Landofile as skipped, never ran">

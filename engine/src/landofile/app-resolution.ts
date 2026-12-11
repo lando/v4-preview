@@ -268,3 +268,28 @@ export const reloadAppTarget = (
     }),
     Effect.map((reloaded): DesiredAppTarget => reloaded),
   );
+
+/**
+ * The desired target an operation runs in place of an applied record. The Landofile at the
+ * record's pinned root is planned again, and a file that now describes another app is refused:
+ * a rename is a new app, not a superseded realization. A changed provider is not an identity
+ * mismatch; placement owns that refusal and its `AppPlacementError` remediation.
+ */
+export const reloadAppliedTargetAsDesired = (
+  target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
+) =>
+  reloadAppTarget(target, { readOnly: false, capabilities: "live" }).pipe(
+    Effect.flatMap((reloaded) =>
+      reloaded.plan.id === target.plan.id
+        ? Effect.succeed(reloaded)
+        : Effect.fail(
+            new AppResolveError({
+              reason: "mismatch",
+              detail: "app-identity",
+              message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
+              remediation:
+                "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
+            }),
+          ),
+    ),
+  );

@@ -38,6 +38,7 @@ import {
   type ResolvedAppTarget,
   loadUserLandofile,
   loadUserLandofileAt,
+  reloadAppliedTargetAsDesired,
   userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
@@ -126,13 +127,19 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     if (scriptResult !== undefined) return scriptResult;
   }
 
-  // Tooling is authored configuration, so a handle that only holds applied state plans the
-  // Landofile it loaded rather than running declared tasks against a recorded plan.
+  // Tooling is authored configuration. An applied-only handle replans the Landofile at its
+  // recorded root, so the operation runs the tasks that file declares; a file that now
+  // describes another app is refused before any task or script runs.
   const planResult =
-    target === undefined || target.phase === "applied"
+    target === undefined
       ? yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }))
-      : Result.succeed(target.plan);
+      : target.phase === "applied"
+        ? yield* Effect.result(
+            reloadAppliedTargetAsDesired(target).pipe(Effect.map((desired) => desired.plan)),
+          )
+        : Result.succeed(target.plan);
   if (Result.isFailure(planResult)) {
+    if (planResult.failure._tag === "AppResolveError") return yield* Effect.fail(planResult.failure);
     if (appRoot !== undefined) {
       const scriptResult = yield* runBunShellTooling(options, appRoot);
       if (scriptResult !== undefined) return scriptResult;
