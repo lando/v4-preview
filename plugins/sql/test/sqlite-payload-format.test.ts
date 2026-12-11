@@ -5,8 +5,8 @@ import { encodeCommandResult, identityRedactor } from "@lando/sdk/command-result
 import { Effect } from "effect";
 import { executeDbCommand } from "../src/run.ts";
 import { DbCommandResult } from "../src/schemas.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { sqlitePayloadFixture } from "./support/sqlite-payload.ts";
 
 afterEach(cleanupSqlTestDeps);

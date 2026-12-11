@@ -17,6 +17,7 @@ import {
   EventService,
   InteractionService,
   PathsService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ServiceReadiness,
   StateStore,
@@ -164,6 +165,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         query: () => Effect.succeed([]),
       }),
       Layer.succeed(PathsService, makeLandoPaths()),
+      Layer.succeed(RuntimeCwd, f.root),
       Layer.succeed(StateStore, makeTestStateStore().service),
       Layer.succeed(PrivateFileAccessService, f.deps.privateFileAccess),
     );

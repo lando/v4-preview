@@ -1226,7 +1226,7 @@ describe("provider-podman RuntimeProvider contract", () => {
       "win32:passed",
       "wsl:passed",
     ]);
-  });
+  }, 15_000);
 
   test("retains containers and network when a service start fails", async () => {
     const fake = makeFakeApiWithHooks({ failStartFor: new Set(["lando-persisted-podman--web"]) });

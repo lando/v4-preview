@@ -41,7 +41,7 @@ The commands use the path from the last `lando start`, which is the one `lando i
 
 ## Export the database
 
-The file name selects the format. `.sqlite`, `.sqlite3`, `.db`, and `.db3` (case-insensitive) save a database copy using SQLite's backup API. Other names save SQL from `.dump --preserve-rowids`, preserving implicit rowids, `user_version`, and `application_id`. Add `.gz` or `.zst` to either format to compress it on the host. `-` streams SQL to stdout.
+Relative dump paths use the [same host-directory rules as server databases](./db-import-export.mdx#export-or-import-a-dump), including MCP calls with `appPath`. The file name selects the format. `.sqlite`, `.sqlite3`, `.db`, and `.db3` (case-insensitive) save a database copy using SQLite's backup API. Other names save SQL from `.dump --preserve-rowids`, preserving implicit rowids, `user_version`, and `application_id`. Add `.gz` or `.zst` to either format to compress it on the host. `-` streams SQL to stdout.
 
 ```sh
 lando db:export backup.sql.gz --service appserver
@@ -105,7 +105,7 @@ When the database file does not exist yet, import, restore, and reset create it 
 
 ## Prune saved snapshots
 
-Pruning reads the snapshot catalog only; it does not open the database or need its container. The app still needs an applied plan so Lando can select the SQLite service. `--from-path` selects another app folder and `--from-app` a sibling app in the same repository group.
+Pruning reads the snapshot catalog only; it does not open the database or need its container. The app still needs an applied plan so Lando can select the SQLite service. `--from-path` selects another app folder (relative to the calling directory or absolute) and `--from-app` a sibling app in the same repository group.
 
 ```sh
 lando db:snapshots:prune --service appserver --keep-latest=3 --preview
@@ -154,6 +154,30 @@ The helper image is a pinned `alpine/sqlite` build with FTS3, FTS4, FTS5, R*Tree
       <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expectExit={1} />
       <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "recovery SQLite snapshot" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="relative-snapshot-source" render={false} reason="SQLite dump and snapshot source paths use the invocation directory">
+    <Step name="select-source">
+      <Run runtime="library" displayCode="" code={`const { mkdir, rename, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const nested = yield* context.fixtures.use("sqlite-database-demo");
+yield* Effect.promise(() => rename(join(nested, ".lando.yml"), join(context.testDir, ".lando.yml")));
+yield* Effect.promise(() => mkdir(join(nested, "source-worktree")));
+const started = yield* context.runCli("lando start --format=json");
+expect(started.exitCode, started.stdout).toBe(0);
+const imported = yield* context.runCli("lando db:import missing.sql --yes --format=json");
+const cwd = yield* Effect.promise(() => realpath(nested));
+const envelope = JSON.parse(imported.stdout.trim().split("\n").at(-1)!).envelope;
+expect(imported.exitCode).toBe(1);
+expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError", path: join(cwd, "missing.sql") } });
+const listed = yield* context.runCli("lando db:snapshots --from-path source-worktree --format=json");
+expect(listed.exitCode, listed.stdout).toBe(0);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true });
+const pruned = yield* context.runCli("lando db:snapshots:prune --from-path source-worktree --preview --format=json");
+expect(pruned.exitCode, pruned.stdout).toBe(0);
+expect(JSON.parse(pruned.stdout)).toMatchObject({ ok: true, result: { retentionApplied: false } });`} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

@@ -18,6 +18,18 @@ const repoRoot = resolve(import.meta.dir, "../../../..");
 /** Rules that are narrow by design and deliberately excluded from the shared source-root tiers. */
 const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
   ["env-helper", ["plugins/service-lando/src/services"]],
+  [
+    "invocation-cwd",
+    [
+      "core/src/cli/commands",
+      "core/src/cli/command-specs",
+      "core/src/app",
+      "engine/src/operations",
+      "engine/src/services",
+      "mcp/src",
+      "plugins/*/src",
+    ],
+  ],
   ["cli-spawn-env", ["*/test", "plugins/*/test", "core/src/testing", "scripts"]],
 ]);
 

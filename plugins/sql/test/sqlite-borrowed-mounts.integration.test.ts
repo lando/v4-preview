@@ -12,9 +12,9 @@ import { makeAppPlanFixture } from "@lando/sdk/test";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect } from "effect";
 import type { SqlCommandDeps } from "../src/command-types.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { openSqliteSidecar } from "./support/sqlite-sidecar.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET;

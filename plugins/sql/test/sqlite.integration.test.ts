@@ -19,10 +19,10 @@ import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
 import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { openSqliteSidecar } from "./support/sqlite-sidecar.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;

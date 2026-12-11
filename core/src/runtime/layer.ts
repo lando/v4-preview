@@ -1,3 +1,4 @@
+import { normalize } from "node:path";
 import { bundledPluginModules } from "@lando/engine/composition";
 import type { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import type { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
@@ -30,6 +31,7 @@ import type { EventCommandExecutor } from "@lando/engine/services/event-command-
 import type { EventDeliveryMetrics, EventDispatchControl } from "@lando/engine/services/event-service";
 import type { ManagedFileServiceFactory } from "@lando/managed-file/service";
 import { acquireColdConfig } from "@lando/paths";
+import { resolveHostPath } from "@lando/paths/host-directory";
 import type { RedactionService } from "@lando/redaction/service";
 import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type {
@@ -71,7 +73,11 @@ import type {
   ToolingEngine,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { InteractionService as InteractionServiceTag, RuntimeCwd } from "@lando/sdk/services";
+import {
+  HostEnvironment,
+  InteractionService as InteractionServiceTag,
+  RuntimeCwd,
+} from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -121,7 +127,7 @@ export const makeLandoGenerationRuntime = (
     pluginPolicy: prepared.pluginPolicy,
   }));
 
-type NoneRuntimeServices = RuntimeLayerFactory | GlobalConfigSources;
+type NoneRuntimeServices = RuntimeLayerFactory | GlobalConfigSources | RuntimeCwd;
 type MinimalRuntimeServices =
   | GlobalConfigSnapshot
   | NoneRuntimeServices
@@ -193,7 +199,6 @@ export type AppRuntimeServices =
   | EventService
   | ToolingEngine
   | RouterService
-  | RuntimeCwd
   | EventCommandExecutor;
 type RuntimeLayer =
   | Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>
@@ -231,6 +236,7 @@ export const prepareRuntime = (
   options: unknown,
   snapshot: GlobalConfigSnapshot["Service"] | undefined,
   invocation: CliInvocationContext,
+  hostEnv = invocation.env,
 ): Result.Result<PreparedRuntime, LandoRuntimeBootstrapError> => {
   const decoded = Schema.decodeUnknownResult(LandoRuntimeOptions)(options);
 
@@ -250,7 +256,14 @@ export const prepareRuntime = (
       }),
     );
   }
-  const capturedCwd = decoded.success.cwd ?? invocation.cwd;
+  const capturedCwd = normalize(
+    resolveHostPath({
+      requestedCwd: decoded.success.cwd ?? invocation.cwd,
+      baseCwd: invocation.cwd,
+      env: hostEnv,
+      platform: process.platform,
+    }),
+  );
   const lifecycle = makeBootstrapLifecycleTracker();
   const hostLayersResult = collectEmbeddingPluginLayers([
     ...pluginPolicy.layers,
@@ -356,9 +369,12 @@ export function makeLandoRuntime(options: unknown): RuntimeLayer;
 export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapshot["Service"]): RuntimeLayer {
   const host = processInvocationContext();
   return Layer.unwrap(
-    Effect.map(CliInvocation, (invocation) =>
-      buildLandoRuntime(options, snapshot, invocation === processInvocationDefaults ? host : invocation),
-    ),
+    Effect.gen(function* () {
+      const invocation = yield* CliInvocation;
+      const captured = invocation === processInvocationDefaults ? host : invocation;
+      const hostEnv = (yield* HostEnvironment) ?? captured.env;
+      return buildLandoRuntime(options, snapshot, captured, hostEnv);
+    }),
   );
 }
 
@@ -374,7 +390,12 @@ const makeProviderInventory = (
       const invocation = yield* CliInvocation;
       const effectiveInvocation =
         invocation === processInvocationDefaults ? processInvocationContext() : invocation;
-      const prepared = prepareRuntime(options, snapshot, effectiveInvocation);
+      const prepared = prepareRuntime(
+        options,
+        snapshot,
+        effectiveInvocation,
+        (yield* HostEnvironment) ?? effectiveInvocation.env,
+      );
       if (Result.isFailure(prepared)) return yield* Effect.fail(prepared.failure);
       const configInputs = prepared.success.inputs.configInputs;
       const inherited = snapshot && Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
@@ -396,8 +417,9 @@ function buildLandoRuntime(
   options: unknown,
   snapshot: GlobalConfigSnapshot["Service"] | undefined,
   invocation: CliInvocationContext,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ): RuntimeLayer {
-  const prepared = prepareRuntime(options, snapshot, invocation);
+  const prepared = prepareRuntime(options, snapshot, invocation, hostEnv);
   if (Result.isFailure(prepared)) return Layer.effectDiscard(Effect.fail(prepared.failure));
   const { options: decoded, bootstrap, capturedCwd, lifecycle, embeddingLayers, inputs } = prepared.success;
   const baseLayer = makeBootstrapLayer(bootstrap, inputs) as RuntimeLayer;
@@ -413,6 +435,7 @@ function buildLandoRuntime(
 
   const baseHostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> = [
     Layer.succeed(RuntimeCwd, capturedCwd) as unknown as Layer.Layer<unknown, unknown, unknown>,
+    Layer.succeed(HostEnvironment, hostEnv) as unknown as Layer.Layer<unknown, unknown, unknown>,
     interactionOverride,
     ...(bootstrap === "none" || bootstrap === "minimal" ? embeddingLayers : []),
   ];
