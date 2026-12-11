@@ -87,9 +87,7 @@ const runTeardown = Effect.fnUntraced(function* <E, R>(
           yield* TeardownProvider,
         );
         const target: ResolvedAppTarget =
-          placement.plan === undefined
-            ? desired
-            : { ...desired, phase: "applied", plan: placement.plan };
+          placement.plan === undefined ? desired : { ...desired, phase: "applied", plan: placement.plan };
         if (placement.superseded.length > 0) {
           const registry = yield* RuntimeProviderRegistry;
           yield* registry.resolveTeardownEvidence(target.root, {

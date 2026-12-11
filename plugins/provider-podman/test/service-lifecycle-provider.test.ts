@@ -7,10 +7,9 @@ import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podman";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,

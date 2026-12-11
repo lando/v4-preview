@@ -21,7 +21,11 @@ export const claimAppDataIdentity = Effect.fn("AppDataIdentity.claim")(function*
 
 /** Preserve the applied-plan seed before retirement can remove its only durable source. */
 export const claimDataIdentityBeforeRetirement = Effect.fn("AppDataIdentity.claimBeforeRetirement")(
-  function* (target: ResolvedAppTarget, superseded: readonly AppPlanBase[], provider: PreparedRuntimeProvider) {
+  function* (
+    target: ResolvedAppTarget,
+    superseded: readonly AppPlanBase[],
+    provider: PreparedRuntimeProvider,
+  ) {
     if (target.app.kind !== "user" || superseded.length === 0) return;
     const stateStore = yield* StateStore;
     yield* withLaunchVolumeCoordination({

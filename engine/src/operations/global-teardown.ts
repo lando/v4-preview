@@ -9,12 +9,11 @@ import {
   isActiveRunStatus,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { EventService, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-
 import { globalObserveProviderId } from "../global-app/placement.ts";
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { routeOwnerFromGlobalTeardown, routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import {
   republishRetainedRoutes,

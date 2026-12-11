@@ -118,7 +118,10 @@ export const makeResourceOwnershipStore = (
       : load(root).pipe(
           Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
         );
-  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlanBase, previous?: AppPlanBase) {
+  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (
+    plan: AppPlanBase,
+    previous?: AppPlanBase,
+  ) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
     if (

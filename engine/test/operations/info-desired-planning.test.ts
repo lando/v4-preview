@@ -7,9 +7,7 @@ import {
   ProviderUnavailableError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
-import {
-  appliedPlanRecord,
-  type AppliedAppPlan, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import { type AppliedAppPlan, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result } from "effect";

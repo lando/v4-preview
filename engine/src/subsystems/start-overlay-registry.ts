@@ -20,7 +20,9 @@ export interface PreparedDebuggerOverlay {
   readonly debuggerHost: string | undefined;
 }
 
-export const prepareDebuggerOverlay = Effect.fn("StartOverlays.prepareDebugger")(function* (plan: AppPlanBase) {
+export const prepareDebuggerOverlay = Effect.fn("StartOverlays.prepareDebugger")(function* (
+  plan: AppPlanBase,
+) {
   return {
     debuggerHost: yield* startOverlayRegistry.debugger.resolve(plan),
   } satisfies PreparedDebuggerOverlay;
@@ -29,5 +31,4 @@ export const prepareDebuggerOverlay = Effect.fn("StartOverlays.prepareDebugger")
 export const projectDebuggerOverlay = <P extends AppPlanBase>(
   plan: P,
   prepared: PreparedDebuggerOverlay,
-): P =>
-  startOverlayRegistry.debugger.project(plan, prepared.debuggerHost);
+): P => startOverlayRegistry.debugger.project(plan, prepared.debuggerHost);

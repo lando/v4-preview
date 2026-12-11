@@ -120,7 +120,10 @@ export interface ContainerProviderLifecycleHooks {
   readonly resolveBringDownPlan?: (
     target: Parameters<RuntimeProviderShape["bringDown"]>[0],
     helpers: { readonly resolvePlan: CachedPlanResolver },
-  ) => Effect.Effect<{ readonly plan: AppPlanBase | undefined; readonly recordedPlan?: AppPlanBase }, ProviderError>;
+  ) => Effect.Effect<
+    { readonly plan: AppPlanBase | undefined; readonly recordedPlan?: AppPlanBase },
+    ProviderError
+  >;
 }
 
 export interface ContainerProviderServiceOverrides {
@@ -130,7 +133,11 @@ export interface ContainerProviderServiceOverrides {
       target: ExecTarget,
       command: CommandSpec,
     ) => Effect.Effect<ExecResult, ProviderError>,
-  ) => (plan: AppPlanBase, target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
+  ) => (
+    plan: AppPlanBase,
+    target: ExecTarget,
+    command: CommandSpec,
+  ) => Effect.Effect<ExecResult, ProviderError>;
   readonly execStream?: (
     base: (
       plan: AppPlanBase,

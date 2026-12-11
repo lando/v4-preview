@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  appIdentityKey,
   appliedPlanRecord,
-  type AppliedAppPlan, AppId, type AppPlan, PortablePath, appIdentityKey } from "@lando/sdk/schema";
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";

@@ -1,8 +1,7 @@
 import type { GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlanBase } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import type { AppPlan } from "@lando/sdk/schema";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import type { GpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { validateGpgAgentOverlay } from "../subsystems/gpg-agent/overlay.ts";

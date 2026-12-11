@@ -6,10 +6,9 @@ import { withScenarioContext } from "@lando/core/testing";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,

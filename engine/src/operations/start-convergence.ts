@@ -15,7 +15,9 @@ import { mountedStoreNames } from "./mounted-stores.ts";
 /** The one human notice for services the Landofile no longer defines. */
 export const removalNotice = (
   services: ReadonlyArray<string>,
-  ...purpose: ["prune"] | ["start", { readonly applied: AppPlanBase | undefined; readonly desired: AppPlanBase }]
+  ...purpose:
+    | ["prune"]
+    | ["start", { readonly applied: AppPlanBase | undefined; readonly desired: AppPlanBase }]
 ): string => {
   const names = services.join(", ");
   const one = services.length === 1;

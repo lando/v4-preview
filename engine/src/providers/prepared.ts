@@ -13,7 +13,9 @@ export const prepareProvider = Effect.fn("RuntimeProvider.prepare")(function* (
   return provider as PreparedRuntimeProvider;
 });
 
-export const selectPreparedProvider = Effect.fn("RuntimeProvider.selectPrepared")(function* (plan: AppPlanBase) {
+export const selectPreparedProvider = Effect.fn("RuntimeProvider.selectPrepared")(function* (
+  plan: AppPlanBase,
+) {
   const registry = yield* RuntimeProviderRegistry;
   return yield* prepareProvider(yield* registry.select(plan));
 });

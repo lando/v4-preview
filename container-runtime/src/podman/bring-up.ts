@@ -1009,7 +1009,12 @@ const createContainer = Effect.fnUntraced(function* (
 });
 
 /** Existing Docker containers need an idempotent connect even when create would attach the shared network. */
-const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlanBase, service: ServicePlan, created: boolean) => {
+const attachmentsAfterCreate = (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  created: boolean,
+) => {
   const dialect = deps.options.dialect ?? libpodLifecycleDialect;
   const { createBody, afterCreate } = createNetworks(plan, service, dialect);
   return !created &&

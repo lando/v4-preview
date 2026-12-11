@@ -32,6 +32,7 @@ import { notMounted, notResettable, nothingToReset, selectionRequired } from "./
 // recreated, which are kept and why, and which extra services mount a reset store. Selection is a
 // function of the desired plan alone; live evidence may refuse it later but never change it.
 
+export type { ServiceStorageResetError } from "@lando/sdk/errors";
 export type {
   KeptStore,
   PlannedStorageReset,
@@ -40,7 +41,6 @@ export type {
   StorageResetSelection,
   StorageRole,
 } from "./storage-reset-planned.ts";
-export type { ServiceStorageResetError } from "@lando/sdk/errors";
 
 const PROTECTION_ORDER: ReadonlyArray<ProtectedReason> = ["cache", "global", "subpath", "home", "shared"];
 

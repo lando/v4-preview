@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import {
-  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   PortablePath,

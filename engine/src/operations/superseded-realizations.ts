@@ -106,9 +106,9 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
             ? undefined
             : yield* provider.inspectAppliedFileSync(old);
         const prepare = prepareDestroyFileSync(
-        { phase: "applied", app, root: old.root, plan: old },
-        provider,
-      );
+          { phase: "applied", app, root: old.root, plan: old },
+          provider,
+        );
         const disposal =
           inspected?.status === "accelerated"
             ? yield* prepare.pipe(

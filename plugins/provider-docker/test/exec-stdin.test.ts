@@ -13,10 +13,9 @@ import {
   persistAppliedPlan,
 } from "@lando/provider-docker";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,

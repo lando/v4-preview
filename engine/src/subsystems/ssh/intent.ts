@@ -20,7 +20,9 @@ export const sshAgentExtensionForIntent = (intent: SshAgentIntent): SshAgentPlan
   mode: intent.mode,
 });
 
-export const sshAgentPlanExtension = (plan: Pick<AppPlanBase, "extensions">): SshAgentPlanExtension | undefined =>
+export const sshAgentPlanExtension = (
+  plan: Pick<AppPlanBase, "extensions">,
+): SshAgentPlanExtension | undefined =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(SshAgentPlanExtension)(plan.extensions[SSH_AGENT_PLAN_EXTENSION_KEY]),
   );

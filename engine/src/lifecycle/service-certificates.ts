@@ -141,10 +141,9 @@ const certificateProof = (
 ): PreparedCertificates => ({ ownerKey, services, localCa }) as PreparedCertificates;
 
 /** Checks a plan against the proof, then writes the prepared identity onto each certificate bind. */
-export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(function* <P extends AppPlanBase>(
-  plan: P,
-  certificates: PreparedCertificates,
-): Effect.fn.Return<P, CaError> {
+export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(function* <
+  P extends AppPlanBase,
+>(plan: P, certificates: PreparedCertificates): Effect.fn.Return<P, CaError> {
   const sameOwner = routeOwnerFromPlan(plan).ownerKey === certificates.ownerKey;
   const services = { ...plan.services };
   const { localCa } = certificates;
@@ -205,9 +204,9 @@ export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(
   return { ...plan, services };
 });
 
-export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(function* <P extends AppPlanBase>(
-  plan: P,
-): Effect.fn.Return<{ readonly plan: P; readonly certificates: PreparedCertificates }, CaError> {
+export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(function* <
+  P extends AppPlanBase,
+>(plan: P): Effect.fn.Return<{ readonly plan: P; readonly certificates: PreparedCertificates }, CaError> {
   const ownerKey = routeOwnerFromPlan(plan).ownerKey;
   const prepared = new Map<string, PreparedCertificate>();
   const withCerts = Object.values(plan.services).flatMap((service) =>

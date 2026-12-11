@@ -1,12 +1,7 @@
 import { Context, type Effect, type Stream } from "effect";
 
 import type { EventError, ToolingCompileError, ToolingExecError } from "../errors/index.ts";
-import type {
-  AppPlanBase,
-  Environment,
-  HostTerminal,
-  RendererCapabilities,
-} from "../schema/index.ts";
+import type { AppPlanBase, Environment, HostTerminal, RendererCapabilities } from "../schema/index.ts";
 import type { ProviderError, RuntimeProviderShape } from "./provider.ts";
 
 /**

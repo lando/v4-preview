@@ -151,8 +151,7 @@ export const planReviewedStorageReset = <P extends AppPlanBase>(
     readonly resetStorage: StorageResetRequest;
     readonly reviewed?: ReviewedStorageReset;
   },
-) =>
-  planReviewedStorageResetImpl(plan, services, request);
+) => planReviewedStorageResetImpl(plan, services, request);
 
 const planReviewedStorageResetImpl = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,

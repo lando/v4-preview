@@ -1,4 +1,9 @@
-import type { AppPlanBase, LandoCommandWarning, PluginManifest, ValidationIssueSource } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  LandoCommandWarning,
+  PluginManifest,
+  ValidationIssueSource,
+} from "@lando/sdk/schema";
 import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
 import { type CommandNamespace, type CommandOwner, resolveCommandNamespace } from "../commands/ownership.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";

@@ -20,7 +20,9 @@ import {
 import { STORAGE_KIND_LABEL, STORAGE_SCOPE_LABEL } from "./volume-classes.ts";
 import { volumeOwnershipLabels } from "./volume-ownership.ts";
 
-const scratchVolumeLabels = (plan: Pick<AppPlanBase, "id" | "extensions">): Readonly<Record<string, string>> => {
+const scratchVolumeLabels = (
+  plan: Pick<AppPlanBase, "id" | "extensions">,
+): Readonly<Record<string, string>> => {
   const scratch = plan.extensions["@lando/core/scratch"];
   const scratchId = typeof scratch === "object" && scratch !== null ? Reflect.get(scratch, "id") : undefined;
   return scratchId === plan.id && typeof scratchId === "string"

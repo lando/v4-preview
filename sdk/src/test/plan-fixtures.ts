@@ -3,7 +3,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
-  AppPlanBase,
+  type AppPlanBase,
   AppliedAppPlan,
   CurrentExecutableAppPlan,
   ProviderId,

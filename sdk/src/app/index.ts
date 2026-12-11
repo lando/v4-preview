@@ -97,10 +97,10 @@ type LandofileNotFoundError = LandofileMissingError | LandofileFormConflictError
 import type {
   AbsolutePath,
   AppPlan,
-  AppliedAppPlan,
   AppRef,
   AppRemoteEntry,
   AppRemoteMutationResult,
+  AppliedAppPlan,
   ConfigLintResult,
   DatasetKind,
   DestroyAppResult,

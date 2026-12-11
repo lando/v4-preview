@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import {
-  appliedPlanRecord,
-  type AppliedAppPlan, AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import { AppId, type AppliedAppPlan, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { ManagedFileTransactionGuard, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,

@@ -5,11 +5,10 @@ import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { type AppliedStateVersionError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
-  type AppPlanBase,
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type VolumeInfo,

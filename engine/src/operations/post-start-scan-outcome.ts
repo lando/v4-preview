@@ -1,7 +1,13 @@
 import { listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { expectedTcpListener } from "@lando/container-runtime/listener-observation";
 import { trustRemediation } from "@lando/http-client/transport-failure";
-import type { AppPlanBase, EndpointRef, ListenerObservation, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  EndpointRef,
+  ListenerObservation,
+  ServiceName,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import type { ScanEndpoint, ScanFailureCause, ScanVerdict } from "@lando/sdk/services";
 import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { routerMarkerCause } from "../subsystems/scanner/classify.ts";

@@ -22,7 +22,10 @@ import type { TeardownPlan } from "./destroy-plan.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
 import { mergeContainerReceipts } from "./stop-receipts.ts";
 
-const removeStrayAppContainers = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlanBase) {
+const removeStrayAppContainers = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  plan: AppPlanBase,
+) {
   if (plan.id === "global") return undefined;
   const observed = yield* provider
     .list({ app: plan.id, includeUnplanned: true })

@@ -38,7 +38,10 @@ interface PlannedServiceStops {
  * Reverse the start graph's service edges without its gates. The record supplies only `dependsOn`
  * because it describes the running containers. Even optional start edges must order a stop.
  */
-export const buildServiceStopGraph = (plan: AppPlanBase, recorded?: AppPlanBase): ScheduleGraph<ServicePlan> => {
+export const buildServiceStopGraph = (
+  plan: AppPlanBase,
+  recorded?: AppPlanBase,
+): ScheduleGraph<ServicePlan> => {
   const start = buildServiceStartGraph(withRecordedDependencies(plan, recorded));
   const edges: ScheduleEdge[] = [];
   for (const node of start.nodes) {

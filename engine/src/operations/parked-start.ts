@@ -49,8 +49,7 @@ const refuse = (plan: AppPlanBase, fields: Omit<ConstructorParameters<typeof Ser
 export const selectParkedStartPlan = <P extends AppPlanBase>(
   plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
-): Effect.Effect<P, ServiceNotFoundError | ServiceParkError> =>
-  selectParkedStartPlanImpl(plan, requested);
+): Effect.Effect<P, ServiceNotFoundError | ServiceParkError> => selectParkedStartPlanImpl(plan, requested);
 
 const selectParkedStartPlanImpl = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,

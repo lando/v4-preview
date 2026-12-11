@@ -38,7 +38,11 @@ export const startupLogsCommand = (plan: AppPlanBase, service: string): string =
       : `lando logs -s ${service}`;
 
 /** A reset command needs an exact, unambiguous, whole data volume in a user app. */
-export const resettableDatabaseMount = (plan: AppPlanBase, service: ServicePlan, target: string | undefined) => {
+export const resettableDatabaseMount = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  target: string | undefined,
+) => {
   if (target === undefined || plan.id === "global" || plan.extensions["@lando/core/scratch"] !== undefined)
     return undefined;
   const parsed = parseContainerDestination(target);

@@ -29,7 +29,10 @@ const matchesReason = (
   }
 };
 
-export const projectFileSyncPolicy = (plan: AppPlanBase, services?: readonly string[]): FileSyncPolicyInfo => {
+export const projectFileSyncPolicy = (
+  plan: AppPlanBase,
+  services?: readonly string[],
+): FileSyncPolicyInfo => {
   const bundle = normalizeFileSyncBundle(plan);
   const valid = Result.isSuccess(bundle);
   const engineId = valid && bundle.success.kind === "accelerated" ? bundle.success.id : undefined;

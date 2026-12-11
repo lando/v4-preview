@@ -44,7 +44,11 @@ export const catalogDatabaseDataMount = (service: ServicePlan) => {
   return mount?.type === "volume" ? mount : undefined;
 };
 
-export const catalogMount = (plan: AppPlanBase, service: ServicePlan, retained: readonly ServicePlan[] = []) => {
+export const catalogMount = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  retained: readonly ServicePlan[] = [],
+) => {
   const mount = catalogDatabaseDataMount(service);
   if (mount === undefined || mount.subpath !== undefined) return undefined;
   if (service.mounts.some((entry) => entry.target.startsWith(`${mount.target}/`))) return undefined;

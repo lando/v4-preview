@@ -43,7 +43,9 @@ export const ScratchPlanExtension = Schema.Struct({
 });
 export type ScratchPlanExtension = typeof ScratchPlanExtension.Type;
 
-export const decodeScratchExtension = (plan: Pick<AppPlanBase, "extensions">): ScratchPlanExtension | undefined =>
+export const decodeScratchExtension = (
+  plan: Pick<AppPlanBase, "extensions">,
+): ScratchPlanExtension | undefined =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(ScratchPlanExtension)(plan.extensions[SCRATCH_EXTENSION_KEY]),
   );

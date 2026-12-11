@@ -6,8 +6,8 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppliedAppPlan,
   type AppPlanBase,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   type ResourceOwnershipMember,

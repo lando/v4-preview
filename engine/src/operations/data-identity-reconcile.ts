@@ -43,7 +43,11 @@ const resolveDataName = Effect.fnUntraced(function* (target: ResolvedAppTarget) 
     (yield* unambiguousAppliedDataName(identity.appRoot)) ??
     target.plan.identity?.dataName ??
     target.plan.name;
-  return { appRoot: identity.appRoot, dataName, named: (target.plan.identity?.dataName ?? target.plan.name) === dataName };
+  return {
+    appRoot: identity.appRoot,
+    dataName,
+    named: (target.plan.identity?.dataName ?? target.plan.name) === dataName,
+  };
 });
 
 /**

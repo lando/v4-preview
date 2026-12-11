@@ -72,7 +72,8 @@ export const makeWindowsFileSyncOps = (
     return {
       supportsPreparedVolume: false,
       operations: {
-        inspectAppliedFileSync: (plan: AppPlanBase) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
+        inspectAppliedFileSync: (plan: AppPlanBase) =>
+          inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
       },
     };
   }
@@ -122,7 +123,8 @@ export const makeWindowsFileSyncOps = (
   return {
     supportsPreparedVolume: true,
     operations: {
-      inspectAppliedFileSync: (plan: AppPlanBase) => inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
+      inspectAppliedFileSync: (plan: AppPlanBase) =>
+        inspectAppliedFileSync(appliedPlanState, podmanApi, plan),
       prepareFileSyncTargets: (plan: AppPlanBase) =>
         ensureEffect.pipe(
           Effect.andThen(prepareWindowsSyncTargets(plan, windowsSyncImage, windowsSyncTargets)),
@@ -139,7 +141,9 @@ export const makeWindowsFileSyncOps = (
             })),
           })),
         ),
-      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (plan: AppPlanBase) {
+      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (
+        plan: AppPlanBase,
+      ) {
         const specs = yield* resolveVerifiedSessions(plan, "quiesceRetainedFileSync", {
           unverified: "Retained sync plan cannot be verified.",
           unverifiedRemediation: "Restore the recorded app plan before retrying retained cleanup.",
@@ -170,7 +174,9 @@ export const makeWindowsFileSyncOps = (
         yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets);
         return { preparedVolumeNames };
       }),
-      disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (plan: AppPlanBase) {
+      disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (
+        plan: AppPlanBase,
+      ) {
         const owned = yield* resolveVerifiedSessions(plan, "disposeFileSyncTargets", {
           unverified: "The applied accelerated mount plan cannot be verified for cleanup.",
           unverifiedRemediation: "Restore the saved app plan before retrying sync cleanup.",

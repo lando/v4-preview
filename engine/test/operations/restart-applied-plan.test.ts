@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
 import {
-  appliedPlanRecord,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -10,6 +9,7 @@ import {
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";

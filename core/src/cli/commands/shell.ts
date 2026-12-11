@@ -166,7 +166,10 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const resolveService = (serviceName: string, plan: AppPlanBase): Effect.Effect<ServicePlan, ToolingExecError> => {
+const resolveService = (
+  serviceName: string,
+  plan: AppPlanBase,
+): Effect.Effect<ServicePlan, ToolingExecError> => {
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(

@@ -1,7 +1,12 @@
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HealthcheckError, HealthcheckTargetUnsupportedError, ServiceExecError } from "@lando/sdk/errors";
-import { type AppPlanBase, type HealthcheckPlan, type ServiceName, probeTargetError } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type HealthcheckPlan,
+  type ServiceName,
+  probeTargetError,
+} from "@lando/sdk/schema";
 import {
   type ProcessResult,
   ProcessRunner,

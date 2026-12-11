@@ -1,7 +1,7 @@
 import {
   type AbsolutePath,
   AppId,
-  AppPlan,
+  type AppPlan,
   ProviderId,
   ServiceName,
   ServicePlan,

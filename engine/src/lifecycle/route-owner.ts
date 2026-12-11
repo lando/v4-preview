@@ -32,7 +32,10 @@ export const routeOwnerFromPlan = (
 export const routeOwnerFromGlobalTeardown = (resolved: {
   readonly paths: { readonly root: AbsolutePath };
   readonly evidence:
-    | { readonly kind: "applied"; readonly plan: Pick<AppPlanBase, "id" | "root" | "identity" | "extensions"> }
+    | {
+        readonly kind: "applied";
+        readonly plan: Pick<AppPlanBase, "id" | "root" | "identity" | "extensions">;
+      }
     | { readonly kind: "orphans" | "owned" | "absent" };
 }): AppRouteOwner => {
   const evidence = resolved.evidence;

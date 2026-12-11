@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  AbsolutePath,
+  AppId,
+  PortablePath,
+  ProviderId,
+  type ServicePlan,
   appliedPlanRecord,
-  type AppliedAppPlan, AbsolutePath, AppId, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+} from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";

@@ -1,7 +1,7 @@
 import {
-  type AppliedAppPlan,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   appIdentityKey,
   appliedPlanRecord,
 } from "@lando/sdk/schema";

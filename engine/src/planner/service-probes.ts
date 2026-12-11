@@ -4,7 +4,9 @@ import { type AppPlanBase, probeTargetError, serviceListenerTarget } from "@land
 import { Effect, Result } from "effect";
 import { bunShellDialectIssues, describeBunShellIssue } from "../services/bun-shell-dialect.ts";
 
-export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes")(function* (plan: AppPlanBase) {
+export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes")(function* (
+  plan: AppPlanBase,
+) {
   for (const service of Object.values(plan.services)) {
     for (const role of ["healthcheck", "readiness"] as const) {
       const probe = service[role];

@@ -14,11 +14,11 @@ import { SSH_AGENT_PLAN_EXTENSION_KEY } from "@lando/engine/subsystems/ssh/inten
 import { withSshAgentOverlay } from "@lando/engine/subsystems/ssh-agent/overlay";
 import type { PodmanApiClient } from "@lando/provider-podman";
 import {
-  type AppliedAppPlan,
   AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   GPG_AGENT_SOCKET_NAME,
   PortNumber,
   PortablePath,

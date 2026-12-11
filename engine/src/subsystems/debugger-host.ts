@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { normalizeHostPlatform } from "@lando/paths";
 import { DebuggerHostUnavailableError, isErrnoCode } from "@lando/sdk/errors";
-import { type AppPlanBase, DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET, type HostPlatform } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  DEBUGGER_HOST_ALIAS,
+  HOST_GATEWAY_TARGET,
+  type HostPlatform,
+} from "@lando/sdk/schema";
 import { ConfigService, PathsService, ProcessRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
@@ -130,4 +135,5 @@ export const applyDebuggerHost = <P extends AppPlanBase>(plan: P, address: strin
   };
 };
 
-export const stripDebuggerHost = (plan: AppPlanBase): AppPlanBase => applyDebuggerHost(plan, HOST_GATEWAY_TARGET);
+export const stripDebuggerHost = (plan: AppPlanBase): AppPlanBase =>
+  applyDebuggerHost(plan, HOST_GATEWAY_TARGET);

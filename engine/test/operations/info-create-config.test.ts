@@ -4,8 +4,13 @@ import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
 import {
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
   appliedPlanRecord,
-  type AppliedAppPlan, type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+} from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
   makeAppliedAppPlanFixture,

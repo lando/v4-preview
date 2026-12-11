@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
-import {
-  AppliedAppPlan, AppPlan, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import { AppliedAppPlan, ServiceName, planAppIdentity } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { migrateAppliedPlansRecordWithCoordinate } from "../src/applied-state-migrate.ts";
 import { plan, service } from "./fixtures/environment-values.ts";

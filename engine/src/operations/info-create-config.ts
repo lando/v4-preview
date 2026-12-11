@@ -13,7 +13,10 @@ export interface InfoCreateConfigSource {
   readonly desired: AppPlan | null;
 }
 
-const createConfigMounts = (plan: AppPlanBase, service: ServicePlan): ReadonlyArray<ServiceCreateConfigMount> =>
+const createConfigMounts = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+): ReadonlyArray<ServiceCreateConfigMount> =>
   plannedInfoMounts(plan, service).planned.flatMap(({ fact, realized, provenance, delivery }) => {
     if (realized.type !== "bind" && realized.type !== "volume") return [];
     // A staged copy's private path is an apply-time detail; the authored file is what it copies.

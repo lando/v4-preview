@@ -60,7 +60,10 @@ export const guardOrdinaryFileSyncFallback = Effect.fnUntraced(function* (
   );
 });
 
-export const preflightSelectedStartFileSync = Effect.fnUntraced(function* (plan: AppPlanBase, applied?: AppPlanBase) {
+export const preflightSelectedStartFileSync = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  applied?: AppPlanBase,
+) {
   const saved = applied?.fileSync ?? [];
   const selected = saved.filter(({ session }) => Object.hasOwn(plan.services, session.service));
   const priorEngine = saved[0]?.engineId;

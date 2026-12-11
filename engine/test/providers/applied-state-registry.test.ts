@@ -5,10 +5,9 @@ import { makeLandoPaths } from "@lando/paths";
 import { PluginLoadError, ProviderUnavailableError, appliedStateVersionError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   LANDO_DATA_ROOT_LABEL,
   PluginManifest,

@@ -8,10 +8,9 @@ import { makePluginStateStore, stripHostProxyRunLando } from "@lando/core/testin
 import { makeLandoPaths } from "@lando/paths";
 import { layer as makeProviderLayer, persistAppliedPlan } from "@lando/provider-lando";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   ProviderId,
   type ServicePlan,

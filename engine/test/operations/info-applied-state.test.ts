@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
-  appliedPlanRecord,
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import {

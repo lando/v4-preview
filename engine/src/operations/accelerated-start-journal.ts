@@ -123,7 +123,10 @@ export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   return pending;
 });
 
-export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (app: AppRef, desired: AppPlanBase) {
+export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (
+  app: AppRef,
+  desired: AppPlanBase,
+) {
   const { pending: record, path } = yield* readJournal(app);
   if (record === null || record.phase === "completed") return null;
   const refuse = () => identityError(record, path);

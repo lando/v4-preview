@@ -1,4 +1,9 @@
-import { type AppPlanBase, type ScanPlan, type ScannerConfig, logicalEndpointIdentity } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ScanPlan,
+  type ScannerConfig,
+  logicalEndpointIdentity,
+} from "@lando/sdk/schema";
 
 import { endpointScanPolicies } from "../services/endpoint-scan.ts";
 import type { ResolvedService } from "./service-types.ts";

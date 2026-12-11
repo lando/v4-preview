@@ -107,11 +107,9 @@ const sourceContained = async (root: string, source: string): Promise<boolean> =
   }
 };
 
-export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <P extends AppPlanBase>(
-  plan: P,
-  suppressRelative: boolean,
-  projectRoot: string = String(plan.root),
-) {
+export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <
+  P extends AppPlanBase,
+>(plan: P, suppressRelative: boolean, projectRoot: string = String(plan.root)) {
   const removedSessions = new Set<string>();
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {

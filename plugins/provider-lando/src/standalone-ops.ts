@@ -39,7 +39,10 @@ import { landoStartFailureRemediation } from "./start-remediation.ts";
 export const makePodmanApiClient = (socketPath: string): PodmanApiClient =>
   makeRuntimePodmanApiClient(socketPath, providerContextForEnv({ ...process.env }));
 
-export const bringUp = (plan: AppPlanBase, options: Omit<BringUpOptions, "ctx" | "startFailureRemediation">) =>
+export const bringUp = (
+  plan: AppPlanBase,
+  options: Omit<BringUpOptions, "ctx" | "startFailureRemediation">,
+) =>
   Effect.flatMap(withContainerHelper(options), (resolved) =>
     runtimeBringUp(plan, {
       ...resolved,

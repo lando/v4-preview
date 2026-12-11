@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
-  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,

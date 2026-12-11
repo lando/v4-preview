@@ -1,5 +1,10 @@
 import type { ToolingNormalizationSource } from "@lando/landofile/tooling-normalize";
-import { type AppPlanBase, CompiledToolingTask, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  CompiledToolingTask,
+  ServiceName,
+  type ValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { LauncherServiceFacts } from "./launchers.ts";
 import type { EffectiveTooling } from "./tooling-composition.ts";
@@ -146,8 +151,11 @@ export const attachResolutionTooling = <Plan extends AppPlanBase>(
 export const internalToolingNamesForPlan = (plan: AppPlanBase): readonly string[] =>
   toolingPlanFor(plan)?.internalNames ?? [];
 
-export const toolingIssueSourceForPlan = (plan: AppPlanBase, name: string, relativePath: ValidationIssuePath) =>
-  toolingIssueSource(provenanceForPlan(plan), name, relativePath);
+export const toolingIssueSourceForPlan = (
+  plan: AppPlanBase,
+  name: string,
+  relativePath: ValidationIssuePath,
+) => toolingIssueSource(provenanceForPlan(plan), name, relativePath);
 
 /** Recorded metadata is overall invocation context, not proof of an authored issue location. */
 export const toolingSourcePathForPlan = (plan: AppPlanBase, name: string): string => {

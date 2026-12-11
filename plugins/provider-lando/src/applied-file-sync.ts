@@ -13,7 +13,9 @@ import { Effect } from "effect";
 
 import { inspectAppliedPlan } from "./applied-state.ts";
 
-export const verifiedFileSyncSessions = (plan: AppPlanBase): ReadonlyArray<FileSyncSessionSpec> | undefined => {
+export const verifiedFileSyncSessions = (
+  plan: AppPlanBase,
+): ReadonlyArray<FileSyncSessionSpec> | undefined => {
   if (!hasStructuralFileSyncCoverage(plan, { pathEquals: sameRealpath })) return undefined;
   return plan.fileSync.map(({ session }) => session);
 };
