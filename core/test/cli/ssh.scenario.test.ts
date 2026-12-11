@@ -12,7 +12,7 @@ import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk
 import { DateTime, Effect, Layer, Stream } from "effect";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
+import { sshSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
@@ -124,7 +124,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
   );
 
   test("registers `ssh` and `app:ssh` as a top-level alias and native id", () => {
-    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:ssh")?.spec ?? sshSpec)).toContain("ssh");
+    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:ssh")?.meta ?? sshSpec)).toContain("ssh");
     expect(resolveTopLevelAliases(sshSpec)).toContain("ssh");
   });
 

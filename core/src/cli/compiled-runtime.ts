@@ -2,65 +2,92 @@ import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
 import { cliRuntimeOptions, resolveEffectiveCliBootstrap } from "@lando/engine/runtime/cli-options";
 import { defaultInterruptSignals } from "@lando/engine/runtime/process-signals";
 import type { RendererIO } from "@lando/renderer/io";
-import type { CompletedCommandResult } from "@lando/sdk/command-result";
+import * as RendererOutput from "@lando/renderer/output";
+import { writeDiagnosticLine, writeResultLine } from "@lando/renderer/output";
+import type { CompletedCommandResult, ProjectedFailure } from "@lando/sdk/command-result";
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type { CommandCompletion } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import type { EventService, Renderer } from "@lando/sdk/services";
-import type { Effect, Layer, Schema, Tracer } from "effect";
+import { Effect, type Layer, type Schema, type Tracer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
-import { withCommandTracing } from "./command-tracing";
-import { landoSpecForId } from "./compiled-argv";
-import {
-  activeCommandId,
-  activeDeprecationWarnings,
-  activeJq,
-  activeProjectResultKeys,
-  activeResultFormat,
-  commandErrorMessage,
-  getActiveCommandInvocation,
-} from "./compiled-session";
+import { type BugReportContext, type RendererMode, formatBugReport } from "./bug-report";
+import type { CliInvocationSnapshot } from "./command-lifecycle";
 import type { RenderedResult } from "./diagnostic-report";
+import { type CliOutputSelection, DEFAULT_CLI_OUTPUT_SELECTION } from "./invocation-selections";
+import { landoRenderer } from "./renderer/bundled-renderers";
 import { type RenderContext, runWithRendererHandling } from "./renderer-boundary";
-import { activeRendererMode } from "./renderer-mode-state";
-import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-base";
-import { activeTrace } from "./trace-selection";
+import { DEFAULT_RENDERER_MODE } from "./renderer-selection";
+import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-spec";
+
+export { emitJsonListModeIfRequested } from "./invocation-selections";
+export type { CompiledCommandInput } from "./spec/command-spec";
 
 type CompiledRuntimeFactory = (
   bootstrap: BootstrapLevel,
   context?: CliInvocationContext,
-) => ReturnType<typeof makeLandoRuntime>;
+  selections?: CliOutputSelection,
+) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
 
-const makeCompiledRuntime = (bootstrap: BootstrapLevel, context?: CliInvocationContext) =>
+const makeCompiledRuntime = (
+  bootstrap: BootstrapLevel,
+  context?: CliInvocationContext,
+  selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
+) =>
   makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env, context?.coldConfig),
+    cliRuntimeOptions(
+      {
+        bootstrap,
+        plugins: { policy: "discovery" },
+        logLevel: selections.logLevel,
+        renderer: selections.rendererMode,
+      },
+      context?.env,
+      context?.coldConfig,
+    ),
   );
 
-export {
-  type CompiledCommandInput,
-  type JsonControl,
-  activeCommandId,
-  activeDeprecationWarnings,
-  activeJq,
-  activeJsonControl,
-  activeProjectResultKeys,
-  activeResultFormat,
-  beginNestedCommandInvocation,
-  clearActiveCommandInvocation,
-  commandErrorMessage,
-  emitDiagnosticLine,
-  emitJsonListModeIfRequested,
-  emitResultLine,
-  getActiveCommandInvocation,
-  resetActiveCommandInvocation,
-  setActiveCommandId,
-  setActiveCommandInvocation,
-  setActiveDeprecationWarnings,
-  setActiveJq,
-  setActiveJsonControl,
-  setActiveResultFormat,
-} from "./compiled-session";
-export { activeRendererMode, setActiveRendererMode } from "./renderer-mode-state";
+export const commandErrorMessage = (
+  failure: ProjectedFailure,
+  commandId = "cli:unknown",
+  redactor?: Redactor,
+  invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
+  usage = false,
+  rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
+): string => {
+  const context: BugReportContext = { commandId, coldConfig: invocation?.coldConfig };
+  return formatBugReport({
+    ...failure,
+    context,
+    rendererMode,
+    ...(redactor === undefined ? {} : { redactor }),
+    ...(invocation === undefined ? {} : { sourceEnv: invocation.env }),
+    ...(usage ? { usage } : {}),
+  });
+};
+
+export const emitResultLine = (
+  text: string,
+  context?: CliInvocationContext,
+  rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
+): Promise<void> =>
+  Effect.runPromise(
+    writeResultLine(text).pipe(
+      Effect.provide(RendererOutput.layerServiceForMode(rendererMode, landoRenderer, context?.io)),
+    ),
+  );
+
+export const emitDiagnosticLine = (
+  text: string,
+  context?: CliInvocationContext,
+  rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
+): Promise<void> =>
+  Effect.runPromise(
+    writeDiagnosticLine(text).pipe(
+      Effect.provide(RendererOutput.layerServiceForMode(rendererMode, landoRenderer, context?.io)),
+    ),
+  );
 
 export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
   commandId: string,
@@ -68,25 +95,8 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
   runtime: Layer.Layer<ROut, E, RIn>,
   runtimeForBootstrap: CompiledRuntimeFactory = makeCompiledRuntime,
   context?: CliInvocationContext,
+  selections?: CliOutputSelection,
 ) => {
-  const invocation = getActiveCommandInvocation();
-  if (
-    commandId === "meta:update" &&
-    invocation?.commandId === commandId &&
-    invocation.flags["dry-run"] === true
-  ) {
-    return makeLandoRuntime(
-      cliRuntimeOptions(
-        {
-          bootstrap: "plugins",
-          plugins: { policy: "bundled-only" },
-          telemetry: false,
-        },
-        context?.env,
-        context?.coldConfig,
-      ),
-    );
-  }
   const effectiveBootstrap = resolveEffectiveCliBootstrap(
     commandId,
     declaredBootstrap,
@@ -95,7 +105,7 @@ export const resolveCompiledCommandRuntime = <ROut, E, RIn>(
   );
   return effectiveBootstrap === declaredBootstrap
     ? runtime
-    : runtimeForBootstrap(effectiveBootstrap, context);
+    : runtimeForBootstrap(effectiveBootstrap, context, selections);
 };
 
 export const compiledCommandTransportOptions = (
@@ -108,39 +118,51 @@ export const compiledCommandTransportOptions = (
   ...(spec?.ndjsonReport === undefined ? {} : { ndjsonReport: spec.ndjsonReport }),
 });
 
+export interface RunCompiledCommandOptions<A, R> {
+  readonly commandId?: string;
+  readonly spec?: LandoCommandSpec;
+  readonly selections?: CliOutputSelection;
+  readonly invocation?: CliInvocationSnapshot;
+  /** True when the caller already built a command-specific runtime layer that must not be promoted. */
+  readonly customRuntime?: boolean;
+  readonly deprecationWarnings?: boolean;
+  readonly suppressDeprecationDiagnostics?: boolean;
+  readonly completion?: (value: A) => CommandCompletion;
+  readonly renderEffect?: (completed: CompletedCommandResult<A>) => Effect.Effect<void, unknown, R>;
+  readonly failureExitCode?: (error: unknown) => number | undefined;
+  readonly formatError?: LandoCommandSpec["formatError"];
+  readonly resultSchema?: Schema.Codec<unknown, unknown>;
+  readonly redactionTokens?: (value: A) => ReadonlyArray<string>;
+  readonly streamingMode?: "live";
+  readonly preCommand?: boolean;
+  /** A pre-command usage failure: exits 2 and the human report omits log locations. */
+  readonly usage?: boolean;
+  readonly payloadStdout?: boolean;
+  readonly io?: RendererIO;
+  readonly context?: CliInvocationContext;
+  readonly runtimeForBootstrap?: CompiledRuntimeFactory;
+  readonly tracer?: Tracer.Tracer;
+  readonly signal?: AbortSignal;
+}
+
 export const runCompiledCommand = <A, E, R, RE>(
   operation: Effect.Effect<A, E, R>,
   runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>,
   render: (value: A, ctx: RenderContext) => RenderedResult,
-  options: {
-    readonly deprecationWarnings?: boolean;
-    readonly suppressDeprecationDiagnostics?: boolean;
-    readonly completion?: (value: A) => CommandCompletion;
-    readonly renderEffect?: (completed: CompletedCommandResult<A>) => Effect.Effect<void, unknown, R>;
-    readonly failureExitCode?: (error: unknown) => number | undefined;
-    readonly resultSchema?: Schema.Codec<unknown, unknown>;
-    readonly redactionTokens?: (value: A) => ReadonlyArray<string>;
-    readonly streamingMode?: "live";
-    readonly preCommand?: boolean;
-    /** A pre-command usage failure: exits 2 and the human report omits log locations. */
-    readonly usage?: boolean;
-    readonly payloadStdout?: boolean;
-    readonly io?: RendererIO;
-    readonly context?: CliInvocationContext;
-    readonly runtimeForBootstrap?: CompiledRuntimeFactory;
-    readonly tracer?: Tracer.Tracer;
-    readonly signal?: AbortSignal;
-  } = {},
+  options: RunCompiledCommandOptions<A, R> = {},
 ): Promise<void> => {
-  const commandId = activeCommandId();
-  const resultFormat = activeResultFormat();
-  const spec = landoSpecForId(commandId);
+  const selections = options.selections ?? DEFAULT_CLI_OUTPUT_SELECTION;
+  const spec = options.spec;
+  const commandId = options.commandId ?? spec?.id ?? options.invocation?.commandId ?? "cli:unknown";
+  const resultFormat = selections.resultFormat;
+  const rendererMode = selections.rendererMode;
+  const invocation = options.invocation;
+
   const effectiveRuntime =
     options.preCommand === true ||
+    options.customRuntime === true ||
     spec?.bootstrap === undefined ||
-    commandId === "meta:config" ||
-    commandId === "meta:doctor" ||
-    commandId === "meta:uninstall"
+    spec.skipBootstrapPromotion === true
       ? runtime
       : resolveCompiledCommandRuntime(
           commandId,
@@ -148,17 +170,15 @@ export const runCompiledCommand = <A, E, R, RE>(
           runtime,
           options.runtimeForBootstrap,
           options.context,
+          selections,
         );
+
   const redactionTokens = options.redactionTokens ?? spec?.redactionTokens;
   const specCompletion = spec?.completion;
   const completion =
     options.completion ??
-    (specCompletion === undefined
-      ? undefined
-      : (value: A) => specCompletion(value, getActiveCommandInvocation()));
-  const invocation = getActiveCommandInvocation();
-  const projectResultKeys = activeProjectResultKeys();
-  const jqExpression = activeJq();
+    (specCompletion === undefined ? undefined : (value: A) => specCompletion(value, invocation));
+  const { projectResultKeys, jqExpression } = selections;
   // A command-owned document survives only on a plain success: --jq and
   // --json=<keys> select inside the envelope, so they take the envelope path.
   const documentOutput =
@@ -166,14 +186,15 @@ export const runCompiledCommand = <A, E, R, RE>(
     (spec.documentOutput.when?.(invocation) ?? true) &&
     projectResultKeys === undefined &&
     jqExpression === undefined;
-  const rendererOptions = {
+
+  const customFormatError = options.formatError ?? spec?.formatError;
+  return runWithRendererHandling(operation, {
     ...(options.context === undefined ? {} : { context: options.context }),
     runtime: effectiveRuntime as Layer.Layer<
       Exclude<R, EventService | Renderer>,
       RE | ConfigError | LandoRuntimeBootstrapError
     >,
-    rendererMode: activeRendererMode(),
-    // Under --format=ndjson, a pre-command failure is one stream result frame, so ndjson passes through.
+    rendererMode,
     resultFormat,
     command: commandId,
     ...(options.preCommand !== true && invocation !== undefined ? { invocation } : {}),
@@ -183,7 +204,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
     ...(jqExpression === undefined ? {} : { jqExpression }),
     ...(documentOutput ? { documentOutput: true } : {}),
-    deprecationWarnings: activeDeprecationWarnings() && options.deprecationWarnings !== false,
+    deprecationWarnings: selections.deprecationWarnings && options.deprecationWarnings !== false,
     suppressDeprecationDiagnostics: options.suppressDeprecationDiagnostics === true,
     ...(completion === undefined ? {} : { completion }),
     ...(options.renderEffect === undefined ? {} : { renderEffect: options.renderEffect }),
@@ -195,31 +216,24 @@ export const runCompiledCommand = <A, E, R, RE>(
     ...(options.io === undefined ? {} : { io: options.io }),
     ...(options.payloadStdout === true ? { payloadStdout: true } : {}),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
-    render,
-    formatError: (
-      failure: import("@lando/sdk/command-result").ProjectedFailure,
-      redactor: import("@lando/sdk/secrets").Redactor,
-    ) => commandErrorMessage(failure, commandId, redactor, options.context, options.usage === true),
-    formatErrorAlreadyRedacted: true,
     ...(options.tracer === undefined ? {} : { tracer: options.tracer }),
-  };
-  const selection = activeTrace();
-  if (options.tracer === undefined && selection?.enabled === true) {
-    return withCommandTracing(
-      selection,
-      (capture, redactionTokens) =>
-        runWithRendererHandling(operation, {
-          ...rendererOptions,
-          tracer: capture.tracer,
-          traceCapture: capture,
-          traceDisplay: selection.display,
-          sourceEnv: selection.env,
-          extraRedactionTokens: redactionTokens,
-        }),
-      invocation?.flags,
-    );
-  }
-  return runWithRendererHandling(operation, rendererOptions);
+    ...(selections.trace === undefined ? {} : { trace: selections.trace }),
+    render,
+    formatError: (failure, redactor) => {
+      const message = commandErrorMessage(
+        failure,
+        commandId,
+        redactor,
+        options.context,
+        options.usage === true,
+        rendererMode,
+      );
+      return customFormatError === undefined
+        ? message
+        : customFormatError(message, failure, redactor, rendererMode);
+    },
+    formatErrorAlreadyRedacted: true,
+  });
 };
 
 export const runWithProcessAbortSignal = async (

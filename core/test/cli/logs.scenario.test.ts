@@ -41,8 +41,8 @@ import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream, Struct } from "effect";
-import { logsSpec } from "../../src/cli/command-specs/app/logs.ts";
-import { globalLogsSpec } from "../../src/cli/command-specs/meta/global/logs.ts";
+import { logsSpec } from "../../src/cli/command-specs/app-exec.ts";
+import { globalLogsSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 

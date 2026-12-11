@@ -352,7 +352,6 @@ jobs:
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -618,7 +617,6 @@ jobs:
       - name: Compile current listener CLI
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -862,7 +860,6 @@ jobs:
       - name: Compile current matrix CLI
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -1116,7 +1113,6 @@ jobs:
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist/cache/runtime-bundle
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -1263,7 +1259,6 @@ jobs:
       - name: Build Linux arm64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -1407,9 +1402,6 @@ jobs:
       - name: Verify git
         run: git --version
 
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build linux-x64 binary
         shell: bash
         run: |
@@ -1462,9 +1454,6 @@ jobs:
 
       - name: Verify git
         run: git --version
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
 
       - name: Build darwin-arm64 binary
         shell: bash
@@ -1521,9 +1510,6 @@ jobs:
         run: |
           git --version
           test -x "$(git --exec-path)/git-http-backend.exe" || test -x "$(git --exec-path)/git-http-backend"
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
 
       - name: Build windows-x64 binary
         shell: bash
@@ -1620,9 +1606,6 @@ jobs:
       - name: Restore container helper permissions
         shell: bash
         run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
 
       - name: Compile all platform binaries
         run: |

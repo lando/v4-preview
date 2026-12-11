@@ -1,15 +1,21 @@
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { Effect, Layer, Result } from "effect";
-import type { CliInvocationContext } from "../runtime/invocation-context";
-import { makeLandoRuntime } from "../runtime/layer";
+import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
+import { makeLandoGenerationRuntime, makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
-import { runMetaMcp } from "./cli-adapters/meta-plugin";
-import type { CommandTokens } from "./command-tokens";
-import { compiledCommandInputFromArgv } from "./compiled-input";
-import { runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
+import { compiledCommandInputFromArgv, createInvocationSnapshot } from "./command-input";
+import type { CliInvocationSnapshot } from "./command-lifecycle";
+import {
+  commandErrorMessage,
+  resolveCompiledCommandRuntime,
+  runCompiledCommand,
+  runWithProcessAbortSignal,
+} from "./compiled-runtime";
 import { type HostProxyLandoCall, withHostProxyCall } from "./host-proxy/call-context";
-import type { LandoCommandSpec } from "./spec/command-base";
+import type { CommandTokens } from "./invocation-parse";
+import { type CliOutputSelection, DEFAULT_CLI_OUTPUT_SELECTION } from "./invocation-selections";
+import type { CompiledCommandInput, LandoCommandSpec } from "./spec/command-spec";
 
 export const compiledCommandOptionsFromSpec = (spec: LandoCommandSpec, input: unknown) => {
   const completion = spec.completion;
@@ -22,71 +28,133 @@ export const compiledCommandOptionsFromSpec = (spec: LandoCommandSpec, input: un
   };
 };
 
+export interface RunBuiltInCommandOptions {
+  readonly signal?: AbortSignal;
+  readonly hostProxy?: HostProxyLandoCall;
+  readonly context?: CliInvocationContext;
+  readonly selections?: CliOutputSelection;
+  /** Pre-parsed input from the single-pass dispatcher parser; parsed here if omitted. */
+  readonly input?: CompiledCommandInput;
+  readonly snapshot?: CliInvocationSnapshot;
+}
+
 export const runBuiltInCommand = (
   entry: BuiltInCommandEntry,
   tokens: CommandTokens,
-  parentSignal?: AbortSignal,
-  hostProxy?: HostProxyLandoCall,
-  context?: CliInvocationContext,
+  options: RunBuiltInCommandOptions = {},
 ): Promise<void> => {
+  const { signal: parentSignal, hostProxy } = options;
   if (parentSignal?.aborted) return Promise.resolve();
+  const selections = options.selections ?? DEFAULT_CLI_OUTPUT_SELECTION;
+  const context = options.context ?? processInvocationContext();
+
   return runWithProcessAbortSignal(
     async (signal) => {
-      const input = compiledCommandInputFromArgv(entry.spec.id, tokens.argv, {
-        tokens,
-        signal,
-        ...(context === undefined ? {} : { context }),
-      });
-      const inputError = entry.spec.validateInput?.(input);
+      const spec = await entry.load();
+      const baseInput =
+        options.input ??
+        compiledCommandInputFromArgv(spec.id, tokens.argv, {
+          tokens,
+          signal,
+          context,
+          rendererMode: selections.rendererMode,
+          resultFormat: selections.resultFormat,
+        });
+      const input: CompiledCommandInput = baseInput.signal === signal ? baseInput : { ...baseInput, signal };
+      const snapshot = options.snapshot ?? createInvocationSnapshot(spec.id, input, context);
+
+      const inputError = spec.validateInput?.(input);
       if (inputError !== undefined) {
         return runCompiledCommand(Effect.fail(inputError), Layer.empty, () => undefined, {
+          commandId: spec.id,
+          spec,
+          selections,
+          invocation: snapshot,
           preCommand: true,
           usage: true,
           signal,
-          ...(context === undefined ? {} : { context }),
+          context,
         });
       }
-      if (entry.spec.id === "meta:mcp") return runMetaMcp(tokens, signal, context);
 
-      const nativeScratch =
-        entry.spec.id === "apps:scratch:start" && hostProxy === undefined && "source" in input.flags
-          ? (await import("./native-scratch-start")).prepareNativeScratchStart(
-              input,
-              context?.cwd ?? process.cwd(),
-            )
-          : undefined;
-      if (nativeScratch !== undefined && Result.isFailure(nativeScratch)) {
-        return runCompiledCommand(Effect.fail(nativeScratch.failure), Layer.empty, () => undefined, {
-          ...(context === undefined ? {} : { context }),
+      const makeRuntime = (runtimeOptions: Parameters<typeof makeLandoRuntime>[0]) =>
+        makeLandoRuntime(runtimeOptions) as Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+
+      const executionContext = {
+        input,
+        context,
+        selections,
+        signal,
+        makeRuntime,
+        ...(hostProxy === undefined ? {} : { hostProxy }),
+      };
+
+      if (spec.dispatch !== undefined) {
+        return spec.dispatch({
+          ...executionContext,
+          spec,
+          tokens,
+          snapshot,
+          makeGenerationRuntime: makeLandoGenerationRuntime,
+          resolveRuntime: (commandId, declaredBootstrap, baseRuntime, ctx, sel) =>
+            resolveCompiledCommandRuntime(
+              commandId,
+              declaredBootstrap,
+              baseRuntime,
+              undefined,
+              ctx,
+              sel,
+            ) as Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>,
+          formatCommandError: commandErrorMessage,
+        });
+      }
+
+      const preparedResult =
+        spec.prepareExecution === undefined ? undefined : await spec.prepareExecution(executionContext);
+      if (preparedResult !== undefined && Result.isFailure(preparedResult)) {
+        return runCompiledCommand(Effect.fail(preparedResult.failure), Layer.empty, () => undefined, {
+          commandId: spec.id,
+          spec,
+          selections,
+          invocation: snapshot,
+          context,
           signal,
         });
       }
-      const runtime = makeLandoRuntime(
-        cliRuntimeOptions(
-          {
-            bootstrap: entry.spec.bootstrap,
-            plugins: {
-              policy: "discovery",
-              ...(nativeScratch === undefined ? {} : { layers: nativeScratch.success.layers }),
+      const prepared = preparedResult?.success;
+      const customLayer = prepared?.runtime ?? spec.buildRuntime?.(executionContext);
+      const runtime = (customLayer ??
+        makeLandoRuntime(
+          cliRuntimeOptions(
+            {
+              bootstrap: spec.bootstrap,
+              logLevel: selections.logLevel,
+              renderer: selections.rendererMode,
+              plugins: {
+                policy: "discovery",
+                ...(prepared?.layers === undefined ? {} : { layers: prepared.layers }),
+              },
             },
-          },
-          context?.env,
-          context?.coldConfig,
-        ),
-      ) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
-      return runCompiledCommand(
-        hostProxy === undefined
-          ? (nativeScratch?.success.operation ?? entry.spec.run(input))
-          : withHostProxyCall(entry.spec.run(input), hostProxy, entry.spec.id),
-        runtime,
-        // Hooks only receive the value produced by this same spec's run.
-        (result, context) => entry.spec.render?.(result, input, context),
-        {
-          ...compiledCommandOptionsFromSpec(entry.spec, input),
-          signal,
-          ...(context === undefined ? {} : { context }),
-        },
-      );
+            context.env,
+            context.coldConfig,
+          ),
+        )) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+
+      const baseOperation = prepared?.operation ?? spec.run(input);
+      const operation =
+        hostProxy === undefined ? baseOperation : withHostProxyCall(baseOperation, hostProxy, spec.id);
+      const render = prepared?.render ?? ((result: unknown, ctx) => spec.render?.(result, input, ctx));
+
+      return runCompiledCommand(operation, runtime, render, {
+        ...compiledCommandOptionsFromSpec(spec, input),
+        commandId: spec.id,
+        spec,
+        selections,
+        invocation: snapshot,
+        customRuntime: customLayer !== undefined,
+        signal,
+        context,
+      });
     },
     parentSignal === undefined ? {} : { signal: parentSignal },
   );

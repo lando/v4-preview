@@ -99,8 +99,6 @@
     "codegen:setup-plugin-flags": "bun run scripts/build-setup-plugin-flags.ts",
     "codegen:bundled-command-descriptors": "bun run scripts/build-bundled-command-descriptors.ts",
     "codegen:mcp-allowlist": "bun run scripts/build-mcp-allowlist.ts",
-    "codegen:host-proxy-allowlist": "bun run scripts/build-host-proxy-allowlist.ts",
-    "codegen:command-registry-manifest": "bun run scripts/build-command-registry-manifest.ts",
     "codegen:command-reference": "bun run scripts/build-command-reference.ts",
     "codegen:compose-key-matrix": "bun run scripts/build-compose-key-matrix.ts",
     "codegen:service-type-reference": "bun run scripts/build-service-type-reference.ts",

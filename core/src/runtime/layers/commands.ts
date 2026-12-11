@@ -6,8 +6,8 @@ import * as EngineLandofileServiceLayer from "@lando/engine/services/landofile-l
 import * as UserAppResolverLayer from "@lando/engine/services/user-app-resolver";
 import { EventService } from "@lando/sdk/services";
 import { Context, Layer } from "effect";
+import { BUILT_IN_COMMAND_IDS } from "../../cli/built-in-command-meta.ts";
 import { commandAliasRegistrationError } from "../../cli/command-alias-policy.ts";
-import { BUILT_IN_COMMAND_IDS } from "../../cli/generated/command-ids.ts";
 import type { MinimalBootstrapLayerInputs } from "./minimal.ts";
 import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 

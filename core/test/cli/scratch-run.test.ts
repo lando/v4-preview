@@ -61,8 +61,9 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
 );
 
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { FinishCommandProgress } from "../../src/cli/command-progress.ts";
-import { appsScratchRunSpec } from "../../src/cli/command-specs/apps/scratch/run.ts";
+import { appsScratchRunSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { scratchList } from "../../src/cli/commands/scratch.ts";
 import {
   type ScratchRunResult,
@@ -70,7 +71,6 @@ import {
   scratchRun,
   scratchRunOptionsFromInput,
 } from "../../src/cli/commands/scratch-run.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";

@@ -35,7 +35,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, type Context, DateTime, Effect, Exit, Layer, Redacted, Stream } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { appShellSpec } from "../../src/cli/command-specs/app/shell.ts";
+import { appShellSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL, SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 
@@ -1052,7 +1052,7 @@ describe("shellApp — shell modes", () => {
 
 describe("lando shell — CLI surface", () => {
   test("registers `shell` and `app:shell` as a top-level alias and native id", () => {
-    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:shell")?.spec ?? appShellSpec)).toContain(
+    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:shell")?.meta ?? appShellSpec)).toContain(
       "shell",
     );
     expect(resolveTopLevelAliases(appShellSpec)).toContain("shell");

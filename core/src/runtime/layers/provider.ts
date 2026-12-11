@@ -24,7 +24,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { EventService, RuntimeProvider } from "@lando/sdk/services";
 import { Context, Layer } from "effect";
-import { BUILT_IN_COMMAND_IDS } from "../../cli/generated/command-ids.ts";
+import { BUILT_IN_COMMAND_IDS } from "../../cli/built-in-command-meta.ts";
 import { buildSourceStoreLayer } from "../engine-composition.ts";
 import { makeCommandsBootstrapBaseLayer } from "./commands.ts";
 import type { MinimalBootstrapLayerInputs } from "./minimal.ts";

@@ -9,7 +9,7 @@ import {
 } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
 import { buildSchemaSnapshot } from "../../../scripts/build-schema-snapshot.ts";
-import compiledCommands from "../../src/cli/compiled-commands.ts";
+import { BUILT_IN_COMMAND_IDS } from "../../src/cli/built-in-command-meta.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { authoredSchemaNames } from "./fixtures/authored-schema-names.ts";
 
@@ -36,7 +36,7 @@ test("bundled plugin fixture lists every in-binary manifest", async () => {
 
 test("command schema index maps each canonical command to a separate draft 2020-12 schema", async () => {
   const paths = await commandPaths();
-  const ids = [...Object.keys(compiledCommands), "cli:help"].sort();
+  const ids = [...BUILT_IN_COMMAND_IDS, "cli:help"].sort();
   expect(Object.keys(paths).sort()).toEqual(ids);
   expect(new Set(Object.values(paths)).size).toBe(ids.length);
   for (const [id, path] of Object.entries(paths)) {

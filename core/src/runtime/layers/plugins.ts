@@ -5,7 +5,8 @@ import * as PluginContributionGraphLayer from "@lando/engine/plugins/contributio
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { EventService } from "@lando/sdk/services";
 import { Context, Layer } from "effect";
-import * as BuiltInCommandCatalogLayer from "../../cli/built-in-command-catalog-live.ts";
+import { BuiltInCommandCatalog } from "../../cli/built-in-command-catalog-service.ts";
+import { builtInCommandEntries } from "../../cli/built-in-command-registry.ts";
 import { type MinimalBootstrapLayerInputs, minimalBootstrapLayerFor } from "./minimal.ts";
 
 export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
@@ -37,6 +38,6 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
     pluginRegistryLayer,
     deprecationRegistryLayer,
     configTranslatorRegistryLayer,
-    BuiltInCommandCatalogLayer.layer,
+    Layer.suspend(() => BuiltInCommandCatalog.layerWith(builtInCommandEntries)),
   ).pipe(Layer.tap((context) => inputs.lifecycle.complete("plugins", Context.get(context, EventService))));
 };

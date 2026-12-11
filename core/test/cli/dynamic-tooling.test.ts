@@ -41,9 +41,7 @@ test.each([
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     let handoff = false;
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: () => scenario.renderer, activeResultFormat: () => scenario.format, activeJq: () => undefined,
-      activeJsonControl: () => ({ mode: "off" }), emitJsonListModeIfRequested: () => false,
-      resetActiveCommandInvocation: () => {}, setActiveCommandId: () => {},
+      emitJsonListModeIfRequested: () => false,
       runWithProcessAbortSignal: run => run(controller.signal),
       runCompiledCommand: async effect => {
         await Effect.runPromise(
@@ -56,10 +54,15 @@ test.each([
         );
       },
     }));
+    const { DEFAULT_CLI_OUTPUT_SELECTION } = await import(${JSON.stringify(resolve(cliRoot, "invocation-selections.ts"))});
     const { routeResolvedTooling } = await import(${JSON.stringify(resolve(cliRoot, "dynamic-tooling.ts"))});
     const { normalizeToolingInput } = await import("@lando/landofile/tooling-input-normalize");
     const input = Result.getOrThrow(normalizeToolingInput("scount", {}));
-    await routeResolvedTooling({ _tag: "bun-script", name: "scount", appRoot: "/app", relativePath: "scount.bun.sh", availability: { _tag: "Ready", input } }, ["--", "argument"]);
+    await routeResolvedTooling(
+      { _tag: "bun-script", name: "scount", appRoot: "/app", relativePath: "scount.bun.sh", availability: { _tag: "Ready", input } },
+      ["--", "argument"],
+      { selections: { ...DEFAULT_CLI_OUTPUT_SELECTION, rendererMode: scenario.renderer, resultFormat: scenario.format } },
+    );
     console.log(JSON.stringify({ ...observed, handoff }));
   `;
   // When
@@ -107,20 +110,19 @@ test.each(["json", "yaml"])(
       attachToolingHostIo: (enabled) => { if (enabled) terminalCalls++; return { tty: false }; },
     }));
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: () => "plain",
-      activeResultFormat: () => ${JSON.stringify(format)},
-      activeJq: () => undefined,
-      activeJsonControl: () => ({ mode: "off" }),
       emitJsonListModeIfRequested: () => false,
-      resetActiveCommandInvocation: () => {},
-      setActiveCommandId: () => {},
       runWithProcessAbortSignal: (run) => run(new AbortController().signal),
       runCompiledCommand: async (_effect, _runtime, _render, options) => {
         console.log(JSON.stringify({ terminalCalls, invocation, options }));
       },
     }));
+    const { DEFAULT_CLI_OUTPUT_SELECTION } = await import(${JSON.stringify(resolve(cliRoot, "invocation-selections.ts"))});
     const { runDynamicTooling } = await import(${JSON.stringify(resolve(cliRoot, "dynamic-tooling.ts"))});
-    await runDynamicTooling(["test-tool", "argument"]);
+    await runDynamicTooling(["test-tool", "argument"], undefined, undefined, undefined, {
+      ...DEFAULT_CLI_OUTPUT_SELECTION,
+      rendererMode: "plain",
+      resultFormat: ${JSON.stringify(format)},
+    });
   `;
     // When
     const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
@@ -197,9 +199,7 @@ test.each([
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     let handoff = false;
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: () => scenario.renderer, activeResultFormat: () => scenario.format, activeJq: () => undefined,
-      activeJsonControl: () => ({ mode: "off" }), emitJsonListModeIfRequested: () => false,
-      resetActiveCommandInvocation: () => {}, setActiveCommandId: () => {},
+      emitJsonListModeIfRequested: () => false,
       runWithProcessAbortSignal: (run) => run(new AbortController().signal),
       runCompiledCommand: async (effect, _runtime, _render, options) => {
         await Effect.runPromise(
@@ -216,8 +216,13 @@ test.each([
         observed.handoff = handoff;
       },
     }));
+    const { DEFAULT_CLI_OUTPUT_SELECTION } = await import(${JSON.stringify(resolve(cliRoot, "invocation-selections.ts"))});
     const { runDynamicTooling } = await import(${JSON.stringify(resolve(cliRoot, "dynamic-tooling.ts"))});
-    await runDynamicTooling(["test-tool"]);
+    await runDynamicTooling(["test-tool"], undefined, undefined, undefined, {
+      ...DEFAULT_CLI_OUTPUT_SELECTION,
+      rendererMode: scenario.renderer,
+      resultFormat: scenario.format,
+    });
     console.log(JSON.stringify({ ...observed, rawAfter: raw }));
     input.destroy();
   `;
@@ -287,13 +292,7 @@ test("keyboard PTY handoff retires event rendering before tooling starts", async
     }));
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: () => "lando",
-      activeResultFormat: () => "text",
-      activeJq: () => undefined,
-      activeJsonControl: () => ({ mode: "off" }),
       emitJsonListModeIfRequested: () => false,
-      resetActiveCommandInvocation: () => {},
-      setActiveCommandId: () => {},
       runWithProcessAbortSignal: (run) => run(new AbortController().signal),
       runCompiledCommand: async (effect) => {
         await Effect.runPromise(

@@ -296,17 +296,15 @@ describe("drupal-journey workflow", () => {
     expect(linuxX64).not.toContain("LANDO_USER_CONF_ROOT: ${{ runner.temp }}");
   });
 
-  test("regenerates derived sources and the command registry before compiling", async () => {
+  test("regenerates derived sources before compiling", async () => {
     // Given / When
     const linuxX64 = jobBlock(await readWorkflow(), "linux-x64");
     const codegen = linuxX64.indexOf("bun run codegen");
-    const manifest = linuxX64.indexOf("build:manifest");
     const compile = linuxX64.indexOf("build-compiled-binary.ts");
 
     // Then
     expect(codegen).toBeGreaterThan(-1);
-    expect(manifest).toBeGreaterThan(codegen);
-    expect(compile).toBeGreaterThan(manifest);
+    expect(compile).toBeGreaterThan(codegen);
   });
 
   test("embeds the in-container helper via build-compiled-binary without sidecar builds", async () => {

@@ -52,10 +52,7 @@ export const createJourneyWorkflowBuilder = (
   const derivedSourcesSteps = `      - name: Regenerate derived sources
         run: bun run codegen
 
-${containerHelperDownloadStep}
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest`;
+${containerHelperDownloadStep}`;
 
   const renderCompileStep = (platform: CiPlatform): string => `      - name: Build ${platform.id} binary
         run: |

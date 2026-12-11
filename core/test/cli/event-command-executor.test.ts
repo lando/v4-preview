@@ -36,15 +36,14 @@ import {
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, DateTime, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
-import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
+import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Args, Flags } from "../../src/cli/spec/metadata.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -133,16 +132,12 @@ const entryFor = (
     readonly flags?: NonNullable<LandoCommandSpec["flags"]>;
     readonly args?: NonNullable<LandoCommandSpec["args"]>;
   } = {},
-): BuiltInCommandEntry => {
-  return {
-    spec: {
-      ...spec,
-      flags: metadata.flags ?? {},
-      args: metadata.args ?? {},
-    },
-    status: { kind: "implemented" },
-  };
-};
+): BuiltInCommandEntry =>
+  builtInEntryForSpec({
+    ...spec,
+    flags: metadata.flags ?? {},
+    args: metadata.args ?? {},
+  });
 
 const executorFor = (entry: BuiltInCommandEntry, harness: Harness) =>
   makeEventCommandExecutor(harness.context, [entry]);
@@ -1414,18 +1409,15 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("rejects deferred canonical commands with the structured not-implemented error", async () => {
     // Given
     const harness = makeHarness();
-    const deferred = {
+    const unavailable = {
       summary: "Deferred test command.",
       remediation: "Use an implemented command.",
     };
     const spec: LandoCommandSpec = {
       ...testSpec(() => Effect.die("deferred command must not run")),
-      deferred,
+      unavailable,
     };
-    const entry: BuiltInCommandEntry = {
-      ...entryFor(spec),
-      status: { kind: "deferred", plan: deferred },
-    };
+    const entry: BuiltInCommandEntry = entryFor(spec);
 
     // When
     const executor = executorFor(entry, harness);
@@ -1447,15 +1439,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("rejects embedding-exempt canonical commands with actionable structured remediation", async () => {
     // Given
     const harness = makeHarness();
-    const spec = testSpec(() => Effect.die("embedding-exempt command must not run"));
-    const entry = {
-      ...entryFor(spec),
-      status: {
-        kind: "embedding-exempt",
+    const spec: LandoCommandSpec = {
+      ...testSpec(() => Effect.die("embedding-exempt command must not run")),
+      embeddingExempt: {
         reason: "This command requires native process ownership.",
         remediation: "Run it through the native Lando CLI.",
       },
-    } as const;
+    };
+    const entry = entryFor(spec);
     const executor = makeEventCommandExecutor(harness.context, [entry]);
     const input = {
       command: spec.id,

@@ -54,9 +54,9 @@ import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app/destroy.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
-import { clearActiveCommandInvocation, commandErrorMessage } from "../../src/cli/compiled-session.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
@@ -532,7 +532,7 @@ const runDestroyCli = (
     render: (result, context) => destroySpec.render?.(result, input, context),
     io,
     formatError: (failure) => commandErrorMessage(failure, "app:destroy"),
-  }).finally(clearActiveCommandInvocation);
+  });
 };
 
 const seedSnapshot = async (

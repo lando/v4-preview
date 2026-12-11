@@ -101,9 +101,6 @@ jobs:
         shell: bash
         run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
 
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build linux-x64 binary
         run: |
           mkdir -p dist
@@ -279,9 +276,6 @@ jobs:
       - name: Restore container helper permissions
         shell: bash
         run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
 
       - name: Build linux-arm64 binary
         run: |

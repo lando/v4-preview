@@ -43,7 +43,7 @@ import {
 import { Effect, Result, Schema } from "effect";
 import { mergeAnswerSources, parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
 import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
-import { extractSpecAbortSignal } from "../spec/command-base";
+import { extractSpecAbortSignal } from "../spec/command-spec";
 import { commandResultFormatAmong, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { patternRouteText } from "./connection-summary";
 import { renderLogsAppResult } from "./logs";

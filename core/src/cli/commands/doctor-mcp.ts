@@ -32,7 +32,7 @@ import { Context, Effect, Fiber, type Layer, Predicate, Schema } from "effect";
 import { serviceLayer } from "../../mcp-command-executor";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { BUILT_IN_COMMAND_FACTS } from "../built-in-command-facts";
-import type { LandoCommandSpec } from "../spec/command-base";
+import type { LandoCommandSpec } from "../spec/command-spec";
 import type { DoctorFinding, DoctorSectionResult, DoctorSolution } from "./doctor-contract";
 
 /**

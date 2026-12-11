@@ -149,13 +149,6 @@ export const CODEGEN_CATALOG = [
     dependsOn: ["setup-plugin-flags", "bundled-command-descriptors"],
   },
   {
-    id: "host-proxy-allowlist",
-    ownership: "derived",
-    script: "build-host-proxy-allowlist.ts",
-    workspace: "repo",
-    dependsOn: ["setup-plugin-flags", "mcp-allowlist"],
-  },
-  {
     id: "core-service-env-catalog",
     ownership: "derived",
     script: "build-core-service-env-catalog.ts",
@@ -168,20 +161,6 @@ export const CODEGEN_CATALOG = [
     ownership: "derived",
     script: "build-schema-deprecations.ts",
     workspace: "repo",
-  },
-  {
-    id: "command-registry-manifest",
-    ownership: "derived",
-    script: "build-command-registry-manifest.ts",
-    workspace: "core",
-    // Imports the command graph, including doctor's host-proxy allowlist check, which reads the generated allowlist.
-    dependsOn: [
-      "setup-plugin-flags",
-      "mcp-allowlist",
-      "schema-deprecations",
-      "bundled-command-descriptors",
-      "host-proxy-allowlist",
-    ],
   },
   {
     id: "compiled-decoders",
@@ -200,8 +179,7 @@ export const CODEGEN_CATALOG = [
       "bundled-recipes",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
-      "command-registry-manifest",
+      "schema-deprecations",
     ],
   },
   {
@@ -217,7 +195,7 @@ export const CODEGEN_CATALOG = [
     ownership: "derived",
     script: "build-command-reference.ts",
     workspace: "repo",
-    dependsOn: ["command-registry-manifest", "bundled-plugins", "bundled-command-descriptors"],
+    dependsOn: ["setup-plugin-flags", "bundled-plugins", "bundled-command-descriptors"],
   },
   {
     id: "compose-key-matrix",

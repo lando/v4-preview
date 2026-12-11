@@ -1,13 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.ts";
-import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
+import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaBun, metaX } from "../../src/cli/commands/bun.ts";
-import { clearActiveCommandInvocation } from "../../src/cli/compiled-session.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -244,8 +242,6 @@ test("bun --help still shows Lando help", async () => {
 }, 30_000);
 
 describe("passthrough input", () => {
-  afterEach(clearActiveCommandInvocation);
-
   test("meta:x keeps an explicit -- in the package argv", () => {
     const argv = ["prettier", "--", "--format=json"];
     const input = compiledCommandInputFromArgv("meta:x", argv, { resultFormat: "text" });

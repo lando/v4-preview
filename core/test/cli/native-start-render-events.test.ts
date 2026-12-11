@@ -3,15 +3,16 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
-
-import { destroySpec } from "../../src/cli/command-specs/app/destroy.ts";
-import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild.ts";
-import { restartSpec } from "../../src/cli/command-specs/app/restart.ts";
-import { startSpec } from "../../src/cli/command-specs/app/start.ts";
-import { stopSpec } from "../../src/cli/command-specs/app/stop.ts";
+import {
+  destroySpec,
+  rebuildSpec,
+  restartSpec,
+  startSpec,
+  stopSpec,
+} from "../../src/cli/command-specs/app-lifecycle.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 
 const publishStartupTasks = Effect.gen(function* () {
   const events = yield* EventService;

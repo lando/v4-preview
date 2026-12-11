@@ -66,7 +66,6 @@ ${regenerateDerivedSourcesStep}
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -148,7 +147,6 @@ ${landoRootlessPrereqSteps}
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist/cache/runtime-bundle
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
@@ -230,9 +228,6 @@ ${bunSetupStep}
 ${regenerateDerivedSourcesStep}
 
 ${containerHelperDownloadStep}
-
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
 
       - name: Compile all platform binaries
         run: |
@@ -380,7 +375,6 @@ ${regenerateDerivedSourcesStep}
       - name: Build Linux arm64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target ${linuxArm64.bunTarget} --outfile ./dist/${linuxArm64.binaryName} --version "$VERSION" --minify --sourcemap=external
           bun run scripts/sanitize-compiled-binary.ts ./dist/${linuxArm64.binaryName}
@@ -526,9 +520,6 @@ ${regenerateDerivedSourcesStep}
 
 ${containerHelperDownloadStep}
 ${gitPrereqSteps}
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build ${platform.id} binary
         shell: bash
         run: |

@@ -59,7 +59,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { listSpec } from "../../src/cli/command-specs/apps/list.ts";
+import { listSpec } from "../../src/cli/command-specs/apps.ts";
 import { listServices, listServicesWithPrune, renderAppsListResult } from "../../src/cli/commands/list.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";

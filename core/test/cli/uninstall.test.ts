@@ -16,7 +16,7 @@ import { Effect, Layer } from "effect";
 import {
   metaUninstallSpec as declarativeUninstallSpec,
   uninstallOptionsFromInput,
-} from "../../src/cli/command-specs/meta/uninstall.ts";
+} from "../../src/cli/command-specs/meta-basic.ts";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
 const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>

@@ -25,16 +25,13 @@ import { Effect, Layer, Option } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { selectionOwnershipHint } from "./cli-help";
+import { createInvocationSnapshot } from "./command-input";
 import { finishCommandProgress } from "./command-progress";
 import { renderRunToolingResult } from "./commands/tooling";
 import {
-  activeRendererMode,
-  activeResultFormat,
   emitJsonListModeIfRequested,
-  resetActiveCommandInvocation,
   runCompiledCommand,
   runWithProcessAbortSignal,
-  setActiveCommandId,
 } from "./compiled-runtime";
 import {
   attachToolingHostIo,
@@ -43,9 +40,13 @@ import {
   toolingHostStdin,
 } from "./exec-host-io";
 import { isMachineResultFormat } from "./format-flags";
+import {
+  type CliOutputSelection,
+  DEFAULT_CLI_OUTPUT_SELECTION,
+  rejectUnsupportedResultFormat,
+} from "./invocation-selections";
 import type { LandoFlagMatch } from "./lando-flags";
 import { confirmThroughInteraction } from "./require-confirmation";
-import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { type ToolingRoute, toolingRouteError } from "./tooling-router";
 
@@ -72,8 +73,8 @@ const withKeyboardHandoff = <A, E, R>(
     : effect;
 
 /** Live sinks only for human formats; envelope formats collect into the result document. */
-const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
-  isMachineResultFormat(activeResultFormat()) ? {} : { streamingMode: "live" };
+const dynamicToolingStreaming = (selections: CliOutputSelection): { readonly streamingMode?: "live" } =>
+  isMachineResultFormat(selections.resultFormat) ? {} : { streamingMode: "live" };
 
 const assertNever = (value: never): never => value;
 
@@ -89,17 +90,15 @@ const confirmParkedStart = (question: string) =>
     ),
   );
 
-const prepareDynamicToolingInvocation = (name: string, context?: CliInvocationContext): void => {
-  const commandId = `app:${name}`;
-  setActiveCommandId(commandId);
-  resetActiveCommandInvocation(commandId, [], { ...(context === undefined ? {} : { context }) });
-};
+const toolingSnapshot = (name: string, context?: CliInvocationContext) =>
+  createInvocationSnapshot(`app:${name}`, { argv: [], args: {}, flags: {} }, context);
 
 export const runDynamicTooling = async (
   argv: ReadonlyArray<string>,
   parentSignal?: AbortSignal,
   declaration?: ToolingInputDeclaration,
   context?: CliInvocationContext,
+  selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
 ): Promise<void> => {
   if (parentSignal?.aborted) return;
   const name = argv[0];
@@ -107,11 +106,12 @@ export const runDynamicTooling = async (
   const taskArgv = argv.slice(1);
   // The first separator belongs to Lando; subsequent separators belong to the task.
   const commandArgv = taskArgv[0] === "--" ? taskArgv.slice(1) : taskArgv;
-  prepareDynamicToolingInvocation(name, context);
-  if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const human = !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json";
+  if (await emitJsonListModeIfRequested(selections, ToolingResult, context)) return;
+  const human = !isMachineResultFormat(selections.resultFormat) && selections.rendererMode !== "json";
   const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(context, human, attachToolingHostIo);
   const interactive = hostIo.tty === true;
+  const commandId = `app:${name}`;
+  const invocation = toolingSnapshot(name, context);
   return runWithProcessAbortSignal(
     (signal) =>
       runCompiledCommand(
@@ -130,6 +130,8 @@ export const runDynamicTooling = async (
           cliRuntimeOptions(
             {
               bootstrap: "app",
+              logLevel: selections.logLevel,
+              renderer: selections.rendererMode,
               plugins: { policy: "discovery" },
             },
             context?.env,
@@ -139,9 +141,12 @@ export const runDynamicTooling = async (
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,
+          commandId,
+          selections,
+          invocation,
           ...(context === undefined ? {} : { context }),
           signal,
-          ...dynamicToolingStreaming(),
+          ...dynamicToolingStreaming(selections),
         },
       ),
     parentSignal === undefined ? {} : { signal: parentSignal },
@@ -151,6 +156,7 @@ export const runDynamicTooling = async (
 const runDynamicBunShellTooling = async (
   route: Extract<ToolingRoute, { readonly _tag: "bun-script" }>,
   argv: ReadonlyArray<string>,
+  selections: CliOutputSelection,
   parentSignal?: AbortSignal,
   context?: CliInvocationContext,
 ): Promise<void> => {
@@ -168,16 +174,17 @@ const runDynamicBunShellTooling = async (
       return route.availability satisfies never;
   }
   const commandArgv = argv[0] === "--" ? argv.slice(1) : argv;
-  prepareDynamicToolingInvocation(name, context);
-  if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
+  if (await emitJsonListModeIfRequested(selections, ToolingResult, context)) return;
   const mode = resolveCliToolingStdinMode(
     context,
-    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
+    !isMachineResultFormat(selections.resultFormat) && selections.rendererMode !== "json",
     toolingHostStdin,
   );
   // A script that reads a route fact needs the applied plan and router, so only it boots the app
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
+  const commandId = `app:${name}`;
+  const invocation = toolingSnapshot(name, context);
   return runWithProcessAbortSignal(
     (signal) => {
       const effect = withKeyboardHandoff(
@@ -213,14 +220,24 @@ const runDynamicBunShellTooling = async (
         readsRouteFacts
           ? makeLandoRuntime(
               cliRuntimeOptions(
-                { bootstrap: "app", plugins: { policy: "discovery" } },
+                {
+                  bootstrap: "app",
+                  logLevel: selections.logLevel,
+                  renderer: selections.rendererMode,
+                  plugins: { policy: "discovery" },
+                },
                 context?.env,
                 context?.coldConfig,
               ),
             )
           : makeLandoRuntime(
               cliRuntimeOptions(
-                { bootstrap: "minimal", plugins: { policy: "discovery" } },
+                {
+                  bootstrap: "minimal",
+                  logLevel: selections.logLevel,
+                  renderer: selections.rendererMode,
+                  plugins: { policy: "discovery" },
+                },
                 context?.env,
                 context?.coldConfig,
               ),
@@ -228,9 +245,12 @@ const runDynamicBunShellTooling = async (
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,
+          commandId,
+          selections,
+          invocation,
           ...(context === undefined ? {} : { context }),
           signal,
-          ...dynamicToolingStreaming(),
+          ...dynamicToolingStreaming(selections),
         },
       );
     },
@@ -250,27 +270,29 @@ const runDynamicToolingFailure = (
     | BunShellScriptEmptyError
     | BunShellScriptFrontMatterError
     | NotImplementedError,
+  selections: CliOutputSelection,
   context?: CliInvocationContext,
-): Promise<void> => {
-  prepareDynamicToolingInvocation(name, context);
-  return runCompiledCommand(Effect.fail(error), Layer.empty, () => undefined, {
+): Promise<void> =>
+  runCompiledCommand(Effect.fail(error), Layer.empty, () => undefined, {
     ...dynamicToolingOptions,
+    commandId: `app:${name}`,
+    selections,
+    invocation: toolingSnapshot(name, context),
     ...(context === undefined ? {} : { context }),
   });
-};
 
 export const renderAliasResolutionFailure = async (
   error: unknown,
   context?: CliInvocationContext,
   commandId = "cli:alias-resolution",
+  selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
 ): Promise<void> => {
-  setActiveCommandId(commandId);
   await renderPreCommandFailure({
     ...(context === undefined ? {} : { context }),
     commandId,
     error,
-    rendererMode: activeRendererMode(),
-    resultFormat: activeResultFormat(),
+    rendererMode: selections.rendererMode,
+    resultFormat: selections.resultFormat,
   });
 };
 
@@ -284,6 +306,7 @@ export interface RouteResolvedToolingOptions {
   readonly signal?: AbortSignal;
   readonly context?: CliInvocationContext;
   readonly ownership?: ToolingSelectionOwnership;
+  readonly selections?: CliOutputSelection;
 }
 
 export const routeResolvedTooling = async (
@@ -292,6 +315,7 @@ export const routeResolvedTooling = async (
   options: RouteResolvedToolingOptions = {},
 ): Promise<boolean> => {
   const { signal, context } = options;
+  const selections = options.selections ?? DEFAULT_CLI_OUTPUT_SELECTION;
   const remediationSuffix =
     options.ownership?.format === undefined
       ? undefined
@@ -306,32 +330,31 @@ export const routeResolvedTooling = async (
       return false;
     case "cache-miss":
       if (route.reason === "rebuild-failed") {
-        prepareDynamicToolingInvocation(route.name, context);
         await renderPreCommandFailure({
           ...(context === undefined ? {} : { context }),
           commandId: route.commandId,
           error: route.error,
-          rendererMode: activeRendererMode(),
-          resultFormat: activeResultFormat(),
+          rendererMode: selections.rendererMode,
+          resultFormat: selections.resultFormat,
         });
-      } else await runDynamicToolingFailure(route.name, toolingRouteError(route), context);
+      } else await runDynamicToolingFailure(route.name, toolingRouteError(route), selections, context);
       return true;
     case "bun-script":
       await import("../runtime/bundled-plugins");
       // A tooling task renders its own streams and declares no opt-in format.
       if (
-        await rejectUnsupportedResultFormat(`app:${route.name}`, undefined, {
+        await rejectUnsupportedResultFormat(`app:${route.name}`, undefined, selections, {
           ...(context === undefined ? {} : { context }),
           ...(remediationSuffix === undefined ? {} : { remediationSuffix }),
         })
       )
         return true;
-      await runDynamicBunShellTooling(route, argv, signal, context);
+      await runDynamicBunShellTooling(route, argv, selections, signal, context);
       return true;
     case "tooling":
       await import("../runtime/bundled-plugins");
       if (
-        await rejectUnsupportedResultFormat(`app:${route.name}`, undefined, {
+        await rejectUnsupportedResultFormat(`app:${route.name}`, undefined, selections, {
           ...(context === undefined ? {} : { context }),
           ...(remediationSuffix === undefined ? {} : { remediationSuffix }),
         })
@@ -339,11 +362,17 @@ export const routeResolvedTooling = async (
         return true;
       switch (route.availability._tag) {
         case "Ready":
-          await runDynamicTooling([route.name, ...argv], signal, route.availability.input, context);
+          await runDynamicTooling(
+            [route.name, ...argv],
+            signal,
+            route.availability.input,
+            context,
+            selections,
+          );
           break;
         case "Disabled":
         case "Unavailable":
-          await runDynamicTooling([route.name, ...argv], signal, undefined, context);
+          await runDynamicTooling([route.name, ...argv], signal, undefined, context, selections);
           break;
         default:
           return route.availability satisfies never;

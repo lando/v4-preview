@@ -69,6 +69,8 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
+import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
+import { validateUnknownCliFlags } from "../../src/cli/command-input.ts";
 import {
   RootOwnedLandoFilesError,
   SetupResultSchema,
@@ -76,10 +78,10 @@ import {
   ShellProfileIntegrationError,
   maybeSelectSetupProvider,
   setupSpec,
-} from "../../src/cli/command-specs/meta/setup.ts";
-import type { SetupResult } from "../../src/cli/command-specs/meta/setup-inputs.ts";
-import { systemRuntimeUnavailableError } from "../../src/cli/command-specs/meta/setup-provider-selection.ts";
-import { caInjectionNote } from "../../src/cli/command-specs/meta/setup-summary.ts";
+} from "../../src/cli/command-specs/meta-setup.ts";
+import type { SetupResult } from "../../src/cli/commands/setup/setup-inputs.ts";
+import { systemRuntimeUnavailableError } from "../../src/cli/commands/setup/setup-provider-selection.ts";
+import { caInjectionNote } from "../../src/cli/commands/setup/setup-summary.ts";
 import {
   type ResolvedSetupNetworkTrust,
   SetupNetworkTrustError,
@@ -87,8 +89,6 @@ import {
   defaultSetupNetworkTrustProbe,
 } from "../../src/cli/commands/setup-network-trust.ts";
 import { readSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
-import { validateUnknownCliFlags } from "../../src/cli/flag-value-validation.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
@@ -277,7 +277,7 @@ describe("meta:setup command", () => {
 
   test("is registered at the provider bootstrap level with the top-level setup alias", () => {
     expect(setupSpec.bootstrap).toBe("provider");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.spec.bootstrap).toBe("provider");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.bootstrap).toBe("provider");
     expect(resolveTopLevelAliases(setupSpec)).toContain("setup");
     expect(setupSpec.summary).toContain("CA, router");
     expect(setupSpec.description).toContain("CA, router");
@@ -346,7 +346,7 @@ describe("meta:setup command", () => {
     });
 
     expect(Object.keys(setupSpec.flags ?? {})).toContain("no-interactive");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.flags["no-interactive"]?.type).toBe("boolean");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.flags?.["no-interactive"]?.type).toBe("boolean");
     const input = compiledCommandInputFromArgv("meta:setup", ["--yes", "--no-interactive"]);
     expect(input.flags.yes).toBe(true);
     expect(input.flags["no-interactive"]).toBe(true);
@@ -1662,11 +1662,9 @@ describe("meta:setup command", () => {
     expect(commands.length).toBe(2);
     for (const command of commands) {
       const [name, ...argv] = command.split(" ");
-      const spec = Object.values(COMMAND_REGISTRY_MANIFEST.commands).find(
-        (entry) => entry.spec.id === `app:${name}`,
-      )?.spec;
-      expect(spec).toBeDefined();
-      const definitions = spec !== undefined && "flags" in spec ? spec.flags : {};
+      const meta = BUILT_IN_COMMAND_META_BY_ID[`app:${name}`];
+      expect(meta).toBeDefined();
+      const definitions = meta?.flags ?? {};
       expect(validateUnknownCliFlags(argv, definitions)).toBeUndefined();
     }
   });

@@ -4,9 +4,8 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Stream } from "effect";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { execSpec, sshSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL } from "../../src/cli/service-login-shell.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
@@ -85,19 +84,16 @@ describe("exec command spec", () => {
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
     const spec = scenario.command === "ssh" ? sshSpec : execSpec;
-    const entry: BuiltInCommandEntry = {
-      spec: {
-        ...spec,
-        run: () =>
-          spec.run({
-            hostIo: "cli",
-            signal: controller.signal,
-            parsedArgv: ["cat"],
-            flags: { interactive: true, format: scenario.format },
-          }),
-      },
-      status: { kind: "implemented" },
-    };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec({
+      ...spec,
+      run: () =>
+        spec.run({
+          hostIo: "cli",
+          signal: controller.signal,
+          parsedArgv: ["cat"],
+          flags: { interactive: true, format: scenario.format },
+        }),
+    });
     const stdinIsTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
     const stdoutIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
     const savedTerm = process.env.TERM;
@@ -194,7 +190,7 @@ describe("exec command spec", () => {
               Effect.flatMap((context) =>
                 mode === "default event"
                   ? makeEventCommandExecutor(Context.add(context, runtimeTag, {}), [
-                      { spec: execSpec, status: { kind: "implemented" } },
+                      builtInEntryForSpec(execSpec),
                     ]).run({
                       command: execSpec.id,
                       flags: {},
@@ -257,7 +253,7 @@ describe("exec command spec", () => {
       },
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
-    const entry: BuiltInCommandEntry = { spec, status: { kind: "implemented" } };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec(spec);
 
     // When
     await Effect.runPromise(
