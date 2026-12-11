@@ -6,16 +6,12 @@ const REPORT_START = "<!-- maintenance-report:start -->";
 const REPORT_END = "<!-- maintenance-report:end -->";
 
 export const mergeReportSection = (currentBody: string, reportSection: string): string => {
-  const padded = `\n${currentBody}`;
-  const endIdx = padded.indexOf(`\n${REPORT_END}`);
-  const beforeEnd = endIdx === -1 ? padded : padded.slice(0, endIdx);
-  const startIdx = beforeEnd.lastIndexOf(`\n${REPORT_START}`);
-  if (endIdx !== -1 && startIdx !== -1) {
-    return `${beforeEnd.slice(0, startIdx)}\n${reportSection}${padded.slice(endIdx + 1 + REPORT_END.length)}`.slice(
-      1,
-    );
-  }
-  return reportSection;
+  const lines = currentBody.split(/\r?\n/u);
+  const endIdx = lines.indexOf(REPORT_END);
+  if (endIdx <= 0) return reportSection;
+  const startIdx = lines.lastIndexOf(REPORT_START, endIdx - 1);
+  if (startIdx === -1) return reportSection;
+  return [...lines.slice(0, startIdx), reportSection, ...lines.slice(endIdx + 1)].join("\n");
 };
 
 const run = (
@@ -225,7 +221,7 @@ const publish = async (): Promise<void> => {
         ".[] | select(.isCrossRepository == false) | .number",
       ]
     : ["gh", "pr", "list", "--state", "open", "--head", branch, "--json", "number", "--jq", ".[].number"];
-  const prNumber = run(listArgs).stdout.trim();
+  const prNumber = run(listArgs).stdout.trim().split(/\r?\n/u)[0] ?? "";
   const reportSection = `${REPORT_START}\n${report}\n${REPORT_END}`;
   const prBodyFile = join(state.dir, "maintenance-pr-body.md");
 

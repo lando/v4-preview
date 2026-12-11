@@ -201,9 +201,13 @@ describe("workflow job-level env contexts", () => {
     expect(mergeReportSection(`Closes #1\n${start}\nold report\n${end}\nNote`, section)).toBe(
       `Closes #1\n${section}\nNote`,
     );
+    expect(mergeReportSection(`Closes #1\r\n${start}\r\nold report\r\n${end}\r\nNote`, section)).toBe(
+      `Closes #1\n${section}\nNote`,
+    );
     expect(mergeReportSection(`Mentions ${start} inline\n${start}\nold\n${end}`, section)).toBe(
       `Mentions ${start} inline\n${section}`,
     );
+    expect(mergeReportSection(`${end}\n${start}\nold`, section)).toBe(section);
     expect(mergeReportSection("unmarked body", section)).toBe(section);
   });
 });

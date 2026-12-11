@@ -112,22 +112,15 @@ const readLaunchRuntimeDir = async (dataRoot: string): Promise<string | undefine
   if (!(await launchState.exists())) return undefined;
   try {
     const parsed: unknown = await launchState.json();
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "env" in parsed &&
-      typeof parsed.env === "object" &&
-      parsed.env !== null &&
-      "XDG_RUNTIME_DIR" in parsed.env &&
-      typeof parsed.env.XDG_RUNTIME_DIR === "string" &&
-      parsed.env.XDG_RUNTIME_DIR.length > 0
-    ) {
-      return parsed.env.XDG_RUNTIME_DIR;
-    }
+    if (typeof parsed !== "object" || parsed === null || !("env" in parsed)) return undefined;
+    const { env } = parsed;
+    if (typeof env !== "object" || env === null || !("XDG_RUNTIME_DIR" in env)) return undefined;
+    return typeof env.XDG_RUNTIME_DIR === "string" && env.XDG_RUNTIME_DIR.length > 0
+      ? env.XDG_RUNTIME_DIR
+      : undefined;
   } catch {
     return undefined;
   }
-  return undefined;
 };
 
 const parseArgs = (argv: readonly string[]): { readonly mode: PrepullMode; readonly suite: string } => {
