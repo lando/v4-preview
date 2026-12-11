@@ -1,25 +1,20 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import {
   PLUGIN_NEW_TEMPLATE_IDS,
   type PluginNewResult,
   type PluginNewTemplateId,
   type PluginScaffoldInput,
-  materializePluginScaffold,
 } from "@lando/engine/operations/plugin-scaffold";
-import { NotImplementedError, causeMessage } from "@lando/sdk/errors";
+import { NotImplementedError, type PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
 import type { PromptSpec } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { type InteractionPrompter, makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { makeInteractionService } from "../../interaction/service";
-import {
-  authoringManifestPins,
-  loadAuthoringKitSource,
-  preparePluginAuthoring,
-  sdkVendorFileName,
-} from "../../plugins/authoring-kit";
+import { loadAuthoringKitSource } from "../../plugins/authoring-kit";
 import { parseAnswerFlags } from "../../recipes/prompts/index";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { materializeStagedPlugin } from "./plugin-new-scaffold";
 
 export interface PluginNewOptions {
   readonly name?: string | undefined;
@@ -186,51 +181,22 @@ const resolvePluginNewOptions = async (
   };
 };
 
-const targetMustNotExist = async (destination: string): Promise<void> => {
-  const exists = await stat(destination).then(
-    (entry) => entry.isDirectory(),
-    () => false,
-  );
-  if (!exists) return;
-  const entries = await readdir(destination);
-  if (entries.length > 0) {
-    throw commandError(
-      `Plugin scaffold destination already exists and is not empty: ${destination}.`,
-      "Choose an empty destination directory. Overwriting scaffolds is not supported.",
-    );
-  }
-};
-
 const scaffoldError = (error: unknown): NotImplementedError =>
   error instanceof NotImplementedError
     ? error
     : commandError("Unable to scaffold plugin.", causeMessage(error));
 
-export const pluginNew = Effect.fn("PluginNew.create")(function* (options: PluginNewOptions) {
+export const pluginNew = Effect.fn("PluginNew.create")(function* (
+  options: PluginNewOptions,
+): Effect.fn.Return<PluginNewResult, NotImplementedError | PluginAuthoringError, never> {
   const invocation = yield* CliInvocation;
   const resolved = yield* Effect.tryPromise({
     try: () => resolvePluginNewOptions({ ...options, cwd: options.cwd ?? invocation.cwd }),
     catch: scaffoldError,
   });
-  yield* Effect.tryPromise({
-    try: () => targetMustNotExist(resolved.destination),
-    catch: scaffoldError,
-  });
   // The kit decides the pins the project is created with, and then installs the same bytes.
   const source = yield* loadAuthoringKitSource(resolved.destination);
-  const result = yield* Effect.tryPromise({
-    try: () =>
-      materializePluginScaffold({
-        ...resolved,
-        authoring: authoringManifestPins(source.plan.descriptor),
-      }),
-    catch: scaffoldError,
-  });
-  yield* preparePluginAuthoring(result.destination, { source });
-  return {
-    ...result,
-    files: [...result.files, `vendor/${sdkVendorFileName(source.plan.descriptor.sdkDigest)}`].sort(),
-  };
+  return yield* materializeStagedPlugin({ scaffold: resolved, source });
 });
 
 export const renderPluginNewResult = (result: PluginNewResult): string =>

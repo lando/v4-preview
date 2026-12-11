@@ -157,7 +157,9 @@ const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
-  /^core\/src\/cli\/commands\/plugin-(?:new|test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
+  /^core\/src\/cli\/commands\/plugin-(?:new(?:-scaffold)?|test|build(?:-files|-package)?|publish)\.ts$/u.test(
+    path,
+  ) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||

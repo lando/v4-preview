@@ -406,6 +406,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
+      "core/src/cli/commands/plugin-new-scaffold.ts",
       "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
