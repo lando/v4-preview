@@ -328,6 +328,7 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
         finalSelected: closeSelection(selectedIds),
         removeIdle: [] as ReadonlyArray<ServiceRuntimeInfo>,
         dropIds: new Set<string>(),
+        atomic: false,
       };
     }
 
@@ -389,7 +390,7 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
     }
     for (const rows of idleById.values()) removeIdle.push(...rows);
 
-    return { finalSelected, removeIdle, dropIds };
+    return { finalSelected, removeIdle, dropIds, atomic: true };
   },
 );
 
