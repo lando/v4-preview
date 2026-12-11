@@ -811,7 +811,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     framework: Schema.optionalKey(Schema.String).annotate({
       description:
-        "Framework preset selected by the service type (for example fastapi, rails, sinatra, or wordpress). Where supported, presets supply overridable defaults; they do not start application servers.",
+        "Framework preset selected by the service type (php, python, or ruby; for example fastapi, rails, sinatra, or wordpress). Presets supply overridable defaults; they do not start application servers.",
     }),
     packageRoot: Schema.optionalKey(Schema.String).annotate({
       description:
@@ -833,7 +833,8 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         "Webroot-relative directories that hold user uploads. Lando never runs PHP from them. Each path may use a single-segment '*' and cannot be a bare '*', start or end with '/', contain empty, '.' or '..' segments, contain '**', or include server metacharacters.",
     }),
     allowOverride: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Whether a PHP Apache service (via: apache) enables .htaccess overrides for its webroot.",
+      description:
+        "Whether an Apache service (apache or php with via: apache) enables .htaccess overrides for its webroot.",
     }),
     composer: Schema.optionalKey(
       Schema.Union([Schema.Literal(false), Schema.String, PhpComposerConfig]),

@@ -21,8 +21,8 @@ import { Effect, Layer, Schema } from "effect";
 import { globalServices, services } from "../src/index.ts";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
-import { SUPPORTED_GO_FRAMEWORKS } from "../src/services/go.ts";
 import { mssqlHealthcheck } from "../src/services/mssql-healthcheck.ts";
+import { SUPPORTED_PHP_FRAMEWORKS } from "../src/services/php.ts";
 import { SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
 import { rabbitmqProbes } from "../src/services/rabbitmq-probes.ts";
 import { SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
@@ -868,18 +868,18 @@ describe("@lando/service-lando registration", () => {
 
     const servicesToCheck: Record<ServiceName, ServiceConfig> = {
       [ServiceName.make("node-svc")]: { type: "node:22" },
-      [ServiceName.make("php-svc")]: { type: "php:8.3" },
+      [ServiceName.make("go-svc")]: { type: "go:1.22" },
       [ServiceName.make("dotnet-svc")]: { type: "dotnet:9.0" },
     };
 
+    for (const framework of SUPPORTED_PHP_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`php-${framework}`)] = { type: "php:8.3", framework };
+    }
     for (const framework of SUPPORTED_PYTHON_FRAMEWORKS) {
       servicesToCheck[ServiceName.make(`python-${framework}`)] = { type: "python:3.12", framework };
     }
     for (const framework of SUPPORTED_RUBY_FRAMEWORKS) {
       servicesToCheck[ServiceName.make(`ruby-${framework}`)] = { type: "ruby:3.3", framework };
-    }
-    for (const framework of SUPPORTED_GO_FRAMEWORKS) {
-      servicesToCheck[ServiceName.make(`go-${framework}`)] = { type: "go:1.22", framework };
     }
 
     const appPlan = await plan({

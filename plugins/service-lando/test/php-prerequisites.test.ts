@@ -137,7 +137,7 @@ describe("stock PHP prerequisite plan", () => {
 
   for (const overrides of [
     {},
-    { framework: "joomla" },
+    { framework: "none" },
     { framework: "wordpress", image: "custom/php:8.2" },
     { framework: "wordpress", build: { context: "." } },
   ]) {

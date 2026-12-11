@@ -91,6 +91,7 @@ export const APACHE_FEATURE_ID = "service-lando.apache" as const;
 export const APACHE_FEATURE_PRIORITY = 600;
 
 export const APACHE_LISTEN_BUILD_STEP_ID = "service-lando.apache:listen" as const;
+export const APACHE_REWRITE_MODULE_BUILD_STEP_ID = "service-lando.apache:rewrite-module" as const;
 export const APACHE_SSL_MODULE_BUILD_STEP_ID = "service-lando.apache:ssl-module" as const;
 export const APACHE_SSL_PORTS_BUILD_STEP_ID = "service-lando.apache:ssl-ports" as const;
 
@@ -135,6 +136,35 @@ export const apacheListenBuildStep = (configPath: string): ServiceBuildStepInten
   ],
 });
 
+const uncommentApacheModules = (configPath: string, modules: readonly string[]): readonly string[] =>
+  modules.flatMap((module) => [
+    `before=$(grep -c '^#LoadModule ${module}$' ${configPath} || true)`,
+    `test "$before" = "1" || { echo "lando: expected one commented LoadModule for ${module} in ${configPath}, found $before" >&2; exit 1; }`,
+    `sed -i 's|^#LoadModule ${module}$|LoadModule ${module}|' ${configPath}`,
+    `after=$(grep -c '^LoadModule ${module}$' ${configPath} || true)`,
+    `test "$after" = "1" || { echo "lando: LoadModule ${module} is not active exactly once in ${configPath}" >&2; exit 1; }`,
+  ]);
+
+/**
+ * Loads httpd Alpine's shipped `mod_rewrite` at image-build time so `.htaccess`
+ * rewrite rules run when `allowOverride: true`. Fail-closed: the commented
+ * `LoadModule` line must exist exactly once before the edit.
+ */
+export const apacheRewriteModuleBuildStep = (configPath: string): ServiceBuildStepIntent => ({
+  id: APACHE_REWRITE_MODULE_BUILD_STEP_ID,
+  phase: "build",
+  user: "root",
+  command: [
+    "sh",
+    "-c",
+    [
+      "set -eu",
+      `test -f ${configPath}`,
+      ...uncommentApacheModules(configPath, ["rewrite_module modules/mod_rewrite.so"]),
+    ].join("; "),
+  ],
+});
+
 /**
  * Loads httpd Alpine's shipped SSL modules at image-build time and leaves the
  * stock SSL sample virtual host disabled, so exactly the launcher's own TLS
@@ -153,13 +183,7 @@ export const apacheSslModuleBuildStep = (configPath: string): ServiceBuildStepIn
       [
         "set -eu",
         `test -f ${configPath}`,
-        ...modules.flatMap((module) => [
-          `before=$(grep -c '^#LoadModule ${module}$' ${configPath} || true)`,
-          `test "$before" = "1" || { echo "lando: expected one commented LoadModule for ${module} in ${configPath}, found $before" >&2; exit 1; }`,
-          `sed -i 's|^#LoadModule ${module}$|LoadModule ${module}|' ${configPath}`,
-          `after=$(grep -c '^LoadModule ${module}$' ${configPath} || true)`,
-          `test "$after" = "1" || { echo "lando: LoadModule ${module} is not active exactly once in ${configPath}" >&2; exit 1; }`,
-        ]),
+        ...uncommentApacheModules(configPath, modules),
         `included=$(grep -c '^Include conf/extra/httpd-ssl.conf$' ${configPath} || true)`,
         `test "$included" = "0" || { echo "lando: the stock SSL virtual host is enabled in ${configPath}" >&2; exit 1; }`,
       ].join("; "),
@@ -230,6 +254,7 @@ const PID_FILE = "/tmp/lando-httpd.pid";
  */
 const apacheStartCommand = (
   webroot: string,
+  allowOverride: boolean,
   listenPort: number | undefined,
   issuePath: ValidationIssuePath,
   tls?: ApacheNativeTls,
@@ -239,7 +264,7 @@ const apacheStartCommand = (
     `DocumentRoot "${path}"`,
     `<Directory "${path}">`,
     "Options -Indexes +FollowSymLinks",
-    "AllowOverride None",
+    allowOverride ? "AllowOverride All" : "AllowOverride None",
     "Require all granted",
     "</Directory>",
     ...apacheHiddenPathDirectives(),
@@ -282,6 +307,7 @@ const applyApacheFeature = (ctx: ServiceFeatureContext): void => {
   const listenPort = authoredListenPort(service.port);
   const port = selectPort(service);
   const webroot = resolveWebroot("Apache", service.webroot, service.appMount);
+  const allowOverride = service.allowOverride ?? false;
   const documentRoot = service.environment?.APACHE_DOCUMENT_ROOT ?? webroot;
   const owned = apacheOwnedLauncher(service);
   const nativeTls = nativeTlsEligible({ owned, config: service });
@@ -295,6 +321,7 @@ const applyApacheFeature = (ctx: ServiceFeatureContext): void => {
     ctx.setCommand(
       apacheStartCommand(
         literalEnvironmentValue(documentRoot, ["environment", "APACHE_DOCUMENT_ROOT"]),
+        allowOverride,
         owned ? listenPort : undefined,
         service.environment?.APACHE_DOCUMENT_ROOT === undefined
           ? ["webroot"]
@@ -310,6 +337,7 @@ const applyApacheFeature = (ctx: ServiceFeatureContext): void => {
       ),
     );
     if (owned && listenPort !== undefined) ctx.addBuildStep(apacheListenBuildStep(HTTPD_CONF_PATH));
+    if (owned && allowOverride) ctx.addBuildStep(apacheRewriteModuleBuildStep(HTTPD_CONF_PATH));
     if (nativeTls) ctx.addBuildStep(apacheSslModuleBuildStep(HTTPD_CONF_PATH));
     if (!owned) ctx.setListenerAuthority(imageAuthority(APACHE_LISTENER, port));
   } else {
@@ -324,7 +352,9 @@ export const apacheServiceFeature: ServiceFeatureDefinition = {
   priority: APACHE_FEATURE_PRIORITY,
   validateEffective: serviceFeatureValidateEffective(APACHE_FEATURE_ID, (ctx) => {
     resolveWebroot("Apache", ctx.normalizedConfig.webroot, ctx.normalizedConfig.appMount);
-    return { handledServiceFields: ["webroot"] };
+    const managedLauncher =
+      ctx.normalizedConfig.command === undefined && ctx.normalizedConfig.entrypoint === undefined;
+    return { handledServiceFields: managedLauncher ? ["webroot", "allowOverride"] : ["webroot"] };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() => {
