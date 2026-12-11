@@ -138,8 +138,10 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const pending =
     execution.missingRoot === true ? null : (yield* readDiscardableStart(requestedTarget.app)).pending;
   // Teardown acts on the record the provider kept: its services, mounts and identity are what is
-  // running. Hooks and the tooling they call always come from the desired plan (`requestedTarget`),
-  // which stop resolves from the current Landofile rather than from that record.
+  // running. Hooks and the tooling they call come from the current Landofile, never from that
+  // record, so the event target is the caller's desired plan only while it still describes the
+  // applied app; otherwise the applied target replans the Landofile at the root and skips it when
+  // that file names another app, root, or provider.
   let validatedTarget = requestedTarget;
   if (placement.plan !== undefined && (pending === null || pending.phase === "completed")) {
     validatedTarget = {
@@ -149,6 +151,13 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       root: placement.plan.root,
     };
   }
+  const eventTarget =
+    requestedTarget.phase === "applied" ||
+    requestedTarget.plan.id !== validatedTarget.plan.id ||
+    requestedTarget.plan.root !== validatedTarget.plan.root ||
+    requestedTarget.plan.provider !== validatedTarget.plan.provider
+      ? validatedTarget
+      : requestedTarget;
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
@@ -239,13 +248,13 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     ? stopAppWithPlanUnlocked(validatedTarget, {
         ...stopOptions,
         prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
-        eventTarget: requestedTarget,
+        eventTarget,
       })
     : Effect.gen(function* () {
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
         // needs it under these locks, so it is taken here in order with the rest. Its skip notice
         // waits for the preflight, which must refuse an untrusted stop before anything is published.
-        const events = yield* prepareLandofileEventPlan(requestedTarget);
+        const events = yield* prepareLandofileEventPlan(eventTarget);
         const eventPlan = events.resolved.plan;
         return yield* withPlanVolumeCoordination({
           plan: validatedTarget.plan,
@@ -265,7 +274,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
             return yield* stopAppWithPlanUnlocked(validatedTarget, {
               ...stopOptions,
               prepared: preflight,
-              eventTarget: requestedTarget,
+              eventTarget,
               events,
             });
           }),

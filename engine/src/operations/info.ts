@@ -6,9 +6,9 @@ import type {
 } from "@lando/sdk/app";
 import type { ComposeKeyRejectedError, LandofileLoadExpressionError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   type AppPlan,
   type AppPlanBase,
+  type AppliedAppPlan,
   type LoadScopedLandofile,
   type ServiceCreds,
   ServiceInfoConsistent,
@@ -284,7 +284,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   const observedTarget = target ?? resolution?.target;
   if (observedTarget !== undefined) {
     plan = observedTarget.plan;
-    desiredPlan = observedTarget.phase === "desired" ? observedTarget.plan : undefined;
+    desiredPlan = observedTarget.phase === "applied" ? undefined : observedTarget.plan;
     if (options?.deep === true) {
       landofile =
         observedTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, observedTarget.root));
@@ -311,7 +311,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     resolvedApplied === undefined ? yield* observedAppPlan(plan, true) : (resolvedApplied ?? plan);
   // Info shows the desired plan when this invocation has one; otherwise it replans the current
   // Landofile, and reports no desired policy when that Landofile cannot plan.
-  let desired: AppPlan | null =
+  const desired: AppPlan | null =
     desiredPlan ??
     (landofile === undefined
       ? null

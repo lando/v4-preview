@@ -41,8 +41,12 @@ export interface ResolvedAppTargetBase {
  * `events` and tooling are what lifecycle hooks run, so only this phase may run them.
  */
 export interface DesiredAppTarget extends ResolvedAppTargetBase {
-  /** Omitted by every target that starts from a plan this invocation made; only an applied record says so. */
-  readonly phase?: "desired";
+  /**
+   * Never set. A desired target is the only arm without the discriminant, so callers ask
+   * `target.phase === "applied"` and every other comparison is a type error: a target built
+   * from a plan this invocation made is desired because it does not say otherwise.
+   */
+  readonly phase?: never;
   readonly plan: AppPlan;
   readonly landofile?: LoadScopedLandofile;
 }
@@ -71,8 +75,10 @@ export const userAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
  * keeping the phase and Landofile the caller resolved. Only a desired target has plans to
  * derive, so rewriting an applied record's plan makes the result desired.
  */
-export const withTargetPlan = (target: ResolvedAppTarget, plan: AppPlan): DesiredAppTarget =>
-  target.phase === "desired" ? { ...target, plan } : { ...target, phase: "desired", plan };
+export const withTargetPlan = (target: ResolvedAppTarget, plan: AppPlan): DesiredAppTarget => {
+  const { phase: _phase, ...base } = target;
+  return { ...base, plan };
+};
 
 export const assertUserAppIdNotReserved = (
   landofile: Pick<LandofileShape, "name">,

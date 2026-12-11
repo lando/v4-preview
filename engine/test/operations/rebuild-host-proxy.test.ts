@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlan, AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Layer, Schema } from "effect";
@@ -268,7 +268,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
       expect(terminations).toBe(0);
       expect(shutdowns).toBe(state === "configure-rejected" ? 1 : 0);
       if (before !== undefined)
-        expect(configuredPlans).toContainEqual(Schema.encodeUnknownSync(AppPlan)(selected));
+        expect(configuredPlans).toContainEqual(Schema.encodeUnknownSync(AppPlanBase)(selected));
       const record = await Effect.runPromise(readWorkerRecord(app, paths.roots));
       expect(record?.sessionId).toBe(
         state === "configure-rejected" ? "session-2" : (before?.sessionId ?? "session-1"),

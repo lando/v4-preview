@@ -149,7 +149,6 @@ describe("resolveLandofileEventPlan", () => {
     // Given a desired plan whose Landofile is no longer attached and absent from its root
     const desired = withProjectEvents(plan(), desiredSteps);
     const target: ResolvedAppTarget = {
-      phase: "desired",
       plan: desired,
       root,
       app: { kind: "user", id: desired.id, root },

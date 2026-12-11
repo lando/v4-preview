@@ -425,9 +425,9 @@ function activate<A, E, R, TE, TR>(
  * (`LandofileNotFoundError` when there is none) before anything mutates.
  */
 const requireDesiredTarget = (target: ResolvedAppTarget) =>
-  target.phase === "desired"
-    ? Effect.succeed(target)
-    : reloadAppTarget(target, { readOnly: false, capabilities: "live" });
+  target.phase === "applied"
+    ? reloadAppTarget(target, { readOnly: false, capabilities: "live" })
+    : Effect.succeed(target);
 
 /** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
 export const withAppActivation = <A, E, R>(
