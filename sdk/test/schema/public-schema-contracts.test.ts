@@ -85,7 +85,7 @@ describe("public schema contracts", () => {
       const decodedAgain = Schema.decodeUnknownResult(schema)(encoded.success, {
         onExcessProperty: "error",
       });
-      expect(Result.isSuccess(decodedAgain), schemaName).toBe(true);
+      expect(decodedAgain, schemaName).toStrictEqual(decoded);
     });
   }
 });
