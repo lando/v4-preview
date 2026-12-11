@@ -19,6 +19,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   LandofileShape,
   PluginManifest,
   PluginName,
@@ -27,6 +28,7 @@ import {
   type ServiceConfig,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   type AppPlanner,
@@ -313,7 +315,7 @@ const makeHarness = async (
     routesRemoved: [],
   };
   const events: Array<LandoEvent> = [];
-  let appliedPlan: AppPlan | undefined;
+  let appliedPlan: AppliedAppPlan | undefined;
   const runningServices = new Set<ServiceName>();
   const providerId = options.providerId ?? ProviderId.make("lando");
   const provider: RuntimeProviderShape = {
@@ -402,10 +404,12 @@ const makeHarness = async (
           return failed === undefined
             ? Effect.sync(() => {
                 for (const service of Object.values(plan.services)) runningServices.add(service.name);
-                appliedPlan = applyOptions.recordedPlan ?? {
-                  ...plan,
-                  services: { ...appliedPlan?.services, ...plan.services },
-                };
+                appliedPlan = appliedPlanRecord(
+                  applyOptions.recordedPlan ?? {
+                    ...plan,
+                    services: { ...appliedPlan?.services, ...plan.services },
+                  },
+                );
                 if (options.legacyBridge)
                   appliedPlan = {
                     ...appliedPlan,
@@ -827,7 +831,7 @@ const applyGlobalDist = async (
       const registry = yield* RuntimeProviderRegistry;
       const provider = yield* registry.select(loaded.plan);
       yield* provider.apply(loaded.plan, { reconcile: false });
-      return loaded.plan;
+      return appliedPlanRecord(loaded.plan);
     }).pipe(Effect.scoped, Effect.provide(harness.layer)),
   );
   harness.calls.apply.length = 0;

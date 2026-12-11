@@ -17,6 +17,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  type AppliedAppPlan,
   type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
@@ -24,6 +25,7 @@ import {
   ServiceName,
   type SnapshotInfo,
   appIdentityKey,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -296,8 +298,8 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       ),
   };
   // The applied receipt a forgetting bring-down removes.
-  let applied = options.appliedPlan
-    ? {
+  let applied: AppliedAppPlan | undefined = options.appliedPlan
+    ? appliedPlanRecord({
         ...plan,
         ...(options.appliedPlan === "other-engine"
           ? { engineIdentity: { fingerprint: "old", endpoint: "tcp://secret@old.example:2375" } }
@@ -305,7 +307,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         extensions: {
           [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
         },
-      }
+      })
     : undefined;
   const unreadable =
     options.offlineNewerReceipt === undefined

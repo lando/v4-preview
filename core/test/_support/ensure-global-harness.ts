@@ -3,10 +3,12 @@ import { makeLandoPaths } from "@lando/core/paths";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   PluginManifest,
   PortablePath,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   type AppPlanner,
@@ -125,7 +127,7 @@ export const makeHarness = async (
   const operations: Harness["operations"] = [];
   const selectedProviders: string[] = [];
   const observed = new Map<string, ServiceRuntimeInfo>();
-  let recordedPlan: AppPlan | undefined;
+  let recordedPlan: AppliedAppPlan | undefined;
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: String(providerId),
@@ -150,7 +152,7 @@ export const makeHarness = async (
           ),
         );
         applyCalls.push({ plan, options, environments });
-        recordedPlan = options.recordedPlan ?? plan;
+        recordedPlan = appliedPlanRecord(options.recordedPlan ?? plan);
         for (const service of Object.values(plan.services)) {
           observed.set(String(service.name), {
             app: plan.id,

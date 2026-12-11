@@ -514,7 +514,13 @@ export const planDataId = (plan: Pick<AppPlan, "id" | "root" | "identity">): App
     ? plan.id
     : AppId.make(normalizeAppSlug(plan.identity.dataName, plan.identity.appRoot));
 
-export const AppPlan = Schema.Struct({
+/**
+ * The topology, identity, and metadata an app plan describes, whether it was planned
+ * from a Landofile or recorded by a provider after realizing it. Every provider seam
+ * that only lowers or addresses services takes this shape, so a desired plan and an
+ * applied record are both accepted without inventing absent invocation-time steps.
+ */
+const appPlanBaseFields = {
   valueModel: Schema.optionalKey(Schema.Literal(1)).annotate({
     description:
       "Environment descriptor model version; absence is historical observation only, never execution eligibility.",
@@ -558,16 +564,6 @@ export const AppPlan = Schema.Struct({
     description:
       "Recorded selection and per-service project-file policy; absent historical reasons are unknown.",
   }),
-  /**
-   * Effective Landofile `events:` and `config.yml hostEvents` steps compiled
-   * by the planner. Omitted on hand-built plans. Provider applied state never
-   * records it: lifecycle operations resolve Landofile events from the current
-   * Landofile, not from what was applied.
-   */
-  events: Schema.optionalKey(EventsPlan).annotate({
-    description:
-      "Effective event steps resolved from current project and host configuration, never applied state.",
-  }),
   committedLiteralDigests: Schema.optionalKey(Schema.Array(patternString(SHA256_HEX_PATTERN))).annotate({
     description:
       "Value-free SHA-256 digests of sensitive values written as literals in committed YAML Landofile layers; such values are masked only as whole tokens wherever they appear.",
@@ -596,16 +592,36 @@ export const AppPlan = Schema.Struct({
       globalServices: Schema.Array(Schema.String),
     }),
   ).annotate({ description: "Global services that must be running before application start." }),
+};
+export const AppPlanBase = Schema.Struct(appPlanBaseFields).annotate({
+  identifier: "AppPlanBase",
+  description:
+    "Topology, identity and metadata shared by a desired app plan and the record a provider keeps of realizing it.",
+});
+export type AppPlanBase = typeof AppPlanBase.Type;
+
+const eventsPlanField = Schema.optionalKey(EventsPlan).annotate({
+  description:
+    "Effective event steps resolved from current project and host configuration, never applied state.",
+});
+
+export const AppPlan = Schema.Struct({
+  ...appPlanBaseFields,
+  /**
+   * Effective Landofile `events:` and `config.yml hostEvents` steps compiled
+   * by the planner. Omitted on hand-built plans. Provider applied state never
+   * records it: lifecycle operations resolve Landofile events from the current
+   * Landofile, not from what was applied.
+   */
+  events: eventsPlanField,
 }).annotate({
   description:
     "Provider-neutral plan for an application after its Landofile and service contributions have been resolved. Contains service plans, routes, data stores, networking and file-sync intent; it describes desired configuration rather than observed runtime state.",
 });
 export type AppPlan = typeof AppPlan.Type;
 
-const { events: eventPlanField, ...appliedPlanFields } = AppPlan.fields;
-
 export const AppliedAppPlan = Schema.Struct({
-  ...appliedPlanFields,
+  ...appPlanBaseFields,
   engineIdentity: Schema.optionalKey(EngineIdentity).annotate({
     description: "Engine that realized this plan, when the provider could identify it.",
   }),
@@ -616,10 +632,23 @@ export const AppliedAppPlan = Schema.Struct({
 export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: never };
 
 /**
+ * The applied record for `plan`: the same topology without the invocation-time event
+ * steps a provider never stores. This is the one projection of a desired plan onto
+ * applied state; providers call it when they record what they realized.
+ */
+export const appliedPlanRecord = (
+  plan: AppPlanBase & { readonly engineIdentity?: EngineIdentity },
+): AppliedAppPlan => {
+  if (!("events" in plan)) return plan;
+  const { events: _events, ...record } = plan;
+  return record;
+};
+
+/**
  * Plugins and features add service environment after authored validation, so the executable plan
  * repeats the name rule. Historical applied plans keep the broader `Environment` and stay readable.
  */
-const executableServices = appliedPlanFields.services.check(
+const executableServices = appPlanBaseFields.services.check(
   Schema.makeFilter(
     (services) =>
       Object.entries(services).flatMap(([name, service]) =>
@@ -632,9 +661,9 @@ const executableServices = appliedPlanFields.services.check(
 );
 
 export const CurrentExecutableAppPlan = Schema.Struct({
-  ...appliedPlanFields,
+  ...appPlanBaseFields,
   services: executableServices,
-  events: eventPlanField,
+  events: eventsPlanField,
   valueModel: Schema.Literal(1).annotate({
     description: "Required current descriptor model marker; never defaulted during decoding.",
   }),

@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlanBase,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -72,10 +79,10 @@ test("selected internal stop preserves the non-teardown orphan refusal", async (
 
 test("stop never touches the ownership inventory", async () => {
   // Given an applied app on provider A and an inventory record for a failed app on provider B
-  const applied = {
+  const applied = appliedPlanRecord({
     ...plan,
     identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-  };
+  });
   const calls: string[] = [];
   const a = {
     ...TestRuntimeProvider,
@@ -100,7 +107,8 @@ test("stop never touches the ownership inventory", async () => {
     isAvailable: Effect.succeed(true),
     resourceOwnership: () =>
       Effect.succeed({
-        ...applied.identity,
+        appRoot: plan.root,
+        ownerKey: appIdentityKey("owner", plan.root),
         providerId: ProviderId.make("docker"),
         appIds: [AppId.make("failed-b")],
       }),
@@ -110,7 +118,7 @@ test("stop never touches the ownership inventory", async () => {
   const harness = makeHarness({
     plannedApp: applied,
     providerOverrides: a,
-    selectProvider: (target) =>
+    selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
       Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),
     resolveAppliedPlan: () => Effect.succeed(applied),
     resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [a, b]),
@@ -240,10 +248,10 @@ for (const operation of ["destroy"] as const) {
   });
   test(`${operation} cleans failed provider B alongside applied provider A`, async () => {
     // Given
-    const applied = {
+    const applied = appliedPlanRecord({
       ...plan,
       identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-    };
+    });
     const calls: string[] = [];
     const a = {
       ...TestRuntimeProvider,
@@ -263,7 +271,8 @@ for (const operation of ["destroy"] as const) {
       isAvailable: Effect.succeed(true),
       resourceOwnership: () =>
         Effect.succeed({
-          ...applied.identity,
+          appRoot: plan.root,
+          ownerKey: appIdentityKey("owner", plan.root),
           providerId: ProviderId.make("docker"),
           appIds: [AppId.make("failed-b")],
         }),
@@ -277,7 +286,7 @@ for (const operation of ["destroy"] as const) {
     const harness = makeHarness({
       plannedApp: applied,
       providerOverrides: a,
-      selectProvider: (target) =>
+      selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
         Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),
       resolveAppliedPlan: () => Effect.succeed(applied),
       resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [a, b]),

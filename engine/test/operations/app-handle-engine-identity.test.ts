@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { AppPlacementError } from "@lando/sdk/errors";
-import { type AppPlan, type EngineIdentity, appIdentityKey } from "@lando/sdk/schema";
+import { type AppPlan, type EngineIdentity, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, type Layer, Result, Stream } from "effect";
@@ -63,7 +63,7 @@ const recording = (base: RuntimeProviderShape) => {
 };
 
 const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) => {
-  const recorded = { ...plan, engineIdentity: identity("first") };
+  const recorded = appliedPlanRecord({ ...plan, engineIdentity: identity("first") });
   const { provider, calls } = recording(selected ?? testProvider(current));
   const harness = makeHarness({
     plannedApp: plan,

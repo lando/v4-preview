@@ -6,10 +6,11 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { AppliedTeardownEvidence, LandoEvent, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -40,15 +41,17 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
     const appId = AppId.make("global");
     const calls: string[] = [];
     const events: LandoEvent[] = [];
-    const plan: AppPlan = makeAppPlanFixture({
-      id: appId,
-      name: "global",
-      slug: "global",
-      provider: providerId,
-      services: {},
-      root,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    });
+    const plan: AppliedAppPlan = appliedPlanRecord(
+      makeAppPlanFixture({
+        id: appId,
+        name: "global",
+        slug: "global",
+        provider: providerId,
+        services: {},
+        root,
+        identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      }),
+    );
     const provider = {
       ...TestRuntimeProvider,
       bringDown: () =>

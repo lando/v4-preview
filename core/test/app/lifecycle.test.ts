@@ -8,6 +8,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
@@ -15,6 +16,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -174,7 +176,7 @@ const matchingStoredSessions = (
   );
 
 const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape => {
-  let appliedPlan: AppPlan | undefined;
+  let appliedPlan: AppliedAppPlan | undefined;
   return RuntimeProvider.of({
     ...provider,
     capabilities: { ...provider.capabilities, fileSyncTargets: "prepared-volume" },
@@ -198,7 +200,7 @@ const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape
       provider.apply(plan, options).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            appliedPlan = plan;
+            appliedPlan = appliedPlanRecord(options?.recordedPlan ?? plan);
           }),
         ),
       ),

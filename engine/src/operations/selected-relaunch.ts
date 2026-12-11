@@ -19,7 +19,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
@@ -159,7 +159,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
   // Prepare before anything stops, so a CA failure leaves the services running.
   const { plan, certificates } = yield* prepareServiceCertificates(selectedPlan);
   yield* markStartMutation(target.plan);
-  return yield* withAcquiredStartOverlays({ ...target, plan }, preparedOverlays, {
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), preparedOverlays, {
     provider,
     workerPlan: target.plan,
     reusePolicy: "adopt",

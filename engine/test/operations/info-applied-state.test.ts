@@ -7,6 +7,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
@@ -96,7 +97,7 @@ describe("info applied-state observation", () => {
   });
 
   test("omits the issue when the targeted strict read returns the applied plan", async () => {
-    const applied = demoPlan();
+    const applied = appliedPlanRecord(demoPlan());
     const result = await runInfo(baseRegistry({ readAppliedPlanStrict: () => Effect.succeed(applied) }));
     expect(result).not.toHaveProperty("appliedStateIssue");
   });

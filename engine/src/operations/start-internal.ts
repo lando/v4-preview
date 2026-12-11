@@ -35,7 +35,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Option } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { type PreparedRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
@@ -544,7 +544,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
   const builds = yield* BuildOrchestrator;
 
   yield* markStartMutation(target.plan);
-  return yield* withAcquiredStartOverlays({ ...target, plan }, overlays, {
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), overlays, {
     provider,
     workerPlan: plan,
     reusePolicy: "exact",

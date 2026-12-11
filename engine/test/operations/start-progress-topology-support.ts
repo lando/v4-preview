@@ -11,9 +11,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   AppPlan as AppPlanSchema,
   type AppRef,
   type AppliedAppPlan,
+  AppliedAppPlan as AppliedAppPlanSchema,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
@@ -38,8 +40,10 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import {
+  type AppliedStateSource,
   TestRouterService,
   TestRuntimeProvider,
+  type TestRuntimeProviderRegistryOverrides,
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
@@ -58,6 +62,13 @@ import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
 const providerId = ProviderId.make("lando");
+
+type RegistryMember<K extends keyof RuntimeProviderRegistry["Service"]> =
+  RuntimeProviderRegistry["Service"][K];
+/** Applied-state overrides accept any plan a test holds; the registry double records its applied view. */
+type AppliedStateOverride<K extends keyof TestRuntimeProviderRegistryOverrides> = NonNullable<
+  TestRuntimeProviderRegistryOverrides[K]
+>;
 
 const capabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
@@ -114,8 +125,10 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
     .filter((parentId) => parentId.startsWith("start-"));
 
 /** Round-trips a plan through JSON the way provider applied state does, dropping Landofile events. */
-export const appliedPlanRecord = ({ events: _events, ...plan }: AppPlan): AppPlan =>
-  Schema.decodeUnknownSync(AppPlanSchema)(JSON.parse(JSON.stringify(Schema.encodeSync(AppPlanSchema)(plan))));
+export const appliedPlanRecord = ({ events: _events, ...plan }: AppPlan): AppliedAppPlan =>
+  Schema.decodeUnknownSync(AppliedAppPlanSchema)(
+    JSON.parse(JSON.stringify(Schema.encodeSync(AppPlanSchema)(plan))),
+  );
 
 export const makeHarness = (
   options: {
@@ -125,13 +138,13 @@ export const makeHarness = (
     /**
      * When omitted, placement uses `resolveAppliedPlan`. Pass `[]` to model no applied user app.
      */
-    readonly appliedPlans?: ReadonlyArray<AppPlan & Pick<AppliedAppPlan, "engineIdentity">>;
+    readonly appliedPlans?: ReadonlyArray<AppliedStateSource>;
     readonly providerOverrides?: Partial<RuntimeProviderShape>;
-    readonly selectProvider?: (target?: AppPlan | ProviderId) => Effect.Effect<RuntimeProviderShape>;
-    readonly resolveAppliedPlan?: typeof RuntimeProviderRegistry.Service.resolveAppliedPlan;
-    readonly resolveTeardownEvidence?: typeof RuntimeProviderRegistry.Service.resolveTeardownEvidence;
-    readonly resourceOwnership?: typeof RuntimeProviderRegistry.Service.resourceOwnership;
-    readonly readAppliedPlanStrict?: typeof RuntimeProviderRegistry.Service.readAppliedPlanStrict;
+    readonly selectProvider?: (target?: AppPlanBase | ProviderId) => Effect.Effect<RuntimeProviderShape>;
+    readonly resolveAppliedPlan?: AppliedStateOverride<"resolveAppliedPlan">;
+    readonly resolveTeardownEvidence?: AppliedStateOverride<"resolveTeardownEvidence">;
+    readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
+    readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
     readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderUnavailableError>;
     /** Container-level outcome a fake apply reports; absent means the provider cannot report one. */
@@ -378,7 +391,7 @@ export const makeHarness = (
   // What a provider really hands back: a decoded record, never the planner's object, with no events.
   const resolveUserAppliedPlan =
     options.resolveAppliedPlan ?? (() => Effect.succeed(appliedPlanRecord(plannedApp)));
-  const selectProvider = (target?: AppPlan | ProviderId) => {
+  const selectProvider = (target?: AppPlanBase | ProviderId) => {
     const select = options.selectProvider;
     return select === undefined
       ? Effect.succeed(provider)

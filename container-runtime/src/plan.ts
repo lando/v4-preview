@@ -1,8 +1,10 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import {
   type AppPlan,
+  type AppPlanBase,
   type AppliedAppPlan,
   type PublishedEndpoint,
+  appliedPlanRecord,
   canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -22,8 +24,6 @@ export interface MergeAppliedPlanOptions {
   readonly complete?: boolean;
 }
 
-const appliedWithoutEvents = (plan: AppPlan): plan is AppliedAppPlan => !("events" in plan);
-
 const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
   const { primaryService } = plan;
   if (primaryService === undefined || Object.hasOwn(plan.services, primaryService)) return plan;
@@ -31,14 +31,15 @@ const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
   return record;
 };
 
+export { appliedPlanRecord };
+
 /** Retain earlier service metadata when a provider applies only a subset of the app. */
 export const mergeAppliedPlan = (
-  previous: AppPlan | undefined,
-  desired: AppPlan,
+  previous: AppPlanBase | undefined,
+  desired: AppPlanBase,
   options: MergeAppliedPlanOptions = {},
 ): AppliedAppPlan => {
-  const { events: _events, ...projected } = desired;
-  const incoming = appliedWithoutEvents(desired) ? desired : projected;
+  const incoming = appliedPlanRecord(desired);
   if (options.complete === true || previous === undefined || previous.id !== incoming.id)
     return retainRecordedPrimary(incoming);
   const carried = Object.entries(previous.services).filter(

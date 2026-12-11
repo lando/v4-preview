@@ -10,6 +10,7 @@ import {
   GlobalConfig,
   PluginManifest,
   ProviderId,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -129,7 +130,10 @@ test.each([
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/selection" })),
     Layer.succeed(StateStore, makeTestStateStore().service),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
   );
   // When
   const selected = await Effect.runPromise(

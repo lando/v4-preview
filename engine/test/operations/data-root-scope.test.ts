@@ -2,14 +2,18 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
-import type { ProviderRuntimeSnapshot } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import {
+  type ProviderRuntimeSnapshotSource,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
 
 const dataRoot = AbsolutePath.make("/data/local");
@@ -27,19 +31,21 @@ const webPlan: ServicePlan = makeServicePlanFixture({
   command: ["node"],
 });
 
-const basePlan = (): AppPlan =>
-  makeAppPlanFixture({
-    id: app,
-    name: "demo",
-    slug: "demo",
-    root: appRoot,
-    identity: { appRoot, ownerKey: "owner", dataRoot },
-    provider: providerId,
-    services: { [web]: webPlan },
-    stores: [{ name: "data", scope: "app", kind: "data" }],
-  });
+const basePlan = (): AppliedAppPlan =>
+  appliedPlanRecord(
+    makeAppPlanFixture({
+      id: app,
+      name: "demo",
+      slug: "demo",
+      root: appRoot,
+      identity: { appRoot, ownerKey: "owner", dataRoot },
+      provider: providerId,
+      services: { [web]: webPlan },
+      stores: [{ name: "data", scope: "app", kind: "data" }],
+    }),
+  );
 
-const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
+const snapshot = (overrides: Partial<ProviderRuntimeSnapshotSource> = {}): ProviderRuntimeSnapshotSource => ({
   providerId,
   runtimeObservation: { state: "running" },
   appliedPlans: [],

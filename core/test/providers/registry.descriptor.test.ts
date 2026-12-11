@@ -10,6 +10,7 @@ import {
   GlobalConfig,
   PluginManifest,
   ProviderId,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -75,7 +76,10 @@ const makeDependencyLayer = (manifests: ReadonlyArray<PluginManifest>) => {
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
   return Layer.mergeAll(
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+    ),
     Layer.succeed(ConfigService, configService),
     Layer.succeed(Downloader, Downloader.of(downloader.service)),
     Layer.succeed(HttpClient.HttpClient, httpClient),

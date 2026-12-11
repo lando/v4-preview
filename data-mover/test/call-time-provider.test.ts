@@ -15,9 +15,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   ProviderId,
   ServiceName,
   type VolumeSnapshotArtifact,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -249,7 +251,7 @@ describe("BunDataMover.layer call-time provider", () => {
       const selected = RuntimeProvider.of({
         ...TestRuntimeProvider,
         id: "selected",
-        appliedPlans: Effect.succeed([plan]),
+        appliedPlans: Effect.succeed([appliedPlanRecord(plan)]),
         capabilities: { ...TestRuntimeProvider.capabilities, ephemeralMounts: true, artifactPull: false },
         exportVolume: (ref) => {
           expect(ref.app).toBe(AppId.make("data-app"));
@@ -261,7 +263,7 @@ describe("BunDataMover.layer call-time provider", () => {
             { exitCode: 0 },
           ),
       });
-      const targets: Array<AppPlan | ProviderId | undefined> = [];
+      const targets: Array<AppPlanBase | ProviderId | undefined> = [];
       const inventories: ProviderId[] = [];
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed(
@@ -334,7 +336,7 @@ describe("BunDataMover.layer call-time provider", () => {
             _tag: "Failure",
             failure: { _tag: "DataTransferError", operation: "select" },
           });
-          expect(targets).not.toContain(plan);
+          expect(targets.some((target) => typeof target !== "string" && target?.id === plan.id)).toBe(false);
           return;
         }
         expect(result._tag).toBe("Success");
@@ -342,7 +344,8 @@ describe("BunDataMover.layer call-time provider", () => {
         if (broken === "bound-volume") {
           expect([...new Set(inventories)]).toEqual([plan.provider]);
           expect(targets).toEqual([]);
-        } else expect(targets).toContain(plan);
+        } else
+          expect(targets.some((target) => typeof target !== "string" && target?.id === plan.id)).toBe(true);
         expect(targets).not.toContain(undefined);
       } finally {
         await rm(dir, { recursive: true, force: true });

@@ -36,6 +36,7 @@ export {
   assertUserAppIdNotReserved,
   userAppRef,
   withResolvedCwd,
+  withTargetPlan,
 } from "@lando/landofile/app-resolution";
 
 export interface LandoVersionConstraintOptions {

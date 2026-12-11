@@ -1,4 +1,10 @@
-import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
@@ -20,11 +26,13 @@ export const target = {
 };
 
 export const fixture = (root = current.root) => {
-  const applied: AppPlan[] = [stale, current].map((plan) => ({
-    ...plan,
-    root,
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  }));
+  const applied: AppliedAppPlan[] = [stale, current].map((entry) =>
+    appliedPlanRecord({
+      ...entry,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    }),
+  );
   const containers = new Set(applied.map((plan) => plan.id));
   const running = new Set(applied.map((plan) => plan.id));
   const volumes = new Set(applied.map((plan) => plan.id));

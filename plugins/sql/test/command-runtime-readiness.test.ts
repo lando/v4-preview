@@ -9,6 +9,7 @@ import {
   LandofileShape,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -68,7 +69,9 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     });
     const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
     const recorded =
-      scenario === "foreign engine" ? { ...planned, engineIdentity: engine("first") } : planned;
+      scenario === "foreign engine"
+        ? appliedPlanRecord({ ...planned, engineIdentity: engine("first") })
+        : appliedPlanRecord(planned);
     const suspended = new ServiceNotFoundError({
       providerId,
       operation: "suspend",
@@ -212,7 +215,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       ).pipe(Effect.timeout("2 seconds")),
     );
 
-    expect(result.selected).toEqual({ provider, plan: planned, services: [service] });
+    expect(result.selected).toEqual({ provider, plan: recorded, services: [service] });
     expect(result.waiting).toBeUndefined();
     expect(result.outcome).toMatchObject({ _tag: "Failure", failure: suspended });
   },

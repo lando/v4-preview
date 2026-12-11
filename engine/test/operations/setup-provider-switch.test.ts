@@ -6,9 +6,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   type BringDownOptions,
@@ -20,16 +22,18 @@ import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistr
 import { Effect, Layer, type Result } from "effect";
 import { switchGlobalProviderForSetup } from "../../src/operations/setup-provider-switch.ts";
 
-const planAt = (root: AbsolutePath, id: string): AppPlan =>
-  makeAppPlanFixture({
-    id: AppId.make(id),
-    root,
-    name: id,
-    slug: id,
-    provider: ProviderId.make("lando"),
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    services: {},
-  });
+const planAt = (root: AbsolutePath, id: string): AppliedAppPlan =>
+  appliedPlanRecord(
+    makeAppPlanFixture({
+      id: AppId.make(id),
+      root,
+      name: id,
+      slug: id,
+      provider: ProviderId.make("lando"),
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      services: {},
+    }),
+  );
 
 const withSwitch = async (
   input: {
@@ -95,7 +99,10 @@ const withSwitch = async (
       ...TestRuntimeProvider,
       id: "lando",
       isAvailable: Effect.succeed(true),
-      appliedPlans: Effect.sync(() => (globalApplied ? [global, user] : [user])),
+      appliedPlans: Effect.sync(() => {
+        const appliedUser = appliedPlanRecord(user);
+        return globalApplied ? [global, appliedUser] : [appliedUser];
+      }),
       list: () => Effect.succeed(services),
       bringDown: (_target: unknown, options: BringDownOptions) =>
         Effect.sync(() => {

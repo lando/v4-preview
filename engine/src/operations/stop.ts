@@ -7,7 +7,7 @@ import {
   FileSyncStopError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan, AppRef, ProviderId } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase, AppRef, AppliedAppPlan, ProviderId } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type EventService,
@@ -118,7 +118,7 @@ const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations |
         result.shutdownObservations,
       );
 
-type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlan };
+type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlanBase };
 
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
 const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
@@ -139,19 +139,20 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     execution.missingRoot === true ? null : (yield* readDiscardableStart(validatedTarget.app)).pending;
   if (placement.plan !== undefined && (pending === null || pending.phase === "completed")) {
     const desired = validatedTarget.plan;
+    const applied = placement.plan;
     // An applied record never carries Landofile events. A target resolved from its Landofile
     // keeps that Landofile's steps while the record still describes the same app and provider.
     const events =
       validatedTarget.landofile !== undefined &&
-      desired.id === placement.plan.id &&
-      desired.provider === placement.plan.provider
+      desired.id === applied.id &&
+      desired.provider === applied.provider
         ? desired.events
         : undefined;
-    validatedTarget = {
-      ...validatedTarget,
-      plan: events === undefined ? placement.plan : { ...placement.plan, events },
-      root: placement.plan.root,
-    };
+    const plan = events === undefined ? applied : { ...applied, events };
+    validatedTarget =
+      validatedTarget.phase === "applied" && events === undefined
+        ? { ...validatedTarget, plan: applied, root: applied.root }
+        : { ...validatedTarget, phase: "desired", plan, root: applied.root };
   }
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
@@ -308,7 +309,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   target?: ResolvedAppTarget,
   beforeStop?: Effect.Effect<void, E, EventService>,
 ): Effect.fn.Return<
-  { readonly result: StopAppResult; readonly plan: AppPlan },
+  { readonly result: StopAppResult; readonly plan: AppPlanBase },
   StopAppError | E,
   StopAppServices
 > {
@@ -489,7 +490,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
       const landofilePresent = Result.isSuccess(present) ? present.success : true;
       const targetFor = rootExists
         ? appliedStateTarget
-        : (plan: AppPlan) => missingRootAppliedTarget(plan, root);
+        : (plan: AppliedAppPlan) => missingRootAppliedTarget(plan, root);
       const resolution = yield* teardownResolutionAtRoot(root, landofilePresent, targetFor);
       return yield* stopResolution(
         {

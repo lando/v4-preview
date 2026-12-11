@@ -6,6 +6,7 @@ import {
   PortNumber,
   PortablePath,
   ServiceName,
+  appliedPlanRecord,
   landoNativeAppSlug,
   landoServiceStoreName,
   planAppIdentity,
@@ -95,7 +96,9 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
           Effect.provideService(RuntimeProviderRegistry, {
             ...registry,
             appliedPlansFor: (root) =>
-              root === target.root && prior !== undefined ? Effect.succeed([prior]) : Effect.succeed([]),
+              root === target.root && prior !== undefined
+                ? Effect.succeed([appliedPlanRecord(prior)])
+                : Effect.succeed([]),
             select: (selector) =>
               registry.select(selector).pipe(
                 Effect.map((provider) => ({
@@ -171,7 +174,7 @@ test.each(["legacy", "scoped", "failed-build"] as const)(
         const fixture = RuntimeProviderRegistry.of({
           ...registry,
           appliedPlansFor: (root) =>
-            root === recorded.root ? Effect.succeed([recorded]) : Effect.succeed([]),
+            root === recorded.root ? Effect.succeed([appliedPlanRecord(recorded)]) : Effect.succeed([]),
           select: (target) =>
             registry.select(target).pipe(
               Effect.map((provider) => ({

@@ -7,13 +7,14 @@ import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   LANDO_DATA_ROOT_LABEL,
   PluginManifest,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
@@ -44,15 +45,17 @@ import { identityPlan, identityPlanner, identityTarget } from "../operations/dat
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
 
 const root = AbsolutePath.make("/tmp/applied-state-registry/app");
-const plan: AppPlan = makeAppPlanFixture({
-  id: AppId.make("applied-owner"),
-  name: "applied-owner",
-  slug: "applied-owner",
-  root,
-  identity: { appRoot: root, ownerKey: "applied-owner-key" },
-  provider: ProviderId.make("lando"),
-  services: {},
-});
+const plan: AppliedAppPlan = appliedPlanRecord(
+  makeAppPlanFixture({
+    id: AppId.make("applied-owner"),
+    name: "applied-owner",
+    slug: "applied-owner",
+    root,
+    identity: { appRoot: root, ownerKey: "applied-owner-key" },
+    provider: ProviderId.make("lando"),
+    services: {},
+  }),
+);
 const unavailable = (providerId: string, operation: string) =>
   new ProviderUnavailableError({
     providerId,
@@ -63,7 +66,7 @@ const unavailable = (providerId: string, operation: string) =>
 
 const moduleFor = (
   id: string,
-  inventory: Effect.Effect<ReadonlyArray<AppPlan>, ProviderUnavailableError>,
+  inventory: Effect.Effect<ReadonlyArray<AppliedAppPlan>, ProviderUnavailableError>,
   initialize: Effect.Effect<RuntimeProviderShape, ProviderUnavailableError>,
 ): LandoPluginModule => {
   const providerId = ProviderId.make(id);
@@ -369,7 +372,10 @@ const registryLayer = (
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, testPaths),
     Layer.succeed(StateStore, store),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
   );
   return makeRuntimeProviderRegistry(modules, {
     enforce: async () => undefined,
@@ -470,7 +476,11 @@ test.each(["destroy --root", "first start", "same-root reconciliation"] as const
       const store = makeTestStateStore();
       const harness = makeHarness({ plannedApp: desired, stateStore: store });
       try {
-        const module = moduleFor(desired.provider, Effect.succeed(plans), harness.selectProvider(desired));
+        const module = moduleFor(
+          desired.provider,
+          Effect.succeed(plans.map(appliedPlanRecord)),
+          harness.selectProvider(desired),
+        );
         const contribution = module.runtimeProviders?.get(desired.provider);
         if (contribution === undefined) throw new Error("missing contribution");
         const receiptRoot = matchingRoot ? desired.root : AbsolutePath.make("/tmp/unrelated-receipt-root");

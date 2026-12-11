@@ -8,6 +8,7 @@ import {
   ProviderId,
   type ResourceOwnership,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -146,10 +147,11 @@ export const harness = (
     provider,
     evidence: {
       kind: "applied",
-      plan:
+      plan: appliedPlanRecord(
         options.dataRoot === undefined
           ? plan
           : { ...plan, identity: { ...planAppIdentity(plan), dataRoot: options.dataRoot } },
+      ),
       ...(options.ownership === undefined ? {} : { ownership: [options.ownership] }),
     },
     materialized: false,

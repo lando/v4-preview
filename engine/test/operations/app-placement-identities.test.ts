@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { AppId, type AppPlan, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
@@ -37,7 +44,7 @@ const scratch: AppPlan = makeAppPlanFixture({
 test.each(["start", "info", "logs", "stop", "destroy"] as const)(
   "%s keeps a user app independent from a mount-cwd scratch realization",
   async (operation) => {
-    const applied = [plan, scratch];
+    const applied = [appliedPlanRecord(plan), appliedPlanRecord(scratch)];
     const evidenceProviders = [
       { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed(applied) },
     ];
@@ -104,7 +111,11 @@ test.each(["start", "info", "logs", "stop", "destroy"] as const)(
 test("scratch teardown evidence selects only its own colocated applied plan", async () => {
   const other = { ...scratch, id: AppId.make("scratch-other") };
   const providers = [
-    { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed([plan, scratch, other]) },
+    {
+      ...makeTestRuntimeProvider(),
+      id: "lando",
+      appliedPlans: Effect.succeed([plan, scratch, other].map(appliedPlanRecord)),
+    },
   ];
   const evidence = await Effect.runPromise(
     resolveTeardownEvidence(plan.root, providers, {
@@ -112,7 +123,7 @@ test("scratch teardown evidence selects only its own colocated applied plan", as
       id: scratchId,
     }),
   );
-  expect(evidence).toEqual({ kind: "applied", plan: scratch });
+  expect(evidence).toEqual({ kind: "applied", plan: appliedPlanRecord(scratch) });
 });
 
 test("scratch-only evidence is not observed or torn down as a user app", async () => {
@@ -120,7 +131,7 @@ test("scratch-only evidence is not observed or torn down as a user app", async (
     {
       ...makeTestRuntimeProvider(),
       id: "lando",
-      appliedPlans: Effect.succeed([scratch]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(scratch)]),
     },
   ];
   expect(await Effect.runPromise(resolveAppliedPlanEvidence(plan.root, providers))).toBeUndefined();
@@ -132,7 +143,7 @@ test("user cleanup evidence excludes colocated scratch inventory and orphan reso
     {
       ...makeTestRuntimeProvider(),
       id: "lando",
-      appliedPlans: Effect.succeed([scratch]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(scratch)]),
       isAvailable: Effect.succeed(true),
       canCleanupOwnedResources: Effect.succeed(true),
       resourceOwnership: () =>
@@ -217,7 +228,14 @@ test.each([false, true])(
       expect(result).toMatchObject(
         crossProvider
           ? { _tag: "Failure", failure: { _tag: "AppPlacementError", realizedProviderId: "docker" } }
-          : { _tag: "Success", success: { plan, superseded: [old], realized: plan.provider } },
+          : {
+              _tag: "Success",
+              success: {
+                plan: appliedPlanRecord(plan),
+                superseded: [appliedPlanRecord(old)],
+                realized: plan.provider,
+              },
+            },
       );
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

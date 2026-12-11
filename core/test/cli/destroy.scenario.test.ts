@@ -17,6 +17,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -800,7 +801,11 @@ describe("lando destroy", () => {
   test("missing-root applied teardown sweeps leftover orphans within one bracket", async () => {
     await withTempCwd(async (dataRoot) => {
       const root = AbsolutePath.make(join(dataRoot, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
+      const appliedPlan = appliedPlanRecord({
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: ownerKey(root) },
+      });
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
         plannedApp: appliedPlan,
@@ -828,7 +833,11 @@ describe("lando destroy", () => {
   test("relative --root resolves against cwd and destroys the recorded missing app", async () => {
     await withTempCwd(async (parent) => {
       const root = AbsolutePath.make(join(parent, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
+      const appliedPlan = appliedPlanRecord({
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: ownerKey(root) },
+      });
       const harness = makeDestroyLayer({ plannedApp: appliedPlan, appliedPlanEvidence: true });
       const io = createBufferedRendererIO();
       await withCwd(parent, () => runDestroyCli(["--root", "gone", "--yes"], harness, io, "plain"));
@@ -994,7 +1003,7 @@ describe("lando destroy", () => {
     expect(harness.mutations.indexOf("inventory")).toBeGreaterThan(harness.mutations.indexOf("pre-destroy"));
     expect(harness.mutations.indexOf("inventory")).toBeLessThan(harness.mutations.indexOf("post-destroy"));
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan });
+    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan: appliedPlanRecord(plan) });
     expect(harness.destroyCalls[0]?.options).toEqual({
       containers: "remove",
       volumes: false,

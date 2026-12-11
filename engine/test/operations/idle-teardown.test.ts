@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, FileSyncSessionRef, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, FileSyncSessionRef, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Option } from "effect";
 import { openJournal, readJournal } from "../../src/operations/accelerated-start-journal.ts";
@@ -31,10 +31,14 @@ test.each(
     try {
       const root = AbsolutePath.make(join(base, "removed-app"));
       if (operation !== "destroy-root") await mkdir(root);
-      const applied = { ...plan, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+      const applied = appliedPlanRecord({
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      });
       const hints = {
         appRoot: root,
-        ownerKey: applied.identity.ownerKey,
+        ownerKey: appIdentityKey("owner", root),
         providerId: applied.provider,
         appIds: [applied.id],
       };
@@ -226,7 +230,7 @@ test.each(stoppedProviderFixtures)(
         actions.push("ensure-ready");
       }),
       inspectAppliedFileSync: stoppedProviderInspection(fixture, () => false),
-      appliedPlans: Effect.succeed([plan]),
+      appliedPlans: Effect.succeed([appliedPlanRecord(plan)]),
       runtimeOnline: Effect.succeed(false),
       bringDown: () =>
         Effect.sync(() => {
@@ -234,12 +238,13 @@ test.each(stoppedProviderFixtures)(
           return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
     };
+    const applied = appliedPlanRecord(plan);
     const harness = makeHarness({
       plannedApp: plan,
-      appliedPlans: [plan],
+      appliedPlans: [applied],
       selectProvider: () => Effect.succeed(provider),
-      resolveAppliedPlan: () => Effect.succeed(plan),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+      resolveAppliedPlan: () => Effect.succeed(applied),
+      resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
     });
     const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
 

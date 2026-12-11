@@ -4,7 +4,7 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, reloadAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
@@ -263,7 +263,7 @@ function activate<A, E, R, TE, TR>(
         if (request.operation === "start" && scoped)
           yield* preflightSelectedStartFileSync(selectedPlan, placement.plan);
         yield* validateDesiredFileSyncEngine(request.operation === "start" ? selectedPlan : plan);
-        const overlays = yield* prepareStartOverlays({ ...target, plan: selectedPlan }, selectedProvider);
+        const overlays = yield* prepareStartOverlays(withTargetPlan(target, selectedPlan), selectedProvider);
         const provider = yield* prepare;
         if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
         const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {

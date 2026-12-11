@@ -7,11 +7,13 @@ import { type AppliedStateVersionError, appliedStateVersionError } from "@lando/
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   type ContainerDisposition,
@@ -38,16 +40,18 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("global");
-const planAt = (root: AbsolutePath): AppPlan =>
-  makeAppPlanFixture({
-    id: appId,
-    name: "global",
-    slug: "global",
-    root,
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    provider: providerId,
-    services: {},
-  });
+const planAt = (root: AbsolutePath): AppliedAppPlan =>
+  appliedPlanRecord(
+    makeAppPlanFixture({
+      id: appId,
+      name: "global",
+      slug: "global",
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      provider: providerId,
+      services: {},
+    }),
+  );
 
 const withRoot = async (use: (dataRoot: string, root: AbsolutePath) => Promise<void>) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-teardown-"));
@@ -91,7 +95,7 @@ const volumeAt = (root: AbsolutePath, scope: "app" | "global"): VolumeInfo => ({
 const harnessAt = (
   dataRoot: string,
   input: {
-    readonly plan?: AppPlan;
+    readonly plan?: AppliedAppPlan;
     readonly services?: ReadonlyArray<ServiceRuntimeInfo>;
     readonly volumes?: ReadonlyArray<VolumeInfo>;
     readonly receiptError?: AppliedStateVersionError;
@@ -102,7 +106,7 @@ const harnessAt = (
   const removedServices: ServiceRuntimeInfo[] = [];
   const stoppedServices: ServiceRuntimeInfo[] = [];
   const removedVolumes: string[] = [];
-  const destroyed: AppPlan[] = [];
+  const destroyed: AppliedAppPlan[] = [];
   const provider = {
     ...TestRuntimeProvider,
     id: "lando",
@@ -122,9 +126,9 @@ const harnessAt = (
       Effect.sync(() => {
         removedVolumes.push(ref.store);
       }),
-    bringDown: (target: { readonly plan?: AppPlan }) =>
+    bringDown: (target: { readonly plan?: AppPlanBase }) =>
       Effect.sync(() => {
-        if (target.plan !== undefined) destroyed.push(target.plan);
+        if (target.plan !== undefined) destroyed.push(appliedPlanRecord(target.plan));
         return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
   };
@@ -177,7 +181,7 @@ const harnessAt = (
             unreadable: [],
           })),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
-        select: (target) => {
+        select: (target: AppPlanBase | ProviderId | undefined) => {
           const id = typeof target === "string" ? target : target?.provider;
           selected.push(id);
           return id === "lando" ? Effect.succeed(provider) : Effect.die("must not select default Docker");

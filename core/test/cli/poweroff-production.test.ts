@@ -6,10 +6,11 @@ import { encodeCommandResult, taggedErrorJson } from "@lando/sdk/command-result"
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { AppliedOrphanGroup, ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -26,16 +27,18 @@ import { makePoweroffFixture } from "./poweroff-support";
 
 const providerId = ProviderId.make("lando");
 
-const planAt = (root: string): AppPlan =>
-  makeAppPlanFixture({
-    id: AppId.make("poweroff-app"),
-    name: "poweroff-app",
-    slug: "poweroff-app",
-    root: AbsolutePath.make(root),
-    identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
-    provider: providerId,
-    services: {},
-  });
+const planAt = (root: string): AppliedAppPlan =>
+  appliedPlanRecord(
+    makeAppPlanFixture({
+      id: AppId.make("poweroff-app"),
+      name: "poweroff-app",
+      slug: "poweroff-app",
+      root: AbsolutePath.make(root),
+      identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
+      provider: providerId,
+      services: {},
+    }),
+  );
 
 const serviceAt = (root: string): ServiceRuntimeInfo => ({
   app: AppId.make("poweroff-app"),

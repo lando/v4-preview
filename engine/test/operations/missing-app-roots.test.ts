@@ -11,13 +11,12 @@ import {
   type VolumeInfo,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
-  FileSystem,
-  PathsService,
-  type ProviderRuntimeSnapshot,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+  type ProviderRuntimeSnapshotSource,
+  makeAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { type Context, Effect } from "effect";
 import { findMissingAppRoots, scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -59,7 +58,7 @@ const volume = (name: string, labels: Readonly<Record<string, string>> = {}): Vo
   labels: { ...labelsHere, ...labels },
   identity: { coordinationKey: name, nativeName: name, generation: "1", ownerRoot: root, origin: "created" },
 });
-const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
+const snapshot = (overrides: Partial<ProviderRuntimeSnapshotSource> = {}): ProviderRuntimeSnapshotSource => ({
   providerId,
   runtimeObservation: { state: "running" },
   appliedPlans: [],
@@ -68,7 +67,7 @@ const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRun
   ...overrides,
 });
 const run = (
-  snapshots: ReadonlyArray<ProviderRuntimeSnapshot> | undefined,
+  snapshots: ReadonlyArray<ProviderRuntimeSnapshotSource> | undefined,
   exists: Context.Service.Shape<typeof FileSystem>["exists"] = () => Effect.succeed(false),
 ) =>
   Effect.runPromise(

@@ -4,7 +4,7 @@ import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { PluginLoadError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { PluginManifest } from "@lando/sdk/schema";
+import { PluginManifest, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ContainerHelperAssets,
@@ -75,7 +75,10 @@ const registryLayerFor = (harness: ReturnType<typeof makeHarness>) => {
       ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
     ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
   );
   return makeRuntimeProviderRegistry([module], {
     enforce: async () => undefined,

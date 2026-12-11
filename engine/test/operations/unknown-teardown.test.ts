@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, LoadScopedLandofile, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  LoadScopedLandofile,
+  ProviderId,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -57,11 +63,11 @@ test.each(
     const applied =
       operation === "global-destroy"
         ? globalPlanAt(root)
-        : {
+        : appliedPlanRecord({
             ...plan,
             root,
             identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-          };
+          });
     const provider = {
       ...TestRuntimeProvider,
       id: "lando",
@@ -184,7 +190,11 @@ test("destroy with an explicit provider reads only that provider's applied state
   try {
     const root = AbsolutePath.make(join(base, "app"));
     await mkdir(root);
-    const applied = { ...plan, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+    const applied = appliedPlanRecord({
+      ...plan,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    });
     let running = false;
     const harness = makeHarness({
       plannedApp: applied,

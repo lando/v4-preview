@@ -3,10 +3,12 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   type EngineIdentity,
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -51,7 +53,7 @@ const invocation: CompiledToolingInvocation = {
 };
 
 const run = (input: {
-  readonly recorded?: AppPlan & { readonly engineIdentity?: EngineIdentity | undefined };
+  readonly recorded?: AppliedAppPlan;
   readonly current?: EngineIdentity | undefined;
   readonly suppliedProvider?: RuntimeProviderShape;
 }) =>
@@ -114,7 +116,7 @@ const run = (input: {
 test("tooling refuses a record from another engine without calling the provider", async () => {
   const { outcome, calls } = await Effect.runPromise(
     run({
-      recorded: { ...plan, engineIdentity: engine("first") },
+      recorded: appliedPlanRecord({ ...plan, engineIdentity: engine("first") }),
       current: engine("second"),
     }),
   );
@@ -131,7 +133,10 @@ test("tooling refuses a record from another engine without calling the provider"
 
 test("tooling reads the applied record and selects the provider exactly once", async () => {
   const { outcome, counts, calls } = await Effect.runPromise(
-    run({ recorded: { ...plan, engineIdentity: engine("first") }, current: engine("first") }),
+    run({
+      recorded: appliedPlanRecord({ ...plan, engineIdentity: engine("first") }),
+      current: engine("first"),
+    }),
   );
 
   expect(outcome._tag).toBe("Success");
@@ -141,8 +146,8 @@ test("tooling reads the applied record and selects the provider exactly once", a
 
 test.each([
   ["no recorded plan", undefined, engine("second")],
-  ["no provider identity", { ...plan, engineIdentity: undefined }, undefined],
-  ["no recorded identity", { ...plan, engineIdentity: undefined }, engine("second")],
+  ["no provider identity", appliedPlanRecord(plan), undefined],
+  ["no recorded identity", appliedPlanRecord(plan), engine("second")],
 ] as const)("tooling proceeds with %s", async (_label, recorded, current) => {
   const { outcome, counts } = await Effect.runPromise(
     run({
@@ -158,7 +163,7 @@ test.each([
 test("a caller-supplied provider is admitted against the record too", async () => {
   const { outcome, counts } = await Effect.runPromise(
     run({
-      recorded: { ...plan, engineIdentity: engine("first") },
+      recorded: appliedPlanRecord({ ...plan, engineIdentity: engine("first") }),
       suppliedProvider: { ...TestRuntimeProvider, id: "podman", engineIdentity: engine("second") },
     }),
   );

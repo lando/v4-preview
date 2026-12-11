@@ -4,6 +4,7 @@ import { type AppPlan, type PreparedFileSyncTarget, isDownRunStatus } from "@lan
 import { BuildOrchestrator, EventService, RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
+import { withTargetPlan } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
@@ -46,7 +47,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
   const { selectedPlan, target, provider, overlays, appliedPlan, storageReset } = admitted;
   const serviceNames = Object.values(selectedPlan.services).map(({ name }) => name);
   const { plan, certificates } = yield* preflightAppLaunch(
-    { ...target, plan: selectedPlan },
+    withTargetPlan(target, selectedPlan),
     provider,
     serviceNames,
   );
@@ -56,7 +57,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
   const router = yield* RouterService;
   const landofileRouter = target.landofile?.document.router;
   yield* markStartMutation(target.plan);
-  return yield* withAcquiredStartOverlays({ ...target, plan }, overlays, {
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), overlays, {
     provider,
     workerPlan: target.plan,
     reusePolicy: "adopt",

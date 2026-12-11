@@ -15,7 +15,7 @@ import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type PluginManifest,
   ProviderId,
@@ -321,7 +321,7 @@ export const makeRuntimeProviderRegistry = (
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 
-      const providerFor = (providerId: ProviderId, desired?: AppPlan) =>
+      const providerFor = (providerId: ProviderId, desired?: AppPlanBase) =>
         contributionFor(providerId).pipe(Effect.flatMap((descriptor) => makeProvider(descriptor, desired)));
 
       const activeProvider = Effect.flatMap(configuredProviderId, providerFor);
@@ -472,7 +472,7 @@ export const makeRuntimeProviderRegistry = (
           );
           return plans.flat();
         }),
-        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlan | ProviderId) {
+        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlanBase | ProviderId) {
           if (target === undefined) return yield* activeProvider;
           if (typeof target === "string") return yield* providerFor(target);
           return yield* providerFor(target.provider, target);

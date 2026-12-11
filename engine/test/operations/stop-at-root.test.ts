@@ -21,6 +21,7 @@ import {
   type VolumeInfo,
   type VolumeRef,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   AppliedOrphanGroup,
@@ -334,11 +335,13 @@ describe("stopAppAtRoot", () => {
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
       const base = planAt(root);
-      const applied = makeAppPlanFixture({
-        ...base,
-        services: { [web.name]: web },
-        primaryService: base.primaryService,
-      });
+      const applied = appliedPlanRecord(
+        makeAppPlanFixture({
+          ...base,
+          services: { [web.name]: web },
+          primaryService: base.primaryService,
+        }),
+      );
       const harness = makeHarness({ appliedPlan: applied });
       const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("stopped");
@@ -668,7 +671,7 @@ describe("stopAppAtRoot", () => {
           `withdrawOwnerRoutes:${app.id}`,
           "terminate:web-app-mount",
         ]);
-        expect(harness.destroyCalls).toEqual(kind === "applied" ? [plan] : []);
+        expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
           await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });

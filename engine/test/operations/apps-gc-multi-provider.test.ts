@@ -3,11 +3,12 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
@@ -27,20 +28,22 @@ const dockerId = ProviderId.make("docker");
 const podmanId = ProviderId.make("podman");
 const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoint });
 
-const at = (name: string, provider: ProviderId = dockerId): AppPlan => {
+const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-multi-${name}`);
-  return makeAppPlanFixture({
-    ...plan,
-    id: AppId.make(name),
-    name,
-    root,
-    provider,
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    services: {},
-    routes: [],
-    fileSync: [],
-    primaryService: plan.primaryService,
-  });
+  return appliedPlanRecord(
+    makeAppPlanFixture({
+      ...plan,
+      id: AppId.make(name),
+      name,
+      root,
+      provider,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      services: {},
+      routes: [],
+      fileSync: [],
+      primaryService: plan.primaryService,
+    }),
+  );
 };
 
 /**

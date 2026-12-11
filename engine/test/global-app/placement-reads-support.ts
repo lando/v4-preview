@@ -14,6 +14,7 @@ import {
   PluginManifest,
   ProviderId,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -190,7 +191,10 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, paths),
     Layer.succeed(StateStore, store),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
     BunFileSystem.layer,
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.die("placement must not plan") })),
     Layer.succeed(
