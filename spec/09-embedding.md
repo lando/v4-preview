@@ -94,11 +94,13 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 | Operation | Applied-only handle |
 |---|---|
 | `start`, `restart`, `rebuild` | Replan the Landofile at the recorded root before any mutation. A missing or invalid file fails with the loader's or planner's tagged error; one that names another app, or a recorded root that now resolves elsewhere, fails with `AppResolveError`; one that only selects another provider reaches placement and fails with `AppPlacementError`, whose remediation names the recorded provider. |
-| `tooling` | Replan the Landofile at the recorded root and compile the tasks from that same snapshot. Another app or root fails with `AppResolveError`; a provider-only change does not fail it, because host-only tasks need no provider and container steps keep the owning-engine check. |
+| `tooling` | Replan the Landofile at the recorded root as an `existing`-purpose plan and compile the tasks from that same snapshot. Another app or root fails with `AppResolveError`; a provider-only change does not fail it, because host-only tasks need no provider and container steps keep the owning-engine check. |
 | `stop`, `destroy` hook resolution | Read the Landofile at the recorded root. A missing, unloadable, or mismatched file reports `landofileEvents: { status: "skipped", reason }` and never fails the teardown for that reason. |
 | `exec` | Run against the recorded plan, and load the Landofile at the root for its authored context, so a missing or unreadable file fails `exec` without changing the plan. |
 | `info` | Report the recorded plan; deep `info` loads and replans the current Landofile for the desired view; a missing or unloadable Landofile fails with the loader's error, and only a planning failure falls back to the applied rows. |
 | `logs` | Refresh the recorded applied state; `logs` does not replan the Landofile. |
+
+Without a handle, `exec`, `tooling`, and `logs` plan the current Landofile for `existing` containers, so a capability the provider withholds only for creation does not fail them; a start one of them triggers replans `live` for `create`.
 
 Inputs are option objects. One-shot methods require no runtime services after binding; live resources and subscriptions retain `Scope.Scope`. Typed Effects are returned directly, not renderer envelopes. Exec and tooling output capture follows §8.11.3, including omission of captured-output fields when a host supplies a sink. `app.start()` is managed by default; detached behavior requires explicit opt-in.
 
