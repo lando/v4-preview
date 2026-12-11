@@ -112,6 +112,7 @@ import {
   removableDisabledGlobalIds,
   removeIdleGlobalContainers,
   retireGlobalReplacement,
+  withExclusiveGlobalServiceMutation,
 } from "./global-ensure.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
@@ -536,90 +537,94 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     const builder = yield* BuildOrchestrator;
     const router = yield* RouterService;
     const verifyPolicy = yield* capturePolicyRevisionGuard();
-    return yield* withGlobalLifecycleEvents(
-      {
-        pre: () =>
-          events.publish(
-            PreGlobalRebuildEvent.make({
-              scope: "global",
-              app: globalAppRef(loaded.plan),
-              plan: loaded.plan,
-              timestamp: now(),
-            }),
-          ),
-        post: ({ builtPlan, result }) =>
-          events.publish(
-            PostGlobalRebuildEvent.make({
-              scope: "global",
-              app: globalAppRef(builtPlan),
-              plan: builtPlan,
-              services: result.servicesRebuilt.map((s) => s.name),
-              timestamp: now(),
-            }),
-          ),
-      },
-      Effect.gen(function* () {
-        yield* verifyPolicy;
-        const resolution = yield* readGlobalResolution({
-          providerId: loaded.plan.provider,
-          providerCapabilities: provider.capabilities,
-        });
-        const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
-        if (replacement !== undefined) {
-          yield* retireGlobalReplacement(provider, replacement, loaded.plan);
-        } else {
-          yield* provider.bringDown(
-            { app: loaded.plan.id, plan: loaded.plan },
-            { containers: "remove", volumes: false, removeState: false },
-          );
-        }
-        const applied = yield* applyGlobalServiceGroups(
-          loaded.plan,
-          {
-            provider,
-            services,
-            ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
-            routeExcludedIds: disabledIds,
-            preparedOverlays,
-            beforeApply: verifyPolicy,
-            options: {
-              reconcile: true,
-              complete: true,
-              ...(options.signal === undefined ? {} : { signal: options.signal }),
+    return yield* withExclusiveGlobalServiceMutation(
+      "rebuild",
+      services.map((s) => String(s.name)),
+      withGlobalLifecycleEvents(
+        {
+          pre: () =>
+            events.publish(
+              PreGlobalRebuildEvent.make({
+                scope: "global",
+                app: globalAppRef(loaded.plan),
+                plan: loaded.plan,
+                timestamp: now(),
+              }),
+            ),
+          post: ({ builtPlan, result }) =>
+            events.publish(
+              PostGlobalRebuildEvent.make({
+                scope: "global",
+                app: globalAppRef(builtPlan),
+                plan: builtPlan,
+                services: result.servicesRebuilt.map((s) => s.name),
+                timestamp: now(),
+              }),
+            ),
+        },
+        Effect.gen(function* () {
+          yield* verifyPolicy;
+          const resolution = yield* readGlobalResolution({
+            providerId: loaded.plan.provider,
+            providerCapabilities: provider.capabilities,
+          });
+          const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
+          if (replacement !== undefined) {
+            yield* retireGlobalReplacement(provider, replacement, loaded.plan);
+          } else {
+            yield* provider.bringDown(
+              { app: loaded.plan.id, plan: loaded.plan },
+              { containers: "remove", volumes: false, removeState: false },
+            );
+          }
+          const applied = yield* applyGlobalServiceGroups(
+            loaded.plan,
+            {
+              provider,
+              services,
+              ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
+              routeExcludedIds: disabledIds,
+              preparedOverlays,
+              beforeApply: verifyPolicy,
+              options: {
+                reconcile: true,
+                complete: true,
+                ...(options.signal === undefined ? {} : { signal: options.signal }),
+              },
             },
-          },
-          (plan) => builder.build(plan, { refresh: true }),
-        );
-        const revalidate = revalidateAppliedGlobalRouterStartup(
-          appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
-        );
-        const outcome = yield* completeStartup({
-          policy: "global-groups",
-          operation: "rebuild",
-          provider,
-          router,
-          outcome: applied,
-          beforeRoutes: verifyPolicy,
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        }).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidate))));
-        yield* revalidate;
-        const servicesRebuilt = startedServices(
-          yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
-          applied.changes,
-        );
-        return {
-          builtPlan: outcome.builtPlan,
-          result: {
-            app: outcome.builtPlan.name,
-            materialized: true,
-            servicesRebuilt,
-            ...(applied.credentialChanges === undefined
-              ? {}
-              : { credentialChanges: applied.credentialChanges }),
-          } satisfies GlobalRebuildResult,
-        };
-      }),
-    ).pipe(Effect.map(({ result }) => result));
+            (plan) => builder.build(plan, { refresh: true }),
+          );
+          const revalidate = revalidateAppliedGlobalRouterStartup(
+            appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
+          );
+          const outcome = yield* completeStartup({
+            policy: "global-groups",
+            operation: "rebuild",
+            provider,
+            router,
+            outcome: applied,
+            beforeRoutes: verifyPolicy,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          }).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidate))));
+          yield* revalidate;
+          const servicesRebuilt = startedServices(
+            yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
+            applied.changes,
+          );
+          return {
+            builtPlan: outcome.builtPlan,
+            result: {
+              app: outcome.builtPlan.name,
+              materialized: true,
+              servicesRebuilt,
+              ...(applied.credentialChanges === undefined
+                ? {}
+                : { credentialChanges: applied.credentialChanges }),
+            } satisfies GlobalRebuildResult,
+          };
+        }),
+      ).pipe(Effect.map(({ result }) => result)),
+    );
   },
   (effect, _options: GlobalRebuildOptions = {}) => withGlobalMutation(effect),
 );
@@ -992,6 +997,13 @@ export interface GlobalStopOptions {
   readonly triggeredBy?: typeof PreGlobalStopEvent.Type.triggeredBy;
 }
 
+const teardownServiceIds = (loaded: GlobalTeardown): ReadonlyArray<string> =>
+  loaded.evidence.kind === "applied"
+    ? Object.keys(loaded.evidence.plan.services)
+    : loaded.evidence.kind === "orphans"
+      ? loaded.evidence.groups.flatMap((g) => g.services.map((s) => String(s.service)))
+      : [];
+
 const stopGlobal = Effect.fn("GlobalStop.stop")(
   function* (options: GlobalStopOptions, intent: "stop" | "halt") {
     const loaded = yield* resolveGlobalTeardown();
@@ -1015,44 +1027,49 @@ const stopGlobal = Effect.fn("GlobalStop.stop")(
       yield* executeGlobalStopSelection(loaded, selection);
       return unchanged;
     }
+    const affectedIds = options.services?.length ? options.services : teardownServiceIds(loaded);
     const events = yield* EventService;
     const app = globalTeardownAppRef(loaded);
-    return yield* withGlobalLifecycleEvents(
-      {
-        pre: () =>
-          events.publish(
-            PreGlobalStopEvent.make({
-              scope: "global",
-              app,
-              triggeredBy: options.triggeredBy ?? "meta:global:stop",
-              timestamp: now(),
-            }),
-          ),
-        post: () => events.publish(PostGlobalStopEvent.make({ scope: "global", app, timestamp: now() })),
-      },
-      Effect.gen(function* () {
-        const receipt =
-          selection === undefined
-            ? yield* executeGlobalTeardown(loaded, { intent })
-            : yield* executeGlobalStopSelection(loaded, selection);
-        if (
-          selection === undefined &&
-          intent === "stop" &&
-          !("routes" in receipt && receipt.routes !== undefined)
-        ) {
-          yield* withdrawOwnerRoutes(routeOwnerFromGlobalTeardown(loaded));
-        }
-        return withShutdownObservations(
-          {
-            app: "global",
-            outcome: receipt.changed ? ("stopped" as const) : ("unchanged" as const),
-            materialized: loaded.materialized,
-            servicesStopped: receipt.services,
-            containers: "containers" in receipt ? receipt.containers : [],
-          },
-          receipt.shutdownObservations,
-        ) satisfies GlobalStopResult;
-      }),
+    return yield* withExclusiveGlobalServiceMutation(
+      intent,
+      affectedIds,
+      withGlobalLifecycleEvents(
+        {
+          pre: () =>
+            events.publish(
+              PreGlobalStopEvent.make({
+                scope: "global",
+                app,
+                triggeredBy: options.triggeredBy ?? "meta:global:stop",
+                timestamp: now(),
+              }),
+            ),
+          post: () => events.publish(PostGlobalStopEvent.make({ scope: "global", app, timestamp: now() })),
+        },
+        Effect.gen(function* () {
+          const receipt =
+            selection === undefined
+              ? yield* executeGlobalTeardown(loaded, { intent })
+              : yield* executeGlobalStopSelection(loaded, selection);
+          if (
+            selection === undefined &&
+            intent === "stop" &&
+            !("routes" in receipt && receipt.routes !== undefined)
+          ) {
+            yield* withdrawOwnerRoutes(routeOwnerFromGlobalTeardown(loaded));
+          }
+          return withShutdownObservations(
+            {
+              app: "global",
+              outcome: receipt.changed ? ("stopped" as const) : ("unchanged" as const),
+              materialized: loaded.materialized,
+              servicesStopped: receipt.services,
+              containers: "containers" in receipt ? receipt.containers : [],
+            },
+            receipt.shutdownObservations,
+          ) satisfies GlobalStopResult;
+        }),
+      ),
     );
   },
   (effect, options: GlobalStopOptions = {}) =>
@@ -1207,26 +1224,32 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(
         builtImages: yield* removeBuildOutput,
       } satisfies GlobalDestroyResult;
     }
-    const receipt = yield* executeGlobalTeardown(loaded, {
-      intent: "destroy",
-      volumes: options.purge === true || options.volumes === true,
-      removeState: true,
-      purge: options.purge === true,
-    });
-    const builtImages = yield* removeBuildOutput;
-    yield* cleanupHostState;
-    return withShutdownObservations(
-      {
-        app: "global",
-        outcome: receipt.changed ? ("destroyed" as const) : ("unchanged" as const),
-        materialized: loaded.materialized,
-        servicesDestroyed: receipt.services,
-        dataVolumesRemoved: receipt.volumesRemoved.data > 0,
-        cacheVolumesRemoved: receipt.volumesRemoved.cache > 0,
-        builtImages,
-      },
-      receipt.shutdownObservations,
-    ) satisfies GlobalDestroyResult;
+    return yield* withExclusiveGlobalServiceMutation(
+      "destroy",
+      teardownServiceIds(loaded),
+      Effect.gen(function* () {
+        const receipt = yield* executeGlobalTeardown(loaded, {
+          intent: "destroy",
+          volumes: options.purge === true || options.volumes === true,
+          removeState: true,
+          purge: options.purge === true,
+        });
+        const builtImages = yield* removeBuildOutput;
+        yield* cleanupHostState;
+        return withShutdownObservations(
+          {
+            app: "global",
+            outcome: receipt.changed ? ("destroyed" as const) : ("unchanged" as const),
+            materialized: loaded.materialized,
+            servicesDestroyed: receipt.services,
+            dataVolumesRemoved: receipt.volumesRemoved.data > 0,
+            cacheVolumesRemoved: receipt.volumesRemoved.cache > 0,
+            builtImages,
+          },
+          receipt.shutdownObservations,
+        ) satisfies GlobalDestroyResult;
+      }),
+    );
   },
   (effect, _options: GlobalDestroyOptions = {}) => withGlobalMutation(effect),
 );

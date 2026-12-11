@@ -710,6 +710,49 @@ export const withGlobalServiceAdmissionLocks = <A, E, R>(
   );
 };
 
+/** Guard destructive global lifecycle/policy actions against tearing down services reserved by an active app activation. */
+export const withExclusiveGlobalServiceMutation = <A, E, R>(
+  operation: string,
+  serviceIds: ReadonlyArray<string>,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | GlobalAppError, R | StateStore> => {
+  const unique = [...new Set(serviceIds)].sort();
+  if (unique.length === 0) return body;
+  return Effect.gen(function* () {
+    const selected = new Set(unique);
+    const reservations = activeGlobalConsumerAdmissions().flatMap((admission) => {
+      const matched = admission.globalServices.filter((id) => selected.has(id));
+      return matched.length === 0
+        ? []
+        : [`Active app activation for ${admission.name} (${admission.root}) reserves ${matched.join(", ")}.`];
+    });
+    if (reservations.length > 0) {
+      return yield* Effect.fail(
+        new GlobalAppError({
+          operation,
+          message: reservations.join(" "),
+          remediation: "Wait for the active application activation to finish, then retry.",
+        }),
+      );
+    }
+    const lockedExit = yield* withGlobalServiceAdmissionLocks(unique, "exclusive", Effect.exit(body), {
+      timeoutMs: 0,
+      resource: `global service ${operation} (${unique.join(", ")})`,
+    }).pipe(
+      mapFailures(
+        (cause) =>
+          new GlobalAppError({
+            operation,
+            message: `An active application activation currently reserves one or more selected global services (${unique.join(", ")}).`,
+            remediation: "Wait for the active application activation to finish, then retry.",
+            cause,
+          }),
+      ),
+    );
+    return yield* lockedExit;
+  });
+};
+
 /** Ensure required global services and router setup succeed before a user or scratch app activates. */
 export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>(
   request: GlobalConsumerAdmission,

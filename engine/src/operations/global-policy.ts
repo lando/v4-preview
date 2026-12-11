@@ -1,4 +1,4 @@
-import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { causeRemediation } from "@lando/sdk/command-result";
 import { AppliedStateVersionError, GlobalAppError, ToolingExecError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -50,7 +50,7 @@ import {
   observeService,
 } from "./connection-collector.ts";
 import { connectionActivity, serviceStateOf } from "./connection-state.ts";
-import { activeGlobalConsumerAdmissions, withGlobalServiceAdmissionLocks } from "./global-ensure.ts";
+import { activeGlobalConsumerAdmissions, withExclusiveGlobalServiceMutation } from "./global-ensure.ts";
 import { resolveGlobalStopSelection, resolveGlobalTeardown } from "./global-lifecycle.ts";
 
 export const GlobalReconciliationPending = Schema.Struct({
@@ -835,22 +835,7 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
   });
 
   if (operation === "enable" || ids.length === 0) return yield* commitChange;
-
-  const lockedExit = yield* withGlobalServiceAdmissionLocks(ids, "exclusive", Effect.exit(commitChange), {
-    timeoutMs: 0,
-    resource: `global service ${operation} (${ids.join(", ")})`,
-  }).pipe(
-    mapFailures(
-      (cause) =>
-        new GlobalAppError({
-          operation,
-          message: `An active application activation currently reserves one or more selected global services (${ids.join(", ")}).`,
-          remediation: "Wait for the active application activation to finish, then retry.",
-          cause,
-        }),
-    ),
-  );
-  return yield* lockedExit;
+  return yield* withExclusiveGlobalServiceMutation(operation, ids, commitChange);
 });
 
 const wrapPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>, options: { readonly dryRun?: boolean } = {}) =>
