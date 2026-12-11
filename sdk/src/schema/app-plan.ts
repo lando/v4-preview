@@ -638,10 +638,12 @@ export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: ne
 
 /**
  * A plan whose provenance the reader does not know: a desired plan carries its event steps,
- * an applied record does not. Boundaries that must round-trip either variant (lifecycle event
- * payloads, worker transport, scratch records) use this union instead of assuming one.
+ * an applied record does not. Boundaries that must round-trip either variant (scratch destroy
+ * payloads, tunnel start requests) use this union instead of assuming one. The desired member
+ * comes first because decoding and encoding stop at the first member that applies, and the
+ * applied shape would otherwise accept a desired plan and drop its events as excess properties.
  */
-export const AnyAppPlan = Schema.Union([AppliedAppPlan, AppPlan]).annotate({
+export const AnyAppPlan = Schema.Union([AppPlan, AppliedAppPlan]).annotate({
   identifier: "AnyAppPlan",
   description: "A desired plan or the applied record a provider kept of realizing it.",
 });
