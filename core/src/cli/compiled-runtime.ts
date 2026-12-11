@@ -127,6 +127,7 @@ export interface RunCompiledCommandOptions<A, R> {
   readonly customRuntime?: boolean;
   readonly deprecationWarnings?: boolean;
   readonly suppressDeprecationDiagnostics?: boolean;
+  readonly quietInterruption?: boolean;
   readonly completion?: (value: A) => CommandCompletion;
   readonly renderEffect?: (completed: CompletedCommandResult<A>) => Effect.Effect<void, unknown, R>;
   readonly failureExitCode?: (error: unknown) => number | undefined;
@@ -206,6 +207,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     ...(documentOutput ? { documentOutput: true } : {}),
     deprecationWarnings: selections.deprecationWarnings && options.deprecationWarnings !== false,
     suppressDeprecationDiagnostics: options.suppressDeprecationDiagnostics === true,
+    quietInterruption: options.quietInterruption === true,
     ...(completion === undefined ? {} : { completion }),
     ...(options.renderEffect === undefined ? {} : { renderEffect: options.renderEffect }),
     ...(options.failureExitCode !== undefined

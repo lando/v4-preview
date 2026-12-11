@@ -8,13 +8,18 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
+  ServiceName,
   type ServicePlan,
-  ServicePlan as ServicePlanSchema,
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
@@ -23,8 +28,8 @@ import { emptyConfigServiceLayer } from "../cli/agent-env-test-config.ts";
 const REGISTERED_SECRET = "cc-registered-value-4821";
 const providerId = ProviderId.make("lando");
 
-const web: ServicePlan = Schema.decodeUnknownSync(ServicePlanSchema)({
-  name: "web",
+const web: ServicePlan = makeServicePlanFixture({
+  name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22" },
@@ -33,28 +38,17 @@ const web: ServicePlan = Schema.decodeUnknownSync(ServicePlanSchema)({
     GREETING: "hello-literal-value",
     API_TOKEN: { _tag: "SecretRef", reference: "CC_TOKEN" },
   },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "test" },
-  extensions: {},
 });
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("mcp-create-config"),
   name: "mcp-create-config",
   slug: "mcp-create-config",
   root: AbsolutePath.make("/tmp/mcp-create-config"),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const provider = {
   ...TestRuntimeProvider,

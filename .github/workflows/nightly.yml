@@ -354,7 +354,6 @@ jobs:
           mkdir -p dist
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
 
       - name: Provision rootless runtime prerequisites
@@ -619,7 +618,6 @@ jobs:
           mkdir -p dist
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
           echo "LANDO_SCENARIO_E2E_BINARY=$GITHUB_WORKSPACE/dist/lando" >> "$GITHUB_ENV"
 
@@ -862,7 +860,6 @@ jobs:
           mkdir -p dist
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
           echo "LANDO_SCENARIO_E2E_BINARY=$GITHUB_WORKSPACE/dist/lando" >> "$GITHUB_ENV"
 
@@ -1115,7 +1112,6 @@ jobs:
           mkdir -p dist/cache/runtime-bundle
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
 
       - name: Configure rootless overlay storage
@@ -1261,7 +1257,6 @@ jobs:
           mkdir -p dist
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
           test "$(uname -m)" = aarch64
 
@@ -1409,7 +1404,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
 
       - name: Run source-store acceptance
         env:
@@ -1462,7 +1456,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
 
       - name: Run source-store acceptance
         env:
@@ -1518,7 +1511,6 @@ jobs:
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-x64.exe
 
       - name: Run source-store acceptance
         env:
@@ -1618,12 +1610,6 @@ jobs:
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/bundle/lando-linux-x64 --version "$VERSION" --minify --sourcemap=external
           bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/bundle/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external
           bun run scripts/build-compiled-binary.ts --target bun-windows-arm64 --outfile ./dist/bundle/lando-windows-arm64.exe --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-darwin-arm64
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-darwin-x64
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-linux-arm64
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-linux-x64
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-windows-x64.exe
-          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-windows-arm64.exe
           ./dist/bundle/lando-linux-x64 --version
 
       - name: Package distribution bundle

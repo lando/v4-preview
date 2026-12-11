@@ -61,7 +61,7 @@ lando open --print
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
+| `appserver` | `php:8.4`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -306,7 +306,6 @@ lando exec appserver -- php -v
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"drupal\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />

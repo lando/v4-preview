@@ -16,6 +16,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
@@ -26,7 +27,7 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Fiber, Option, Result, Schema, Scope } from "effect";
 import { readJournal, readPendingAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { resolveFileSyncMountPlan } from "../../src/operations/file-sync-plan.ts";
@@ -35,7 +36,7 @@ import { startFileSyncSessions } from "../../src/operations/start-file-sync.ts";
 import { provideFileSyncEngine } from "../file-sync-engine.ts";
 import { makeHarness, plan, runStart, web } from "./start-progress-topology-support.ts";
 
-const acceleratedService: ServicePlan = {
+const acceleratedService: ServicePlan = makeServicePlanFixture({
   ...web,
   mounts: [
     {
@@ -58,9 +59,9 @@ const acceleratedService: ServicePlan = {
       mountKey: "mount-0",
     },
   ],
-};
+});
 
-const acceleratedPlan: AppPlan = {
+const acceleratedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: acceleratedService },
   fileSync: [
@@ -89,9 +90,10 @@ const acceleratedPlan: AppPlan = {
       },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
-const routedAcceleratedPlan: AppPlan = {
+const routedAcceleratedPlan: AppPlan = makeAppPlanFixture({
   ...acceleratedPlan,
   routes: [
     {
@@ -103,7 +105,8 @@ const routedAcceleratedPlan: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
+  primaryService: acceleratedPlan.primaryService,
+});
 
 const expectRetainedStart = async (harness: ReturnType<typeof makeHarness>, cause: Cause.Cause<unknown>) => {
   const failures = Array.from(cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error));
@@ -138,7 +141,7 @@ const expectRetainedStart = async (harness: ReturnType<typeof makeHarness>, caus
 describe("file-sync mount realization before provider apply", () => {
   test("retains acceleration when storage-only overlays have complete sync coverage", async () => {
     // Given a storage-only node_modules overlay covered by the existing session.
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...acceleratedService,
       mounts: [
         {
@@ -160,8 +163,12 @@ describe("file-sync mount realization before provider apply", () => {
         },
         ...acceleratedService.mounts.filter((mount) => !(mount.type === "bind" && mount.role === "app")),
       ],
-    };
-    const planned: AppPlan = { ...acceleratedPlan, services: { [web.name]: service } };
+    });
+    const planned: AppPlan = makeAppPlanFixture({
+      ...acceleratedPlan,
+      services: { [web.name]: service },
+      primaryService: acceleratedPlan.primaryService,
+    });
     // When checking coverage with an available engine.
     const realized = await Effect.runPromise(
       resolveFileSyncMountPlan(planned).pipe(
@@ -194,10 +201,11 @@ describe("file-sync mount realization before provider apply", () => {
     if (appEntry === undefined || extraEntry === undefined) {
       throw new Error("Accelerated fixture has incomplete file-sync sessions");
     }
-    const mixedPlan: AppPlan = {
+    const mixedPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       fileSync: [appEntry, { ...extraEntry, engineId: "other" }],
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const harness = makeHarness({
       plannedApp: mixedPlan,
       fileSync: { ...TestFileSyncEngine, id: "mutagen", isAvailable: Effect.succeed(true) },
@@ -210,13 +218,13 @@ describe("file-sync mount realization before provider apply", () => {
 
   test("global Traefik dynamic config remains a host bind when sync is available", async () => {
     const traefik = ServiceName.make("traefik");
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       name: "global",
       slug: "global",
       services: {
-        [traefik]: {
+        [traefik]: makeServicePlanFixture({
           ...web,
           name: traefik,
           mounts: [
@@ -228,9 +236,10 @@ describe("file-sync mount realization before provider apply", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const realized = await Effect.runPromise(
       resolveFileSyncMountPlan(globalPlan).pipe(
         provideFileSyncEngine({ ...TestFileSyncEngine, isAvailable: Effect.succeed(true) }),
@@ -356,7 +365,7 @@ describe("file-sync mount realization before provider apply", () => {
   test("an app bind alone needs only the app-mount session for complete coverage", async () => {
     const appEntry = acceleratedPlan.fileSync[0];
     if (appEntry === undefined) throw new Error("Accelerated fixture has no app-mount session");
-    const appOnly: ServicePlan = {
+    const appOnly: ServicePlan = makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -371,12 +380,13 @@ describe("file-sync mount realization before provider apply", () => {
           mountKey: "app-mount",
         },
       ],
-    };
-    const appOnlyPlan: AppPlan = {
+    });
+    const appOnlyPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       services: { [web.name]: appOnly },
       fileSync: [appEntry],
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const resolved = await Effect.runPromise(
       resolveFileSyncMountPlan(appOnlyPlan).pipe(
         provideFileSyncEngine({
@@ -452,16 +462,17 @@ describe("file-sync session reconciliation", () => {
   const events = { publish: () => Effect.void };
   const entry = acceleratedPlan.fileSync[0];
   if (entry === undefined) throw new Error("Missing planned file-sync session");
-  const singleSessionPlan: AppPlan = {
+  const singleSessionPlan: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     fileSync: [entry],
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...acceleratedService,
         mounts: acceleratedService.mounts.filter((mount) => mount.target === "/app"),
-      },
+      }),
     },
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
   const ref = FileSyncSessionRef.make("prior-app-mount");
   const listed = (
     spec = entry.session,
@@ -1086,14 +1097,15 @@ describe("file-sync session reconciliation", () => {
     };
     const singleService = singleSessionPlan.services[web.name];
     if (singleService === undefined) throw new Error("Missing single service fixture");
-    const twoServicePlan: AppPlan = {
+    const twoServicePlan: AppPlan = makeAppPlanFixture({
       ...singleSessionPlan,
       fileSync: [entry, otherEntry],
       services: {
         ...singleSessionPlan.services,
-        [secondService]: { ...singleService, name: secondService },
+        [secondService]: makeServicePlanFixture({ ...singleService, name: secondService }),
       },
-    };
+      primaryService: singleSessionPlan.primaryService,
+    });
     const published: Array<Parameters<ProgressEmitter["publish"]>[0]> = [];
     const collectingEvents = {
       publish: (event: Parameters<ProgressEmitter["publish"]>[0]) =>
@@ -1598,7 +1610,7 @@ describe("pre-apply accelerated mount preparation", () => {
     const otherId = AppId.make("other-app");
     const otherAppMount = serviceAppMount(acceleratedService);
     if (otherAppMount === undefined) throw new Error("Accelerated test service needs an app mount.");
-    const otherPlan: AppPlan = {
+    const otherPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       id: otherId,
       name: "other-app",
@@ -1606,12 +1618,12 @@ describe("pre-apply accelerated mount preparation", () => {
       root: otherRoot,
       identity: { appRoot: otherRoot, ownerKey: appIdentityKey("owner", otherRoot), dataName: "other-app" },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...acceleratedService,
           mounts: acceleratedService.mounts.map((mount) =>
             mount.type === "bind" && mount.role === "app" ? { ...mount, source: otherRoot } : mount,
           ),
-        },
+        }),
       },
       fileSync: acceleratedPlan.fileSync.map((entry) => ({
         ...entry,
@@ -1632,7 +1644,8 @@ describe("pre-apply accelerated mount preparation", () => {
               : entry.session.target,
         },
       })),
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const boundApps: string[] = [];
     const createdApps: string[] = [];
     const sharedEngine = {
@@ -1641,7 +1654,7 @@ describe("pre-apply accelerated mount preparation", () => {
       isAvailable: Effect.succeed(true),
       createSession: () => Effect.die(new Error("Shared engine used for creation.")),
       bindPreparedTargets: (
-        boundPlan: AppPlan,
+        boundPlan: AppPlanBase,
         targets: ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>,
       ) =>
         Effect.sync(() => {

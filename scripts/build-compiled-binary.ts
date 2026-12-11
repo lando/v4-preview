@@ -15,6 +15,8 @@ import {
 import { Effect } from "effect";
 
 import { preservedSymlinksMessage } from "../core/bin/preserve-symlinks.ts";
+import { packAuthoringKit } from "../core/src/plugins/authoring-kit/pack.ts";
+import { loadWorkspaceAuthoringKit } from "../core/src/plugins/authoring-kit/plan-source.ts";
 import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform } from "./ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
 import { CompiledBinaryVersionError, resolveCompiledBinaryVersion } from "./compiled-binary-version.ts";
@@ -35,6 +37,22 @@ export interface CompiledBinaryOptions {
 
 export type CompiledBinaryBuildRunner = (config: Bun.BuildConfig) => Promise<Bun.BuildOutput>;
 export type ContainerHelperAssetBuilder = (stagingDir: string) => Promise<readonly string[]>;
+export type PluginAuthoringKitAssetBuilder = (
+  stagingDir: string,
+  target: string,
+) => Promise<readonly string[]>;
+
+/**
+ * Replaceable build inputs. Tests stub the asset preparation steps so a
+ * configuration assertion never packs the real helper or authoring kit.
+ */
+export interface CompiledBinaryDependencies {
+  readonly build?: CompiledBinaryBuildRunner;
+  readonly prepareHelperAssets?: ContainerHelperAssetBuilder;
+  readonly prepareAuthoringKit?: PluginAuthoringKitAssetBuilder;
+  /** Release target id of the machine running the build. */
+  readonly host?: string;
+}
 
 /**
  * A helper directory written by `build:container-helper` records the source digest it was built
@@ -68,6 +86,21 @@ export const buildContainerHelperAssets: ContainerHelperAssetBuilder = async (st
     assets.push(asset);
   }
   return assets;
+};
+
+/**
+ * Packs the authoring dependency tree the compiled binary carries, so a scaffolded plugin
+ * project is editor-ready offline. `@typescript/native` installs as `typescript`, and the
+ * payload includes the target's native compiler package.
+ */
+export const buildPluginAuthoringKitAssets: PluginAuthoringKitAssetBuilder = async (stagingDir, target) => {
+  const plan = await loadWorkspaceAuthoringKit({ target });
+  const packed = await packAuthoringKit(plan);
+  const descriptorPath = resolve(stagingDir, packed.descriptorName);
+  const archivePath = resolve(stagingDir, packed.archiveName);
+  await writeFile(descriptorPath, packed.descriptor);
+  await writeFile(archivePath, packed.archive);
+  return [descriptorPath, archivePath];
 };
 
 export class CompiledBinaryBuildError extends Error {
@@ -135,10 +168,12 @@ const emitMetafileMarkdown = async (options: CompiledBinaryOptions): Promise<voi
 
 export const buildCompiledBinary = async (
   options: CompiledBinaryOptions,
-  build: CompiledBinaryBuildRunner = (config) => Bun.build(config),
-  prepareHelperAssets: ContainerHelperAssetBuilder = buildContainerHelperAssets,
-  host: string = hostTarget(),
+  dependencies: CompiledBinaryDependencies = {},
 ): Promise<Bun.BuildOutput> => {
+  const build = dependencies.build ?? ((config) => Bun.build(config));
+  const prepareHelperAssets = dependencies.prepareHelperAssets ?? buildContainerHelperAssets;
+  const prepareAuthoringKit = dependencies.prepareAuthoringKit ?? buildPluginAuthoringKitAssets;
+  const host = dependencies.host ?? hostTarget();
   const platform = platformFor(options.target ?? hostTarget());
   const version = resolveCompiledBinaryVersion({
     ...(options.version === undefined ? {} : { explicit: options.version }),
@@ -152,10 +187,12 @@ export const buildCompiledBinary = async (
       );
     }
     const helperAssets = await prepareHelperAssets(stagingDir);
+    const authoringKitAssets = await prepareAuthoringKit(stagingDir, platform.id);
     const output = await build({
       ...compiledBinaryBundleConfig(platform.id, version, [
         resolve(REPO_ROOT, "core/bin/lando.ts"),
         ...helperAssets,
+        ...authoringKitAssets,
       ]),
       compile: {
         target: bunTargetFor(platform),

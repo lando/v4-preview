@@ -1,5 +1,5 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 
 /**
  * The applied record a selected relaunch writes. The router replaces an owner's whole route set,
@@ -10,10 +10,10 @@ import type { AppPlan } from "@lando/sdk/schema";
  * and removed service from the previous record.
  */
 export const selectedAppliedRecord = (
-  desired: AppPlan,
-  runtime: AppPlan,
-  applied: AppPlan | undefined,
-): AppPlan => {
+  desired: AppPlanBase,
+  runtime: AppPlanBase,
+  applied: AppPlanBase | undefined,
+): AppPlanBase => {
   const { fileSyncPolicy, primaryService, ...planLevel } = desired;
   const selected = new Set(Object.keys(runtime.services));
   const routes = [

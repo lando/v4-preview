@@ -29,7 +29,7 @@ import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   LANDO_DATA_ROOT_LABEL,
   PluginManifest,
@@ -37,6 +37,7 @@ import {
   ProviderId,
   ServiceName,
   type VolumeInfo,
+  appliedPlanRecord,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import type { ProviderRuntimeSnapshot, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -102,7 +103,7 @@ const makePlan = (
   services: ReadonlyArray<string>,
   provider = "lando",
   extensions: Record<string, unknown> = {},
-): AppPlan =>
+): AppliedAppPlan =>
   ({
     id: AppId.make(id),
     name,
@@ -119,7 +120,7 @@ const makePlan = (
       runtime: 4,
     },
     extensions,
-  }) as unknown as AppPlan;
+  }) as unknown as AppliedAppPlan;
 
 const stateEnvelope = (
   id: string,
@@ -331,7 +332,10 @@ const makePluginRegistryLayer = (
   return makeRuntimeProviderRegistry(modules, ownerOnlyFileAccess).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+        Layer.succeed(
+          AppPlanSanitizer,
+          AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+        ),
         fakeConfigService(),
         Layer.succeed(Downloader, Downloader.of(downloader.service)),
         Layer.succeed(HttpClient.HttpClient, httpClient),

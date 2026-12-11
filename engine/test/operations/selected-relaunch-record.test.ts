@@ -1,16 +1,23 @@
 import { expect, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
-import { type AppPlan, type RoutePlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type RoutePlan,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectedAppliedRecord } from "../../src/operations/selected-relaunch-record.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
-const db: ServicePlan = {
+const db: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("db"),
   type: "postgres",
   endpoints: [],
-};
-const gone: ServicePlan = { ...db, name: ServiceName.make("gone") };
+});
+const gone: ServicePlan = makeServicePlanFixture({ ...db, name: ServiceName.make("gone") });
 const routeTo = (service: ServicePlan, hostname: string): RoutePlan => ({
   hostname,
   scheme: "http",
@@ -25,27 +32,29 @@ const appWith = (
   command: string,
   routes: ReadonlyArray<RoutePlan>,
   services: ReadonlyArray<ServicePlan>,
-): AppPlan => ({
-  ...plan,
-  routes: [...routes],
-  services: Object.fromEntries(
-    services.map((service) => [
-      service.name,
-      {
-        ...service,
-        command: ["node", command],
-        routes: routes.flatMap((route, index) => (route.service === service.name ? [{ index }] : [])),
-      },
-    ]),
-  ),
-});
+): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    routes: [...routes],
+    services: Object.fromEntries(
+      services.map((service) => [
+        service.name,
+        {
+          ...service,
+          command: ["node", command],
+          routes: routes.flatMap((route, index) => (route.service === service.name ? [{ index }] : [])),
+        },
+      ]),
+    ),
+    primaryService: plan.primaryService,
+  });
 
-const hostnames = (applied: AppPlan, service: ServiceName) =>
+const hostnames = (applied: AppPlanBase, service: ServiceName) =>
   (applied.services[service]?.routes ?? []).map((ref) => applied.routes[ref.index]?.hostname);
 
 test("composes unselected applied routes with the selected service's desired routes", () => {
   // Given an applied record whose web, db, and since-removed gone ran old.js behind their routes.
-  const previous: AppPlan = {
+  const previous: AppPlan = makeAppPlanFixture({
     ...appWith(
       "old.js",
       [routeTo(web, "web.test"), routeTo(db, "db.test"), routeTo(gone, "gone.test")],
@@ -56,9 +65,9 @@ test("composes unselected applied routes with the selected service's desired rou
       reason: "service-opt-out",
       services: { web: policy("ordinary"), db: policy("ordinary"), gone: policy("ordinary") },
     },
-  };
+  });
   // And a desired plan that moved web to a new hostname, changed db's route, and gave db a second one.
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...appWith(
       "new.js",
       [routeTo(web, "web-new.test"), routeTo(db, "db-new.test"), routeTo(db, "db-extra.test")],
@@ -69,13 +78,14 @@ test("composes unselected applied routes with the selected service's desired rou
       reason: "service-opt-out",
       services: { web: policy("accelerated"), db: policy("accelerated") },
     },
-  };
+  });
   const desiredDb = desired.services[db.name];
   if (desiredDb === undefined) throw new Error("db is missing from the desired plan.");
-  const runtime: AppPlan = {
+  const runtime: AppPlan = makeAppPlanFixture({
     ...desired,
-    services: { [db.name]: { ...desiredDb, command: ["node", "built.js"] } },
-  };
+    services: { [db.name]: makeServicePlanFixture({ ...desiredDb, command: ["node", "built.js"] }) },
+    primaryService: desired.primaryService,
+  });
 
   // When only db is relaunched and the provider merges its record.
   const record = selectedAppliedRecord(desired, runtime, previous);
@@ -111,7 +121,11 @@ test("drops the selected service's removed route and keeps unselected applied ro
   const previous = appWith("old.js", [routeTo(web, "web.test"), routeTo(db, "db.test")], [web, db]);
   // And a desired plan whose selected service no longer declares a route.
   const desired = appWith("new.js", [routeTo(web, "web.test")], [web, db]);
-  const runtime: AppPlan = { ...desired, services: { [db.name]: desired.services[db.name] ?? db } };
+  const runtime: AppPlan = makeAppPlanFixture({
+    ...desired,
+    services: { [db.name]: desired.services[db.name] ?? db },
+    primaryService: desired.primaryService,
+  });
 
   // When db is relaunched.
   const record = selectedAppliedRecord(desired, runtime, previous);
@@ -128,7 +142,11 @@ test("keeps an applied route hostname planning now refuses, so a selected start 
   const previous = appWith("old.js", [routeTo(web, "web.123"), routeTo(db, "db.test")], [web, db]);
   // And a desired plan that selects only db and declares no numeric hostname.
   const desired = appWith("new.js", [routeTo(db, "db-new.test")], [web, db]);
-  const runtime: AppPlan = { ...desired, services: { [db.name]: desired.services[db.name] ?? db } };
+  const runtime: AppPlan = makeAppPlanFixture({
+    ...desired,
+    services: { [db.name]: desired.services[db.name] ?? db },
+    primaryService: desired.primaryService,
+  });
 
   // When db is relaunched.
   const record = selectedAppliedRecord(desired, runtime, previous);
@@ -146,7 +164,11 @@ test("records the selected services' desired routes when no applied plan exists"
     ...appWith("new.js", [routeTo(web, "web.test"), routeTo(db, "db.test")], [web, db]),
     primaryService: db.name,
   };
-  const runtime: AppPlan = { ...desired, services: { [web.name]: desired.services[web.name] ?? web } };
+  const runtime: AppPlan = makeAppPlanFixture({
+    ...desired,
+    services: { [web.name]: desired.services[web.name] ?? web },
+    primaryService: desired.primaryService,
+  });
 
   // When its record is built without a previous applied plan.
   const record = selectedAppliedRecord(desired, runtime, undefined);

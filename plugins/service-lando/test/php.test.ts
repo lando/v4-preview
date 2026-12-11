@@ -237,8 +237,8 @@ describe("php:8.2 ServiceType", () => {
     expect(plan.environment.LANDO_PROJECT).toBe("anotherapp");
   });
 
-  test("does not infer a webroot or AllowOverride policy from framework=drupal", async () => {
-    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "drupal" });
+  test("accepts framework=none without enabling AllowOverride", async () => {
+    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "none" });
 
     expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app");
@@ -246,6 +246,15 @@ describe("php:8.2 ServiceType", () => {
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).not.toContain("AllowOverride All");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ allowOverride: false, webroot: "/app" });
   });
+
+  test.each(["drupal", "laravel", "wordpres"])(
+    "rejects unsupported PHP framework %s with remediation",
+    async (framework) => {
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toThrow(
+        new RegExp(`Unsupported PHP framework "${framework}"\\.`),
+      );
+    },
+  );
 
   test("framework=wordpress keeps the app root as webroot", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "wordpress" });

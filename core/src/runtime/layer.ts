@@ -1,3 +1,4 @@
+import { normalize } from "node:path";
 import { bundledPluginModules } from "@lando/engine/composition";
 import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
 import type { BootstrapLayerInputs } from "@lando/engine/runtime/bootstrap-layer-support";
@@ -19,8 +20,10 @@ import {
 } from "@lando/engine/runtime/runtime-options";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { acquireColdConfig } from "@lando/paths";
+import { resolveHostPath } from "@lando/paths/host-directory";
 import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import {
+  HostEnvironment,
   InteractionService as InteractionServiceTag,
   type PluginRegistry,
   RuntimeCwd,
@@ -102,6 +105,7 @@ export const prepareRuntime = (
   options: unknown,
   snapshot: GlobalConfigSnapshot["Service"] | undefined,
   invocation: CliInvocationContext,
+  hostEnv = invocation.env,
 ): Result.Result<PreparedRuntime, LandoRuntimeBootstrapError> => {
   const decoded = Schema.decodeUnknownResult(LandoRuntimeOptions)(options);
 
@@ -121,7 +125,14 @@ export const prepareRuntime = (
       }),
     );
   }
-  const capturedCwd = decoded.success.cwd ?? invocation.cwd;
+  const capturedCwd = normalize(
+    resolveHostPath({
+      requestedCwd: decoded.success.cwd ?? invocation.cwd,
+      baseCwd: invocation.cwd,
+      env: hostEnv,
+      platform: process.platform,
+    }),
+  );
   const lifecycle = makeBootstrapLifecycleTracker();
   const hostLayersResult = collectEmbeddingPluginLayers([
     ...pluginPolicy.layers,
@@ -201,9 +212,12 @@ export function makeLandoRuntime(options: unknown): RuntimeLayer;
 export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapshot["Service"]): RuntimeLayer {
   const host = processInvocationContext();
   return Layer.unwrap(
-    Effect.map(CliInvocation, (invocation) =>
-      buildLandoRuntime(options, snapshot, invocation === processInvocationDefaults ? host : invocation),
-    ),
+    Effect.gen(function* () {
+      const invocation = yield* CliInvocation;
+      const captured = invocation === processInvocationDefaults ? host : invocation;
+      const hostEnv = (yield* HostEnvironment) ?? captured.env;
+      return buildLandoRuntime(options, snapshot, captured, hostEnv);
+    }),
   );
 }
 
@@ -219,7 +233,12 @@ const makeProviderInventory = (
       const invocation = yield* CliInvocation;
       const effectiveInvocation =
         invocation === processInvocationDefaults ? processInvocationContext() : invocation;
-      const prepared = prepareRuntime(options, snapshot, effectiveInvocation);
+      const prepared = prepareRuntime(
+        options,
+        snapshot,
+        effectiveInvocation,
+        (yield* HostEnvironment) ?? effectiveInvocation.env,
+      );
       if (Result.isFailure(prepared)) return yield* Effect.fail(prepared.failure);
       const configInputs = prepared.success.inputs.configInputs;
       const inherited = snapshot && Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
@@ -241,8 +260,9 @@ function buildLandoRuntime(
   options: unknown,
   snapshot: GlobalConfigSnapshot["Service"] | undefined,
   invocation: CliInvocationContext,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ): RuntimeLayer {
-  const prepared = prepareRuntime(options, snapshot, invocation);
+  const prepared = prepareRuntime(options, snapshot, invocation, hostEnv);
   if (Result.isFailure(prepared)) return Layer.effectDiscard(Effect.fail(prepared.failure));
   const { options: decoded, bootstrap, capturedCwd, lifecycle, embeddingLayers, inputs } = prepared.success;
   const baseLayer = makeBootstrapLayer(bootstrap, inputs) as RuntimeLayer;
@@ -258,6 +278,7 @@ function buildLandoRuntime(
 
   const baseHostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> = [
     Layer.succeed(RuntimeCwd, capturedCwd) as unknown as Layer.Layer<unknown, unknown, unknown>,
+    Layer.succeed(HostEnvironment, hostEnv) as unknown as Layer.Layer<unknown, unknown, unknown>,
     interactionOverride,
     ...(bootstrap === "none" || bootstrap === "minimal" ? embeddingLayers : []),
   ];

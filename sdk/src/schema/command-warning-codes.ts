@@ -70,6 +70,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_BUILD_PREPARE_NOT_RUN: {
+    summary: "A scratch or global app declares build.prepare steps, but Lando runs them only for user apps.",
+    remediation:
+      "For a global app, move the steps to services.<name>.build.app. For a scratch app, keep them: they run when the user app starts.",
+    context: { service: "Service that declares the build.prepare steps." },
+    owner: "@lando/engine",
+  },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
     summary: "A build step failed and its failure could not be saved to the build-results cache.",
     remediation: "Restore access to the build-results cache before rebuilding.",
@@ -272,12 +279,18 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_EXEC_SHELL_MISSING: {
-    summary: "Lando skipped umask compensation because /bin/sh could not run as the selected exec user.",
-    remediation:
-      "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
-    context: { service: "Service receiving the exec request." },
-    owner: "@lando/container-runtime",
+  LANDO_EVENT_STEP_SKIPPED: {
+    summary:
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+    remediation: "Start the service before the command when the step must run, or run the step on the host.",
+    context: {
+      app: "App identifier.",
+      event: "Lifecycle event name.",
+      index: "Zero-based step index in the Landofile event.",
+      service: "Service the step targets.",
+      status: "Observed service state, such as absent or exited.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
@@ -445,6 +458,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/container-runtime",
   },
+  LANDO_ROUTER_APP_NETWORK_FAILED: {
+    summary:
+      "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
+    remediation:
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+    context: {
+      owner: "App whose operation triggered the update, or global for a global service operation.",
+      networks: "Comma-separated app networks the router could not join, update or leave.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
     summary: "An approved port helper removal did not complete.",
     remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",
@@ -535,6 +559,18 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Script file path." },
     owner: "@lando/core",
   },
+  LANDO_SERVICE_CA_TRUST_NOT_INSTALLED: {
+    summary:
+      "A service's trust-store tool failed to add the local Lando CA; its HTTPS clients that read that store reject the app's own HTTPS URLs.",
+    remediation:
+      "Read the trust-store error with `lando logs --build` and give the image a writable root filesystem, or point the client at the CA file named by LANDO_LOCAL_CA_CERT. Lando tries again on the next start.",
+    context: {
+      service: "Service whose trust store was not updated.",
+      step: "Build step that tried to update it.",
+      transcriptPath: "Build transcript with the step's output.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
     summary: "Lando could not remove a service's generated certificate directory.",
     remediation: "Remove that directory manually.",
@@ -573,6 +609,17 @@ export const COMMAND_WARNING_CODES = {
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
+  },
+  LANDO_SHELL_PROFILE_NOT_WRITTEN: {
+    summary: "Setup left the shell profile unchanged and added no PATH block for this data root.",
+    remediation:
+      "Fix or remove the reported shellenv block, or set LANDO_SHELL_PROFILE to another file, then rerun `lando setup`.",
+    context: {
+      path: "Shell profile setup would write.",
+      reason:
+        "Why setup wrote nothing: malformed (markers do not pair up), unrecognized (a block names no readable data root), foreign (only other data roots' blocks), or other-syntax (this data root's block is in another shell's syntax).",
+    },
+    owner: "@lando/core",
   },
   LANDO_SHUTDOWN_STATE_UNKNOWN: {
     summary: "Container inspection failed while Lando was observing shutdown.",
@@ -698,6 +745,7 @@ type ContextVariants = {
         readonly resource?: never;
         readonly kind?: never;
       });
+  LANDO_ROUTER_APP_NETWORK_FAILED: OptionalKeys<ContextFor<"LANDO_ROUTER_APP_NETWORK_FAILED">, "networks">;
   LANDO_ROUTES_NOT_WITHDRAWN: ContextFor<"LANDO_ROUTES_NOT_WITHDRAWN"> & {
     readonly cause: "no-router" | "router-failed";
   };

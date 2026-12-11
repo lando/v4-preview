@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AbsolutePath,
+  AnyAppPlan,
   AppId,
   AppPlan,
   AppRef,
@@ -12,6 +13,7 @@ import {
   ServiceName,
   ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   planDataId,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -68,6 +70,7 @@ const appPlanFixture: typeof AppPlan.Encoded = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata: {
     resolvedAt: DateTime.formatIso(FIXED_RESOLVED_AT),
     source: planMetadataFixture.source,
@@ -301,7 +304,8 @@ describe("AppPlan", () => {
       },
     } as const;
     // When
-    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(recorded);
+    const { events: _events, ...appliedWire } = recorded;
+    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(appliedWire);
     const executable = Schema.decodeUnknownResult(CurrentExecutableAppPlan)(recorded, { errors: "all" });
     const assignable = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
       ...recorded,
@@ -394,5 +398,33 @@ describe("planDataId", () => {
     expect(
       planDataId({ id: AppId.make("store"), root, identity: { ...identity, dataName: "My Shop" } }),
     ).toBe(AppId.make("my-shop"));
+  });
+});
+
+describe("AnyAppPlan", () => {
+  const desired = Schema.decodeUnknownSync(AppPlan)({
+    ...appPlanFixture,
+    events: {
+      "pre-start": [{ step: "echo ready", source: "project", sourceIndex: 0, status: "active" }],
+    },
+  });
+
+  test("keeps a desired plan's events through encoding", () => {
+    // The desired member must win: the applied shape would accept the same value as excess
+    // properties and silently drop the steps.
+    const encoded = Schema.encodeSync(AnyAppPlan)(desired);
+    expect(Object.hasOwn(encoded, "events")).toBe(true);
+    expect(Schema.decodeUnknownSync(AnyAppPlan)(encoded)).toMatchObject({
+      events: {
+        "pre-start": [{ step: "echo ready", source: "project", sourceIndex: 0, status: "active" }],
+      },
+    });
+  });
+
+  test("round-trips an applied record without inventing events", () => {
+    const record = appliedPlanRecord(desired);
+    const encoded = Schema.encodeSync(AnyAppPlan)(record);
+    expect(Object.hasOwn(encoded, "events")).toBe(false);
+    expect(Object.hasOwn(Schema.decodeUnknownSync(AnyAppPlan)(encoded), "events")).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import type { ResultFormat } from "../spec/format-capabilities";
 import {
   booleanFlag,
   commandResultFormat,
+  serviceNamesFlag,
   specArgsOf,
   specFlagsOf,
   stringFlag,
@@ -46,10 +47,10 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
 
 export const logOptionsFromInput = (input: unknown) => {
   const flags = specFlagsOf(input);
-  const service = stringFlag(flags, "service");
+  const services = serviceNamesFlag(flags);
   const since = stringFlag(flags, "since");
   return {
-    ...(service === undefined ? {} : { service }),
+    ...(services.length === 0 ? {} : { services }),
     ...(typeof flags.tail === "number" ? { tail: flags.tail } : {}),
     ...(since === undefined ? {} : { since }),
   };
@@ -57,9 +58,16 @@ export const logOptionsFromInput = (input: unknown) => {
 
 export const logFollowFromInput = (input: unknown): boolean => booleanFlag(specFlagsOf(input), "follow");
 
+/** `--timestamps` changes text output only; machine output keeps its shape. */
+export const logTimestampsFromInput = (input: unknown): boolean =>
+  booleanFlag(specFlagsOf(input), "timestamps");
+
 export const logBuildFromInput = (input: unknown): boolean => booleanFlag(specFlagsOf(input), "build");
 
-/** `--build` prints recorded build output, so live/stream-selecting flags cannot apply. */
+/**
+ * `--build` prints recorded build output, so live/stream-selecting flags cannot apply, and its
+ * lines carry no timestamps to show.
+ */
 export const logBuildConflictFromInput = (input: unknown): CommandInputValidationError | undefined => {
   if (!logBuildFromInput(input)) return undefined;
   const flags = specFlagsOf(input);
@@ -68,6 +76,7 @@ export const logBuildConflictFromInput = (input: unknown): CommandInputValidatio
     // Presence, not a non-empty value: `--since=` and `--source=` are supplied flags too.
     ...(flags.since !== undefined ? ["since"] : []),
     ...(flags.source !== undefined ? ["source"] : []),
+    ...(flags.timestamps === true ? ["timestamps"] : []),
   ];
   const flag = conflicts[0];
   if (flag === undefined) return undefined;

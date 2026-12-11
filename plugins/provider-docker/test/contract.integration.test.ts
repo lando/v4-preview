@@ -1,44 +1,32 @@
 import { describe, expect, test } from "bun:test";
 import { createServer as createHttpServer } from "node:http";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient } from "@lando/provider-docker";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { runProviderContract } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture, runProviderContract } from "@lando/sdk/test";
 import { Effect, References } from "effect";
-import { metadata, providerId, serviceName } from "./support/contract-plan.ts";
+import { providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
-const makeAliasProbePlan = (): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("windows-host-alias-docker"),
-  name: "Windows Host Alias Docker",
-  slug: "windows-host-alias-docker",
-  root: AbsolutePath.make("/tmp/lando-windows-host-alias-docker"),
-  provider: providerId,
-  services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      artifact: { kind: "ref", ref: "node:22-alpine" },
-      command: ["node", "-e", "setInterval(() => {}, 1000)"],
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+const makeAliasProbePlan = (): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("windows-host-alias-docker"),
+    name: "Windows Host Alias Docker",
+    slug: "windows-host-alias-docker",
+    root: AbsolutePath.make("/tmp/lando-windows-host-alias-docker"),
+    provider: providerId,
+    services: {
+      [serviceName]: makeServicePlanFixture({
+        name: serviceName,
+        type: "node",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "node:22-alpine" },
+        command: ["node", "-e", "setInterval(() => {}, 1000)"],
+      }),
     },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+    primaryService: undefined,
+  });
 
 const startLoopbackAuthServer = async (expectedToken: string) => {
   let observedAuthorization = "";
@@ -84,7 +72,10 @@ describe("provider-docker RuntimeProvider contract", () => {
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
-            makeProviderLayer({ platform: "linux", dockerApi: makeDockerApiClient(dockerHost ?? "") }),
+            makeProviderLayer({
+              platform: "linux",
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+            }),
           ),
         ),
       );
@@ -110,7 +101,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(dockerHost ?? ""),
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
             }),
           ),
         ),
@@ -139,7 +130,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(dockerHost ?? ""),
+              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
             }),
           ),
         ),

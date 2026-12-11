@@ -7,7 +7,7 @@ import {
 import { LogsAppResult, followLogsApp, logsApp } from "@lando/engine/operations/logs";
 import { buildLogsApp } from "@lando/engine/operations/logs-build";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
-import { NotImplementedError } from "@lando/sdk/errors";
+import { CommandInputValidationError, NotImplementedError } from "@lando/sdk/errors";
 import { ExecAppResult, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -34,11 +34,41 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "./shared";
 
 export const execInputUsesCliHostIo = (input: unknown): boolean =>
   typeof input === "object" && input !== null && "hostIo" in input && input.hostIo === "cli";
+
+/**
+ * An exec call attaches the keyboard when it is a person at a terminal, unless
+ * the caller detached it. A machine format, MCP call, or any other structured
+ * caller never attaches one.
+ */
+const execKeyboardInteractive = (input: {
+  readonly flags: Readonly<Record<string, unknown>>;
+  readonly machine: boolean;
+  readonly stdinIsTTY: boolean;
+  readonly stdoutIsTTY: boolean;
+}): boolean =>
+  !input.machine &&
+  (booleanFlag(input.flags, "interactive") ||
+    (!booleanFlag(input.flags, "no-interactive") && input.stdinIsTTY && input.stdoutIsTTY));
+
+const execInteractiveConflict = (
+  flags: Readonly<Record<string, unknown>>,
+): CommandInputValidationError | undefined =>
+  booleanFlag(flags, "interactive") && booleanFlag(flags, "no-interactive")
+    ? new CommandInputValidationError({
+        message: "lando exec: --interactive cannot be combined with --no-interactive.",
+        target: "app:exec",
+        field: "interactive",
+        kind: "flag",
+        reason: "conflict",
+        remediation: "Keep --interactive to attach your terminal keyboard, or --no-interactive to detach it.",
+      })
+    : undefined;
 
 const cliSeparatorAt = (input: unknown): number =>
   typeof input === "object" &&
@@ -53,6 +83,8 @@ export const execSpec: LandoCommandSpec<ExecAppResult, ExecAppError, ExecAppServ
   resultSchema: ExecAppResult,
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
+  validateInput: (input) => execInteractiveConflict(specFlagsOf(input)),
   run: Effect.fn("ExecCommand.run")(function* (input: unknown) {
     const invocation = yield* CliInvocation;
     const flags = specFlagsOf(input);
@@ -84,7 +116,12 @@ export const execSpec: LandoCommandSpec<ExecAppResult, ExecAppError, ExecAppServ
       input.interaction === "non-interactive";
     if (!execInputUsesCliHostIo(input) || nonInteractive)
       return yield* execApp({ ...base, tty: false, interactive: false });
-    const interactive = !machine && booleanFlag(flags, "interactive");
+    const interactive = execKeyboardInteractive({
+      flags,
+      machine,
+      stdinIsTTY: invocation.io.stdinIsTTY === true,
+      stdoutIsTTY: invocation.io.stdoutIsTTY === true,
+    });
     const resolved = resolveCliExecHostIo({
       invocation,
       base,
@@ -120,6 +157,7 @@ export const sshSpec: LandoCommandSpec<ExecAppResult, ExecAppError | NotImplemen
   resultSchema: ExecAppResult,
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
   run: Effect.fn("SshCommand.run")(function* (input: unknown) {
     const invocation = yield* CliInvocation;
     const flags = specFlagsOf(input);
@@ -155,6 +193,8 @@ export const sshSpec: LandoCommandSpec<ExecAppResult, ExecAppError | NotImplemen
 export const appShellSpec: LandoCommandSpec<ShellAppResult> = {
   ...builtInMeta("app:shell"),
   resultSchema: ShellAppResult,
+  // A host shell finishes its own line; only a service shell runs the user's process.
+  quietInterruption: (input) => stringFlag(specFlagsOf(input), "service") !== undefined,
   run: (input) => {
     const flags = specFlagsOf(input);
     const service = stringFlag(flags, "service");
@@ -172,9 +212,10 @@ export const appShellSpec: LandoCommandSpec<ShellAppResult> = {
 };
 
 export interface LogsFlags {
-  readonly service?: string;
+  readonly service?: ReadonlyArray<string>;
   readonly build?: boolean;
   readonly follow?: boolean;
+  readonly timestamps?: boolean;
   readonly tail?: number;
   readonly since?: string;
   readonly source?: string;
@@ -202,15 +243,24 @@ export const logsSpec: LandoCommandSpec<LogsAppResult> = {
     if (logBuildFromInput(input)) {
       const options = logOptionsFromInput(input);
       return buildLogsApp({
-        ...(options.service === undefined ? {} : { service: options.service }),
+        ...(options.services === undefined ? {} : { services: options.services }),
         ...(options.tail === undefined ? {} : { tail: options.tail }),
       }).pipe(Effect.flatMap(redactLogLineStreams));
     }
     const options = logsOptionsFromInput(input);
     if (!logsFollowFromInput(input)) return logsApp(options).pipe(Effect.flatMap(redactLogLineStreams));
     const signal = logSignalFromInput(input);
-    return followLogsApp({ ...options, follow: true, ...(signal === undefined ? {} : { signal }) });
+    return followLogsApp({
+      ...options,
+      follow: true,
+      timestamps: logTimestampsFromInput(input),
+      ...(signal === undefined ? {} : { signal }),
+    });
   },
   streamFrames: logLinesToStreamFrames,
-  render: (result, input) => renderLogsAppResult(result, logBuildFromInput(input)),
+  render: (result, input) =>
+    renderLogsAppResult(result, {
+      buildOutput: logBuildFromInput(input),
+      timestamps: logTimestampsFromInput(input),
+    }),
 };

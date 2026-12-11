@@ -2,8 +2,8 @@ import { RedactionService } from "@lando/redaction/service";
 import {
   mapDefectCause,
   mapFailureCause,
+  raceJoined,
   unscopedFailureReason,
-  withDeadline,
 } from "@lando/sdk/command-result";
 import {
   ProviderInternalError,
@@ -16,6 +16,7 @@ import { runProbeDetailed } from "@lando/sdk/probe";
 import type { DatabaseConnection, VolumeCreationFact } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Result, absurd } from "effect";
+import type { CredentialClock } from "../operations/database-convergence/credential-clock.ts";
 import {
   type CredentialMutationEvidence,
   makeCredentialMutationEvidence,
@@ -35,7 +36,7 @@ export const credentialBudgetMs = (family: DatabaseConnection["family"]) =>
 const failed = (failure: CredentialFailure): CredentialAttempt => ({ kind: "failed", failure });
 export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: {
   readonly providerId: string;
-  readonly budgetMs: number;
+  readonly clock: CredentialClock;
   readonly work: (evidence: CredentialMutationEvidence) => Effect.Effect<CredentialAttempt | undefined, E, R>;
 }) {
   const evidence = makeCredentialMutationEvidence();
@@ -54,9 +55,13 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
             guidance: databaseNotReadyRemediation,
           },
     );
-  if (input.budgetMs <= 0) return expired(evidence.snapshot());
+  if (input.clock.budgetMs <= 0) return expired(evidence.snapshot());
   const redaction = yield* RedactionService;
-  return yield* withDeadline(input.work(evidence), Duration.millis(input.budgetMs)).pipe(
+  return yield* raceJoined(
+    input.work(evidence).pipe(Effect.map((value) => ({ _tag: "Completed" as const, value }))),
+    // The clock re-arms its own deadline, so one race across the attempt replaces a fixed timer.
+    input.clock.expiry.pipe(Effect.as({ _tag: "TimedOut" as const })),
+  ).pipe(
     Effect.map((settled) => (settled._tag === "Completed" ? settled.value : expired(evidence.snapshot()))),
     Effect.catchCause((cause) => {
       const reason = unscopedFailureReason(cause);
@@ -127,9 +132,10 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
 export const attemptActivationCredential = Effect.fn("Activation.attemptCredential")(function* (
   input: Parameters<typeof prepareReconciliation>[0] & {
     readonly createdVolumes?: readonly VolumeCreationFact[];
+    readonly clock: CredentialClock;
   },
 ) {
-  const { service, desired } = input;
+  const { service, desired, clock } = input;
   const redaction = yield* RedactionService;
   const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();
   // One attempt covers every read before the first database write, including the revalidation
@@ -145,21 +151,33 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       (error.reason === "admin-password-required" || error.reason === "rejected")) ||
       (error instanceof SqlCredentialTargetError && error.reason === "not-running") ||
       (error instanceof SqlCredentialApplyError && error.phase === "preflight" && error.retryable === true));
-  const { windowMs, delay, maxAttempts } = credentialRetryWindow(desired.family);
-  const opened = yield* Clock.currentTimeMillis;
+  const { windowMs, delay } = credentialRetryWindow(desired.family);
+  const delayMs = Duration.toMillis(delay);
   const { last } = yield* runProbeDetailed(
     {
       id: `database-credentials:${service.name}`,
-      // No probe timeout: an attempt that has begun a write finishes inside the activation budget.
-      policy: { maxAttempts, delay },
-      classify: ({ result, settledAt }) =>
-        Result.isFailure(result) &&
-        retriesBeforeWrite(result.failure) &&
-        settledAt + Duration.toMillis(delay) - opened < windowMs
-          ? "red"
-          : "green",
+      // The clock, not an attempt count, ends the pre-write wait: a server that has not answered is
+      // retried up to the readiness-supervisor ceiling, and the family window closes the retries
+      // once it has. An attempt that has begun a write finishes inside that same budget. The count
+      // only bounds a runaway, so it allows twice the attempts that ceiling could pace out and can
+      // never be the terminator the deadline is racing with.
+      policy: { maxAttempts: 2 * (Math.ceil(clock.startupBudgetMs / delayMs) + 1), delay },
+      classify: ({ result, settledAt }) => {
+        if (Result.isSuccess(result)) return "green";
+        if (!retriesBeforeWrite(result.failure)) return "green";
+        const answeredAt = clock.answeredAt();
+        if (answeredAt === undefined) return "red";
+        return settledAt + delayMs - answeredAt < windowMs ? "red" : "green";
+      },
     },
-    Effect.all({ result: settleOrdinaryFailure(converge), settledAt: Clock.currentTimeMillis }),
+    Effect.all({ result: settleOrdinaryFailure(converge), settledAt: Clock.currentTimeMillis }).pipe(
+      // Nothing has answered while a retryable refusal keeps arriving, so raise the ceiling.
+      Effect.tap(({ result }) =>
+        Result.isFailure(result) && retriesBeforeWrite(result.failure) && clock.answeredAt() === undefined
+          ? clock.allowStartupWait
+          : Effect.void,
+      ),
+    ),
   );
   const result = last?.value.result;
   if (result === undefined)

@@ -20,7 +20,7 @@ import {
   ShellRequiresTtyError,
   type ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
@@ -102,8 +102,10 @@ const processShellIO: ShellIO = {
     return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
   },
   onResize: (listener) => {
-    (process as NodeJS.EventEmitter).on("SIGWINCH", listener);
-    return () => (process as NodeJS.EventEmitter).off("SIGWINCH", listener);
+    // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the
+    // new one, as `lando exec` and `lando ssh` already rely on.
+    process.stdout.on("resize", listener);
+    return () => process.stdout.off("resize", listener);
   },
 };
 
@@ -164,7 +166,10 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const resolveService = (serviceName: string, plan: AppPlan): Effect.Effect<ServicePlan, ToolingExecError> => {
+const resolveService = (
+  serviceName: string,
+  plan: AppPlanBase,
+): Effect.Effect<ServicePlan, ToolingExecError> => {
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(

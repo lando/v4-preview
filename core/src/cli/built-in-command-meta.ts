@@ -434,8 +434,12 @@ const RAW_BUILT_IN_COMMAND_META = [
       cwd: Flags.string({ description: "Working directory inside the service." }),
       interactive: Flags.boolean({
         char: "i",
-        description: "Attach your terminal keyboard to the command. Piped stdin is always attached.",
-        default: false,
+        description:
+          "Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached.",
+      }),
+      "no-interactive": Flags.boolean({
+        description:
+          "Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached.",
       }),
     },
   },
@@ -507,9 +511,14 @@ const RAW_BUILT_IN_COMMAND_META = [
     usage: "[--service SERVICE] [--build]",
     rendersNdjson: true,
     flags: {
-      service: Flags.string({ char: "s", description: "Filter logs to a single planned service." }),
+      service: Flags.string({
+        char: "s",
+        description: "Filter logs to a specific planned service (repeatable).",
+        multiple: true,
+      }),
       build: Flags.boolean({ description: "Show saved build output instead of service logs." }),
       follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+      timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
       tail: Flags.integer({ description: "Show last N lines per service." }),
       since: Flags.string({
         description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -1087,8 +1096,13 @@ const RAW_BUILT_IN_COMMAND_META = [
       id: Args.string({ description: "Scratch app id or the --name it was started with.", required: false }),
     },
     flags: {
-      service: Flags.string({ char: "s", description: "Filter logs to a single scratch service." }),
+      service: Flags.string({
+        char: "s",
+        description: "Filter logs to a specific scratch service (repeatable).",
+        multiple: true,
+      }),
       follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+      timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
       tail: Flags.integer({ description: "Show last N lines per service." }),
       since: Flags.string({
         description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -1563,8 +1577,13 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "global:logs",
     rendersNdjson: true,
     flags: {
-      service: Flags.string({ char: "s", description: "Filter logs to a single global service." }),
+      service: Flags.string({
+        char: "s",
+        description: "Filter logs to a specific global service (repeatable).",
+        multiple: true,
+      }),
       follow: Flags.boolean({ char: "f", description: "Stream new log lines until interrupted." }),
+      timestamps: Flags.boolean({ char: "t", description: "Show each line's timestamp in text output." }),
       tail: Flags.integer({ description: "Show last N lines per service." }),
       since: Flags.string({
         description: "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -1921,8 +1940,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       shell: Flags.string({
-        options: ["posix", "powershell", "pwsh"],
-        description: "Defaults to PowerShell on Windows and POSIX on other platforms.",
+        options: ["posix", "powershell", "pwsh", "fish", "csh", "tcsh"],
+        description:
+          "Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
     },
   },

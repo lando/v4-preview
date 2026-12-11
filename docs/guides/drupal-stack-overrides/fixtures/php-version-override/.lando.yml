@@ -4,7 +4,6 @@ recipe: drupal
 services:
   appserver:
     type: php:8.1
-    framework: drupal
     webroot: web
     allowOverride: true
     port: 80

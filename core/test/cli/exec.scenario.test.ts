@@ -22,7 +22,12 @@ import { validateToolInput } from "@lando/mcp/registry";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { withOptionalStderrOutput } from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream, Struct } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
 import { execSpec } from "../../src/cli/command-specs/app-exec";
@@ -54,36 +59,26 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const makeService = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment,
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeService = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    environment,
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): CurrentExecutableAppPlan => ({
-  valueModel: 1,
-  id: AppId.make("scenario"),
-  name: "scenario",
-  slug: "scenario",
-  root: AbsolutePath.make("/tmp/scenario"),
-  provider: providerId,
-  ...(primaryName === undefined ? {} : { primaryService: ServiceName.make(primaryName) }),
-  services: Object.fromEntries(services.map((service) => [String(service.name), service])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): CurrentExecutableAppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("scenario"),
+    name: "scenario",
+    slug: "scenario",
+    root: AbsolutePath.make("/tmp/scenario"),
+    provider: providerId,
+    primaryService: primaryName === undefined ? undefined : ServiceName.make(primaryName),
+    services: Object.fromEntries(services.map((service) => [String(service.name), service])),
+    metadata,
+  });
 
 interface ExecRecord {
   readonly service: string;
@@ -294,6 +289,53 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
       expect(calls).toHaveLength(0);
     },
   );
+
+  test.each([
+    // `--no-interactive` before the command is Lando's; after `--` it belongs to the command.
+    { argv: ["--no-interactive", "--", "echo", "hi"], command: ["echo", "hi"] },
+    { argv: ["-s", "web", "--no-interactive", "--", "echo", "hi"], command: ["echo", "hi"] },
+    { argv: ["web", "--", "my-tool", "--no-interactive"], command: ["my-tool", "--no-interactive"] },
+    { argv: ["--", "my-tool", "--no-interactive"], command: ["my-tool", "--no-interactive"] },
+  ])("#2171 hands --no-interactive to Lando or the command by position (%j)", async ({ argv, command }) => {
+    const plan = makePlan([makeService("web")], "web");
+    const { provider, calls } = makeProvider([{ exitCode: 0 }]);
+    const input = compiledCommandInputFromArgv("app:exec", argv);
+
+    await Effect.runPromise(
+      execSpec
+        .run({ ...input, interaction: "non-interactive" })
+        .pipe(Effect.provide(makeLayer({ landofile: { name: "scenario" }, plan, provider }))),
+    );
+
+    expect(calls[0]?.command).toEqual(command);
+  });
+
+  test("refuses -i together with --no-interactive before anything runs", () => {
+    // Given an invocation that both attaches and detaches the keyboard.
+    const input = compiledCommandInputFromArgv("app:exec", ["-i", "--no-interactive", "--", "cat"]);
+
+    // When the dispatch boundary validates it.
+    const error = execSpec.validateInput?.(input);
+
+    // Then it is a usage error naming both spellings.
+    expect(error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      target: "app:exec",
+      field: "interactive",
+      reason: "conflict",
+    });
+    expect(error?.message).toContain("--interactive");
+    expect(error?.message).toContain("--no-interactive");
+  });
+
+  test.each([
+    [["-i", "--", "cat"]],
+    [["--no-interactive", "--", "cat"]],
+    [["--", "cat"]],
+    [["--", "cat", "-i"]],
+  ])("accepts the coherent keyboard invocation %j", (argv) => {
+    expect(execSpec.validateInput?.(compiledCommandInputFromArgv("app:exec", argv))).toBeUndefined();
+  });
 
   test("#2171 preserves dash command argv for library calls without CLI provenance", async () => {
     const plan = makePlan([makeService("web")], "web");

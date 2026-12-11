@@ -1,4 +1,4 @@
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Duration, Effect } from "effect";
 
@@ -20,7 +20,7 @@ export interface ServiceObservation {
  */
 export const observeServices = <E, R>(
   acquireProvider: Effect.Effect<Pick<RuntimeProviderShape, "inspect">, E, R>,
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<ServiceName>,
 ): Effect.Effect<ReadonlyMap<string, ServiceObservation>, never, R> =>
   Effect.suspend(() => {

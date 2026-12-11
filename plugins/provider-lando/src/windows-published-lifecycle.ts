@@ -3,7 +3,7 @@ import { inspect as runtimeInspect } from "@lando/container-runtime/podman/inspe
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   ProviderId,
   type ServiceName,
@@ -38,9 +38,9 @@ export interface WindowsPublishedLifecycle {
     operation: string,
     body: Effect.Effect<A, E>,
   ) => Effect.Effect<A, E | ProviderUnavailableError>;
-  readonly physicalNetworkPlan: (plan: AppPlan) => Effect.Effect<AppPlan, ProviderUnavailableError>;
+  readonly physicalNetworkPlan: (plan: AppPlanBase) => Effect.Effect<AppPlanBase, ProviderUnavailableError>;
   readonly reconcilePublishedServices: (
-    physicalPlan: AppPlan,
+    physicalPlan: AppPlanBase,
     onlyService?: ServiceName,
   ) => Effect.Effect<void, ProviderError>;
   readonly occupiedPublishPorts?: RuntimeProviderShape["occupiedPublishPorts"];
@@ -100,7 +100,7 @@ export const makeWindowsPublishedLifecycle = (
   ): Effect.Effect<A, E | ProviderUnavailableError> =>
     appId === "global" ? withWindowsPublishedLifecycle(operation, body) : body;
 
-  const physicalNetworkPlan = (plan: AppPlan): Effect.Effect<AppPlan, ProviderUnavailableError> => {
+  const physicalNetworkPlan = (plan: AppPlanBase): Effect.Effect<AppPlanBase, ProviderUnavailableError> => {
     if (!shouldManageRuntime || family !== "win32") return Effect.succeed(plan);
     if (machineRunner?.createdAt === undefined) {
       return Effect.fail(
@@ -209,7 +209,7 @@ export const makeWindowsPublishedLifecycle = (
       : undefined;
 
   const reconcilePublishedServices = Effect.fn("ProviderLando.reconcilePublishedServices")(function* (
-    physicalPlan: AppPlan,
+    physicalPlan: AppPlanBase,
     onlyService?: ServiceName,
   ): Effect.fn.Return<void, ProviderError> {
     if (publishedRecovery === undefined || recoverySnapshot === undefined) return;

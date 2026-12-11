@@ -2,25 +2,20 @@ import { expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { annotateFailureRole, failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Schema, type Scope, Stream } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, type Scope, Stream } from "effect";
 import { type ProviderDataPlane, makeProviderDataPlane } from "../src/data-plane.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine, type Operation } from "./support/fake-engine.ts";
 
-const plan = Schema.decodeSync(AppPlan)({
-  id: "fixture",
+const plan = makeAppPlanFixture({
+  id: AppId.make("fixture"),
   name: "fixture",
   slug: "fixture",
-  root: "/fixture",
-  provider: "test",
+  root: AbsolutePath.make("/fixture"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/fixture/.lando.yml", runtime: 4 },
 });
 const volume = { app: plan.id, store: "data" };
 const target = { app: plan.id, service: ServiceName.make("web"), plan };

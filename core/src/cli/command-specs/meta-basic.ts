@@ -134,8 +134,8 @@ export const metaEventsFollowSpec: LandoCommandSpec<object> = {
   run: () => Effect.fail(notImplementedErrorForMeta(metaEventsFollowMeta)),
 };
 
-export const shellenvShellFromInput = (input: unknown) =>
-  normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"));
+export const shellenvShellFromInput = (input: unknown, env?: NodeJS.ProcessEnv) =>
+  normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"), env);
 
 export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError | ConfigError, never> = {
   ...builtInMeta("meta:shellenv"),
@@ -144,7 +144,8 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
   run: (input) =>
     Effect.flatMap(CliInvocation, (invocation) =>
       Effect.try({
-        try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation)),
+        try: () =>
+          renderShellenv(shellenvShellFromInput(input, invocation.env), shellenvDataRoot(invocation)),
         catch: (error) => {
           if (error instanceof ShellenvInstallRecordError) return error;
           return configRootFailure(error);

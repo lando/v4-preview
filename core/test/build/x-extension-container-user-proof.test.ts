@@ -9,6 +9,9 @@ import {
 import { normalizeJsonSchema } from "../../../scripts/schema-compatibility/normalize.ts";
 import delta from "./fixtures/x-extension-container-user.delta.json";
 import { evolveHistoricalAppMountAcceleration } from "./x-extension-app-mount-acceleration-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import {
   FIXTURE_PATH,
   loadNormalizedArtifact,
@@ -29,6 +32,7 @@ import {
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
+import { evolveHistoricalEventEphemeral } from "./x-extension-event-ephemeral-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
 import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
@@ -49,6 +53,7 @@ import { evolveHistoricalShorthand } from "./x-extension-shorthand-proof.ts";
 import { evolveHistoricalSqliteTarget } from "./x-extension-sqlite-proof.ts";
 import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservations-proof.ts";
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
+import { evolveHistoricalToolingPrompt } from "./x-extension-tooling-prompt-proof.ts";
 import {
   evolveHistoricalToolingSensitivity,
   evolveHistoricalToolingShorthand,
@@ -222,24 +227,28 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalWhenStopped(
-    evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(
-                    evolveSchemaParity(
-                      evolveHistoricalExtraArgs(
-                        evolveHistoricalRouteText(
-                          evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const beforePrompt = evolveHistoricalBuildPrepare(
+    evolveHistoricalBuildSteps(
+      evolveHistoricalWhenStopped(
+        evolveHistoricalIni(
+          evolveHistoricalEnvironmentName(
+            evolveHistoricalScheduleOverlap(
+              evolveHistoricalPrimary(
+                evolveHistoricalMountCreateHostPath(
+                  evolveHistoricalPackageCache(
+                    evolveHistoricalDotenv(
+                      evolveHistoricalRouteMembers(
+                        evolveSchemaParity(
+                          evolveHistoricalExtraArgs(
+                            evolveHistoricalRouteText(
+                              evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                            ),
+                          ),
+                          "bare",
                         ),
+                        "bare",
                       ),
-                      "bare",
                     ),
-                    "bare",
                   ),
                 ),
               ),
@@ -248,6 +257,9 @@ test.each([
         ),
       ),
     ),
+  );
+  const expected = evolveHistoricalEventEphemeral(
+    evolveHistoricalBuildSources(evolveHistoricalToolingPrompt(beforePrompt, "bare")),
   );
   const current = schemaAt(await loadNormalizedArtifact("schema:TemplateRenderContext"), "$.landofile");
   assertProofEquals(expected, current);

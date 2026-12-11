@@ -178,6 +178,73 @@ describe("scripts/install.sh", () => {
     expect(await readFile(destination)).toEqual(bytes);
   });
 
+  /** Installs once, then gives the record `shellProfiles` the way `lando setup` rewrites it. */
+  const installWithRecordedProfiles = async (shellProfiles: unknown) => {
+    const root = await makeTempRoot();
+    const fixture = await createReleaseFixture(root);
+    const { gpgPath, logPath } = await createFakeGpg(root);
+    const env = {
+      HOME: root,
+      LANDO_INSTALL_DIR: join(root, "bin"),
+      LANDO_USER_DATA_ROOT: join(root, "data"),
+      GPG_LOG: logPath,
+      LANDO_INSTALL_GPG: gpgPath,
+      LANDO_INSTALL_MANIFEST_URL: fileUrl(fixture.manifestPath),
+      LANDO_INSTALL_OS: "Linux",
+      LANDO_INSTALL_ARCH: "x86_64",
+      LANDO_INSTALL_LIBC: "glibc",
+    };
+    expect((await runInstaller(env)).exitCode).toBe(0);
+    const recordPath = join(root, "data/install/record.json");
+    const installed = JSON.parse(await readFile(recordPath, "utf8"));
+    await writeFile(
+      recordPath,
+      `${JSON.stringify({ ...installed, data: { ...installed.data, shellProfiles } }, null, 2)}\n`,
+    );
+    return { env, recordPath };
+  };
+
+  test("a reinstall keeps the shell profiles setup recorded", async () => {
+    // Given a record listing profiles whose paths need JSON escapes.
+    const shellProfiles = [
+      { path: "/home/me/.zshrc", blockSha256: "a".repeat(64) },
+      { path: 'C:\\Users\\me "q" %s\n\u00e9/.cshrc', blockSha256: "0123456789abcdef".repeat(4) },
+    ];
+    const { env, recordPath } = await installWithRecordedProfiles(shellProfiles);
+
+    // When the installer runs again.
+    expect((await runInstaller(env)).exitCode).toBe(0);
+
+    // Then the new record still lists them, and Lando can read it.
+    const { decodeInstallRecord } = await import("@lando/engine/install/record");
+    const record = await Effect.runPromise(
+      decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
+    );
+    expect(record.data.shellProfiles).toEqual(shellProfiles);
+  });
+
+  test.each([
+    ["an entry with another key", [{ path: "/p", blockSha256: "a".repeat(64), extra: 1 }]],
+    ["an entry with an uppercase digest", [{ path: "/p", blockSha256: "A".repeat(64) }]],
+    ["an entry with a short digest", [{ path: "/p", blockSha256: "a".repeat(63) }]],
+    ["an entry whose path is not a string", [{ path: 1, blockSha256: "a".repeat(64) }]],
+    ["an entry missing its digest", [{ path: "/p" }]],
+    ["a list that is not an array", { path: "/p", blockSha256: "a".repeat(64) }],
+  ])("a reinstall starts the profile list empty when the record has %s", async (_case, shellProfiles) => {
+    const { env, recordPath } = await installWithRecordedProfiles([
+      { path: "/home/me/.zshrc", blockSha256: "a".repeat(64) },
+      ...(Array.isArray(shellProfiles) ? shellProfiles : []),
+    ]);
+    if (!Array.isArray(shellProfiles)) {
+      const record = JSON.parse(await readFile(recordPath, "utf8"));
+      await writeFile(recordPath, JSON.stringify({ ...record, data: { ...record.data, shellProfiles } }));
+    }
+
+    expect((await runInstaller(env)).exitCode).toBe(0);
+
+    expect(JSON.parse(await readFile(recordPath, "utf8")).data.shellProfiles).toEqual([]);
+  });
+
   test.each(["regular", "symlink"])("preserves preinstalled Lando 3 %s", async (kind) => {
     // Given a hostile Lando 3 executable.
     const root = await makeTempRoot();

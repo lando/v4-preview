@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect, Option, Result, Schema } from "effect";
+import { refreshInstallRecord } from "../../src/install/owned-executable.ts";
 import {
   InstallRecord,
   decodeInstallRecord,
   installRecordOwnsDestination,
   readInstallRecord,
+  recordInstallShellProfile,
   verifyInstallRecordOwnership,
 } from "../../src/install/record.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -259,4 +261,101 @@ describe("install record filesystem integration", () => {
       }
     },
   );
+});
+
+describe("recording shell profiles", () => {
+  const withRecord = async (run: (file: string) => Promise<void>) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-install-record-profiles-"));
+    try {
+      const file = join(root, "record.json");
+      await writeFile(file, JSON.stringify({ ...record, data: { ...record.data, shellProfiles: [] } }));
+      await run(file);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const profile = (index: number) => ({ path: `/home/test/profile-${index}`, blockSha256: digest });
+  const recorded = async (file: string) =>
+    Effect.runPromise(decodeInstallRecord(await readFile(file, "utf8"), file));
+
+  test(
+    "keeps every profile that concurrent setups record",
+    () =>
+      withRecord(async (file) => {
+        // When four setup processes record ten profiles each at the same time.
+        const script = [
+          `import { Effect } from "effect";`,
+          `import { recordInstallShellProfile } from ${JSON.stringify(resolve(import.meta.dir, "../../src/install/record.ts"))};`,
+          `import * as BunFileSystem from ${JSON.stringify(resolve(import.meta.dir, "../../src/services/file-system.ts"))};`,
+          "const [file, writer] = process.argv.slice(1);",
+          "for (let index = 0; index < 10; index++) {",
+          `  await Effect.runPromise(recordInstallShellProfile(file, { path: \`/home/test/\${writer}-\${index}\`, blockSha256: "${digest}" }).pipe(Effect.provide(BunFileSystem.layer)));`,
+          "}",
+        ].join("\n");
+        const writers = ["a", "b", "c", "d"];
+        const exits = await Promise.all(
+          writers.map(
+            (writer) =>
+              Bun.spawn([process.execPath, "-e", script, file, writer], {
+                stdout: "ignore",
+                stderr: "inherit",
+              }).exited,
+          ),
+        );
+        expect(exits).toEqual([0, 0, 0, 0]);
+
+        // Then none of them was lost to another's rewrite.
+        const result = await recorded(file);
+        expect(result.data.shellProfiles.map(({ path }) => path).sort()).toEqual(
+          writers
+            .flatMap((writer) => Array.from({ length: 10 }, (_, index) => `/home/test/${writer}-${index}`))
+            .sort(),
+        );
+      }),
+    30_000,
+  );
+
+  test("an update that read the record earlier keeps a profile recorded meanwhile", () =>
+    withRecord(async (file) => {
+      // Given an update holding the record it read before setup recorded a profile.
+      const before = await recorded(file);
+      await Effect.runPromise(
+        recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
+      );
+
+      // When the update rewrites the record for its new executable.
+      await Effect.runPromise(
+        refreshInstallRecord({
+          recordFile: file,
+          record: before,
+          sha256: "b".repeat(64),
+          size: 5,
+          releaseVersion: "4.1.0",
+        }),
+      );
+
+      // Then the record names the new executable and still lists the profile.
+      const result = await recorded(file);
+      expect(result.data.executable).toMatchObject({
+        sha256: "b".repeat(64),
+        size: 5,
+        releaseVersion: "4.1.0",
+      });
+      expect(result.data.shellProfiles).toEqual([profile(1)]);
+    }));
+
+  test("never creates a record", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-install-record-absent-"));
+    try {
+      const file = join(root, "install", "record.json");
+      const listed = await Effect.runPromise(
+        recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
+      );
+      expect(listed).toBe(false);
+      // Not even the directory the record and its lock would live in.
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

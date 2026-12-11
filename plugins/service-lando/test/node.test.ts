@@ -208,7 +208,7 @@ describe("node:lts ServiceType", () => {
     }
   });
 
-  test("node:lts ServiceType ignores framework but never crashes", async () => {
+  test("node:lts ServiceType does not copy framework onto the plan", async () => {
     const plan = await composeNodePlan(nodeLtsServiceType, {
       type: "node:lts",
       framework: "drupal",

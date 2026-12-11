@@ -93,6 +93,7 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "./shared";
 
@@ -234,8 +235,9 @@ export const metaGlobalListSpec: LandoCommandSpec<GlobalListResult> = {
 };
 
 export interface GlobalLogsFlags {
-  readonly service?: string;
+  readonly service?: ReadonlyArray<string>;
   readonly follow?: boolean;
+  readonly timestamps?: boolean;
   readonly tail?: number;
   readonly since?: string;
 }
@@ -255,10 +257,15 @@ export const globalLogsSpec: LandoCommandSpec<GlobalLogsResult> = {
     if (!globalLogsFollowFromInput(input))
       return globalLogs(options).pipe(Effect.flatMap(redactLogLineStreams));
     const signal = logSignalFromInput(input);
-    return followGlobalLogs({ ...options, follow: true, ...(signal === undefined ? {} : { signal }) });
+    return followGlobalLogs({
+      ...options,
+      follow: true,
+      timestamps: logTimestampsFromInput(input),
+      ...(signal === undefined ? {} : { signal }),
+    });
   },
   streamFrames: logLinesToStreamFrames,
-  render: renderGlobalLogsResult,
+  render: (result, input) => renderGlobalLogsResult(result, { timestamps: logTimestampsFromInput(input) }),
 };
 
 export const metaGlobalRebuildSpec: LandoCommandSpec<GlobalRebuildResult> = {

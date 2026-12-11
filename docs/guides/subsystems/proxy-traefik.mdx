@@ -246,6 +246,10 @@ The `router-bind-address` check reports `bind-application-unconfirmed` when the 
 
 Changing the bind does not change route hostnames or DNS. Other devices still need to resolve those names to the app host's LAN IP. See [Reach an app from another device](./external-access.mdx).
 
+## Reach public URLs from containers
+
+Traefik also answers inside Lando. It joins the network of every app Lando has started on its provider, stopped or running, and carries the exact route hostnames of all those apps there, so a service can call `https://web.myapp.lndo.site`, or another app's URL, and get the same routing and TLS as your browser. A stopped app's name gets Traefik's "route not found" page. Use the URL without the host port: inside the app network Traefik listens on 80 and 443. Wildcard routes, apps on another provider, and the default `lando` provider on Windows are left out. See [Call a public URL from a service](./service-dns.mdx#call-a-public-url-from-a-service) for the details, including the brief gap when an app's routes change or it is destroyed.
+
 ## Read an unmatched host
 
 Hit a hostname the proxy does not know, such as `web.no-such-app.lndo.site`, and you always get HTTP **404**. Which body you see depends on the request:

@@ -721,6 +721,12 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           ),
       );
     },
+    // A one-off needs no running service container: it echoes its argv like exec does.
+    runEphemeralService: (_target, command) =>
+      Stream.make<ReadonlyArray<ExecChunk>>(
+        { kind: "stdout", chunk: new TextEncoder().encode(`${command.command.join(" ")}\n`) },
+        { exitCode: 0 },
+      ),
     run: (spec) => runTestEphemeral(volumes, spec),
     runStream: (spec) => {
       const command = spec.command.join(" ");

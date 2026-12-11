@@ -1,6 +1,7 @@
 import { suggestionForUnknownKey } from "@lando/sdk/schema";
 import { unmovableAliasFindings } from "../commands/unmovable-aliases.ts";
 import { builtInCommandFacts } from "../composition.ts";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { reservedToolingNameConflict } from "../operations/reserved-aliases.ts";
 import { reservedEventCollisions, validEventNames } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
@@ -27,12 +28,38 @@ const unmovableCommandAliasIssues = (resolution: ResolvedLandofile): ReadonlyArr
     }),
   );
 
+/** A one-off container copies a planned service, so it needs one, and post-destroy has removed it. */
+const ephemeralStepIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> =>
+  Object.entries(resolution.landofile.events ?? {}).flatMap(([event, steps]) =>
+    (steps ?? []).flatMap((step, index) => {
+      const path = ["events", event, index];
+      if (!isEphemeralStep(step) || pathIsBlocked(resolution.blocked, path)) return [];
+      const host = typeof step !== "string" && "service" in step && step.service === ":host";
+      if (!host && event !== "post-destroy") return [];
+      return [
+        attributePlannerIssue(resolution.provenance, {
+          rule: "landofile.event",
+          path: [...path, host ? "service" : "ephemeral"],
+          message: host
+            ? `events.${event}[${index}] sets ephemeral: true with service: ":host"; a one-off container copies a service.`
+            : `events.${event}[${index}] sets ephemeral: true, but post-destroy runs after Lando removed the app's services and storage.`,
+          suggestion: host
+            ? "Remove ephemeral: true to run the step on the host, or name the service to copy."
+            : 'Move the step to pre-destroy, or remove ephemeral: true and set service: ":host" to run it on the host.',
+        }),
+      ];
+    }),
+  );
+
 export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
   const { landofile } = resolution;
   const { blocked } = resolution;
   const { tasks: effectiveTooling, provenance, internalNames } = resolution.toolingResolution;
   const internal = new Set(internalNames);
-  const issues: PlannerIssue[] = [...unmovableCommandAliasIssues(resolution)];
+  const issues: PlannerIssue[] = [
+    ...unmovableCommandAliasIssues(resolution),
+    ...ephemeralStepIssues(resolution),
+  ];
   for (const [name] of enabledToolingEntries(effectiveTooling)) {
     if (internal.has(name) || pathIsBlocked(blocked, ["tooling", name])) continue;
     const serviceTypeId = provenance[name]?.serviceTypeId;

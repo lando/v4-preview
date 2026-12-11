@@ -130,6 +130,7 @@ const expectedCatalogRows = [
     ["setup-plugin-flags", "bundled-command-descriptors"],
   ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
+  ["sdk-declarations", "derived", "build-sdk-declarations.ts", "repo"],
   ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["author-dependency-worker"]],
   ["compiled-decoders", "derived", "build-compiled-decoders.ts", "repo"],
   [

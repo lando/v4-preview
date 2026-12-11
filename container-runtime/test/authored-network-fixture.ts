@@ -1,41 +1,34 @@
-import { AppPlan, landoNetworkingPlan, landoServiceContainerName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  ServiceName,
+  landoNetworkingPlan,
+  landoServiceContainerName,
+} from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { commonContainerLabels } from "./support/service-creation.ts";
 
-export const networkPlan = Schema.decodeUnknownSync(AppPlan)({
-  valueModel: 1,
-  id: "networks",
+export const networkPlan = makeExecutableAppPlanFixture({
+  id: AppId.make("networks"),
   name: "Networks",
   slug: "networks",
-  root: "/tmp/networks",
-  provider: "docker",
+  root: AbsolutePath.make("/tmp/networks"),
+  provider: ProviderId.make("docker"),
   services: Object.fromEntries(
     ["web", "worker"].map((name) => [
       name,
-      {
-        name,
+      makeServicePlanFixture({
+        name: ServiceName.make(name),
         type: "generic",
-        provider: "docker",
+        provider: ProviderId.make("docker"),
         artifact: { kind: "ref", ref: "example/web:latest" },
-        environment: {},
-        mounts: [],
-        storage: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        extensions: {},
-        metadata: { runtime: 4, resolvedAt: "2026-10-25T00:00:00Z", source: "test" },
-      },
+      }),
     ]),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { runtime: 4, resolvedAt: "2026-10-25T00:00:00Z", source: "test" },
   networking: landoNetworkingPlan({
     slug: "networks",
     serviceNames: ["web", "worker"],

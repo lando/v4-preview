@@ -1,4 +1,4 @@
-import { type AppPlan, landoNetworkingPlan } from "@lando/sdk/schema";
+import { type AppPlanBase, landoNetworkingPlan } from "@lando/sdk/schema";
 
 const digest = (value: string): string =>
   new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
@@ -7,7 +7,7 @@ const digest = (value: string): string =>
  * Keep logical app DNS aliases while isolating Podman's physical bridges from
  * stale Netavark rules left in the WSL network namespace by another VM.
  */
-export const windowsMachineNetworkPlan = (plan: AppPlan, createdAt: string): AppPlan => {
+export const windowsMachineNetworkPlan = (plan: AppPlanBase, createdAt: string): AppPlanBase => {
   const networking =
     plan.networking ??
     landoNetworkingPlan({

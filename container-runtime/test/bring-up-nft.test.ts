@@ -7,8 +7,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import {
@@ -21,42 +21,24 @@ import {
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-nft.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("start-remediation"),
   name: "Start Remediation",
   slug: "start-remediation",
   root: AbsolutePath.make("/tmp/lando-start-remediation"),
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
   networking: { perAppBridge: { name: "start-remediation-network", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 /** Fake libpod API whose container start always fails with the given body. */
 const failingStartApi = (startBody: string, selectedPlan: AppPlan = plan): EngineHttpApi => ({

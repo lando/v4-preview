@@ -148,7 +148,7 @@ test("sorts referenced-file sets by UTF-16 while omitting their modification tim
   const fingerprint = deriveAppPlanCacheKey(input);
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"appFeatureEnv":{},"appRoot":"/app","cache":"app-plan","config":null,"dataName":"app","hostHome":"/home/fixed","hostProvider":"lando","includedFragmentShas":[],"kind":"user","landoVersion":${JSON.stringify(CORE_VERSION)},"landofile":{"name":"app"},"planningRuntime":"fixed","pluginManifests":[],"providerProjectUserFacts":null,"schemaVersion":${Number(APP_PLAN_CACHE_SCHEMA_VERSION)},"serviceInputs":{},"sourceFingerprint":{"includeLockfileHash":null,"includeSources":[],"includedFragmentShas":[],"landofileContentHashes":[],"referencedFiles":[{"absolutePath":"/B","sha256":"${sha256Hex("B")}","size":1},{"absolutePath":"/a","sha256":"${sha256Hex("a")}","size":1}]},"versionConstraints":[]}`,
+      `{"appFeatureEnv":{},"appRoot":"/app","cache":"app-plan","config":null,"dataName":"app","hostHome":"/home/fixed","hostProvider":"lando","includedFragmentShas":[],"kind":"user","landoVersion":${JSON.stringify(CORE_VERSION)},"landofile":{"name":"app"},"planningRuntime":"fixed","pluginManifests":[],"providerDerivationFacts":null,"schemaVersion":${Number(APP_PLAN_CACHE_SCHEMA_VERSION)},"serviceInputs":{},"sourceFingerprint":{"includeLockfileHash":null,"includeSources":[],"includedFragmentShas":[],"landofileContentHashes":[],"referencedFiles":[{"absolutePath":"/B","sha256":"${sha256Hex("B")}","size":1},{"absolutePath":"/a","sha256":"${sha256Hex("a")}","size":1}]},"versionConstraints":[]}`,
     ),
   );
 });

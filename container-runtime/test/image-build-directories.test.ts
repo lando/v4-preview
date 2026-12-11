@@ -6,51 +6,33 @@ import { join } from "node:path";
 import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceCaFileDescriptor } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-23T00:00:00Z"),
-  source: "image-build-directories.test.ts",
-  runtime: 4 as const,
-};
 
-const planFor = (
-  directories: readonly string[],
-  caFiles: readonly ServiceCaFileDescriptor[] = [],
-): AppPlan => ({
-  id: AppId.make("shellless"),
-  name: "shellless",
-  slug: "shellless",
-  root: AbsolutePath.make("/tmp/shellless"),
-  provider: providerId,
-  services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "lando",
-      provider: providerId,
-      artifact: { kind: "ref", ref: "scratch" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {
-        "@lando/core/service-features": {
-          buildSteps: [{ phase: "build", command: { directories }, caFiles }],
+const planFor = (directories: readonly string[], caFiles: readonly ServiceCaFileDescriptor[] = []): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("shellless"),
+    name: "shellless",
+    slug: "shellless",
+    root: AbsolutePath.make("/tmp/shellless"),
+    provider: providerId,
+    services: {
+      [serviceName]: makeServicePlanFixture({
+        name: serviceName,
+        type: "lando",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "scratch" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ phase: "build", command: { directories }, caFiles }],
+          },
         },
-      },
+      }),
     },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+  });
 
 const directoryBuildArchive = async (directories: readonly string[]): Promise<Buffer> => {
   const plan = planFor(directories);

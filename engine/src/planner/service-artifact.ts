@@ -1,5 +1,5 @@
 import { ServiceTypeError } from "@lando/sdk/errors";
-import type { AppPlan, PluginManifest, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, PluginManifest, ServicePlan } from "@lando/sdk/schema";
 import { type PlannedServiceDraft, contributionId } from "./service-types.ts";
 
 /** Compose builds replace the base; an authored image fills only a missing feature artifact. The authored pull policy travels with the artifact it governs. */
@@ -29,5 +29,5 @@ export const resolveServiceArtifact = (
 };
 
 /** A plan cached before artifact validation may hold a service no provider can pull or build. */
-export const hasServiceArtifacts = (plan: AppPlan): boolean =>
+export const hasServiceArtifacts = (plan: AppPlanBase): boolean =>
   Object.values(plan.services).every((service) => service.artifact !== undefined);

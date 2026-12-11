@@ -18,7 +18,7 @@ import {
   ShellRunner,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { resolveInvocationServiceUrls } from "../../src/operations/invocation-service-urls.ts";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
@@ -34,13 +34,21 @@ const route = (hostname: string, scheme: RoutePlan["scheme"], pathPrefix?: strin
   hostname,
   scheme,
   service: web.name,
-  priority: 1,
+  priority: 2,
   backend: { service: web.name, port: 3000, protocol: "http" },
   ...(pathPrefix === undefined ? {} : { pathPrefix }),
 });
 
-const desired: AppPlan = { ...plan, routes: [route("desired.test", "both")] };
-const appliedPlan: AppPlan = { ...plan, routes: [route("applied.test", "both", "/app")] };
+const desired: AppPlan = makeAppPlanFixture({
+  ...plan,
+  routes: [route("desired.test", "both")],
+  primaryService: plan.primaryService,
+});
+const appliedPlan: AppPlan = makeAppPlanFixture({
+  ...plan,
+  routes: [route("applied.test", "both", "/app")],
+  primaryService: plan.primaryService,
+});
 
 interface Calls {
   applied: number;

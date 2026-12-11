@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   ComposeDurationSecondsField,
   type ServicePlan,
   nativeHealthcheckDurationNs,
@@ -98,7 +98,7 @@ export interface ContainerHealthcheck {
 
 export const containerHealthcheck = (
   healthcheck: ServicePlan["healthcheck"],
-  plan: Pick<AppPlan, "slug" | "networking">,
+  plan: Pick<AppPlanBase, "slug" | "networking">,
   service: Pick<ServicePlan, "name" | "endpoints" | "extensions">,
 ): Result.Result<ContainerHealthcheck | undefined, ServiceLoweringError> =>
   Result.gen(function* () {

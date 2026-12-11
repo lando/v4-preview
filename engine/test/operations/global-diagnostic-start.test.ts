@@ -24,7 +24,13 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Schema } from "effect";
 
 import { renderGlobalDist } from "../../src/global-app/service.ts";
@@ -52,7 +58,7 @@ for (const failBuild of [false, true]) {
         retries: 1,
       },
     };
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       name: "global",
@@ -60,16 +66,25 @@ for (const failBuild of [false, true]) {
       root: globalRoot,
       identity: { appRoot: globalRoot, ownerKey: appIdentityKey("owner", globalRoot) },
       services: {
-        [traefik]: {
+        [traefik]: makeServicePlanFixture({
           ...web,
           name: traefik,
           dependsOn: [{ service: diagnostics, condition: "service_healthy", required: true }],
-        },
+        }),
         [diagnostics]: diagnosticService,
-        [ServiceName.make("unrelated")]: { ...web, name: ServiceName.make("unrelated") },
+        [ServiceName.make("unrelated")]: makeServicePlanFixture({
+          ...web,
+          name: ServiceName.make("unrelated"),
+        }),
       },
-    };
-    const appPlan: AppPlan = { ...plan, root, requires: { globalServices: ["traefik"] } };
+      primaryService: plan.primaryService,
+    });
+    const appPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      root,
+      requires: { globalServices: ["traefik"] },
+      primaryService: plan.primaryService,
+    });
     const running = new Set<string>();
     let appliedGlobal: AppPlan | undefined;
     const steps: string[] = [];

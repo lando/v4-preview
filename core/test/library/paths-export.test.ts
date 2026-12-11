@@ -114,11 +114,15 @@ describe("@lando/core/paths package export", () => {
       ".": "./src/paths.ts",
       "./config-sources": "./src/config-sources.ts",
       "./exclusion-matcher": "./src/exclusion-matcher.ts",
+      "./host-directory": "./src/host-directory.ts",
       "./overlay": "./src/overlay.ts",
       "./yaml-min": "./src/yaml-min.ts",
     });
     expect(await realpath(Bun.resolveSync("@lando/paths/exclusion-matcher", repoRoot))).toBe(
       await realpath(join(pathsRoot, "src/exclusion-matcher.ts")),
+    );
+    expect(await realpath(Bun.resolveSync("@lando/paths/host-directory", repoRoot))).toBe(
+      await realpath(join(pathsRoot, "src/host-directory.ts")),
     );
     expect(await realpath(Bun.resolveSync("@lando/paths", repoRoot))).toBe(
       await realpath(join(pathsRoot, "src/paths.ts")),
@@ -155,6 +159,7 @@ describe("@lando/core/paths package export", () => {
       ]);
       await expectArchiveContains(packedPaths.archivePath, tempDir, [
         "package/package.json",
+        "package/src/host-directory.ts",
         "package/src/paths.ts",
         "package/src/paths-platform.ts",
         "package/src/overlay.ts",
@@ -180,6 +185,7 @@ describe("@lando/core/paths package export", () => {
         "console.log(ledger);",
         "console.log(Bun.resolveSync('@lando/core/paths', process.cwd()));",
         "console.log(Bun.resolveSync('@lando/paths', process.cwd()));",
+        "console.log(Bun.resolveSync('@lando/paths/host-directory', process.cwd()));",
         "process.exit(missing.length === 0 && ledger === '/tmp/lando-data/managed-files/app-one/ledger.json' ? 0 : 1);",
       ].join("");
 
@@ -190,13 +196,20 @@ describe("@lando/core/paths package export", () => {
       const lines = resolved.stdout.trimEnd().split("\n");
       expect(JSON.parse(lines[0] ?? "[]")).toEqual([]);
       expect(lines[1]).toBe("/tmp/lando-data/managed-files/app-one/ledger.json");
-      const [resolvedShim, resolvedImplementation] = lines.slice(2);
-      if (resolvedShim === undefined || resolvedImplementation === undefined) {
-        throw new Error("packed @lando/core/paths import did not print both resolved paths");
+      const [resolvedShim, resolvedImplementation, resolvedHostDirectory] = lines.slice(2);
+      if (
+        resolvedShim === undefined ||
+        resolvedImplementation === undefined ||
+        resolvedHostDirectory === undefined
+      ) {
+        throw new Error("packed paths probe did not print all resolved paths");
       }
       expect(await realpath(resolvedShim)).toBe(await realpath(join(scopedDir, "core/src/config/paths.ts")));
       expect(await realpath(resolvedImplementation)).toBe(
         await realpath(join(scopedDir, "paths/src/paths.ts")),
+      );
+      expect(await realpath(resolvedHostDirectory)).toBe(
+        await realpath(join(scopedDir, "paths/src/host-directory.ts")),
       );
     } finally {
       await rm(tempDir, { recursive: true, force: true });

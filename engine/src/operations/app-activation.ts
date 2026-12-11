@@ -1,10 +1,16 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
 import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolution.ts";
+import {
+  type DesiredAppTarget,
+  type ResolvedAppTarget,
+  reloadAppTarget,
+  reloadAppliedTargetAsDesired,
+  withTargetPlan,
+} from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
@@ -15,7 +21,7 @@ import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
-import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
+import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { type DataUpgrade, assessDataVersions, publishDataUpgradeNotices } from "./data-version-admission.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
@@ -54,7 +60,7 @@ const admitted: unique symbol = Symbol("admitted app activation");
 
 interface AdmittedBase {
   readonly [admitted]: true;
-  readonly target: ResolvedAppTarget;
+  readonly target: DesiredAppTarget;
   readonly provider: PreparedRuntimeProvider;
   readonly placement: Effect.Success<ReturnType<typeof ensureAppPlacementState>>;
   readonly dataUpgrades: readonly DataUpgrade[];
@@ -78,7 +84,7 @@ export interface AdmittedServices extends AdmittedBase {
   readonly selectedPlan: AppPlan;
   readonly overlays: PreparedStartOverlays;
   /** The current applied plan, read after any resume; restart refuses without one. */
-  readonly appliedPlan: AppPlan | undefined;
+  readonly appliedPlan: AppliedAppPlan | undefined;
   readonly preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
   /** Set only by admission, only for an operation that asked for a reset. */
   readonly storageReset?: AdmittedStorageReset | undefined;
@@ -119,7 +125,9 @@ interface RebuildActivation extends Omit<RestartActivation, "operation"> {
 }
 
 type AppActivationError = StartAppError;
-type AppActivationServices = Effect.Services<ReturnType<typeof launchAdmittedApp>>;
+type AppActivationServices =
+  | Effect.Services<ReturnType<typeof launchAdmittedApp>>
+  | Effect.Services<ReturnType<typeof reloadAppTarget>>;
 type ResetActivationError = AppActivationError | ServiceStorageResetError;
 type ActivationBody<A, E, R, Admission> = (admission: Admission) => Effect.Effect<A, E, R>;
 type OrdinaryActivation = StartActivation | RestartActivation | RebuildActivation;
@@ -146,7 +154,10 @@ function activate<A, E, R, TE, TR>(
       appLockTarget(request.target.plan),
       Effect.gen(function* () {
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
-        const target = yield* reconcileAppDataIdentity(yield* resolved, { capabilities: "live" });
+        const target: DesiredAppTarget = yield* reconcileDesiredDataIdentity(
+          yield* requireDesiredTarget(yield* resolved),
+          { capabilities: "live" },
+        );
         const plan = target.plan;
         let scoped = false;
         let selectedPlan = plan;
@@ -263,7 +274,7 @@ function activate<A, E, R, TE, TR>(
         if (request.operation === "start" && scoped)
           yield* preflightSelectedStartFileSync(selectedPlan, placement.plan);
         yield* validateDesiredFileSyncEngine(request.operation === "start" ? selectedPlan : plan);
-        const overlays = yield* prepareStartOverlays({ ...target, plan: selectedPlan }, selectedProvider);
+        const overlays = yield* prepareStartOverlays(withTargetPlan(target, selectedPlan), selectedProvider);
         const provider = yield* prepare;
         if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
         const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
@@ -339,7 +350,7 @@ function activate<A, E, R, TE, TR>(
                   return request satisfies never;
               }
               if (!retired) yield* ensureStartTransactionConsistent(target);
-              let appliedPlan: AppPlan | undefined;
+              let appliedPlan: AppliedAppPlan | undefined;
               if (scoped) {
                 appliedPlan =
                   request.operation === "start"
@@ -407,6 +418,20 @@ function activate<A, E, R, TE, TR>(
     ),
   );
 }
+
+/**
+ * The desired target an activation runs from. An applied record is replanned from the
+ * Landofile at the app root, so a handle that only holds applied state either runs with
+ * the current authored configuration or fails before anything mutates: the Landofile
+ * loader's own error when the file is missing or invalid, and an app-resolution refusal
+ * when that file describes another app (a rename is a new app, not a superseded
+ * realization). A Landofile that only selects another provider passes this check and
+ * fails placement, which owns `AppPlacementError` and its remediation.
+ */
+const requireDesiredTarget = (target: ResolvedAppTarget) =>
+  target.phase === "applied"
+    ? reloadAppliedTargetAsDesired(target, { capabilities: "live", purpose: "create" })
+    : Effect.succeed(target);
 
 /** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
 export const withAppActivation = <A, E, R>(

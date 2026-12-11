@@ -13,8 +13,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { solr9ServiceType } from "../src/services/solr.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -68,20 +68,18 @@ describe("solr service type — live integration: system info endpoint", () => {
           serviceName: "search",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Solr Integration App",
-          slug: "solrinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [search.name]: search },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: search.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: appId,
+            name: "Solr Integration App",
+            slug: "solrinttest",
+            root: appRoot,
+            provider: providerId,
+            services: { [search.name]: search },
+            metadata: search.metadata,
+            primaryService: undefined,
+          }),
+        );
 
         const api = makePodmanApiClient(socketPath);
         try {

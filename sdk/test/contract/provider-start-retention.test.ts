@@ -3,6 +3,7 @@ import { ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
 import {
   type AppId,
   type AppPlan,
+  type AppPlanBase,
   ProviderId,
   type ServiceName,
   landoServiceContainerName,
@@ -41,8 +42,8 @@ const makeRetentionDouble = (): {
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
 
-  const containerName = (plan: AppPlan, service: string) => retentionContainerName(plan.slug, service);
-  const networkName = (plan: AppPlan) => `lando-${plan.slug}`.replace(/[^a-zA-Z0-9_.-]+/gu, "-");
+  const containerName = (plan: AppPlanBase, service: string) => retentionContainerName(plan.slug, service);
+  const networkName = (plan: AppPlanBase) => `lando-${plan.slug}`.replace(/[^a-zA-Z0-9_.-]+/gu, "-");
 
   const hooks: ProviderStartRetentionHooks = {
     setFailStartFor: (names) => {
@@ -63,7 +64,7 @@ const makeRetentionDouble = (): {
   const inspectRecord = (target: {
     readonly app: AppId;
     readonly service: ServiceName;
-    readonly plan?: AppPlan;
+    readonly plan?: AppPlanBase;
   }): ServiceRuntimeInfo => {
     const name = target.plan === undefined ? undefined : containerName(target.plan, String(target.service));
     const record = name === undefined ? undefined : containers.get(name);

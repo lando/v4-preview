@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { AppNotRunningError, CheckNotFoundError, ScannerError } from "@lando/sdk/errors";
-import { type AppPlan, ServiceName, type ServicePlan, type ServiceRunObservation } from "@lando/sdk/schema";
+import {
+  type AppliedAppPlan,
+  ServiceName,
+  type ServicePlan,
+  type ServiceRunObservation,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import {
   AppPlanner,
   type ScanVerdict,
@@ -8,20 +14,24 @@ import {
   UrlScanner,
   type UrlScannerShape,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { type CheckAppOptions, checkApp } from "../../src/operations/check.ts";
 import { checkScanTreeId } from "../../src/operations/start-progress.ts";
-import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const api: ServicePlan = {
+const api: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("api"),
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
   ],
-};
-const applied: AppPlan = appliedPlanRecord({ ...plan, services: { [web.name]: web, [api.name]: api } });
+});
+const applied: AppliedAppPlan = appliedPlanRecord({
+  ...plan,
+  services: { [web.name]: web, [api.name]: api },
+});
 const webId = "http:web:http://localhost:3000/";
 const apiId = "http:api:http://localhost:4000/";
 
@@ -80,7 +90,7 @@ const runCheck = (input: {
   readonly statuses?: Partial<Record<string, Status>>;
   readonly exitCodes?: Partial<Record<string, number>>;
   readonly parked?: ReadonlyArray<string>;
-  readonly appliedPlan?: AppPlan | undefined;
+  readonly appliedPlan?: AppliedAppPlan | undefined;
   readonly scanner?: UrlScannerShape | undefined;
   readonly options?: CheckAppOptions;
 }) => {

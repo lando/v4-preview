@@ -95,6 +95,7 @@ export const layer = Layer.effect(
               dataName,
               kind,
               identity: plannedIdentity,
+              ...(options?.purpose === undefined ? {} : { purpose: options.purpose }),
               ...(options?.readOnly === true ? { readOnly: true } : {}),
             }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
         );

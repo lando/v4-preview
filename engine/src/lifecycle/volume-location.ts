@@ -10,7 +10,7 @@ import { ownedVolumeLockTier } from "@lando/container-runtime/volume-ownership";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { VolumeOperationError } from "@lando/sdk/errors";
-import type { AppPlan, DataStorePlan, VolumeIdentity, VolumeLocator, VolumeRef } from "@lando/sdk/schema";
+import type { AppPlanBase, DataStorePlan, VolumeIdentity, VolumeLocator, VolumeRef } from "@lando/sdk/schema";
 import {
   LANDO_DATA_ROOT_LABEL,
   type PhysicalVolumeLockTier,
@@ -42,7 +42,7 @@ export const isGlobalCache = (store: Pick<DataStorePlan, "scope" | "kind">): boo
  * and then a user key, so this order cannot invert.
  */
 export const volumeLockTierFor = (
-  plan: Pick<AppPlan, "id">,
+  plan: Pick<AppPlanBase, "id">,
   store: Pick<DataStorePlan, "scope" | "kind">,
 ): PhysicalVolumeLockTier | undefined => ownedVolumeLockTier(plan.id, isGlobalCache(store));
 
@@ -94,7 +94,7 @@ export const sameKeySet = (left: ReadonlyArray<string>, right: ReadonlyArray<str
 };
 
 const ownerRootMismatch = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   providerId: string,
   store: DataStorePlan,
   evidence: { readonly locator: VolumeLocator; readonly receipts: readonly AdoptionReceipt[] },
@@ -162,7 +162,7 @@ const dataRootScratchDir = (dataRoot: string): string =>
  * a present, non-cache volume without the label needs them; every other location is its own proof.
  */
 export const planAdoptionReceipts = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   store: Pick<DataStorePlan, "scope" | "kind">,
   locator: VolumeLocator,
   providerId: string,
@@ -183,7 +183,7 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
 });
 
 const locatePlanVolumes = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
   includeCaches: boolean,
   ownershipTolerantStores: ReadonlySet<string>,
@@ -213,12 +213,12 @@ const locatePlanVolumes = (
 /**
  * Locate every plan's volumes with that plan's own refs. Callers pass the desired plan plus the
  * applied plan a halt will also touch, so the two plans are never merged into a manufactured
- * AppPlan whose data identity could differ.
+ * AppPlanBase whose data identity could differ.
  */
 export const locateCoordinatedVolumes = (
   input: {
-    readonly plan: AppPlan;
-    readonly additionalPlans?: ReadonlyArray<AppPlan>;
+    readonly plan: AppPlanBase;
+    readonly additionalPlans?: ReadonlyArray<AppPlanBase>;
     readonly cachePolicy?: "apply" | "purge" | undefined;
     /** Stores whose ownership mismatch the caller's own proof refuses after coordination. */
     readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;

@@ -64,7 +64,9 @@ export const TOP_LEVEL_DISPOSITIONS: Readonly<Record<string, Disposition>> = {
   proxyCustom: managed,
   networkBridge: managed,
   networkLimit: managed,
-  engineConfig: managed,
+  engineConfig: equivalent(
+    "the docker provider's engine with DOCKER_HOST (tcp://<host>:<port>) or a Docker context; for an engine that requires TLS client certificates, also set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory holding ca.pem, cert.pem, and key.pem",
+  ),
   dockerBin: managed,
   orchestratorVersion: managed,
   orchestratorBin: managed,

@@ -1,0 +1,35 @@
+{
+  "justification": "Adds the optional additionalFailures output field to the failed LandofileEventsOutcome variant, so a destroy whose post-stop and post-destroy steps both fail reports both. Existing variants and fields are unchanged; readers that ignore unknown fields keep working.",
+  "changes": [
+    {
+      "fingerprint": "sha256:feccd4a441f47e9afec0c3ab28ff733d58a16daa7851f9ef94dda8c7127eeab1",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:destroy",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:LandofileEventsOutcome",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.landofileEvents.anyOf"
+        }
+      ]
+    }
+  ]
+}

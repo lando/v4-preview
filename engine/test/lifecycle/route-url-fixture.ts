@@ -1,25 +1,25 @@
 import type { AppPlan, RoutePlan } from "@lando/sdk/schema";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 
-export const urlReadingPlan: AppPlan = {
+export const urlReadingPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       environment: {
         APP_URL: { _tag: "RouteText", parts: [{ service: web.name, encoding: "raw" }] },
       },
-    },
+    }),
   },
   routes: [
     {
       hostname: "earlier.test",
       scheme: "http",
       service: web.name,
-      priority: 1,
+      priority: 2,
       backend: { service: web.name, port: 3000, protocol: "http" },
     },
     {
@@ -27,11 +27,12 @@ export const urlReadingPlan: AppPlan = {
       scheme: "both",
       pathPrefix: "/app",
       service: web.name,
-      priority: 2,
+      priority: 3,
       backend: { service: web.name, port: 3000, protocol: "http" },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 const advertised = (routes: readonly RoutePlan[], tlsPort: number) =>
   routes.flatMap((route) => {

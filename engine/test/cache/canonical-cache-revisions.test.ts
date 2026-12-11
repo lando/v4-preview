@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { AbsolutePath, AppId, AppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { decodeAppCommandIndex } from "../../src/cache/command-index.ts";
 import {
@@ -21,24 +21,14 @@ test.each([17, 18, 19, 28, 29, 30])("rejects matching revision-%i persisted plan
     const appRoot = "/workspace/canonical-app";
     const appName = "canonical-app";
     const key = "matching-key";
-    const plan: AppPlan = {
-      valueModel: 1,
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make(appName),
       name: appName,
       slug: appName,
       root: AbsolutePath.make(appRoot),
       provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-10-02T00:00:00Z"),
-        source: `${appRoot}/.lando.yml`,
-        runtime: 4,
-      },
-      extensions: {},
-    };
+    });
     const body = serialize({
       schemaVersion: revision,
       landoVersion: CORE_VERSION,
@@ -119,6 +109,7 @@ test("fresh command reader rejects revision-3 artifacts without recomputing fing
 });
 
 import { normalizeToolingInput as fixtureToolingInput } from "@lando/landofile/tooling-input-normalize";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Result as FixtureResult } from "effect";
 
 const emptyToolingInput = FixtureResult.getOrThrowWith(fixtureToolingInput("fixture", {}), (error) => error);

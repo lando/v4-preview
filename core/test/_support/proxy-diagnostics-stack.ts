@@ -29,9 +29,9 @@ import {
   appIdentityKey,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { NGINX_DEFAULT_IMAGE } from "@lando/service-lando/services/default-images";
 import { DateTime, Effect } from "effect";
-
 import {
   BACKEND_CONTENT,
   TRAEFIK_WEBSECURE_PORT,
@@ -53,21 +53,22 @@ type ServiceOverrides = Partial<
   Pick<ServicePlan, "command" | "mounts" | "endpoints" | "dependsOn" | "healthcheck">
 >;
 
-const servicePlan = (name: string, artifact: string, overrides: ServiceOverrides): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: artifact },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...overrides,
-});
+const servicePlan = (name: string, artifact: string, overrides: ServiceOverrides): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: artifact },
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+    ...overrides,
+  });
 
 const bindMount = (source: string, target: string, readOnly: boolean): ServicePlan["mounts"][number] => ({
   type: "bind",

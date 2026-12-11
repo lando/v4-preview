@@ -2,12 +2,10 @@ import { describe, expect, test } from "bun:test";
 import {
   type ComposePreservedPathCapabilities,
   type ProviderCapabilities,
-  ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import {
   collectComposePreservedPaths,
   findUnsupportedComposePreservedPath,
@@ -15,23 +13,12 @@ import {
 
 type ComposeCapabilityView = Pick<ProviderCapabilities, "composePreservedPaths" | "composeSpec">;
 
-const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "compose",
-  provider: ProviderId.make("test"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
-    source: "compose-preserved-paths.test",
-    runtime: 4,
-  },
-  extensions: compose === undefined ? {} : { compose },
-});
+const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "compose",
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const capabilities = (
   composeSpec: ProviderCapabilities["composeSpec"],

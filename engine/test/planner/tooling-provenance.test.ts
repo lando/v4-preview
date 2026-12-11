@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
 import {
   attachEffectiveTooling,
@@ -16,23 +17,19 @@ import {
 import { ToolingProvenance } from "../../src/planner/tooling-provenance.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
-const base: AppPlan = {
+const base: AppPlan = makeAppPlanFixture({
   id: AppId.make("provenance"),
   name: "provenance",
   slug: "provenance",
   root: AbsolutePath.make("/tmp/provenance"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"),
     source: "/recorded/application/.lando.yml",
     runtime: 4,
   },
-};
+});
 
 test("persisted tooling locates winning defaults, local fields and primary service contributions", async () => {
   const compiled = await Effect.runPromise(

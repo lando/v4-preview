@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type CurrentExecutableAppPlan,
   type ServiceDotenvConfig,
   type ServiceDotenvPlan,
@@ -275,7 +275,7 @@ export const adoptDotenvFiles = (
  * so the first declaration for a file already contains all its values.
  */
 export const dotenvFilesForPlan = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
 ): ReadonlyArray<MergedFile & { readonly file: string }> => {
   const files = new Map<
     string,

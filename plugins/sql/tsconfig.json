@@ -12,6 +12,7 @@
   "references": [
     { "path": "../../sdk" },
     { "path": "../../container-runtime" },
+    { "path": "../../paths" },
     { "path": "../../redaction" }
   ]
 }

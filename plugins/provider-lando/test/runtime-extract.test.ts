@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateRawSync, gzipSync } from "node:zlib";
@@ -955,6 +955,7 @@ describe("installRuntimeBundle", () => {
         `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
       );
       await writeFile(join(runtimeBinDir, "podman"), "podman");
+      await chmod(join(runtimeBinDir, "podman"), 0o755);
       let calls = 0;
       const result = await Effect.runPromise(
         installRuntimeBundle({
@@ -974,6 +975,37 @@ describe("installRuntimeBundle", () => {
         version: LEGACY_NATIVE_INIT_BRIDGE_VERSION,
       });
       expect(calls).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reinstalls a matching POSIX runtime when podman lacks execute permission", async () => {
+    const { root, runtimeBinDir } = await makeTempRuntimeBinDir();
+    try {
+      await mkdir(runtimeBinDir, { recursive: true });
+      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.0.1\n");
+      await writeFile(join(runtimeBinDir, "podman"), "old-non-exec");
+      await chmod(join(runtimeBinDir, "podman"), 0o644);
+      let calls = 0;
+
+      const result = await Effect.runPromise(
+        installRuntimeBundle({
+          archiveBytes: new Uint8Array([1]),
+          version: "0.0.1",
+          runtimeBinDir,
+          platform: "linux",
+          extractImpl: () => {
+            calls += 1;
+            return [{ path: "podman", bytes: encoder.encode("reinstalled-podman"), mode: 0o755 }];
+          },
+        }),
+      );
+
+      expect(result).toEqual({ installed: true, runtimeBinDir, version: "0.0.1" });
+      expect(calls).toBe(1);
+      expect(await readFile(join(runtimeBinDir, "podman"), "utf8")).toBe("reinstalled-podman");
+      expect(statSync(join(runtimeBinDir, "podman")).mode & 0o111).not.toBe(0);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

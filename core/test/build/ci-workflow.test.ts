@@ -503,9 +503,6 @@ describe("ci workflow", () => {
         `          bun run scripts/build-compiled-binary.ts --target ${target} --version "$VERSION" --minify --sourcemap=external`,
       );
     }
-    expect(rehearsal).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/bundle/lando-linux-x64",
-    );
     expect(rehearsal).toContain("          ./dist/bundle/lando-linux-x64 --version");
 
     expect(rehearsal).toContain("      - name: Package distribution bundle");
@@ -863,7 +860,6 @@ ${command}`;
     expect(buildLinux).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinux).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinux).toContain("          test -f dist/lando");
     expect(buildLinux).toContain("          ./dist/lando --version");
     expect(buildLinux).toContain("          ./dist/lando --help");
@@ -899,7 +895,6 @@ ${command}`;
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -941,9 +936,6 @@ ${command}`;
     expect(buildWindows).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildWindows).toContain(
-      "          bun run scripts/sanitize-compiled-binary.ts ./dist/lando-windows-x64.exe",
-    );
     expect(buildWindows).not.toContain("test -f dist/lando-windows-x64.exe");
     expect(buildWindows).toContain(
       "          bun run scripts/smoke-windows-binary.ts ./dist/lando-windows-x64.exe",
@@ -981,7 +973,6 @@ ${command}`;
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildDarwin).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildDarwin).toContain("          test -f dist/lando");
     expect(buildDarwin).toContain("          ./dist/lando --version");
     expect(buildDarwin).toContain("          ./dist/lando --help");
@@ -1017,7 +1008,6 @@ ${command}`;
     expect(buildLinuxArm).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
-    expect(buildLinuxArm).toContain("          bun run scripts/sanitize-compiled-binary.ts ./dist/lando");
     expect(buildLinuxArm).toContain("          test -f dist/lando");
     expect(buildLinuxArm).toContain("          ./dist/lando --version");
     expect(buildLinuxArm).toContain("          ./dist/lando --help");
@@ -1088,6 +1078,8 @@ ${command}`;
     expect(guideScenariosRunner).toContain("          bun run check:guide-drift");
     // The assignment stands alone so bash -e stops on a failed PR-body lookup.
     expect(guideScenariosRunner).not.toContain('--jq .body)" bun run check:guide-drift');
+    expect(guideScenariosRunner).toContain("      - name: Run guide fixture parity tests");
+    expect(guideScenariosRunner).toContain("        run: bun run test:selection guide-fixtures");
     expect(guideScenariosRunner).toContain(guideScenarioRunLine);
     expect(guideScenariosRunner).toContain(guideScenarioStepWithLiveOutput);
     expect(guideScenariosRunner).not.toContain("Run e2e smoke guide scenarios");
@@ -1106,6 +1098,9 @@ ${command}`;
       guideScenariosRunner.indexOf("bun run check:guide-drift"),
     );
     expect(guideScenariosRunner.indexOf("bun run check:guide-drift")).toBeLessThan(
+      guideScenariosRunner.indexOf("bun run test:selection guide-fixtures"),
+    );
+    expect(guideScenariosRunner.indexOf("bun run test:selection guide-fixtures")).toBeLessThan(
       guideScenariosRunner.indexOf(guideScenarioRunCommand),
     );
   });
@@ -1122,6 +1117,7 @@ ${command}`;
     expect(guideE2eRunner).toContain("        shard: [1, 2, 3]");
     expect(guideE2eRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(guideE2eRunner).toContain("    timeout-minutes: 30");
+    expect(guideE2eRunner).toContain("          fetch-depth: 0");
     expect(guideE2eRunner).toContain("        run: bun install --frozen-lockfile");
     expect(guideE2eRunner).toContain("        run: bun run codegen");
     expect(guideE2eRunner).not.toContain("bun run lint:guides");
@@ -1145,7 +1141,10 @@ ${command}`;
         "        env:",
         '          LANDO_GUIDE_E2E: "1"',
         guideScenarioLiveOutputEnvLine,
-        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        "          # A pull request checks out its merge commit, whose first parent is the current base branch.",
+        "          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}",
+        "          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}",
+        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       ].join("\n"),
     );
     expect(guideE2eRunner).toContain("      - name: Teardown guide e2e provider");
@@ -1198,6 +1197,7 @@ ${command}`;
       expect(guideScenarios).toContain("        run: bun run check:guide-coverage");
       expect(guideScenarios).toContain("        run: bun run check:public-transcripts");
       expect(guideScenarios).toContain("      - name: Check guide drift");
+      expect(guideScenarios).not.toContain("bun run test:selection guide-fixtures");
       if (jobId === "guide-scenarios-darwin-x64") {
         expect(guideScenarios).toContain(
           guideScenarioStepWithLiveOutput.replace("test/scenarios/generated/guides/**", "--non-live"),
@@ -1212,6 +1212,43 @@ ${command}`;
       expect(guideScenarios).not.toContain("      - name: Download Linux x64 binary artifact");
     }
     expect(workflow.split("run-guide-scenarios.ts --non-live").length - 1).toBe(1);
+  });
+
+  test("a split guide scenario cell runs one leg per --shard index of the same selection", () => {
+    const GuideScenarioJob = Schema.Struct({
+      strategy: Schema.optionalKey(
+        Schema.Struct({
+          "fail-fast": Schema.Boolean,
+          matrix: Schema.Struct({ shard: Schema.optionalKey(Schema.Array(Schema.Number)) }),
+        }),
+      ),
+      steps: Schema.Array(
+        Schema.Struct({ name: Schema.optionalKey(Schema.String), run: Schema.optionalKey(Schema.String) }),
+      ),
+    });
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Unknown) }),
+    )(Bun.YAML.parse(renderCiWorkflow()));
+
+    for (const platform of CI_PLATFORMS) {
+      const jobId =
+        platform.id === "linux-x64" ? "guide-scenarios-linux-x64-runner" : `guide-scenarios-${platform.id}`;
+      const job = Schema.decodeUnknownSync(GuideScenarioJob)(jobs[jobId]);
+      const run = job.steps.find((step) => step.name === "Run generated guide scenarios")?.run ?? "";
+      const shards = platform.guideScenarioShards;
+
+      expect({
+        jobId,
+        legs: job.strategy?.matrix.shard ?? [],
+        shardArgs: run.match(/--shard(?:\$\{\{[^}]*\}\}|\S)*/g) ?? [],
+        failFast: job.strategy?.["fail-fast"] ?? false,
+      }).toEqual({
+        jobId,
+        legs: shards === 1 ? [] : Array.from({ length: shards }, (_, index) => index + 1),
+        shardArgs: shards === 1 ? [] : [`--shard=\${{ matrix.shard }}/${shards}`],
+        failFast: false,
+      });
+    }
   });
 
   test("runs startup and tooling perf budgets as a branch-protectable Linux x64 gate", async () => {

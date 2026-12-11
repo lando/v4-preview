@@ -3,7 +3,7 @@ import { buildKeyForService } from "@lando/engine/services/build-key";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
   PHP_APT_PACKAGE_PINS,
@@ -122,6 +122,7 @@ describe("stock PHP prerequisite plan", () => {
       },
     ]);
     expect(plan.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app");
   });
 
   test("leaves WordPress PHP settings to the stock baseline instead of a framework ini", async () => {
@@ -136,8 +137,9 @@ describe("stock PHP prerequisite plan", () => {
 
   for (const overrides of [
     {},
-    { framework: "joomla" },
+    { framework: "none" },
     { framework: "wordpress", image: "custom/php:8.2" },
+    { framework: "wordpress", build: { context: "." } },
   ]) {
     test(`omits WP-CLI provisioning when config is ${JSON.stringify(overrides)}`, async () => {
       // Given / When: PHP without stock WordPress provisioning.
@@ -310,7 +312,7 @@ describe("PHP build downloads and the build key", () => {
     const features = plan.extensions["@lando/core/service-features"] as {
       readonly buildSteps: ReadonlyArray<unknown>;
     };
-    const mirrored: ServicePlan = {
+    const mirrored: ServicePlan = makeServicePlanFixture({
       ...plan,
       extensions: {
         ...plan.extensions,
@@ -326,7 +328,7 @@ describe("PHP build downloads and the build key", () => {
           ),
         },
       },
-    };
+    });
 
     // When both plans are keyed,
     const [original, moved] = await Promise.all(

@@ -50,6 +50,7 @@ describe("ScanPlan", () => {
       routes: [],
       stores: [],
       fileSync: [],
+      events: {},
       metadata,
       extensions: {},
       ...(router === undefined ? {} : { router }),

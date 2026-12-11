@@ -46,6 +46,7 @@ const preStart = Schema.decodeUnknownSync(PreStartEvent)({
     routes: [],
     stores: [],
     fileSync: [],
+    events: {},
     extensions: {},
     metadata,
   },

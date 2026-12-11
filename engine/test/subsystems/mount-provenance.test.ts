@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type AppPlan, type MountPlan, PortablePath } from "@lando/sdk/schema";
+import { type AppPlan, type AppPlanBase, type MountPlan, PortablePath } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { stripGpgAgentOverlay } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { stripHostProxyRunLando } from "../../src/subsystems/host-proxy/transport-feature.ts";
 import { stripSshAgentOverlay } from "../../src/subsystems/ssh-agent/overlay.ts";
@@ -8,7 +9,7 @@ import { plan, service } from "../operations/info-storage-fixture.ts";
 const subsystems: readonly {
   readonly name: string;
   readonly targets: readonly string[];
-  readonly strip: (plan: AppPlan) => AppPlan;
+  readonly strip: (plan: AppPlanBase) => AppPlanBase;
 }[] = [
   { name: "ssh", targets: ["/run/lando/ssh-agent", "/etc/ssh/ssh_known_hosts"], strip: stripSshAgentOverlay },
   {
@@ -49,10 +50,11 @@ for (const subsystem of subsystems) {
         target: PortablePath.make("/other-integration"),
         readOnly: false,
       };
-      const input: AppPlan = {
+      const input: AppPlan = makeAppPlanFixture({
         ...plan,
-        services: { [service.name]: { ...service, mounts: [...mounts, unrelated] } },
-      };
+        services: { [service.name]: makeServicePlanFixture({ ...service, mounts: [...mounts, unrelated] }) },
+        primaryService: plan.primaryService,
+      });
       // When this subsystem strips its own overlay.
       const result = subsystem.strip(input);
       // Then explicit planned mounts survive, and another integration remains untouched.

@@ -155,6 +155,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "sdk-declarations",
+    ownership: "derived",
+    script: "build-sdk-declarations.ts",
+    workspace: "repo",
+  },
+  {
     // Bake the runtime catalog before command modules import the bootstrap layers.
     dependsOn: ["author-dependency-worker"],
     id: "schema-deprecations",

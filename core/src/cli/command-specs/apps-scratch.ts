@@ -53,6 +53,7 @@ import {
   logLinesToStreamFrames,
   logOptionsFromInput,
   logSignalFromInput,
+  logTimestampsFromInput,
   redactLogLineStreams,
 } from "./shared";
 
@@ -107,11 +108,12 @@ export const appsScratchLogsSpec: LandoCommandSpec<LogsAppResult> = {
     return followScratchLogs(scratchIdFromInput(input), {
       ...options,
       follow: true,
+      timestamps: logTimestampsFromInput(input),
       ...(signal === undefined ? {} : { signal }),
     });
   },
   streamFrames: logLinesToStreamFrames,
-  render: (result) => renderScratchLogsResult(result),
+  render: (result, input) => renderScratchLogsResult(result, { timestamps: logTimestampsFromInput(input) }),
 };
 
 export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunError, ScratchRunServices> = {
@@ -119,6 +121,7 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
   resultSchema: ScratchRunResultSchema,
   streaming: StreamFrame,
   streamingMode: "live",
+  quietInterruption: true,
   run: Effect.fn("ScratchRunCommand.run")(function* (input: unknown) {
     const options = scratchRunOptionsFromInput(input);
     if (!execInputUsesCliHostIo(input) || options.nonInteractive === true) return yield* scratchRun(options);

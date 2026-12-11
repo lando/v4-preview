@@ -186,6 +186,9 @@ export const lowerTypeOptions = (
       break;
     }
     case "nginx":
+      if (typeof service.webroot === "string") patch.webroot = service.webroot;
+      cursor.take(["webroot"]);
+      break;
     case "apache":
       if (typeof service.webroot === "string") patch.webroot = service.webroot;
       if (typeof service.allowOverride === "boolean") patch.allowOverride = service.allowOverride;
@@ -227,4 +230,5 @@ const TYPE_OPTION_OWNERS: Readonly<Record<string, readonly string[]>> = {
   backends: ["varnish"],
   backend: ["varnish"],
   backend_port: ["varnish"],
+  allowOverride: ["apache"],
 };

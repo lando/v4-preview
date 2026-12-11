@@ -1,6 +1,6 @@
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { ArtifactBuildError } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
 import { buildAppKind } from "./build-app-kind.ts";
@@ -10,7 +10,7 @@ export const artifactBuildFailure = (
   failure: ProviderError,
   context: {
     readonly redactor: Redactor;
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly service: string;
     readonly transcriptPath: AbsolutePath;
     readonly outputTail: string | undefined;

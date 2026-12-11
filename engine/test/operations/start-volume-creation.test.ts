@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  type AppPlan,
+  PortablePath,
+  type VolumeIdentity,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Result } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
@@ -18,10 +24,11 @@ import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 for (const operation of ["stop", "destroy"] as const) {
   test(`${operation} ${operation === "stop" ? "keeps" : "removes"} the retained owned network after a failed apply`, async () => {
     // Given a failed first apply with success-only applied state.
-    const plannedApp: AppPlan = {
+    const plannedApp: AppPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-    };
+      primaryService: plan.primaryService,
+    });
     let networkExists = false;
     let rollbackAttempts = 0;
     const failure = new ProviderUnavailableError({
@@ -109,7 +116,7 @@ test("internal selected stop preserves unrelated ownership hints", async () => {
     ...TestRuntimeProvider,
     id: "lando",
     isAvailable: Effect.succeed(true),
-    appliedPlans: Effect.succeed([plannedApp]),
+    appliedPlans: Effect.succeed([appliedPlanRecord(plannedApp)]),
     canCleanupOwnedResources: Effect.succeed(true),
     resourceOwnership: () =>
       Effect.succeed({ ...plannedApp.identity, providerId: plannedApp.provider, appIds: [plannedApp.id] }),
@@ -138,11 +145,12 @@ test("internal selected stop preserves unrelated ownership hints", async () => {
 
 test("a retry can claim seed initialization after apply creates a volume then fails", async () => {
   const stateStore = makeTestStateStore();
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     identity: { appRoot: plan.root, ownerKey: "owner" },
     stores: [{ name: "data", scope: "app", kind: "data" }],
-  };
+    primaryService: plan.primaryService,
+  });
   const identity: VolumeIdentity = {
     coordinationKey: "daemon/data",
     nativeName: "data",
@@ -203,11 +211,12 @@ test("a retry can claim seed initialization after apply creates a volume then fa
 
 test("start makes the provider ready before it locates plan volumes", async () => {
   // Given a powered-off runtime: locating a volume only works after ensureReady.
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     identity: { appRoot: plan.root, ownerKey: "owner" },
     stores: [{ name: "data", scope: "app", kind: "data" }],
-  };
+    primaryService: plan.primaryService,
+  });
   const calls: string[] = [];
   const harness = makeHarness({
     plannedApp,
@@ -249,12 +258,14 @@ const dataVolumeMount = {
   readOnly: false,
 };
 
-const withDataVolume = (app: AppPlan): AppPlan => ({
-  ...app,
-  identity: { appRoot: app.root, ownerKey: appIdentityKey("owner", app.root) },
-  services: { [web.name]: { ...web, mounts: [dataVolumeMount] } },
-  stores: [{ name: "web-data", scope: "app", kind: "data" }],
-});
+const withDataVolume = (app: AppPlan): AppPlan =>
+  makeAppPlanFixture({
+    ...app,
+    identity: { appRoot: app.root, ownerKey: appIdentityKey("owner", app.root) },
+    services: { [web.name]: makeServicePlanFixture({ ...web, mounts: [dataVolumeMount] }) },
+    stores: [{ name: "web-data", scope: "app", kind: "data" }],
+    primaryService: app.primaryService,
+  });
 
 const recreatedVolumeRun = async (operation: "start" | "selected start" | "restart", recorded: boolean) => {
   const plannedApp = withDataVolume(plan);

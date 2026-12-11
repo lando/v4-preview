@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. LANDO_LOCAL_CA_CERT is a new Lando-owned variable that names the local CA root mounted into every service of an app with HTTPS routes or generated certificates. The core service environment catalog now reserves it like every other core LANDO_* key, so serviceDefaults.environment may no longer set that one name; no published Lando version set or read it.",
+  "changes": [
+    {
+      "fingerprint": "sha256:3dbd852b947e114e8564adfcb626f27af2fa4a421f627c1ad759682febd17122",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:GlobalConfig",
+          "path": "$.serviceDefaults.environment.propertyNames"
+        }
+      ]
+    }
+  ]
+}

@@ -260,7 +260,8 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--cwd` | Working directory inside the service. |
-| `--interactive, -i` | Attach your terminal keyboard to the command. Piped stdin is always attached. |
+| `--interactive, -i` | Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached. |
+| `--no-interactive` | Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached. |
 | `--service, -s` | Service to run the command in (default: the primary service). |
 | `--user, -u` | User to run the command as inside the service. |
 
@@ -319,10 +320,11 @@ Flags:
 | `--build` | Show saved build output instead of service logs. |
 | `--follow, -f` | Stream new log lines until interrupted. |
 | `--no-viewer` | Reserved for the interactive log viewer; accepted as a no-op until the viewer exists (does not change follow behavior). |
-| `--service, -s` | Filter logs to a single planned service. |
+| `--service, -s` | Filter logs to a specific planned service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--source` | Select a declared source id, or `console` for all container logs. Console aliases and redirects select a native stdout/stderr pipe; aliases on the same pipe share its logs. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando app:open`
 
@@ -802,9 +804,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--service, -s` | Filter logs to a single scratch service. |
+| `--service, -s` | Filter logs to a specific scratch service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando apps:scratch:run`
 
@@ -1316,9 +1319,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--service, -s` | Filter logs to a single global service. |
+| `--service, -s` | Filter logs to a specific global service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando meta:global:rebuild`
 
@@ -1609,7 +1613,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--shell` | Defaults to PowerShell on Windows and POSIX on other platforms. (one of `posix`, `powershell`, `pwsh`) |
+| `--shell` | Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
 ## `lando meta:snapshots:gc`
 

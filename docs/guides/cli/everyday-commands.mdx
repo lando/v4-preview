@@ -230,9 +230,9 @@ lando destroy -y
 
 `-y` skips the confirmation prompt.
 
-`pre-destroy` fires before anything is removed, and `post-destroy` only after everything, leftovers included, is gone. When Lando finds no trace of the app, destroy reports `unchanged` and fires neither.
+`pre-destroy` fires before anything is removed, and `post-destroy` only after everything, leftovers included, is gone. Destroy also runs your stop steps, as `restart` and `rebuild` do: `pre-stop` after `pre-destroy`, and `post-stop` before `post-destroy`. Earlier Lando 4 versions ran no stop steps on destroy, so a step listed under both `pre-stop` and `pre-destroy` now runs twice. When Lando finds no trace of the app, destroy reports `unchanged` and fires none of them.
 
-If a `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failure under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
+If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failures under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
 
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. `lando apps:gc --prune` asks once before cleaning

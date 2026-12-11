@@ -8,7 +8,11 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream } from "effect";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
@@ -59,8 +63,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         metadata,
         extensions: {},
       };
-      const plan: CurrentExecutableAppPlan = {
-        valueModel: 1,
+      const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
         id: AppId.make("ssh-scenario"),
         name: "ssh-scenario",
         slug: "ssh-scenario",
@@ -68,12 +71,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         provider: providerId,
         primaryService: service.name,
         services: { [service.name]: service },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      };
+      });
       const calls: Array<Readonly<Record<string, string>> | undefined> = [];
       const provider = {
         ...TestRuntimeProvider,

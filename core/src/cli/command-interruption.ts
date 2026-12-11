@@ -21,6 +21,13 @@ const interruptionSignal = (signal?: AbortSignal): "SIGINT" | "SIGTERM" | "SIGHU
     ? signal.reason
     : undefined;
 
+/**
+ * A host SIGINT interrupted the command by itself, so it was the user's own
+ * Ctrl+C on a foreground command and nothing else failed.
+ */
+export const isHostSigintInterruption = (cause: Cause.Cause<unknown>, signal?: AbortSignal): boolean =>
+  Cause.hasInterruptsOnly(cause) && interruptionSignal(signal) === "SIGINT";
+
 /** Read at failure time: the signal may have been live when dispatch began. */
 export const commandInterruptionExitCode = (signal?: AbortSignal): number => {
   const received = interruptionSignal(signal);

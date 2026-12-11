@@ -1,6 +1,6 @@
 import { failureOutcomeFromCause, mapFailures, normalizeDefect } from "@lando/sdk/command-result";
 import { LandofileVersionConstraintError, ScratchAppError, ServiceNotReadyError } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
 import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
@@ -29,7 +29,7 @@ interface AcquisitionServices {
 export const withScratchAcquisition = <A, E, R>(
   { entry, instanceRoot, keepOnFailure }: AcquisitionRequest,
   services: AcquisitionServices,
-  acquire: (recordPlan: (plan: AppPlan) => void) => Effect.Effect<A, E, R>,
+  acquire: (recordPlan: (plan: AppPlanBase) => void) => Effect.Effect<A, E, R>,
 ) => {
   const { id } = entry;
   const target = { id, instanceRoot };
@@ -47,7 +47,7 @@ export const withScratchAcquisition = <A, E, R>(
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         yield* services.registry.upsert("acquire", entry);
-        let plan: AppPlan | undefined;
+        let plan: AppPlanBase | undefined;
         let retain = keepOnFailure;
         const work = Effect.suspend(() =>
           acquire((validated) => {

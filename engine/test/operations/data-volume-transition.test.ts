@@ -9,6 +9,7 @@ import {
   ServiceName,
   type VolumeMountPlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { plan, web } from "./start-progress-topology-support.ts";
 import { paths, runNotice, runTransition } from "./volume-transition-support.ts";
 
@@ -19,11 +20,13 @@ const volume = (store: string, origin?: MountPlan["origin"]): VolumeMountPlan =>
   readOnly: false,
   ...(origin === undefined ? {} : { origin }),
 });
-const dataPlan = (mounts: readonly MountPlan[], stores: readonly DataStorePlan[] = []): AppPlan => ({
-  ...plan,
-  stores,
-  services: { [web.name]: { ...web, serviceTypeId: "node", mounts } },
-});
+const dataPlan = (mounts: readonly MountPlan[], stores: readonly DataStorePlan[] = []): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    stores,
+    services: { [web.name]: makeServicePlanFixture({ ...web, serviceTypeId: "node", mounts }) },
+    primaryService: plan.primaryService,
+  });
 
 test.each(["replacement", "host include", "authored mount"] as const)(
   "dependency environment notice distinguishes %s without offering reattachment",
@@ -32,22 +35,24 @@ test.each(["replacement", "host include", "authored mount"] as const)(
     const managed = (store: string): AppPlan => {
       const jobName = ServiceName.make("python-env");
       const mount = { ...volume(store, "service"), target };
-      return {
-        ...dataPlan([], [{ name: store, kind: "data", scope: "app" }]),
+      const base = dataPlan([], [{ name: store, kind: "data", scope: "app" }]);
+      return makeAppPlanFixture({
+        ...base,
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             mounts: [mount],
             dependsOn: [{ service: jobName, condition: "service_completed_successfully", required: true }],
-          },
-          [jobName]: {
+          }),
+          [jobName]: makeServicePlanFixture({
             ...web,
             name: jobName,
             mounts: [mount],
             extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers: [web.name] } },
-          },
+          }),
         },
-      };
+        primaryService: base.primaryService,
+      });
     };
     const desired =
       change === "replacement"
