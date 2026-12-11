@@ -212,6 +212,9 @@ const updateScalarInPlace = (existing: Scalar, value: string | number | boolean 
 const isPrimitiveScalar = (value: unknown): value is string | number | boolean | null =>
   value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
+const isNullScalar = (node: unknown): node is Scalar =>
+  isScalar(node) && (node.value === null || node.value === undefined);
+
 const buildReplacementNode = (doc: Document, existing: unknown, value: unknown): Node => {
   const replacement = toYamlNode(doc, value);
   if (isNode(existing)) {
@@ -223,7 +226,7 @@ const buildReplacementNode = (doc: Document, existing: unknown, value: unknown):
 };
 
 const setNodeAtPath = (doc: Document, path: ValidationIssuePath, value: unknown): void => {
-  if (doc.contents === null) {
+  if (doc.contents === null || isNullScalar(doc.contents)) {
     doc.contents = new YAMLMap();
   }
   let container: unknown = doc.contents;
@@ -234,13 +237,17 @@ const setNodeAtPath = (doc: Document, path: ValidationIssuePath, value: unknown)
     if (isMap(container) && typeof segment === "string") {
       if (container.flow && container.items.length === 0) container.flow = false;
       let pair = findMapPair(container, segment);
-      if (pair === undefined || pair.value === null || pair.value === undefined) {
+      if (pair === undefined || pair.value === null || pair.value === undefined || isNullScalar(pair.value)) {
         const child = typeof nextSegment === "number" ? new YAMLSeq() : new YAMLMap();
         child.flow = false;
         if (pair === undefined) {
           pair = new Pair(toYamlKeyNode(segment), child);
           container.items.push(pair);
         } else {
+          if (isNode(pair.value)) {
+            if (pair.value.commentBefore !== undefined) child.commentBefore = pair.value.commentBefore;
+            if (pair.value.spaceBefore) child.spaceBefore = pair.value.spaceBefore;
+          }
           pair.value = child;
         }
       }
@@ -250,9 +257,13 @@ const setNodeAtPath = (doc: Document, path: ValidationIssuePath, value: unknown)
     } else if (isSeq(container) && typeof segment === "number") {
       if (container.flow && container.items.length === 0) container.flow = false;
       let item = container.items[segment];
-      if (item === undefined || item === null) {
+      if (item === undefined || item === null || isNullScalar(item)) {
         const child = typeof nextSegment === "number" ? new YAMLSeq() : new YAMLMap();
         child.flow = false;
+        if (isNode(item)) {
+          if (item.commentBefore !== undefined) child.commentBefore = item.commentBefore;
+          if (item.spaceBefore) child.spaceBefore = item.spaceBefore;
+        }
         container.items[segment] = child;
         item = child;
       }
@@ -461,7 +472,21 @@ export const editYamlDocument = Effect.fnUntraced(function* <E, R>(input: {
         existingTarget = cursor.items[segment];
       }
       cursor = cursor.items[segment];
-    } else if (isScalar(cursor) && cursor.value !== null && cursor.value !== undefined) {
+    } else if (isScalar(cursor)) {
+      if (cursor.value === null || cursor.value === undefined) {
+        if (input.operation === "unset") return yield* unchanged();
+        if (hasAnchorInSubtree(cursor)) {
+          const directAnchor = cursor.anchor;
+          return yield* failEdit(
+            "anchor-or-alias",
+            at,
+            directAnchor !== undefined
+              ? `Editing \`${formatValidationIssuePath(at)}\` would break YAML anchor &${directAnchor}.`
+              : `Editing \`${formatValidationIssuePath(at)}\` would disturb YAML anchors inside it.`,
+          );
+        }
+        break;
+      }
       const isBlock = cursor.type === Scalar.BLOCK_LITERAL || cursor.type === Scalar.BLOCK_FOLDED;
       return yield* failEdit(
         isBlock ? "block-scalar-parent" : "scalar-parent",
