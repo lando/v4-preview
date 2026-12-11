@@ -19,6 +19,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppliedAppPlan,
   LandofileShape,
   PluginManifest,
@@ -117,7 +118,7 @@ interface InspectCall {
 interface ProviderCalls {
   readonly actions: Array<"apply" | "build">;
   readonly apply: Array<ApplyCall>;
-  readonly build: Array<AppPlan>;
+  readonly build: Array<AppPlanBase>;
   readonly buildOptions: Array<BuildOptions | undefined>;
   readonly destroy: Array<DestroyCall>;
   readonly removed: string[];
@@ -192,7 +193,7 @@ interface Harness {
   readonly events: Array<LandoEvent>;
 }
 
-const artifactRefs = (plan: AppPlan): ReadonlyArray<string> =>
+const artifactRefs = (plan: AppPlanBase): ReadonlyArray<string> =>
   Object.values(plan.services).flatMap((service) =>
     service.artifact?.kind === "ref" ? [service.artifact.ref] : [],
   );
@@ -539,7 +540,7 @@ const makeHarness = async (
     loadAppFeature: () => Effect.die("not used"),
   });
   const buildOrchestrator = BuildOrchestrator.of({
-    build: (plan: AppPlan, options?: BuildOptions) =>
+    build: <P extends AppPlanBase>(plan: P, options?: BuildOptions) =>
       Effect.sync(() => {
         calls.actions.push("build");
         calls.build.push(plan);

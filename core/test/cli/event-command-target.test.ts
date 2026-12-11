@@ -14,6 +14,7 @@ if (builtInEntry === undefined) throw new Error("Missing built-in app:start comm
 const makePlan = (): AppPlan =>
   attachEffectiveTooling(
     {
+      events: {},
       id: AppId.make("demo"),
       name: "demo",
       slug: "demo",

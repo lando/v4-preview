@@ -7,7 +7,7 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type DependencyPlan,
   ProviderId,
   ServiceName,
@@ -33,7 +33,7 @@ const service = (name: string, dependsOn: readonly DependencyPlan[] = []) =>
     dependsOn,
   });
 
-const planOf = (services: ReadonlyArray<ReturnType<typeof service>>): AppPlan =>
+const planOf = (services: ReadonlyArray<ReturnType<typeof service>>): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make("order"),
     name: "Order",
@@ -50,7 +50,7 @@ const state = () =>
     ownerOnlyFileAccess,
   );
 
-const makeFake = (plan: AppPlan) => {
+const makeFake = (plan: AppliedAppPlan) => {
   const calls: EngineHttpRequest[] = [];
   const labels = (serviceName: string) => ({
     "dev.lando.app": plan.id,

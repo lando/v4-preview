@@ -18,10 +18,11 @@ import {
   ProxySetupError,
 } from "@lando/core/errors";
 import {
-  type AppPlanBase,
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
@@ -31,6 +32,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -501,7 +503,7 @@ const makeStartLayer = (
     loadAppFeature: () => Effect.die("not used"),
   });
   const observed = new Map<string, ServiceRuntimeInfo>();
-  const recordedPlans = new Map<string, AppPlan>();
+  const recordedPlans = new Map<string, AppliedAppPlan>();
   const globalApplyPlans: AppPlan[] = [];
   const events: string[] = [];
   const taskEvents: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
@@ -611,7 +613,7 @@ const makeStartLayer = (
         ),
         Effect.tap(() =>
           Effect.sync(() => {
-            recordedPlans.set(String(appPlan.id), applyOptions.recordedPlan ?? appPlan);
+            recordedPlans.set(String(appPlan.id), appliedPlanRecord(applyOptions.recordedPlan ?? appPlan));
             recordAppliedServices(observed, appPlan);
           }),
         ),
@@ -916,7 +918,7 @@ const makeAutoStartLayer = async (options: {
   const events: Array<LandoEvent> = [];
   const applyPlans: AppPlan[] = [];
   const observed = new Map<string, ServiceRuntimeInfo>();
-  const recordedPlans = new Map<string, AppPlan>();
+  const recordedPlans = new Map<string, AppliedAppPlan>();
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: "lando",
@@ -959,7 +961,7 @@ const makeAutoStartLayer = async (options: {
         ),
         Effect.tap(() =>
           Effect.sync(() => {
-            recordedPlans.set(String(appPlan.id), applyOptions.recordedPlan ?? appPlan);
+            recordedPlans.set(String(appPlan.id), appliedPlanRecord(applyOptions.recordedPlan ?? appPlan));
             recordAppliedServices(observed, appPlan);
           }),
         ),

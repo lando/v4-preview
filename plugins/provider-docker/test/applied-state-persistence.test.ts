@@ -7,10 +7,9 @@ import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/e
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  AppPlan,
+  AppliedAppPlan,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -163,7 +162,7 @@ describe("provider-docker applied state persistence", () => {
       await withStateDir(async (root) => {
         const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
         const path = await Effect.runPromise(persistAppliedPlan(state, plan));
-        const encoded = withLegacyNetworkKeys(Schema.encodeSync(AppPlan)(plan)) as {
+        const encoded = withLegacyNetworkKeys(Schema.encodeSync(AppliedAppPlan)(plan)) as {
           services: Record<string, Record<string, unknown> & { extensions?: Record<string, unknown> }>;
           [key: string]: unknown;
         };
@@ -234,7 +233,7 @@ describe("provider-docker applied state persistence", () => {
           );
           await Effect.runPromise(provider.restart({ app: plan.id, service: web.name, plan }));
           requests.length = 0;
-          const encoded = Schema.encodeSync(AppPlan)(plan);
+          const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
           const bytes =
             damage === "corrupt"
               ? "not json"
@@ -263,9 +262,10 @@ describe("provider-docker applied state persistence", () => {
                 });
           await writeFile(path, bytes);
           const target = { app: plan.id, service: web.name };
+          const desiredPlan = { ...plan, events: {} };
           const action =
             operation === "apply" || operation === "reconcile"
-              ? provider.apply(plan, { reconcile: operation === "reconcile" })
+              ? provider.apply(desiredPlan, { reconcile: operation === "reconcile" })
               : operation === "stop"
                 ? provider.bringDown({ app: plan.id }, { containers: "stop" })
                 : operation === "stop-supplied"
@@ -431,9 +431,9 @@ describe("provider-docker applied state persistence", () => {
         operation: "remove",
         path: appliedPlanPath(stateDir, plan.id),
       });
-      expect<AppliedAppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toEqual(
-        plan,
-      );
+      expect<AppliedAppPlan | undefined>(
+        await Effect.runPromise(loadAppliedPlanStrict(state, plan.id)),
+      ).toEqual(plan);
     });
   });
 

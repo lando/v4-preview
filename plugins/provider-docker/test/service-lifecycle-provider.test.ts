@@ -10,10 +10,9 @@ import {
 } from "@lando/provider-docker";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -59,7 +58,7 @@ const makeFakeApi = (response: DockerHttpResponse) => {
   return { api, calls };
 };
 
-const makeProvider = async (api: DockerApiClient, appliedPlan?: AppPlan) => {
+const makeProvider = async (api: DockerApiClient, appliedPlan?: AppliedAppPlan) => {
   if (appliedPlan === undefined) {
     return Effect.runPromise(makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }));
   }

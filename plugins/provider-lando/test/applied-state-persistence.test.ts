@@ -24,10 +24,9 @@ import {
 } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  AppPlan,
+  AppliedAppPlan,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -135,7 +134,7 @@ describe("provider-lando applied state persistence", () => {
         await withStateDir(async (stateDir) => {
           const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
           const path = await Effect.runPromise(persistAppliedPlan(state, plan));
-          const encoded = Schema.encodeSync(AppPlan)(plan);
+          const encoded = Schema.encodeSync(AppliedAppPlan)(plan);
           const bytes =
             damage === "corrupt"
               ? "not json"
@@ -184,7 +183,7 @@ describe("provider-lando applied state persistence", () => {
           const target = { app: plan.id, service: web.name, plan };
           const action =
             operation === "apply" || operation === "reconcile"
-              ? provider.apply(plan, { reconcile: operation === "reconcile" })
+              ? provider.apply({ ...plan, events: {} }, { reconcile: operation === "reconcile" })
               : operation === "stop"
                 ? provider.bringDown(target, { containers: "stop" })
                 : operation === "restart"

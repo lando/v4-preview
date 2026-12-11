@@ -14,11 +14,13 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   type ProviderCapabilities,
   ProviderId,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -228,7 +230,7 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
     readonly services: ReadonlyArray<string>;
     readonly recordedServices: ReadonlyArray<string>;
   }> = [];
-  const recordedPlans: AppPlan[] = [];
+  const recordedPlans: AppliedAppPlan[] = [];
   const stopCalls: ServiceName[] = [];
   const buildAppCalls: Array<{ readonly force: boolean; readonly services: ReadonlyArray<string> }> = [];
   const provider: RuntimeProviderShape = {
@@ -240,7 +242,7 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
     apply: (appliedPlan, options) =>
       Effect.sync(() => {
         lifecycleOrder.push("apply");
-        recordedPlans.push(options.recordedPlan ?? appliedPlan);
+        recordedPlans.push(appliedPlanRecord(options.recordedPlan ?? appliedPlan));
         applyCalls.push({
           reconcile: options.reconcile ?? false,
           services: Object.keys(appliedPlan.services),

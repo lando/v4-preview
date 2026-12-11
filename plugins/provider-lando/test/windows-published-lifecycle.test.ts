@@ -14,6 +14,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -61,7 +62,7 @@ describe("managed Windows published lifecycle", () => {
     };
     const options = {
       podmanApi: api,
-      sanitizeAppliedPlan: (plan: AppPlan) => plan,
+      sanitizeAppliedPlan: appliedPlanRecord,
     };
     const windows = await Effect.runPromise(
       rawRuntimeProvider({

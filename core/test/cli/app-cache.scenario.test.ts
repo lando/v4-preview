@@ -145,6 +145,7 @@ describe("lando app:cache:refresh", () => {
       try {
         const plan: AppPlan = attachEffectiveTooling(
           {
+            events: {},
             id: AppId.make("test-app-cache"),
             name: "test-app-cache",
             slug: "test-app-cache",
