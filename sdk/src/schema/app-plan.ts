@@ -519,6 +519,11 @@ export const planDataId = (plan: Pick<AppPlan, "id" | "root" | "identity">): App
  * from a Landofile or recorded by a provider after realizing it. Every provider seam
  * that only lowers or addresses services takes this shape, so a desired plan and an
  * applied record are both accepted without inventing absent invocation-time steps.
+ *
+ * Deliberately absent from the public JSON Schema registry: the published wire contracts
+ * are `AppPlan`, `AppliedAppPlan` and `CurrentExecutableAppPlan`, and this shape only
+ * exists to express what they share, so publishing it would invite validating against a
+ * type no artifact is written as.
  */
 const appPlanBaseFields = {
   valueModel: Schema.optionalKey(Schema.Literal(1)).annotate({
@@ -630,6 +635,7 @@ export const AppliedAppPlan = Schema.Struct({
   description: "Provider realization without invocation-time event hooks.",
 });
 export type AppliedAppPlan = typeof AppliedAppPlan.Type & { readonly events?: never };
+
 /**
  * A plan whose provenance the reader does not know: a desired plan carries its event steps,
  * an applied record does not. Boundaries that must round-trip either variant (lifecycle event
