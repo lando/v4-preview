@@ -23,6 +23,9 @@ import {
   type PluginManifest,
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
+
+/** The schema this cache decodes; the compiled-decoder set must include its AST (§12.5.1). */
+export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 import { CacheService, type FileSystem } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { Clock, Effect, Schema } from "effect";
@@ -305,7 +308,7 @@ export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
     if (!sameGitDirectories(current, check.directories)) return null;
   }
   return yield* Effect.try({
-    try: () => Schema.decodeUnknownSync(CurrentExecutableAppPlan)(payload.plan),
+    try: () => Schema.decodeUnknownSync(AppPlanCachePayloadPlan)(payload.plan),
     catch: (cause) =>
       new CacheError({
         message: `Cached app plan at ${path} failed schema decode.`,
