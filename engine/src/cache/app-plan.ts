@@ -24,8 +24,6 @@ import {
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
 
-/** The schema this cache decodes; the compiled-decoder set must include its AST (§12.5.1). */
-export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 import { CacheService, type FileSystem } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { Clock, Effect, Schema } from "effect";
@@ -36,6 +34,9 @@ import { CORE_VERSION } from "../version.ts";
 import { canonicalCacheJson, compareFingerprintText } from "./canonical.ts";
 import { appPlanCachePath } from "./paths.ts";
 import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
+
+/** The schema this cache decodes; the compiled-decoder set must include its AST (§12.5.1). */
+export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;

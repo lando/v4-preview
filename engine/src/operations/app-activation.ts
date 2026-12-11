@@ -1,9 +1,5 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import {
-  AppResolveError,
-  PendingStartScopeError,
-  type ServiceStorageResetError,
-} from "@lando/sdk/errors";
+import { AppResolveError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
@@ -431,9 +427,7 @@ function activate<A, E, R, TE, TR>(
  * superseded realization of the applied one).
  */
 const requireDesiredTarget = (target: ResolvedAppTarget) =>
-  target.phase === "applied"
-    ? reloadAppliedTarget(target)
-    : Effect.succeed(target);
+  target.phase === "applied" ? reloadAppliedTarget(target) : Effect.succeed(target);
 
 const reloadAppliedTarget = (target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>) =>
   reloadAppTarget(target, { readOnly: false, capabilities: "live" }).pipe(
@@ -450,7 +444,8 @@ const reloadAppliedTarget = (target: Extract<ResolvedAppTarget, { readonly phase
           reason: "mismatch",
           detail: "app-identity",
           message: `The Landofile at ${target.root} ${mismatch}.`,
-          remediation: `Restore the Landofile that describes the applied app, or destroy it and open the renamed or moved app explicitly.`,
+          remediation:
+            "Restore the Landofile that describes the applied app, or destroy it and open the renamed or moved app explicitly.",
         }),
       );
     }),
