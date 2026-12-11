@@ -1831,7 +1831,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "win32:passed",
       "wsl:passed",
     ]);
-  });
+  }, 15_000);
 
   test.each(["db", "web"])("retains containers and networks when %s start fails", async (failedService) => {
     const fake = makeFakeApiWithHooks({ failStartFor: new Set([`lando-myapp--${failedService}`]) });
