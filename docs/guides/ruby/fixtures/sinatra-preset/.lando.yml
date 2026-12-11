@@ -7,5 +7,3 @@ services:
     type: ruby:3.3
     framework: sinatra
     port: 8081
-    environment:
-      PORT: '8081'

@@ -362,7 +362,7 @@ services:
 `image:` or a Compose build with `build.context` replaces Lando's stock image
 setup. You supply the tools, extensions, and serving configuration; see
 [Replace the image](./php-customization.mdx#replace-the-image). Additive
-`build.artifact` and `build.app` steps alone keep the stock PHP setup.
+`build.artifact`, `build.prepare`, and `build.app` steps alone keep the stock PHP setup.
 
 Stock tags are checked against the registry about once a week, so a PHP
 security release usually reaches your app on the next `lando start` or

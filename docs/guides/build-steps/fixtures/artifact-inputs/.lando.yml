@@ -17,3 +17,10 @@ services:
     image: alpine:3.20
     build:
       artifact: echo built
+  combined:
+    type: lando
+    build:
+      context: .
+      dockerfile: Dockerfile
+      artifact: echo layered
+      prepare: echo prepared

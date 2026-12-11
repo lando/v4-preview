@@ -37,7 +37,7 @@ lists the shipped runtime matrix and pinned artifacts directly from ServiceType 
 The data-store, search-engine, and webserver `ServiceType`s (`mariadb`,
 `mysql`, `mssql`, `postgres`, `mongodb`, `redis`, `valkey`, `memcached`, `rabbitmq`,
 `minio`, `localstack`, `mailpit`, `mailhog`, `solr`, `elasticsearch`, `opensearch`, `meilisearch`,
-`phpmyadmin`, `adminer`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `compose`) do not accept a `framework:` field.
+`phpmyadmin`, `adminer`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `compose`) do not define framework presets and ignore `framework:`.
 
 ## Authored web settings
 
@@ -53,7 +53,7 @@ Yarn Classic before 1.22.21 can still reject a conflicting project manifest.
 Global installs such as `pnpm add -g` and `yarn global` are outside the guarantee.
 An edited pin takes effect on the next converging `lando start`.
 
-Ruby resolves `webroot:` relative to `appMount.target` (default `/app`) or accepts an absolute container path. For example, `framework: rails` with `webroot: frontend/public` sets `LANDO_WEBROOT` and the Ruby extension webroot to `/app/frontend/public`. This does not change the working directory or start Rails; author `workingDirectory:` and `command:` as needed. With `appMount: false`, Ruby omits implicit context defaults. An explicit relative or absolute `webroot:` then fails planning unless another composed feature declares and handles it. Remove the authored root or enable the mount to use built-in Ruby context.
+Ruby resolves `webroot:` relative to `appMount.target` (default `/app`) or accepts an absolute container path. For example, `framework: rails` with `webroot: frontend/public` sets `LANDO_WEBROOT` and the Ruby extension webroot to `/app/frontend/public`. This does not change the working directory or start Rails; author `working_dir:` and `command:` as needed. With `appMount: false`, Ruby omits implicit context defaults. An explicit relative or absolute `webroot:` then fails planning unless another composed feature declares and handles it. Remove the authored root or enable the mount to use built-in Ruby context.
 
 Explicit `webroot:` requires a final feature whose `validateEffective` callback returns `webroot` in `handledServiceFields`. A `config.webroot` property alone does not claim support. The feature must use the root for its supported context or generated server configuration; the claim does not promise HTTP serving. If no active feature handles the field, planning rejects the authored root before cache lookup.
 
@@ -80,7 +80,7 @@ setup and startup across Apache, FPM, and CLI modes. Lando skips PHP-managed
 prerequisites, extension and Composer binary installs, database clients,
 WordPress tools/settings, and generated launchers. This applies even when the
 planner carries the stock PHP image reference alongside the contextual build.
-Additive `build.artifact` and `build.app` scripts alone keep stock setup.
+Additive `build.artifact`, `build.prepare`, and `build.app` scripts alone keep stock setup.
 Custom runtimes also omit PHP's implicit console aliases and file-log redirects; container stdout
 and stderr remain available, and authored log sources still apply.
 Explicit `composer.packages` still installs packages using the image's Composer;

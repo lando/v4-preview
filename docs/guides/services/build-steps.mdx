@@ -34,10 +34,6 @@ lando app:config:lint
 lando start
 ```
 
-## Choose the base image
-
-Use `image:` for an existing image. To build from a Dockerfile, set `build.context` to the build directory and `build.dockerfile` to the file within it, or set `build.dockerfile_inline` to the Dockerfile contents. Lando translates these to its planned artifact; there is no service-level `artifact:` key. Add `build.artifact`, `build.prepare`, or `build.app` steps to whichever image the service uses, whether from `image:` or a Dockerfile.
-
 ## Three phases
 
 | Key | When it runs | Where | Good for |
@@ -50,7 +46,7 @@ Each key takes one entry or an ordered array. Lando runs the list top to bottom 
 
 ## Add steps to a Dockerfile build
 
-One `build:` block can name a Dockerfile and list steps. The Dockerfile makes the image, `build.artifact` steps are added on top of it, and `build.app` steps run in the container made from it, with your project mounted:
+There is no service-level `artifact:` key. Use `image:` for an existing image, or set `build.context`, `build.dockerfile`, or `build.dockerfile_inline` to build from a Dockerfile. One `build:` block can name a Dockerfile and list steps: the Dockerfile makes the image, `build.artifact` steps layer on top of it, `build.prepare` steps run once before the service starts, and `build.app` steps run in the container made from it with your project mounted:
 
 ```yaml
 services:
@@ -66,7 +62,7 @@ services:
         - composer install
 ```
 
-`context` is the app folder when you set `dockerfile`, `dockerfile_inline`, `args`, or `target` without it. A block with only `artifact` or `app` builds no Dockerfile: its steps go on the service's usual image.
+`context` defaults to the app folder when you set `dockerfile`, `dockerfile_inline`, `args`, or `target` without it. A block with only `artifact`, `prepare`, or `app` builds no Dockerfile: its steps apply to the service's usual image.
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
@@ -262,7 +258,7 @@ Lando connects your SSH agent to every service except those on the `l337` base, 
 
 ## Read step output and failures
 
-Lando shows every line a step prints while the step runs, in both phases. In a terminal the latest lines sit under the running step in the task tree. Piped or in CI, each line is printed with the step's id in front. For `build.artifact` steps the lines are the container engine's build output: each instruction, then what its command printed.
+Lando shows every line a `build.artifact` or `build.app` step prints while it runs (`build.prepare` writes to its job container's log, read with `lando logs -s <service>-prepare`). In a terminal the latest lines sit under the running step in the task tree. Piped or in CI, each line is printed with the step's id in front. For `build.artifact` steps the lines are the container engine's build output: each instruction, then what its command printed.
 
 Lando also saves the full output of each step that runs. Print the output of the app's most recent build with `lando logs --build`, and add `--service <name>` to see one service:
 
@@ -276,7 +272,7 @@ A cached step prints nothing new, and `lando logs --build` still prints the outp
 
 Saved output belongs to the project folder, not to the app's `name`. A folder never prints output that another folder saved under the same name. Rename the app in its Landofile and the output you already saved stays with the folder.
 
-The two phases fail differently:
+`build.artifact` and `build.app` fail differently:
 
 | Phase | What a failure does | What is left running |
 | --- | --- | --- |
@@ -331,7 +327,7 @@ expect(run.exitCode).toBe(0);
 const envelope = JSON.parse(run.stdout);
 expect(envelope.ok).toBe(true);
 const kinds = Object.fromEntries(envelope.result.services.map((row: { service: string; artifact: { kind: string } }) => [row.service, row.artifact.kind]));
-expect(kinds).toEqual({ scripted: "ref", inline: "build", dockerfile: "build", image: "ref" });
+expect(kinds).toEqual({ combined: "build", "combined-prepare": "build", scripted: "ref", inline: "build", dockerfile: "build", image: "ref" });
 }`} />
     </Step>
     <Step name="cleanup">
@@ -348,7 +344,11 @@ expect(run.exitCode).toBe(1);
 const envelope = JSON.parse(run.stdout);
 expect(envelope.ok).toBe(false);
 expect(envelope.error._tag).toBe("LandofileValidationError");
-expect(envelope.error.issues).toContainEqual(expect.objectContaining({ path: ["services", "web", "artifact"], kind: "unexpected" }));
+expect(envelope.error.issues).toContainEqual(expect.objectContaining({
+  path: ["services", "web", "artifact"],
+  kind: "unexpected",
+  suggestion: expect.stringContaining("build.artifact"),
+}));
 }`} />
     </Step>
     <Step name="cleanup">
