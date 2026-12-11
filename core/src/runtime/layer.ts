@@ -69,6 +69,8 @@ export interface LandoGenerationRuntime {
   readonly pluginPolicy: NormalizedPluginPolicy;
 }
 
+// Long-lived generation runtimes (e.g. MCP sessions) intentionally omit the CLI entrypoint's
+// one-shot coldConfig so each generation re-acquires current disk config on reload.
 export const makeLandoGenerationRuntime = (
   options: LandoRuntimeOptions,
   { coldConfig: _entryConfig, ...invocation }: CliInvocationContext = processInvocationContext(),
