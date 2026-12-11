@@ -381,8 +381,9 @@ jobs:
         if: ${{ matrix.cell == 'docker-engine-linux-latest' }}
         run: |
           bun -e '
+            import { DOCKER_LATEST_ASSERTED_CHECK_IDS } from "./scripts/provider-matrix-plan.ts";
             const report = await Bun.file("provider-matrix-reports/docker-engine-linux-latest.json").json();
-            for (const id of ["exec-umask-mode", "health-start-interval"]) {
+            for (const id of DOCKER_LATEST_ASSERTED_CHECK_IDS) {
               const check = report.checks.find((entry) => entry.id === id);
               if (check?.outcome !== "passed" || !/^\s*[1-9]\d* pass\s*$/mu.test(Bun.stripANSI(check.evidence.stderr))) {
                 throw new Error(id + " did not report a passing test (" + (check?.outcome ?? "missing") + ")");
@@ -501,8 +502,9 @@ jobs:
       - name: Assert Docker latest feature checks passed
         run: |
           bun -e '
+            import { DOCKER_LATEST_ASSERTED_CHECK_IDS } from "./scripts/provider-matrix-plan.ts";
             const report = await Bun.file("provider-matrix-reports/docker-engine-linux-latest.json").json();
-            for (const id of ["exec-umask-mode", "health-start-interval"]) {
+            for (const id of DOCKER_LATEST_ASSERTED_CHECK_IDS) {
               const check = report.checks.find((entry) => entry.id === id);
               if (check?.outcome !== "passed" || !/^\s*[1-9]\d* pass\s*$/mu.test(Bun.stripANSI(check.evidence.stderr))) {
                 throw new Error(id + " did not report a passing test (" + (check?.outcome ?? "missing") + ")");
