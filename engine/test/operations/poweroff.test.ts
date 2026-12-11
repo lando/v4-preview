@@ -6,15 +6,14 @@ import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runti
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlanBase,
-  type AppliedAppPlan,
+  type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   BringDownOptions,
@@ -31,7 +30,11 @@ import {
   ScratchAppService,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-record.ts";
 import { PoweroffStopError, poweroff } from "../../src/operations/poweroff.ts";
@@ -48,17 +51,15 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
 const planAt = (root: string, id = "twin", provider = providerId): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make(id),
-      name: id,
-      slug: id,
-      root: AbsolutePath.make(root),
-      identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      provider,
-      services: {},
-    }),
-  );
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider,
+    services: {},
+  });
 
 const serviceAt = (root: string, app: string, status: ServiceRuntimeInfo["status"]): ServiceRuntimeInfo => ({
   app: AppId.make(app),
@@ -163,7 +164,7 @@ const makeHarness = async (input: {
         calls.push(`${containers}:${service.appRoot}`);
         return { service: service.service, action: containers === "stop" ? "stopped" : "removed" } as const;
       }),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
       Effect.gen(function* () {
         const stop = options.containers === "stop";
         calls.push(`${stop ? "stop" : "destroy"}:${target.plan?.root ?? "global"}`);
@@ -201,9 +202,7 @@ const makeHarness = async (input: {
         : Effect.fail(input.observationFailure),
     appliedPlansFor: (root, { providerId: scope } = {}) => {
       const user =
-        (scope === undefined || scope === providerId) && plans.has(root)
-          ? [plans.get(root) as AppliedAppPlan]
-          : [];
+        (scope === undefined || scope === providerId) && plans.has(root) ? [plans.get(root) as AppPlan] : [];
       const global = (input.globalPlans ?? []).filter(
         (plan) =>
           (scope === undefined || plan.provider === scope) &&
@@ -214,7 +213,7 @@ const makeHarness = async (input: {
     resolveTeardownEvidence: (root: AbsolutePath) =>
       Effect.succeed(
         plans.has(root)
-          ? { kind: "applied" as const, plan: plans.get(root) as AppliedAppPlan }
+          ? { kind: "applied" as const, plan: plans.get(root) as AppPlan }
           : { kind: "absent" as const },
       ),
     resourceOwnership: (_id: ProviderId, root: AbsolutePath) =>

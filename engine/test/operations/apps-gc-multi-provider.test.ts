@@ -1,20 +1,20 @@
 import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppliedAppPlan,
+  type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
   assertDestroyCommandsPairProviders,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
   printedDestroyCommands,
 } from "@lando/sdk/test";
@@ -30,20 +30,19 @@ const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoi
 
 const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-multi-${name}`);
-  return appliedPlanRecord(
-    makeAppPlanFixture({
-      ...plan,
-      id: AppId.make(name),
-      name,
-      root,
-      provider,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-      services: {},
-      routes: [],
-      fileSync: [],
-      primaryService: plan.primaryService,
-    }),
-  );
+  const { events: _events, ...recordedBase } = plan;
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
+    id: AppId.make(name),
+    name,
+    root,
+    provider,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    services: {},
+    routes: [],
+    fileSync: [],
+    primaryService: plan.primaryService,
+  });
 };
 
 /**

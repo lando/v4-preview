@@ -6,8 +6,8 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlanBase,
   type AppliedAppPlan,
+  type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   type ResourceOwnershipMember,
@@ -16,7 +16,7 @@ import {
   appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { ListFilter, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Result } from "effect";
 
 import {
@@ -620,17 +620,15 @@ const unavailable = (providerId: string, operation: string) =>
   });
 
 const planFor = (providerId: string): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make("supplier-mismatch"),
-      name: "supplier-mismatch",
-      slug: "supplier-mismatch",
-      root,
-      identity: { appRoot: root, ownerKey: "supplier-mismatch-owner" },
-      provider: ProviderId.make(providerId),
-      services: {},
-    }),
-  );
+  makeAppliedAppPlanFixture({
+    id: AppId.make("supplier-mismatch"),
+    name: "supplier-mismatch",
+    slug: "supplier-mismatch",
+    root,
+    identity: { appRoot: root, ownerKey: "supplier-mismatch-owner" },
+    provider: ProviderId.make(providerId),
+    services: {},
+  });
 
 test.each(["per-app", "record"] as const)(
   "teardown retains %s inventory protection so runtime resources do not become orphans",

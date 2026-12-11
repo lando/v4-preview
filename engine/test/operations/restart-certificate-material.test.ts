@@ -93,11 +93,11 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
       primaryService: plan.primaryService,
     });
     const realized = serviceWithArtifact(declared, { providerId: plan.provider, ref: "node:22-alpine" });
-    const applied: AppPlan = makeAppPlanFixture({
-      ...desired,
+    const { events: _events, ...recordedDesired } = desired;
+    const applied: AppPlan = {
+      ...recordedDesired,
       services: { [web.name]: realized },
-      primaryService: desired.primaryService,
-    });
+    };
 
     // Given: the running container was created from the plan start stamped with the rootA pair
     const started = await Effect.runPromise(

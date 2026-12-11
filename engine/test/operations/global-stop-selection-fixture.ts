@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRouterService,
 } from "@lando/sdk/test";
@@ -56,12 +56,13 @@ const service = (name: string) => ({
   metadata,
   extensions: {},
 });
-export const plan: AppPlan = makeAppPlanFixture({
+export const plan = makeAppliedAppPlanFixture({
   id,
   name: "global",
   slug: "global",
   root,
   provider: ProviderId.make("lando"),
+  metadata,
   services: {
     [ServiceName.make("mail")]: makeServicePlanFixture({
       ...service("mail"),

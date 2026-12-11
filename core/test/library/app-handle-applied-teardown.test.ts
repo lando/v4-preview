@@ -5,17 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openLandoRuntime } from "@lando/core";
 import {
-  AbsolutePath,
-  AppId,
-  type AppliedAppPlan,
-  type BringDownOutcome,
-  ProviderId,
-  appliedPlanRecord,
-} from "@lando/core/schema";
+  type AppliedAppPlan, AbsolutePath, AppId, type AppPlan, type BringDownOutcome, ProviderId } from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import type { BringDownOptions } from "@lando/sdk/services";
-import { TestRouterService, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
 const providerId = ProviderId.make(TestRuntimeProvider.id);
@@ -23,17 +21,15 @@ const providerId = ProviderId.make(TestRuntimeProvider.id);
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
 const appliedPlanAt = (root: string): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make("library-applied-teardown"),
-      name: "library-applied-teardown",
-      slug: "library-applied-teardown",
-      root: AbsolutePath.make(root),
-      identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      provider: providerId,
-      services: {},
-    }),
-  );
+  makeAppliedAppPlanFixture({
+    id: AppId.make("library-applied-teardown"),
+    name: "library-applied-teardown",
+    slug: "library-applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
 const withEmptyAppRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-library-applied-teardown-")));

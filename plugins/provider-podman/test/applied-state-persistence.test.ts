@@ -7,7 +7,7 @@ import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, planAppIdentity } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import {
@@ -25,7 +25,7 @@ const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
 
 const planFor = (id: string, proxy?: string): AppPlan => {
   const appId = AppId.make(id);
-  const { events: _events, ...plan } = makeAppPlanFixture({
+  return makeAppliedAppPlanFixture({
     id: appId,
     name: id,
     slug: id,
@@ -42,7 +42,6 @@ const planFor = (id: string, proxy?: string): AppPlan => {
       }),
     },
   });
-  return plan;
 };
 
 const withStateRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {

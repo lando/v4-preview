@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  AppliedAppPlan,
   CurrentExecutableAppPlan,
   ProviderId,
   ServiceName,
@@ -11,6 +12,7 @@ import {
 
 const checkServicePlan = Schema.decodeUnknownResult(Schema.toType(ServicePlan));
 const checkAppPlan = Schema.decodeUnknownResult(Schema.toType(AppPlan));
+const checkAppliedAppPlan = Schema.decodeUnknownResult(Schema.toType(AppliedAppPlan));
 const checkExecutableAppPlan = Schema.decodeUnknownResult(Schema.toType(CurrentExecutableAppPlan));
 
 const validFixture = <A>(fixture: string, result: Result.Result<A, Schema.SchemaError>): A => {
@@ -88,7 +90,6 @@ const appPlanFields = (fixture: string, overrides: AppPlanFixtureOverrides) => {
     routes: [],
     stores: [],
     fileSync: [],
-    events: {},
     metadata: fixtureMetadata(),
     extensions: {},
     ...rest,
@@ -104,7 +105,15 @@ const appPlanFields = (fixture: string, overrides: AppPlanFixtureOverrides) => {
  * supplied by default.
  */
 export const makeAppPlanFixture = (overrides: AppPlanFixtureOverrides = {}): AppPlan =>
-  validFixture("app plan", checkAppPlan(appPlanFields("app plan", overrides)));
+  validFixture("app plan", checkAppPlan({ events: {}, ...appPlanFields("app plan", overrides) }));
+
+/**
+ * Create a provider-recorded plan without invocation-time events.
+ */
+export const makeAppliedAppPlanFixture = (
+  overrides: AppPlanFixtureOverrides<AppliedAppPlan> = {},
+): AppliedAppPlan =>
+  validFixture("applied app plan", checkAppliedAppPlan(appPlanFields("applied app plan", overrides)));
 
 /**
  * Create a synthetic plan that is eligible for creation: the same defaults as
@@ -117,5 +126,5 @@ export const makeExecutableAppPlanFixture = (
 ): CurrentExecutableAppPlan =>
   validFixture(
     "executable app plan",
-    checkExecutableAppPlan({ ...appPlanFields("executable app plan", overrides), valueModel: 1 }),
+    checkExecutableAppPlan({ events: {}, ...appPlanFields("executable app plan", overrides), valueModel: 1 }),
   );

@@ -2547,6 +2547,7 @@
       "encodePanelView",
       "encodeReadyResponse",
       "makeAppPlanFixture",
+      "makeAppliedAppPlanFixture",
       "makeConfigTranslatorContractSuite",
       "makeDatasetContractSuite",
       "makeDoctorCheckContractSuite",

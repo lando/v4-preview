@@ -3,18 +3,17 @@ import { SCRATCH_LABEL } from "@lando/container-runtime/labels";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppPlanBase,
-  type AppliedAppPlan,
+  type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -66,7 +65,7 @@ test("poweroff inventory keeps only the native container proved by an adoption r
     fileSync: [],
     extensions: {},
     metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  } satisfies AppPlanBase;
+  } satisfies AppPlan;
   const unlabeled = {
     app,
     appRoot,
@@ -122,17 +121,15 @@ const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo 
 
 const appliedApp = (provider: string): AppliedAppPlan => {
   const appRoot = AbsolutePath.make("/running/app");
-  return appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make("app"),
-      name: "app",
-      slug: "app",
-      root: appRoot,
-      identity: { appRoot, ownerKey: "owner", dataRoot: AbsolutePath.make("/running/data") },
-      provider: ProviderId.make(provider),
-      services: {},
-    }),
-  );
+  return makeAppliedAppPlanFixture({
+    id: AppId.make("app"),
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    identity: { appRoot, ownerKey: "owner", dataRoot: AbsolutePath.make("/running/data") },
+    provider: ProviderId.make(provider),
+    services: {},
+  });
 };
 
 test("an app two providers see on one engine has one target, for the provider that holds its plan", () => {

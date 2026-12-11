@@ -14,7 +14,7 @@ import {
   type ServicePlan,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "../src/applied-file-sync.ts";
@@ -35,7 +35,7 @@ const web: ServicePlan = makeServicePlanFixture({
   command: ["node", "server.js"],
 });
 
-const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath): AppPlan => {
+const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath) => {
   const id = AppId.make("applied-sync");
   const session: FileSyncSessionSpec = {
     app: { kind: "user", id, root: sessionRoot },
@@ -50,7 +50,7 @@ const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath): AppPlan
     mode: "two-way-safe",
     excludes: ["node_modules", ".git"],
   };
-  return makeAppPlanFixture({
+  return makeAppliedAppPlanFixture({
     id,
     name: "applied-sync",
     slug: "applied-sync",
@@ -107,7 +107,7 @@ describe("verifiedFileSyncSessions", () => {
     if (service === undefined) throw new Error("Expected service");
     const appBind = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
     if (appBind === undefined || appBind.type !== "bind") throw new Error("Expected app mount");
-    const stored: AppPlan = makeAppPlanFixture({
+    const stored: AppPlan = makeAppliedAppPlanFixture({
       ...prior,
       services: {
         [web.name]: makeServicePlanFixture({
@@ -176,7 +176,7 @@ describe("verifiedFileSyncSessions", () => {
 });
 
 describe("verifiedFileSyncSessions exclusion coverage", () => {
-  const patternsPlan = (): AppPlan => acceleratedPlan(AbsolutePath.make("/repo"), AbsolutePath.make("/repo"));
+  const patternsPlan = () => acceleratedPlan(AbsolutePath.make("/repo"), AbsolutePath.make("/repo"));
 
   test("accepts historical exact-pattern entries and rejects omitted filters", () => {
     const base = patternsPlan();
@@ -204,7 +204,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     if (session === undefined) throw new Error("expected session");
 
     const withSession = (next: FileSyncSessionSpec): AppPlan =>
-      makeAppPlanFixture({
+      makeAppliedAppPlanFixture({
         ...base,
         fileSync: [
           {
@@ -257,7 +257,7 @@ describe("verifiedFileSyncSessions exclusion coverage", () => {
     await symlink(canonical, legacy);
     try {
       const patterns = acceleratedPlan(canonical, legacy);
-      const unfiltered: AppPlan = makeAppPlanFixture({
+      const unfiltered: AppPlan = makeAppliedAppPlanFixture({
         ...patterns,
         fileSync: patterns.fileSync.map((entry) => ({
           ...entry,

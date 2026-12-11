@@ -31,6 +31,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
   makeExecutableAppPlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -237,7 +238,8 @@ describe("BunDataMover.layer call-time provider", () => {
     async (broken) => {
       const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-selected-"));
       const target = resolve(dir, "selected.txt");
-      const plan: AppPlan = makeExecutableAppPlanFixture({
+      const plan: AppPlan = makeAppliedAppPlanFixture({
+        valueModel: 1,
         id: broken === "data-id" || broken === "stale-service-id" ? AppId.make("renamed") : app,
         name: "Data app",
         slug: "data-app",

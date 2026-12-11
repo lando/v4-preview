@@ -18,7 +18,6 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type AppliedAppPlan,
   type BringDownOptions,
   type BringDownOutcome,
   type LandofileShape,
@@ -27,7 +26,6 @@ import {
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -43,7 +41,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -176,32 +174,28 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make("applied-teardown"),
-      name: "applied-teardown",
-      slug: "applied-teardown",
-      root: AbsolutePath.make(root),
-      identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      provider: providerId,
-      services: {},
-    }),
-  );
+const planAt = (root: string) =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make("applied-teardown"),
+    name: "applied-teardown",
+    slug: "applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
-const retainedPlanAt = (root: string): AppliedAppPlan => {
+const retainedPlanAt = (root: string): AppPlan => {
   const base = planAt(root);
-  return appliedPlanRecord(
-    withAcceleratedBind({ ...base, services: { [web.name]: web } }, web.name, {
-      type: "bind",
-      source: base.root,
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      realization: "accelerated",
-      mountKey: "app-mount",
-      excludes: [],
-    }),
-  );
+  return withAcceleratedBind({ ...base, services: { [web.name]: web } }, web.name, {
+    type: "bind",
+    source: base.root,
+    target: PortablePath.make("/app"),
+    readOnly: false,
+    realization: "accelerated",
+    mountKey: "app-mount",
+    excludes: [],
+  });
 };
 
 const targetFor = (plan: AppPlan, root = plan.root): ResolvedAppTarget => ({
@@ -210,7 +204,7 @@ const targetFor = (plan: AppPlan, root = plan.root): ResolvedAppTarget => ({
   app: { kind: "user", id: plan.id, root },
 });
 
-const appliedPlanMismatches: ReadonlyArray<readonly [string, (plan: AppliedAppPlan) => AppliedAppPlan]> = [
+const appliedPlanMismatches: ReadonlyArray<readonly [string, (plan: AppPlan) => AppPlan]> = [
   ["canonical root", (plan) => ({ ...plan, root: AbsolutePath.make("/tmp/other-root") })],
   ["owner key", (plan) => ({ ...plan, identity: { appRoot: plan.root, ownerKey: "different-owner" } })],
   ["provider", (plan) => ({ ...plan, provider: ProviderId.make("docker") })],
@@ -234,7 +228,7 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 const makeLayer = (input: {
-  readonly appliedPlan?: AppliedAppPlan;
+  readonly appliedPlan?: AppPlan;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -596,13 +590,11 @@ describe("applied-state teardown", () => {
     await withTempRoot(async (root) => {
       // Given stop removes nothing, so another provider's ownership records cannot matter
       const base = planAt(root);
-      const appliedPlan = appliedPlanRecord(
-        makeAppPlanFixture({
-          ...base,
-          services: { [web.name]: web },
-          primaryService: base.primaryService,
-        }),
-      );
+      const appliedPlan = makeAppliedAppPlanFixture({
+        ...base,
+        services: { [web.name]: web },
+        primaryService: base.primaryService,
+      });
       const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
       // When
       const result = await Effect.runPromise(
@@ -618,7 +610,7 @@ describe("applied-state teardown", () => {
     async (mode) => {
       await withTempRoot(async (parent) => {
         const root = mode === "root" ? join(parent, "gone") : parent;
-        const appliedPlan = appliedPlanRecord({ ...planAt(root), services: { [web.name]: web } });
+        const appliedPlan = { ...planAt(root), services: { [web.name]: web } };
         const observed = orphanGroup({
           root,
           services: ["stray", "web", "unobserved"],
@@ -694,7 +686,7 @@ describe("applied-state teardown", () => {
 
   test("destroy skips stray inventory for the global app", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord({ ...planAt(root), id: AppId.make("global") });
+      const appliedPlan = { ...planAt(root), id: AppId.make("global") };
       const harness = makeLayer({ appliedPlan });
       await Effect.runPromise(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
       expect(harness.listFilters).toEqual([]);
@@ -704,43 +696,31 @@ describe("applied-state teardown", () => {
   test.each([
     [
       "identity",
-      (plan: AppliedAppPlan): AppliedAppPlan => {
-        const { identity: _identity, ...rest } = plan;
+      (plan: AppPlan): AppPlan => {
+        const { identity, ...rest } = plan;
         return rest;
       },
     ],
     [
       "canonical-root",
-      (plan: AppliedAppPlan): AppliedAppPlan =>
-        appliedPlanRecord(
-          makeAppPlanFixture({
-            ...plan,
-            identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
-            primaryService: plan.primaryService,
-          }),
-        ),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
+      }),
     ],
     [
       "provider",
-      (plan: AppliedAppPlan): AppliedAppPlan =>
-        appliedPlanRecord(
-          makeAppPlanFixture({
-            ...plan,
-            provider: ProviderId.make("docker"),
-            primaryService: plan.primaryService,
-          }),
-        ),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        provider: ProviderId.make("docker"),
+      }),
     ],
     [
       "owner-key",
-      (plan: AppliedAppPlan): AppliedAppPlan =>
-        appliedPlanRecord(
-          makeAppPlanFixture({
-            ...plan,
-            identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
-            primaryService: plan.primaryService,
-          }),
-        ),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
+      }),
     ],
   ] as const)("destroy at a missing root rejects mismatched %s before mutation", async (detail, mutate) => {
     await withTempRoot(async (parent) => {
@@ -1490,8 +1470,8 @@ describe("Landofile events on applied-state teardown", () => {
     Effect.Error<ReturnType<typeof stopApp>> | Effect.Error<ReturnType<typeof destroyApp>>,
     Effect.Services<ReturnType<typeof stopApp>> | Effect.Services<ReturnType<typeof destroyApp>>
   > => (operation === "stop" ? stopApp() : destroyApp());
-  const withWeb = (plan: AppPlan): AppPlan =>
-    makeAppPlanFixture({
+  const withWeb = (plan: ReturnType<typeof planAt>): AppPlan =>
+    makeAppliedAppPlanFixture({
       ...plan,
       services: { [web.name]: makeServicePlanFixture({ ...web }) },
       primaryService: plan.primaryService,
@@ -1502,8 +1482,7 @@ describe("Landofile events on applied-state teardown", () => {
     async (operation) => {
       const executed: string[] = [];
       await withTempRoot(async (root) => {
-        const { events: _events, ...record } = withWeb(planAt(root));
-        const appliedPlan: AppliedAppPlan = appliedPlanRecord(record);
+        const appliedPlan = withWeb(planAt(root));
         const desiredPlan = await compileAuthoredEventPlan(
           attachEffectiveTooling(appliedPlan, { cleanup: { cmd: "echo {{ vars.value }}" } }),
           {
@@ -1542,7 +1521,7 @@ describe("Landofile events on applied-state teardown", () => {
     await withTempRoot(async (root) => {
       // Given an applied plan read back without events and a Landofile that declares them
       const executed: string[] = [];
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(
         appliedPlan,
         Object.fromEntries(events.map((event) => [event, [`echo ${event}`]])),
@@ -1580,14 +1559,14 @@ describe("Landofile events on applied-state teardown", () => {
           target: PortablePath.make(`/${store}`),
           readOnly: false,
         });
-        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan =>
-          makeAppPlanFixture({
+        const withVolumes = (plan: ReturnType<typeof planAt>, stores: ReadonlyArray<string>): AppPlan =>
+          makeAppliedAppPlanFixture({
             ...plan,
             stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
             services: { [web.name]: makeServicePlanFixture({ ...web, mounts: stores.map(volume) }) },
             primaryService: plan.primaryService,
           });
-        const appliedPlan = appliedPlanRecord(withVolumes(planAt(root), ["data"]));
+        const appliedPlan = withVolumes(planAt(root), ["data"]);
         const desiredPlan = withProjectEvents(withVolumes(planAt(root), ["aaa", "data"]), {
           [event]: [{ cmd: "cleanup", service: String(web.name), ephemeral: true }],
         });
@@ -1626,7 +1605,7 @@ describe("Landofile events on applied-state teardown", () => {
       await withTempRoot(async (root) => {
         // Given the applied record carries no tooling, while the current Landofile defines the task
         const executed: string[] = [];
-        const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+        const appliedPlan = withWeb(planAt(root));
         const desiredPlan = attachEffectiveTooling(
           withProjectEvents(appliedPlan, { [`pre-${operation}`]: [{ task: "cleanup" }] }),
           { cleanup: { cmd: "echo teardown" } },
@@ -1653,7 +1632,7 @@ describe("Landofile events on applied-state teardown", () => {
     async (operation) => {
       await withTempRoot(async (root) => {
         // Given
-        const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+        const appliedPlan = withWeb(planAt(root));
         const event = `post-${operation}` as const;
         const desiredPlan = withProjectEvents(appliedPlan, {
           [event]: [{ service: ":host", cmd: "exit 7" }],
@@ -1698,7 +1677,7 @@ describe("Landofile events on applied-state teardown", () => {
       await withTempRoot(async (root) => {
         // Given the applied plan but a Landofile the loader rejects
         const executed: string[] = [];
-        const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+        const appliedPlan = withWeb(planAt(root));
         const harness = makeLayer({ appliedPlan });
 
         // When
@@ -1733,7 +1712,7 @@ describe("Landofile events on applied-state teardown", () => {
       await withTempRoot(async (root) => {
         // Given
         await Bun.write(join(root, ".lando.ts"), 'export default { name: "conflict" };\n');
-        const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+        const appliedPlan = withWeb(planAt(root));
         const harness = makeLayer({ appliedPlan });
         // When
         const result = await Effect.runPromise(
@@ -1773,7 +1752,7 @@ describe("Landofile events on applied-state teardown", () => {
       options: { readonly volumes?: boolean; readonly yes?: boolean },
       extra: Layer.Layer<InteractionService> | Layer.Layer<never> = Layer.empty,
     ) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const harness = makeLayer({ appliedPlan });
       return {
         harness,
@@ -1839,7 +1818,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test("destroy publishes the typed stop events between its own", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const harness = makeLayer({ appliedPlan, desiredPlan: withProjectEvents(appliedPlan, {}) });
       await Effect.runPromise(
         withResolvedCwd(
@@ -1857,7 +1836,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test("destroy reports a failed post-stop step and still completes", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(appliedPlan, {
         "post-stop": [{ cmd: "cleanup", service: String(web.name) }],
       });
@@ -1896,7 +1875,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test("destroy reports failed post-stop and post-destroy steps together", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(appliedPlan, {
         "post-stop": [{ cmd: "cleanup", service: String(web.name) }],
         "post-destroy": [{ cmd: "notify", service: String(web.name) }],
@@ -1943,7 +1922,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test("a failed pre-stop step fails destroy before anything is torn down", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(appliedPlan, {
         "pre-stop": [{ cmd: "backup", service: String(web.name) }],
         "post-stop": [{ cmd: "after-stop", service: ":host" }],
@@ -2003,7 +1982,7 @@ describe("Landofile events on applied-state teardown", () => {
     async (_, idleRuntime) => {
       await withTempRoot(async (root) => {
         const executed: string[] = [];
-        const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+        const appliedPlan = withWeb(planAt(root));
         const desiredPlan = withProjectEvents(appliedPlan, {
           "pre-destroy": [{ cmd: "backup", service: String(web.name) }],
           "pre-stop": [{ cmd: "flush", service: String(web.name) }],
@@ -2034,7 +2013,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test("destroy --volumes asks before skipping a pre-stop step whose service is down", async () => {
     await withTempRoot(async (root) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(appliedPlan, {
         "pre-stop": [{ cmd: "backup", service: String(web.name) }],
       });
@@ -2061,7 +2040,7 @@ describe("Landofile events on applied-state teardown", () => {
       inspectStatus: "running" | "exited",
       executed: string[] = [],
     ) => {
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const desiredPlan = withProjectEvents(appliedPlan, {
         "pre-destroy": [{ cmd: "backup", service: String(web.name) }],
       });
@@ -2133,7 +2112,7 @@ describe("Landofile events on applied-state teardown", () => {
       // Given
       const root = join(parent, "gone");
       const executed: string[] = [];
-      const appliedPlan = appliedPlanRecord(withWeb(planAt(root)));
+      const appliedPlan = withWeb(planAt(root));
       const harness = makeLayer({ appliedPlan });
 
       // When

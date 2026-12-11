@@ -5,15 +5,20 @@ import { describeServiceCreate } from "@lando/container-runtime/service-create-d
 import { FileSyncSelectionError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import {
+  makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { type InfoAppOptions, infoApp } from "../../src/operations/info.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const removed = ServiceName.make("removed");
-const applied: AppPlan = makeAppPlanFixture({
-  ...plan,
+const { events: _events, ...recordedBase } = plan;
+const applied: AppPlan = makeAppliedAppPlanFixture({
+  ...recordedBase,
   services: {
     [web.name]: makeServicePlanFixture({ ...web, command: ["node", "applied.js"] }),
     [removed]: makeServicePlanFixture({ ...web, name: removed }),

@@ -6,16 +6,16 @@ import { withScenarioContext } from "@lando/core/testing";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppliedAppPlan,
+  type AppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeAppPlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { poweroff, renderPoweroffResult } from "../../src/cli/commands/poweroff.ts";
 import { makePoweroffFixture } from "./poweroff-support";
@@ -24,17 +24,15 @@ const providerId = ProviderId.make("lando");
 let dataRoot: string;
 
 const planAt = (root: string): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make("user-app"),
-      name: "user-app",
-      slug: "user-app",
-      root: AbsolutePath.make(root),
-      identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
-      provider: providerId,
-      services: {},
-    }),
-  );
+  makeAppliedAppPlanFixture({
+    id: AppId.make("user-app"),
+    name: "user-app",
+    slug: "user-app",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const serviceAt = (root: string): ServiceRuntimeInfo => ({
   app: AppId.make("user-app"),

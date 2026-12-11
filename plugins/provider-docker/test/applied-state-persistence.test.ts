@@ -45,7 +45,7 @@ const withFailingRemove = (state: PluginStateStore): PluginStateStore => ({
   withLock: state.withLock,
 });
 
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import {
   appliedPlanPath,
   listAppliedPlans,
@@ -94,7 +94,7 @@ const servicePlan = (name: "web" | "database"): ServicePlan =>
 
 const web = servicePlan("web");
 const database = servicePlan("database");
-const { events: _events, ...plan }: AppPlan = makeAppPlanFixture({
+const plan = makeAppliedAppPlanFixture({
   id: AppId.make("applied-state"),
   name: "applied-state",
   slug: "applied-state",
@@ -106,7 +106,7 @@ const { events: _events, ...plan }: AppPlan = makeAppPlanFixture({
 });
 
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
-const proxyPlan: AppPlan = makeAppPlanFixture({
+const proxyPlan: AppPlan = makeAppliedAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
@@ -461,7 +461,7 @@ describe("provider-docker applied state persistence", () => {
   test("listAppliedPlans enumerates persisted plans including the global app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const globalPlan: AppPlan = makeAppPlanFixture({
+      const globalPlan: AppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("global"),
         name: "global",

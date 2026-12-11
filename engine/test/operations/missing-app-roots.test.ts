@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { FileIoError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
@@ -11,12 +12,13 @@ import {
   type VolumeInfo,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
-  type ProviderRuntimeSnapshotSource,
-  makeAppPlanFixture,
-  makeTestRuntimeProviderRegistry,
-} from "@lando/sdk/test";
+  FileSystem,
+  PathsService,
+  type ProviderRuntimeSnapshot,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { type Context, Effect } from "effect";
 import { findMissingAppRoots, scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -26,7 +28,7 @@ const dataRoot = "/missing/test-data-root";
 const labelsHere = { [LANDO_DATA_ROOT_LABEL]: dataRoot };
 const app = AppId.make("app");
 const providerId = ProviderId.make("lando");
-const plan: AppPlan = makeAppPlanFixture({
+const plan = makeAppliedAppPlanFixture({
   id: app,
   name: "app",
   slug: "app",
@@ -36,8 +38,8 @@ const plan: AppPlan = makeAppPlanFixture({
   services: {},
 });
 /** A plan recorded at `at`, the way every current build records it. */
-const planAt = (at: string): AppPlan =>
-  makeAppPlanFixture({
+const planAt = (at: string): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
     ...plan,
     root: AbsolutePath.make(at),
     identity: { appRoot: AbsolutePath.make(at), ownerKey: "owner" },
@@ -58,7 +60,7 @@ const volume = (name: string, labels: Readonly<Record<string, string>> = {}): Vo
   labels: { ...labelsHere, ...labels },
   identity: { coordinationKey: name, nativeName: name, generation: "1", ownerRoot: root, origin: "created" },
 });
-const snapshot = (overrides: Partial<ProviderRuntimeSnapshotSource> = {}): ProviderRuntimeSnapshotSource => ({
+const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
   providerId,
   runtimeObservation: { state: "running" },
   appliedPlans: [],
@@ -67,7 +69,7 @@ const snapshot = (overrides: Partial<ProviderRuntimeSnapshotSource> = {}): Provi
   ...overrides,
 });
 const run = (
-  snapshots: ReadonlyArray<ProviderRuntimeSnapshotSource> | undefined,
+  snapshots: ReadonlyArray<ProviderRuntimeSnapshot> | undefined,
   exists: Context.Service.Shape<typeof FileSystem>["exists"] = () => Effect.succeed(false),
 ) =>
   Effect.runPromise(

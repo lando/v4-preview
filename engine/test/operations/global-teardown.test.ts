@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { type AppliedStateVersionError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
-  AbsolutePath,
-  AppId,
   type AppPlanBase,
   type AppliedAppPlan,
+  AbsolutePath,
+  AppId,
+  type AppPlan,
   ProviderId,
   ServiceName,
   type VolumeInfo,
@@ -26,7 +27,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -41,17 +42,15 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("global");
 const planAt = (root: AbsolutePath): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: appId,
-      name: "global",
-      slug: "global",
-      root,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-      provider: providerId,
-      services: {},
-    }),
-  );
+  makeAppliedAppPlanFixture({
+    id: appId,
+    name: "global",
+    slug: "global",
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const withRoot = async (use: (dataRoot: string, root: AbsolutePath) => Promise<void>) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-teardown-"));

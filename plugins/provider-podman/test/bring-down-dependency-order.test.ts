@@ -12,7 +12,7 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -34,7 +34,7 @@ const service = (name: string, dependsOn: readonly DependencyPlan[] = []) =>
   });
 
 const planOf = (services: ReadonlyArray<ReturnType<typeof service>>): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make("order"),
     name: "Order",
     slug: "order",

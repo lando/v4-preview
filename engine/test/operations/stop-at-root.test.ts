@@ -21,7 +21,6 @@ import {
   type VolumeInfo,
   type VolumeRef,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   AppliedOrphanGroup,
@@ -42,7 +41,7 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -70,8 +69,8 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
-const planAt = (root: string, provider = providerId): AppPlan =>
-  makeAppPlanFixture({
+const planAt = (root: string, provider = providerId) =>
+  makeAppliedAppPlanFixture({
     id: AppId.make("stop-at-root"),
     name: "stop-at-root",
     slug: "stop-at-root",
@@ -335,13 +334,11 @@ describe("stopAppAtRoot", () => {
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
       const base = planAt(root);
-      const applied = appliedPlanRecord(
-        makeAppPlanFixture({
-          ...base,
-          services: { [web.name]: web },
-          primaryService: base.primaryService,
-        }),
-      );
+      const applied = makeAppliedAppPlanFixture({
+        ...base,
+        services: { [web.name]: web },
+        primaryService: base.primaryService,
+      });
       const harness = makeHarness({ appliedPlan: applied });
       const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("stopped");
@@ -671,7 +668,7 @@ describe("stopAppAtRoot", () => {
           `withdrawOwnerRoutes:${app.id}`,
           "terminate:web-app-mount",
         ]);
-        expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
+        expect(harness.destroyCalls).toEqual(kind === "applied" ? [plan] : []);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
           await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });

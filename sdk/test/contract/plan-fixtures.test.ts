@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
-import { AppPlan, CurrentExecutableAppPlan, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import {
+  AppPlan,
+  AppliedAppPlan,
+  CurrentExecutableAppPlan,
+  ProviderId,
+  ServiceName,
+  ServicePlan,
+} from "@lando/sdk/schema";
+import {
+  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Schema } from "effect";
 
 test("defaults model a synthetic app with a primary web service and empty events", () => {
@@ -79,5 +91,25 @@ test("synthetic defaults survive the public plan codec round trip", () => {
 test("invalid app overrides fail schema validation", () => {
   expect(() => makeAppPlanFixture({ name: 42 as unknown as AppPlan["name"] })).toThrow(
     /Invalid app plan fixture: .*\bname\b/s,
+  );
+});
+
+test("applied fixtures model provider records without invocation events", () => {
+  const engineIdentity = { fingerprint: "storage", endpoint: "local" };
+  const plan = makeAppliedAppPlanFixture({ engineIdentity });
+  expect(Schema.is(AppliedAppPlan)(plan)).toBe(true);
+  expect("events" in plan).toBe(false);
+  expect(plan.engineIdentity).toEqual(engineIdentity);
+  expect(plan.primaryService).toBe(ServiceName.make("web"));
+  expect(makeAppliedAppPlanFixture({ primaryService: undefined }).primaryService).toBeUndefined();
+});
+
+test("applied fixtures reject invalid engine identities and mismatched service names", () => {
+  expect(() => makeAppliedAppPlanFixture({ engineIdentity: { fingerprint: "", endpoint: "local" } })).toThrow(
+    /Invalid applied app plan fixture: .*fingerprint/s,
+  );
+  const worker = makeServicePlanFixture({ name: ServiceName.make("worker") });
+  expect(() => makeAppliedAppPlanFixture({ services: { [ServiceName.make("web")]: worker } })).toThrow(
+    /Invalid applied app plan fixture: services key "web" holds service "worker"/,
   );
 });

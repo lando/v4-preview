@@ -2,17 +2,21 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
-  type AppliedAppPlan,
+  type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { EngineRecords, type RootRecordEvidence } from "../../src/providers/engine-records.ts";
@@ -24,19 +28,18 @@ const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoi
 
 const at = (name: string): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-foreign-${name}`);
-  return appliedPlanRecord(
-    makeAppPlanFixture({
-      ...plan,
-      id: AppId.make(name),
-      name,
-      root,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-      services: {},
-      routes: [],
-      fileSync: [],
-      primaryService: plan.primaryService,
-    }),
-  );
+  const { events: _events, ...recordedBase } = plan;
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
+    id: AppId.make(name),
+    name,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    services: {},
+    routes: [],
+    fileSync: [],
+    primaryService: plan.primaryService,
+  });
 };
 
 const fixture = (

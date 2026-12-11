@@ -141,8 +141,9 @@ export const appliedClientFixture = (
     input.appliedServiceTypeId === null ? undefined : (input.appliedServiceTypeId ?? service.serviceTypeId);
   const { serviceTypeId: _declaration, ...serviceWithoutDeclaration } = service;
   // Applied evidence intentionally accepts invalid declarations for refusal tests.
+  const { events: _events, ...recordedBase } = base;
   const applied: AppPlan = {
-    ...base,
+    ...recordedBase,
     id: input.applied === "id" ? AppId.make("other") : base.id,
     root: input.applied === "root" ? AbsolutePath.make("/other") : base.root,
     provider: input.applied === "provider" ? ProviderId.make("other") : base.provider,

@@ -40,11 +40,12 @@ const scratch: AppPlan = makeAppPlanFixture({
   extensions: { "@lando/core/scratch": { id: scratchId } },
   primaryService: plan.primaryService,
 });
+const appliedScratch = appliedPlanRecord(scratch);
 
 test.each(["start", "info", "logs", "stop", "destroy"] as const)(
   "%s keeps a user app independent from a mount-cwd scratch realization",
   async (operation) => {
-    const applied = [appliedPlanRecord(plan), appliedPlanRecord(scratch)];
+    const applied = [appliedPlanRecord(plan), appliedScratch];
     const evidenceProviders = [
       { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed(applied) },
     ];
@@ -123,7 +124,7 @@ test("scratch teardown evidence selects only its own colocated applied plan", as
       id: scratchId,
     }),
   );
-  expect(evidence).toEqual({ kind: "applied", plan: appliedPlanRecord(scratch) });
+  expect(evidence).toEqual({ kind: "applied", plan: appliedScratch });
 });
 
 test("scratch-only evidence is not observed or torn down as a user app", async () => {
@@ -228,14 +229,7 @@ test.each([false, true])(
       expect(result).toMatchObject(
         crossProvider
           ? { _tag: "Failure", failure: { _tag: "AppPlacementError", realizedProviderId: "docker" } }
-          : {
-              _tag: "Success",
-              success: {
-                plan: appliedPlanRecord(plan),
-                superseded: [appliedPlanRecord(old)],
-                realized: plan.provider,
-              },
-            },
+          : { _tag: "Success", success: { plan, superseded: [old], realized: plan.provider } },
       );
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

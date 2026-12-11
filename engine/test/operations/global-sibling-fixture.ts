@@ -17,7 +17,12 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { reconcileGlobalSiblings } from "../../src/operations/global-retained-plan.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -29,8 +34,9 @@ export const desired: AppPlan = makeAppPlanFixture({
   networking: { perAppBridge: null },
   primaryService: base.primaryService,
 });
-export const oldBridge: AppPlan = makeAppPlanFixture({
-  ...desired,
+export const oldBridge: AppPlan = makeAppliedAppPlanFixture({
+  ...base,
+  routes: [],
   networking: {
     perAppBridge: { name: "lando-global", driver: "bridge", aliases: {} },
   },

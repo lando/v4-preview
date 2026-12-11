@@ -3,14 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
-  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
-  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   type BringDownOptions,
@@ -18,22 +17,24 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, type Result } from "effect";
 import { switchGlobalProviderForSetup } from "../../src/operations/setup-provider-switch.ts";
 
-const planAt = (root: AbsolutePath, id: string): AppliedAppPlan =>
-  appliedPlanRecord(
-    makeAppPlanFixture({
-      id: AppId.make(id),
-      root,
-      name: id,
-      slug: id,
-      provider: ProviderId.make("lando"),
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-      services: {},
-    }),
-  );
+const planAt = (root: AbsolutePath, id: string) =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    root,
+    name: id,
+    slug: id,
+    provider: ProviderId.make("lando"),
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    services: {},
+  });
 
 const withSwitch = async (
   input: {
@@ -62,7 +63,7 @@ const withSwitch = async (
     await writeFile(routeFile, "retained dynamic configuration");
     const global = planAt(root, "global");
     const baseUser = planAt(AbsolutePath.make(join(dataRoot, "user")), "user-app");
-    const user: AppPlan = makeAppPlanFixture({
+    const user: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...baseUser,
       ...(input.scratch ? { extensions: { "@lando/core/scratch": { id: baseUser.id } } } : {}),
       routes:
@@ -99,10 +100,7 @@ const withSwitch = async (
       ...TestRuntimeProvider,
       id: "lando",
       isAvailable: Effect.succeed(true),
-      appliedPlans: Effect.sync(() => {
-        const appliedUser = appliedPlanRecord(user);
-        return globalApplied ? [global, appliedUser] : [appliedUser];
-      }),
+      appliedPlans: Effect.sync(() => (globalApplied ? [global, user] : [user])),
       list: () => Effect.succeed(services),
       bringDown: (_target: unknown, options: BringDownOptions) =>
         Effect.sync(() => {

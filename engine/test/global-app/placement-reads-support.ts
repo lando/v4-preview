@@ -28,7 +28,7 @@ import {
   PluginRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
@@ -55,7 +55,7 @@ export const discardScratchRoots = async () => {
 };
 
 const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make(id),
     name: id,
     slug: id,
