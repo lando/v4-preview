@@ -6,7 +6,14 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 
 import { LandofileParseError } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { AppPlanner, EventService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
@@ -38,12 +45,15 @@ const plan = (overrides: Partial<AppPlan> = {}): AppPlan =>
     primaryService: overrides.primaryService,
   });
 
-/** What a provider hands back: the applied plan record (no events) after a JSON round trip, with no Landofile. */
-const appliedTarget = ({ events: _events, ...applied }: AppPlan): ResolvedAppTarget => {
-  const readBack = Schema.decodeUnknownSync(AppPlan)(
-    JSON.parse(JSON.stringify(Schema.encodeSync(AppPlan)(applied))),
-  );
-  return { plan: readBack, root: readBack.root, app: { kind: "user", id: readBack.id, root: readBack.root } };
+/** What a provider hands back: the applied plan record (no events), with no Landofile attached. */
+const appliedTarget = (desired: AppPlan): ResolvedAppTarget => {
+  const plan = appliedPlanRecord(desired);
+  return {
+    phase: "applied",
+    plan,
+    root: plan.root,
+    app: { kind: "user", id: plan.id, root: plan.root },
+  };
 };
 
 const desiredSteps = { "pre-stop": ["echo from-landofile"] };
@@ -133,6 +143,29 @@ describe("resolveLandofileEventPlan", () => {
     expect(resolved.plan).toBe(desired);
     expect(resolved.outcome).toEqual({ status: "ran" });
     expect(published).toEqual([]);
+  });
+
+  test("a desired target without its Landofile runs no steps and reports them skipped", async () => {
+    // Given a desired plan whose Landofile is no longer attached and absent from its root
+    const desired = withProjectEvents(plan(), desiredSteps);
+    const target: ResolvedAppTarget = {
+      phase: "desired",
+      plan: desired,
+      root,
+      app: { kind: "user", id: desired.id, root },
+    };
+    const published: LandoEvent[] = [];
+
+    // When
+    const resolved = await Effect.runPromise(
+      resolveLandofileEventPlan(target).pipe(Effect.provide(runtime({ published }))),
+    );
+
+    // Then
+    expect(resolved.outcome).toEqual({ status: "skipped", reason: `no Landofile in ${root}` });
+    expect(notices(published)).toEqual([
+      ["message.info", `Skipping Landofile events for hooked: no Landofile in ${root}.`],
+    ]);
   });
 
   test("an applied target runs the steps of the Landofile at its root", async () => {
