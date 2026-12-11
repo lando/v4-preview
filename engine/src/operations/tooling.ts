@@ -143,7 +143,10 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     }
     plan = resolved.success;
   } else if (target.phase === "applied") {
-    const desired = yield* reloadAppliedTargetAsDesired(target, { capabilities: "available", purpose: "existing" }).pipe(Effect.result);
+    const desired = yield* reloadAppliedTargetAsDesired(target, {
+      capabilities: "available",
+      purpose: "existing",
+    }).pipe(Effect.result);
     if (Result.isFailure(desired)) {
       if (desired.failure._tag === "AppResolveError") return yield* Effect.fail(desired.failure);
       if (appRoot !== undefined) {
