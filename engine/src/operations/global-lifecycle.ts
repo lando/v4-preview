@@ -449,8 +449,8 @@ export const globalStart = Effect.fn("GlobalStart.start")(
         const beforeApply = Effect.gen(function* () {
           yield* verifyPolicy;
           if (!idleCleaned && removeIdle.length > 0) {
-            idleCleaned = true;
             yield* removeIdleGlobalContainers(provider, removeIdle);
+            idleCleaned = true;
           }
         });
         yield* requireSelectableGlobalRouter(loaded.plan, finalSelected);

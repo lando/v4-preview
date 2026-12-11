@@ -331,22 +331,20 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
       };
     }
 
-    const observed = yield* Effect.result(provider.list({ app: desired.id, includeUnplanned: true }));
+    const observed = yield* provider.list({ app: desired.id, includeUnplanned: true });
     const root = desired.identity?.appRoot ?? desired.root;
     const ownedByService = new Map<string, ServiceRuntimeInfo[]>();
-    if (observed._tag === "Success") {
-      for (const row of observed.success) {
-        if (
-          row.app === desired.id &&
-          row.providerId === desired.provider &&
-          row.appRoot === root &&
-          row.containerId !== undefined
-        ) {
-          const name = String(row.service);
-          const list = ownedByService.get(name) ?? [];
-          list.push(row);
-          ownedByService.set(name, list);
-        }
+    for (const row of observed) {
+      if (
+        row.app === desired.id &&
+        row.providerId === desired.provider &&
+        row.appRoot === root &&
+        row.containerId !== undefined
+      ) {
+        const name = String(row.service);
+        const list = ownedByService.get(name) ?? [];
+        list.push(row);
+        ownedByService.set(name, list);
       }
     }
 
