@@ -966,6 +966,7 @@ const { mkdir, readFile, rename, symlink } = yield* Effect.promise(() => import(
 const root = join(context.testDir, "applied-handle-intent");
 yield* Effect.promise(() => mkdir(root, { recursive: true }));
 const marker = join(root, "marker");
+const markerPath = marker.split(String.fromCharCode(92)).join("/");
 const file = join(root, ".lando.yml");
 const newline = String.fromCharCode(10);
 const yaml = (name: string, task: string, provider: string) =>
@@ -980,11 +981,11 @@ const yaml = (name: string, task: string, provider: string) =>
     "tooling:",
     "  mark:",
     '    service: ":host"',
-    "    cmd: echo " + task + " >> " + marker,
+    "    cmd: echo " + task + " >> " + markerPath,
     "events:",
     "  pre-start:",
     '    - service: ":host"',
-    "      cmd: echo started >> " + marker,
+    "      cmd: echo started >> " + markerPath,
   ].join(newline);
 const appliedPlans = new Map();
 const provider = LandoCore.RuntimeProvider.of({
@@ -1066,7 +1067,7 @@ const other = join(context.testDir, "applied-handle-other");
 yield* Effect.promise(() => mkdir(other, { recursive: true }));
 yield* Effect.promise(() => Bun.write(join(other, ".lando.yml"), yaml("applied-intent", "other-task", "test")));
 yield* Effect.promise(() => rename(root, root + "-moved"));
-yield* Effect.promise(() => symlink(other, root, "dir"));
+yield* Effect.promise(() => symlink(other, root, process.platform === "win32" ? "junction" : "dir"));
 const rootFailure = yield* Effect.flip(rootHandle.start());
 expect(rootFailure._tag).toBe("AppResolveError");
 if (rootFailure._tag === "AppResolveError") expect(rootFailure.detail).toBe("canonical-root");`} />
@@ -1082,6 +1083,7 @@ const { mkdir, readFile } = yield* Effect.promise(() => import("node:fs/promises
 const root = join(context.testDir, "applied-handle-stop");
 yield* Effect.promise(() => mkdir(root, { recursive: true }));
 const marker = join(root, "marker");
+const markerPath = marker.split(String.fromCharCode(92)).join("/");
 const file = join(root, ".lando.yml");
 const newline = String.fromCharCode(10);
 const yaml = (provider: string, task: string) =>
@@ -1096,13 +1098,13 @@ const yaml = (provider: string, task: string) =>
     "tooling:",
     "  mark:",
     '    service: ":host"',
-    "    cmd: echo " + task + " >> " + marker,
+    "    cmd: echo " + task + " >> " + markerPath,
     "events:",
     "  pre-stop:",
     "    - task: mark",
     "  post-stop:",
     '    - service: ":host"',
-    "      cmd: echo post >> " + marker,
+    "      cmd: echo post >> " + markerPath,
   ].join(newline);
 const appliedPlans = new Map();
 const provider = LandoCore.RuntimeProvider.of({
