@@ -78,6 +78,7 @@ describe("LandofileShape — schema gate", () => {
     { build: { context: ".", dockerfile: "Dockerfile" } },
     { build: { dockerfile_inline: "FROM nginx" } },
     { image: "nginx:latest", build: { artifact: ["echo built"] } },
+    { build: { context: ".", dockerfile: "Dockerfile", artifact: ["echo built"], prepare: ["echo prep"] } },
   ])("accepts and round-trips image and build intent %j", (service) => {
     const input = { name: "artifact-demo", services: { web: { type: "nginx", ...service } } };
     const options = { onExcessProperty: "error" } as const;

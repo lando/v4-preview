@@ -833,7 +833,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         "Webroot-relative directories that hold user uploads. Lando never runs PHP from them. Each path may use a single-segment '*' and cannot be a bare '*', start or end with '/', contain empty, '.' or '..' segments, contain '**', or include server metacharacters.",
     }),
     allowOverride: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Whether an Apache-backed service enables .htaccess overrides for its webroot.",
+      description: "Whether a PHP Apache service (via: apache) enables .htaccess overrides for its webroot.",
     }),
     composer: Schema.optionalKey(
       Schema.Union([Schema.Literal(false), Schema.String, PhpComposerConfig]),
