@@ -539,94 +539,98 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     const builder = yield* BuildOrchestrator;
     const router = yield* RouterService;
     const verifyPolicy = yield* capturePolicyRevisionGuard();
-    return yield* withExclusiveGlobalServiceMutation(
-      "rebuild",
-      services.map((s) => String(s.name)),
-      withGlobalLifecycleEvents(
-        {
-          pre: () =>
-            events.publish(
-              PreGlobalRebuildEvent.make({
-                scope: "global",
-                app: globalAppRef(loaded.plan),
-                plan: loaded.plan,
-                timestamp: now(),
-              }),
-            ),
-          post: ({ builtPlan, result }) =>
-            events.publish(
-              PostGlobalRebuildEvent.make({
-                scope: "global",
-                app: globalAppRef(builtPlan),
-                plan: builtPlan,
-                services: result.servicesRebuilt.map((s) => s.name),
-                timestamp: now(),
-              }),
-            ),
-        },
-        Effect.gen(function* () {
-          yield* verifyPolicy;
-          const resolution = yield* readGlobalResolution({
-            providerId: loaded.plan.provider,
-            providerCapabilities: provider.capabilities,
-          });
-          const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
-          if (replacement !== undefined) {
-            yield* retireGlobalReplacement(provider, replacement, loaded.plan);
-          } else {
-            yield* provider.bringDown(
-              { app: loaded.plan.id, plan: loaded.plan },
-              { containers: "remove", volumes: false, removeState: false },
-            );
-          }
-          const applied = yield* applyGlobalServiceGroups(
-            loaded.plan,
-            {
-              provider,
-              services,
-              ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
-              routeExcludedIds: disabledIds,
-              preparedOverlays,
-              beforeApply: verifyPolicy,
-              options: {
-                reconcile: true,
-                complete: true,
-                ...(options.signal === undefined ? {} : { signal: options.signal }),
-              },
-            },
-            (plan) => builder.build(plan, { refresh: true }),
-          );
-          const revalidate = revalidateAppliedGlobalRouterStartup(
-            appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
-          );
-          const outcome = yield* completeStartup({
-            policy: "global-groups",
-            operation: "rebuild",
+    const rebuildServiceNames = services.map((s) => String(s.name));
+    return yield* withGlobalLifecycleEvents(
+      {
+        pre: () =>
+          events.publish(
+            PreGlobalRebuildEvent.make({
+              scope: "global",
+              app: globalAppRef(loaded.plan),
+              plan: loaded.plan,
+              timestamp: now(),
+            }),
+          ),
+        post: ({ builtPlan, result }) =>
+          events.publish(
+            PostGlobalRebuildEvent.make({
+              scope: "global",
+              app: globalAppRef(builtPlan),
+              plan: builtPlan,
+              services: result.servicesRebuilt.map((s) => s.name),
+              timestamp: now(),
+            }),
+          ),
+      },
+      Effect.gen(function* () {
+        yield* verifyPolicy;
+        const resolution = yield* readGlobalResolution({
+          providerId: loaded.plan.provider,
+          providerCapabilities: provider.capabilities,
+        });
+        const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
+        // `withGlobalMutation` stays held across rebuild, so checking exclusive admission locks
+        // before teardown and again before apply blocks concurrent consumer activations while
+        // still letting pre-rebuild and build hooks run nested policy changes cleanly.
+        yield* withExclusiveGlobalServiceMutation(
+          "rebuild",
+          rebuildServiceNames,
+          replacement !== undefined
+            ? retireGlobalReplacement(provider, replacement, loaded.plan)
+            : Effect.asVoid(
+                provider.bringDown(
+                  { app: loaded.plan.id, plan: loaded.plan },
+                  { containers: "remove", volumes: false, removeState: false },
+                ),
+              ),
+        );
+        const applied = yield* applyGlobalServiceGroups(
+          loaded.plan,
+          {
             provider,
-            router,
-            outcome: applied,
-            beforeRoutes: verifyPolicy,
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-          }).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidate))));
-          yield* revalidate;
-          const servicesRebuilt = startedServices(
-            yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
-            applied.changes,
-          );
-          return {
-            builtPlan: outcome.builtPlan,
-            result: {
-              app: outcome.builtPlan.name,
-              materialized: true,
-              servicesRebuilt,
-              ...(applied.credentialChanges === undefined
-                ? {}
-                : { credentialChanges: applied.credentialChanges }),
-            } satisfies GlobalRebuildResult,
-          };
-        }),
-      ).pipe(Effect.map(({ result }) => result)),
-    );
+            services,
+            ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
+            routeExcludedIds: disabledIds,
+            preparedOverlays,
+            beforeApply: withExclusiveGlobalServiceMutation("rebuild", rebuildServiceNames, verifyPolicy),
+            options: {
+              reconcile: true,
+              complete: true,
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+            },
+          },
+          (plan) => builder.build(plan, { refresh: true }),
+        );
+        const revalidate = revalidateAppliedGlobalRouterStartup(
+          appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
+        );
+        const outcome = yield* completeStartup({
+          policy: "global-groups",
+          operation: "rebuild",
+          provider,
+          router,
+          outcome: applied,
+          beforeRoutes: verifyPolicy,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        }).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidate))));
+        yield* revalidate;
+        const servicesRebuilt = startedServices(
+          yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
+          applied.changes,
+        );
+        return {
+          builtPlan: outcome.builtPlan,
+          result: {
+            app: outcome.builtPlan.name,
+            materialized: true,
+            servicesRebuilt,
+            ...(applied.credentialChanges === undefined
+              ? {}
+              : { credentialChanges: applied.credentialChanges }),
+          } satisfies GlobalRebuildResult,
+        };
+      }),
+    ).pipe(Effect.map(({ result }) => result));
   },
   (effect, _options: GlobalRebuildOptions = {}) => withGlobalMutation(effect),
 );
