@@ -35,7 +35,7 @@ import { canonicalCacheJson, compareFingerprintText } from "./canonical.ts";
 import { appPlanCachePath } from "./paths.ts";
 import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
 
-/** The schema this cache decodes; the compiled-decoder set must include its AST (§12.5.1). */
+/** The schema this cache decodes; the compiled-decoder targets must include its AST. */
 export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");

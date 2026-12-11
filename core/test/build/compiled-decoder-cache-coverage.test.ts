@@ -5,7 +5,7 @@ import { COMPILED_DECODER_ASTS } from "../../src/cli/compiled-decoder-targets.ts
 
 test("compiled decoder targets cover every plan schema a binary cache decodes", () => {
   // Given the app-plan/global-app-plan cache decodes CurrentExecutableAppPlan and the
-  // scratch desired-plan cache decodes AppPlan (§12.5.1).
+  // scratch desired-plan cache decodes AppPlan.
   const decoded = [AppPlanCachePayloadPlan.ast, ScratchDesiredPlan.ast];
 
   // Then the installed compiled set carries each of those exact ASTs, so no cache falls
