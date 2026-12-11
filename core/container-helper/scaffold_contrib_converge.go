@@ -26,7 +26,16 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 		return err
 	}
 	changes := planContribChanges(previous, desired, site)
-	if len(changes.names) == 0 && drupalContribComplete(o.appRoot) {
+	composer := filepath.Join(o.appRoot, "composer.json")
+	needsDev := contribComposerNeedsDevStability(desired.Require["drush/drush"])
+	hasDev := false
+	if needsDev {
+		hasDev, err = contribComposerHasDevStability(composer)
+		if err != nil {
+			return err
+		}
+	}
+	if len(changes.names) == 0 && (!needsDev || hasDev) && drupalContribComplete(o.appRoot) {
 		if built {
 			return nil
 		}
@@ -39,6 +48,12 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 	manifests, err := snapshotContribManifests(o.appRoot)
 	if err != nil {
 		return err
+	}
+	if err := applyContribDrushStability(composer, desired.Require["drush/drush"]); err != nil {
+		return errors.Join(err, manifests.restore())
+	}
+	if needsDev && !hasDev && len(changes.names) == 0 {
+		changes.names = []string{"drush/drush"}
 	}
 	if err := s.applyContribChanges(changes); err != nil {
 		return errors.Join(err, manifests.restore())

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -88,6 +89,9 @@ func stageDrupalContrib(s *scaffold, manifest *scaffoldManifest, o drupalContrib
 			return err
 		}
 	}
+	if err := applyContribDrushStability(filepath.Join(stage, "composer.json"), desired.Require["drush/drush"]); err != nil {
+		return err
+	}
 	// Resolve the entire staged site before promotion; install uses this lock.
 	if err := s.contribComposer(s.appRoot, "update (resolve the site dependencies)", []string{"--working-dir=" + stage, "update",
 		"--no-install", "--no-scripts", "--no-plugins", "--no-interaction"}); err != nil {
@@ -158,9 +162,173 @@ func desiredContribRequirements(constraint string, site, extension contribCompos
 		if seen[name] || previous.Version == 1 && site.declares(name) && !previous.manages(name) {
 			continue
 		}
-		desired.bucket(dev)[name] = "*"
+		version := "*"
+		if name == "drush/drush" {
+			version = contribDrushConstraint(constraint)
+		}
+		desired.bucket(dev)[name] = version
 	}
 	return desired, nil
+}
+
+const contribDrushDrupal12Constraint = "^14@dev"
+
+// contribDrushByDrupalMajor is the managed Drush constraint for each Drupal
+// major the recipe's drupal option can select. A 12-only core constraint uses
+// ^14@dev; Drush 13 cannot install on Drupal 12 because of symfony/yaml.
+var contribDrushByDrupalMajor = []struct {
+	major      int
+	constraint string
+}{
+	{10, drupalDrushConstraint},
+	{11, drupalDrushConstraint},
+	{12, contribDrushDrupal12Constraint},
+}
+
+func contribDrushConstraint(core string) string {
+	var drush string
+	for _, entry := range contribDrushByDrupalMajor {
+		if !contribCoreAllowsMajor(core, entry.major) {
+			continue
+		}
+		if entry.major < 12 {
+			// Mixed 11+12 keeps the Drupal 11 pin so site:install still works.
+			return entry.constraint
+		}
+		drush = entry.constraint
+	}
+	if drush == "" {
+		return "*"
+	}
+	return drush
+}
+
+func contribComposerNeedsDevStability(drush string) bool {
+	return drush == contribDrushDrupal12Constraint
+}
+
+func contribComposerHasDevStability(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	var fields struct {
+		MinimumStability string `json:"minimum-stability"`
+		PreferStable     bool   `json:"prefer-stable"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return false, fmt.Errorf("Could not read %s: %w", path, err)
+	}
+	return fields.MinimumStability == "dev" && fields.PreferStable, nil
+}
+
+func applyContribDrushStability(path, drush string) error {
+	if !contribComposerNeedsDevStability(drush) {
+		return nil
+	}
+	return setContribComposerDevStability(path)
+}
+
+func setContribComposerDevStability(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("Could not read %s: %w", path, err)
+	}
+	dev, err := json.Marshal("dev")
+	if err != nil {
+		return err
+	}
+	prefer, err := json.Marshal(true)
+	if err != nil {
+		return err
+	}
+	fields["minimum-stability"] = dev
+	fields["prefer-stable"] = prefer
+	output, err := json.MarshalIndent(fields, "", "    ")
+	if err != nil {
+		return err
+	}
+	return replaceFileAtomically(path, append(output, '\n'))
+}
+
+func contribCoreAllowsMajor(constraint string, major int) bool {
+	constraint = strings.TrimSpace(constraint)
+	if constraint == "" || constraint == "*" {
+		return true
+	}
+	for _, clause := range strings.Split(constraint, "||") {
+		low, high := contribClauseMajorBounds(clause)
+		if low <= major && high > major {
+			return true
+		}
+	}
+	return false
+}
+
+func contribClauseMajorBounds(clause string) (low, high int) {
+	low, high = 0, 1000
+	clause = strings.TrimSpace(clause)
+	if i := strings.IndexByte(clause, '@'); i >= 0 {
+		clause = strings.TrimSpace(clause[:i])
+	}
+	if clause == "" || clause == "*" {
+		return
+	}
+	found := false
+	for _, token := range strings.FieldsFunc(clause, contribConstraintSeparator) {
+		tokenLow, tokenHigh, ok := contribTokenMajorRange(token)
+		if !ok {
+			continue
+		}
+		found = true
+		if tokenLow > low {
+			low = tokenLow
+		}
+		if tokenHigh < high {
+			high = tokenHigh
+		}
+	}
+	if !found {
+		return 0, 1000
+	}
+	return
+}
+
+func contribConstraintSeparator(r rune) bool {
+	return r == ',' || r == ' ' || r == '\t'
+}
+
+var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)`)
+
+func contribTokenMajorRange(token string) (low, high int, ok bool) {
+	token = strings.TrimSpace(token)
+	if token == "*" {
+		return 0, 1000, true
+	}
+	m := contribConstraintToken.FindStringSubmatch(token)
+	if m == nil {
+		return 0, 0, false
+	}
+	major, err := strconv.Atoi(m[2])
+	if err != nil {
+		return 0, 0, false
+	}
+	switch m[1] {
+	case "^", "~", "=", "":
+		return major, major + 1, true
+	case ">=", ">":
+		return major, 1000, true
+	case "<":
+		return 0, major, true
+	case "<=":
+		return 0, major + 1, true
+	default:
+		return 0, 0, false
+	}
 }
 
 var contribPackagePattern = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)?$`)

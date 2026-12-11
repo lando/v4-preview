@@ -74,7 +74,7 @@ func TestDrupalContribSyncChangesCoreConstraint(t *testing.T) {
 				assertContribCalls(t, f, prod, dev, update)
 			}
 			assertContribSiteMode(t, dir)
-			want := `{"version":1,"require":{"drupal/core-composer-scaffold":"^10","drupal/core-project-message":"^10","drupal/core-recommended":"^10","drush/drush":"*"},"requireDev":{"drupal/coder":"*","drupal/core-dev":"^10"}}` + "\n"
+			want := `{"version":1,"require":{"drupal/core-composer-scaffold":"^10","drupal/core-project-message":"^10","drupal/core-recommended":"^10","drush/drush":"^12.5 || ^13.8"},"requireDev":{"drupal/coder":"*","drupal/core-dev":"^10"}}` + "\n"
 			assertFileText(t, record, want)
 		})
 	}
@@ -173,6 +173,31 @@ func TestDrupalContribSyncTreatsUnusableRecordAsEmpty(t *testing.T) {
 	}
 }
 
+func TestContribDrushConstraint(t *testing.T) {
+	empty := contribComposerManifest{}
+	none := contribSyncRecord{}
+	for _, tc := range []struct{ core, want string }{
+		{"^10", drupalDrushConstraint},
+		{"^11", drupalDrushConstraint},
+		{"^11.5", drupalDrushConstraint},
+		{"^10.3 || ^11", drupalDrushConstraint},
+		{"^11 || ^12", drupalDrushConstraint},
+		{"^12", contribDrushDrupal12Constraint},
+		{">=12", contribDrushDrupal12Constraint},
+		{"^13", "*"},
+	} {
+		t.Run(tc.core, func(t *testing.T) {
+			if got := contribDrushConstraint(tc.core); got != tc.want {
+				t.Fatalf("contribDrushConstraint(%q) = %q, want %q", tc.core, got, tc.want)
+			}
+			desired, err := desiredContribRequirements(tc.core, empty, empty, none)
+			if err != nil || desired.Require["drush/drush"] != tc.want || desired.Require["drupal/core-recommended"] != tc.core {
+				t.Fatalf("desired = %+v, err = %v, want drush %q at core %q", desired, err, tc.want, tc.core)
+			}
+		})
+	}
+}
+
 func TestDesiredContribRequirements(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -181,7 +206,7 @@ func TestDesiredContribRequirements(t *testing.T) {
 		prod, dev       map[string]string
 	}{
 		{"defaults", contribComposerManifest{}, contribComposerManifest{}, contribSyncRecord{},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": "*"},
+			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint},
 			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
 		{"optional core, skip rules, explicit tools and buckets", contribComposerManifest{Require: map[string]string{"drupal/core-project-message": "^10"}}, contribComposerManifest{
 			Name: "drupal/example", Require: map[string]string{"php": "^8.4", "ext-json": "*", "drupal/core": "^10", "drupal/example": "*", "drupal/coder": "^8", "acme/a": "^1"},
@@ -193,13 +218,13 @@ func TestDesiredContribRequirements(t *testing.T) {
 			contribComposerManifest{Require: map[string]string{"acme/site": "^1", "acme/managed": "^1"}},
 			contribComposerManifest{Require: map[string]string{"acme/site": "^2", "acme/managed": "^2"}},
 			contribSyncRecord{Version: 1, Require: map[string]string{"acme/managed": "^1"}, RequireDev: map[string]string{}},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": "*", "acme/managed": "^2"},
+			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint, "acme/managed": "^2"},
 			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
 		{"without a valid record the extension's requirements win",
 			contribComposerManifest{Require: map[string]string{"acme/site": "^1"}},
 			contribComposerManifest{Require: map[string]string{"acme/site": "^2"}},
 			contribSyncRecord{},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": "*", "acme/site": "^2"},
+			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint, "acme/site": "^2"},
 			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
 		{"site-owned Drush and Coder keep their constraints",
 			contribComposerManifest{Require: map[string]string{"drush/drush": "^12"}, RequireDev: map[string]string{"drupal/coder": "^8"}},
@@ -258,7 +283,7 @@ func TestDrupalContribSyncRestoresAHandEditedManagedPackage(t *testing.T) {
 	runContribSync(t, f, "^11")
 	wd := "--working-dir=" + f.appRoot
 	assertContribCalls(t, f,
-		[]string{wd, "require", "--no-update", "--no-interaction", "drush/drush:*"},
+		[]string{wd, "require", "--no-update", "--no-interaction", "drush/drush:" + drupalDrushConstraint},
 		[]string{wd, "update", "--with-all-dependencies", "--no-interaction", "drush/drush"})
 }
 
@@ -292,4 +317,76 @@ func TestDrupalContribSyncConvergesAfterResumingWithNewInputs(t *testing.T) {
 	if record := loadContribSyncRecord(contribMarker(f)); record.Require["acme/new"] != "^1" {
 		t.Fatalf("resumed sync did not record the new requirement: %+v", record)
 	}
+}
+
+func assertContribDrushStability(t *testing.T, f *scaffoldFixture, wantDev bool) {
+	t.Helper()
+	manifest := readFakeJSON(filepath.Join(f.appRoot, "composer.json"))
+	_, hasMin := manifest["minimum-stability"]
+	_, hasPrefer := manifest["prefer-stable"]
+	if wantDev {
+		if manifest["minimum-stability"] != "dev" || manifest["prefer-stable"] != true {
+			t.Fatalf("Drupal 12 site missing stability flags: %v", manifest)
+		}
+		return
+	}
+	if hasMin || hasPrefer {
+		t.Fatalf("Drupal 10/11 site should not set stability flags: %v", manifest)
+	}
+}
+
+func TestDrupalContribSyncUsesDrush14DevForDrupal12(t *testing.T) {
+	f := newContribFixture(t)
+	contribTestMount(t, f, "module", "example", "type: module\n")
+	if code := f.run(t, contribSyncCommand, "module", "example", "^12"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	stage := filepath.Join(f.appRoot, ".lando-scaffold", "drupal-contrib-sync")
+	assertContribCalls(t, f,
+		[]string{"create-project", "--no-install", "--no-scripts", "--no-interaction", "drupal/recommended-project:^12", stage},
+		[]string{"--working-dir=" + stage, "require", "--no-update", "--no-interaction", "drupal/core-composer-scaffold:^12", "drupal/core-project-message:^12", "drupal/core-recommended:^12", "drush/drush:" + contribDrushDrupal12Constraint},
+		[]string{"--working-dir=" + stage, "require", "--dev", "--no-update", "--no-interaction", "drupal/coder:*", "drupal/core-dev:^12"},
+		[]string{"--working-dir=" + stage, "update", "--no-install", "--no-scripts", "--no-plugins", "--no-interaction"},
+		[]string{"install", "--no-interaction"})
+	site, err := readContribComposer(f.appRoot)
+	if err != nil || site.Require["drush/drush"] != contribDrushDrupal12Constraint {
+		t.Fatalf("Drupal 12 Drush = %q (%v)", site.Require["drush/drush"], err)
+	}
+	assertContribDrushStability(t, f, true)
+	if record := loadContribSyncRecord(contribMarker(f)); record.Require["drush/drush"] != contribDrushDrupal12Constraint {
+		t.Fatalf("record Drush = %q", record.Require["drush/drush"])
+	}
+}
+
+func TestDrupalContribSyncLeavesStabilityOnDrupal11(t *testing.T) {
+	f, _ := completedContrib(t, `{}`)
+	assertContribDrushStability(t, f, false)
+	site, err := readContribComposer(f.appRoot)
+	if err != nil || site.Require["drush/drush"] != drupalDrushConstraint {
+		t.Fatalf("Drupal 11 Drush = %q (%v)", site.Require["drush/drush"], err)
+	}
+}
+
+func TestDrupalContribSyncSetsDevStabilityWhenSwitchingToDrupal12(t *testing.T) {
+	f, _ := completedContrib(t, `{}`)
+	assertContribDrushStability(t, f, false)
+	runContribSync(t, f, "^12")
+	site, err := readContribComposer(f.appRoot)
+	if err != nil || site.Require["drush/drush"] != contribDrushDrupal12Constraint {
+		t.Fatalf("switched Drush = %q (%v)", site.Require["drush/drush"], err)
+	}
+	assertContribDrushStability(t, f, true)
+}
+
+func TestDrupalContribSyncMixed11And12KeepsDrupal11Drush(t *testing.T) {
+	f := newContribFixture(t)
+	contribTestMount(t, f, "module", "example", "type: module\n")
+	if code := f.run(t, contribSyncCommand, "module", "example", "^11 || ^12"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	site, err := readContribComposer(f.appRoot)
+	if err != nil || site.Require["drush/drush"] != drupalDrushConstraint {
+		t.Fatalf("mixed 11+12 Drush = %q (%v)", site.Require["drush/drush"], err)
+	}
+	assertContribDrushStability(t, f, false)
 }

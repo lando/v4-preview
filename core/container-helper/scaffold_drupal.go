@@ -8,6 +8,10 @@ import (
 
 var drupalMajorPattern = regexp.MustCompile(`^[0-9]+$`)
 
+// drupalDrushConstraint is the Drush range that still ships site:install on
+// Drupal 10 and 11. Drupal 12 needs Drush 15, which does not.
+const drupalDrushConstraint = "^12.5 || ^13.8"
+
 func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int {
 	if len(args) == 0 || !drupalMajorPattern.MatchString(args[0]) {
 		return reportDrupalScaffoldUsage(streams, drupalScaffoldUsage)
@@ -45,7 +49,7 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 		if err != nil {
 			return fmt.Errorf("Drupal scaffold could not prepare the Composer layout: %w", err)
 		}
-		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "require", "--no-update", "drush/drush:^12.5 || ^13.8"); err != nil {
+		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "require", "--no-update", "drush/drush:"+drupalDrushConstraint); err != nil {
 			return fmt.Errorf("Drupal scaffold could not declare Drush: %w", err)
 		}
 		if err := s.runCommand(appRoot, "composer", intent.devArgs(stage, constraint)...); err != nil {
