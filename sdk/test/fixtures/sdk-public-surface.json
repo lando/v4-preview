@@ -2322,8 +2322,7 @@
       "validationIssuesFromSchemaIssue",
       "volumesRemovedAny",
       "wholeTemplatePattern",
-      "withDefaultKey",
-      "withSchemaDeprecations"
+      "withDefaultKey"
     ],
     "./schema/services": [
       "AdminerServiceConfig",

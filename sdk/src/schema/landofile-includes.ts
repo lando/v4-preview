@@ -33,6 +33,8 @@ export const ToolingIncludeShape = Schema.Struct({
   vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)).annotate({
     description: "Literal vars applied to every included task unless the task defines its own value.",
   }),
+}).annotate({
+  description: "External tooling fragment included into a Landofile.",
 });
 export type ToolingIncludeShape = typeof ToolingIncludeShape.Type;
 
@@ -79,5 +81,7 @@ export const IncludeEntry = Schema.Union([
         'kind: "tooling" only: literal vars applied to every included task unless the task defines its own value.',
     }),
   }),
-]);
+]).annotate({
+  description: "Local or remote fragment included during Landofile composition.",
+});
 export type IncludeEntry = typeof IncludeEntry.Type;

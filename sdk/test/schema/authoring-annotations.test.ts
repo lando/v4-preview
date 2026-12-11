@@ -3,7 +3,7 @@ import * as Public from "@lando/sdk/schema";
 import { Predicate, Schema, SchemaAST } from "effect";
 import { deprecateSchema, getSchemaDeprecation } from "../../src/schema/deprecation.ts";
 import { getJsonSchema } from "../../src/schema/json-schema.ts";
-import { withSchemaDeprecations } from "../../src/schema/json-schema-deprecations.ts";
+import { getJsonSchemaWithDeprecations } from "../../src/schema/json-schema-deprecations.ts";
 import { getLayerMergeRule } from "../../src/schema/layer-merge.ts";
 import { propertyNameRecordProjection } from "../../src/schema/property-name-check.ts";
 
@@ -113,19 +113,17 @@ for (const name of Object.keys(authoringSchemas) as (keyof typeof authoringSchem
   }, 30_000);
 }
 
-test("a branch deprecation survives flattening and reordering without marking its siblings", () => {
+test("a branch deprecation survives nested union flattening without marking its siblings", () => {
   const notice = { since: "4.1.0", severity: "warn", note: "Use the replacement spelling." } as const;
   const schema = Schema.Union([
     Schema.Union([deprecateSchema(Schema.String, notice), Schema.Boolean]),
     Schema.Null,
   ]);
-  const string = { type: "string" };
-  const boolean = { type: "boolean" };
-  const nil = { type: "null" };
-  const artifact: { readonly anyOf: ReadonlyArray<Record<string, unknown>> } = {
-    anyOf: [nil, boolean, string],
-  };
-  expect(withSchemaDeprecations(schema, artifact)).toEqual({
-    anyOf: [nil, boolean, { ...string, deprecated: true, "x-deprecation": notice }],
+  expect(getJsonSchemaWithDeprecations(schema)).toMatchObject({
+    anyOf: [
+      { type: "string", deprecated: true, "x-deprecation": notice },
+      { type: "boolean" },
+      { type: "null" },
+    ],
   });
 });

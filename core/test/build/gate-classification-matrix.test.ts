@@ -68,7 +68,6 @@ describe("gate classification matrix", () => {
       Object.fromEntries([...matrix].filter(([, classification]) => classification === "semantic")),
     ).toEqual({
       "check:guide-coverage": "semantic",
-      "check:schema-compatibility": "semantic",
       "check:public-transcripts": "semantic",
       "check:boundaries": "semantic",
     });

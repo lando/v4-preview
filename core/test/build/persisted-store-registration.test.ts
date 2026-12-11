@@ -6,12 +6,12 @@ import {
   type BucketSite,
   INTERNAL_PERSISTED_STORES,
   UNREGISTERED_DURABLE_BUCKETS,
-} from "../../../scripts/schema-compatibility/internal-stores.ts";
+} from "../../../scripts/persisted-stores/internal-stores.ts";
 import {
   enumFields,
   findDurableBucketSites,
   lifecycleProblems,
-} from "../../../scripts/schema-compatibility/store-registration.ts";
+} from "../../../scripts/persisted-stores/store-registration.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const siteKey = ({ file, schema }: BucketSite): string => `${file} (schema: ${schema})`;

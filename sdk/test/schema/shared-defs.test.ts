@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { AppMountInput, EndpointInput, LogSourceInput, RouteInput, getJsonSchema } from "@lando/sdk/schema";
+import {
+  AppMountInput,
+  EndpointInput,
+  HealthcheckInput,
+  LogSourceInput,
+  RouteInput,
+  getJsonSchema,
+  getJsonSchemaWithDeprecations,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 import { pruneUnusedDefinitions } from "../../src/schema/json-schema-definitions.ts";
@@ -39,16 +47,16 @@ test.each(["MysqlServiceConfig", "PhpServiceConfig"] as const)(
     // Given
     const document = getJsonSchema(name);
     const contracts = [
-      ["healthcheck", "HealthcheckInput"],
-      ["appMount", "AppMountInput"],
+      ["healthcheck", "HealthcheckInput", HealthcheckInput],
+      ["appMount", "AppMountInput", AppMountInput],
     ] as const;
 
     // When
     const pruned = pruneUnusedDefinitions(structuredClone(document));
 
     // Then
-    for (const [field, contract] of contracts) {
-      const { $schema: _schema, $defs: _defs, ...standalone } = getJsonSchema(contract);
+    for (const [field, contract, schema] of contracts) {
+      const { $schema: _schema, $defs: _defs, ...standalone } = getJsonSchemaWithDeprecations(schema);
       expect(standalone.$ref).toBeUndefined();
       expect(document).toHaveProperty(["properties", field, "$ref"], `#/$defs/${contract}`);
       expect(document).toHaveProperty(["$defs", contract], standalone);
@@ -59,12 +67,12 @@ test.each(["MysqlServiceConfig", "PhpServiceConfig"] as const)(
 );
 
 test.each([
-  ["MysqlServiceConfig", "routes", "RouteInput"],
-  ["PhpServiceConfig", "endpoints", "EndpointInput"],
-  ["ServiceConfigInput", "logs", "LogSourceInput"],
-] as const)("%s shares its %s item contract", (name, field, contract) => {
+  ["MysqlServiceConfig", "routes", "RouteInput", RouteInput],
+  ["PhpServiceConfig", "endpoints", "EndpointInput", EndpointInput],
+  ["ServiceConfigInput", "logs", "LogSourceInput", LogSourceInput],
+] as const)("%s shares its %s item contract", (name, field, contract, schema) => {
   // Given
-  const { $schema: _schema, $defs: _defs, ...standalone } = getJsonSchema(contract);
+  const { $schema: _schema, $defs: _defs, ...standalone } = getJsonSchemaWithDeprecations(schema);
   // When
   const document = getJsonSchema(name);
   // Then

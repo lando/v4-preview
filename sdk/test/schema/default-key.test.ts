@@ -90,7 +90,7 @@ test("omitted subscriber options publish the same defaults used at decode", () =
     module: "./subscriber.ts",
   });
   expect(decoded).toMatchObject({ priority: 500, abortOnError: false });
-  expect(getJsonSchema("SubscriberManifestEntry")).toMatchObject({
+  expect(getJsonSchemaWithDeprecations(SubscriberManifestEntry)).toMatchObject({
     properties: {
       priority: { allOf: [{ default: 500, description: expect.any(String) }] },
       abortOnError: { allOf: [{ default: false, description: expect.any(String) }] },

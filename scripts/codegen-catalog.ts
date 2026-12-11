@@ -162,26 +162,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Bake the runtime catalog before command modules import the bootstrap layers.
-    dependsOn: ["author-dependency-worker"],
-    id: "schema-deprecations",
-    ownership: "derived",
-    script: "build-schema-deprecations.ts",
-    workspace: "repo",
-  },
-  {
     id: "command-registry-manifest",
     ownership: "derived",
     script: "build-command-registry-manifest.ts",
     workspace: "core",
     // Imports the command graph, including doctor's host-proxy allowlist check, which reads the generated allowlist.
-    dependsOn: [
-      "setup-plugin-flags",
-      "mcp-allowlist",
-      "schema-deprecations",
-      "bundled-command-descriptors",
-      "host-proxy-allowlist",
-    ],
+    dependsOn: ["setup-plugin-flags", "mcp-allowlist", "bundled-command-descriptors", "host-proxy-allowlist"],
   },
   {
     id: "compiled-decoders",
@@ -203,14 +189,6 @@ export const CODEGEN_CATALOG = [
       "host-proxy-allowlist",
       "command-registry-manifest",
     ],
-  },
-  {
-    id: "persisted-schema-snapshot",
-    ownership: "derived",
-    script: "build-persisted-schema-snapshot.ts",
-    workspace: "repo",
-    // Imports the container-runtime persisted stores, which reach the generated provider images.
-    dependsOn: ["provider-images"],
   },
   {
     id: "command-reference",

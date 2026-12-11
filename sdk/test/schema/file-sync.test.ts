@@ -9,7 +9,7 @@ import {
   FileSyncSessionSpec,
   FileSyncSetupOptions,
   ServiceName,
-  getJsonSchema,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
 import { JsonSchema, Result, Schema } from "effect";
 
@@ -80,7 +80,7 @@ describe("FileSyncEngineCapabilities", () => {
   test("produces stable JSON Schema output for the snapshot gate", () => {
     const jsonSchema = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(FileSyncEngineCapabilities));
     expect(jsonSchema).toBeDefined();
-    const fromRegistry = getJsonSchema("FileSyncEngineCapabilities");
+    const fromRegistry = getJsonSchemaWithDeprecations(FileSyncEngineCapabilities);
     expect(fromRegistry).toBeDefined();
     if (typeof fromRegistry !== "object" || fromRegistry === null || !("$schema" in fromRegistry)) {
       throw new Error("missing FileSyncEngineCapabilities schema");
@@ -159,7 +159,7 @@ describe("FileSyncSessionSpec", () => {
   });
 
   test("produces stable JSON Schema output for the snapshot gate", () => {
-    const fromRegistry = getJsonSchema("FileSyncSessionSpec");
+    const fromRegistry = getJsonSchemaWithDeprecations(FileSyncSessionSpec);
     expect(fromRegistry).toBeDefined();
     if (typeof fromRegistry !== "object" || fromRegistry === null || !("$schema" in fromRegistry)) {
       throw new Error("missing FileSyncSessionSpec schema");

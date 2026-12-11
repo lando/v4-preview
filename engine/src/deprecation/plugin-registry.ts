@@ -1,13 +1,19 @@
-import type { ContributionRef, DeprecationNotice, PluginManifest } from "@lando/sdk/schema";
+import {
+  type ContributionRef,
+  type DeprecationNotice,
+  type PluginManifest,
+  getSchemaDeprecation,
+  publicSchemaRegistry,
+} from "@lando/sdk/schema";
 import { DeprecationService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import * as AST from "effect/SchemaAST";
 import {
   SETUP_BUILTIN_FLAG_NAMES,
   findSetupFlagCollision,
   manifestSetupFlagContributions,
 } from "../plugins/setup-flags.ts";
 import { registerBuiltInContractDeprecations } from "./built-in-contracts.ts";
-import { SCHEMA_DEPRECATIONS } from "./generated/schema-deprecations.ts";
 
 type ContributionKind =
   | "serviceTypes"
@@ -102,9 +108,121 @@ const registerPluginDeprecations = Effect.fnUntraced(function* (manifests: Reado
   }
 });
 
+type SchemaDeprecationRegistration = {
+  readonly source: "schema-walk";
+  readonly kind: "schema-field";
+  readonly id: string;
+  readonly notice: DeprecationNotice;
+};
+
+const walkAstDeprecations = (
+  ast: AST.AST,
+  schemaName: string,
+  path: string,
+  visiting: Set<AST.AST>,
+  clean: WeakSet<AST.AST>,
+  emitted: Set<string>,
+  out: SchemaDeprecationRegistration[],
+): boolean => {
+  if (clean.has(ast)) return false;
+  if (visiting.has(ast)) return true;
+  visiting.add(ast);
+  const startCount = out.length;
+  let hitCycle = false;
+  const notice = getSchemaDeprecation(ast);
+  const id = `${schemaName}${path}`;
+  if (notice !== undefined && !emitted.has(id)) {
+    emitted.add(id);
+    out.push({ source: "schema-walk", kind: "schema-field", id, notice });
+  }
+  if (ast.encoding !== undefined) {
+    hitCycle =
+      walkAstDeprecations(AST.toEncoded(ast), schemaName, path, visiting, clean, emitted, out) || hitCycle;
+  }
+  switch (ast._tag) {
+    case "Objects":
+      for (const property of ast.propertySignatures) {
+        hitCycle =
+          walkAstDeprecations(
+            property.type,
+            schemaName,
+            `${path}.properties.${String(property.name)}`,
+            visiting,
+            clean,
+            emitted,
+            out,
+          ) || hitCycle;
+      }
+      for (const index of ast.indexSignatures) {
+        hitCycle =
+          walkAstDeprecations(
+            index.type,
+            schemaName,
+            `${path}.additionalProperties`,
+            visiting,
+            clean,
+            emitted,
+            out,
+          ) || hitCycle;
+      }
+      break;
+    case "Arrays":
+      ast.elements.forEach((element, index) => {
+        hitCycle =
+          walkAstDeprecations(
+            element,
+            schemaName,
+            `${path}.prefixItems[${index}]`,
+            visiting,
+            clean,
+            emitted,
+            out,
+          ) || hitCycle;
+      });
+      for (const rest of ast.rest) {
+        hitCycle =
+          walkAstDeprecations(rest, schemaName, `${path}.items`, visiting, clean, emitted, out) || hitCycle;
+      }
+      break;
+    case "Union":
+      ast.types.forEach((member, index) => {
+        hitCycle =
+          walkAstDeprecations(member, schemaName, `${path}.anyOf[${index}]`, visiting, clean, emitted, out) ||
+          hitCycle;
+      });
+      break;
+    case "Suspend":
+      hitCycle =
+        walkAstDeprecations(ast.thunk(), schemaName, path, visiting, clean, emitted, out) || hitCycle;
+      break;
+    default:
+      break;
+  }
+  visiting.delete(ast);
+  if (!hitCycle && out.length === startCount) clean.add(ast);
+  return hitCycle;
+};
+
+let cachedPublicSchemaDeprecations: ReadonlyArray<SchemaDeprecationRegistration> | undefined;
+
+export const collectPublicSchemaDeprecations = (
+  registry: Record<string, { readonly ast: AST.AST }> = publicSchemaRegistry,
+): ReadonlyArray<SchemaDeprecationRegistration> => {
+  if (registry === publicSchemaRegistry && cachedPublicSchemaDeprecations !== undefined) {
+    return cachedPublicSchemaDeprecations;
+  }
+  const clean = new WeakSet<AST.AST>();
+  const entries: SchemaDeprecationRegistration[] = [];
+  for (const [schemaName, schema] of Object.entries(registry)) {
+    walkAstDeprecations(schema.ast, schemaName, "$", new Set(), clean, new Set(), entries);
+  }
+  if (registry === publicSchemaRegistry) cachedPublicSchemaDeprecations = entries;
+  return entries;
+};
+
 const registerSchemaDeprecations = Effect.gen(function* () {
   const deprecations = yield* DeprecationService;
-  for (const entry of SCHEMA_DEPRECATIONS) {
+  for (const entry of collectPublicSchemaDeprecations()) {
     yield* deprecations.register(entry.source, entry.kind, entry.id, entry.notice);
   }
 });

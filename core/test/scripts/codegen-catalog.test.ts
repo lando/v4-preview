@@ -137,19 +137,12 @@ const expectedCatalogRows = [
     ["setup-plugin-flags", "mcp-allowlist"],
   ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
-  ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["author-dependency-worker"]],
   [
     "command-registry-manifest",
     "derived",
     "build-command-registry-manifest.ts",
     "core",
-    [
-      "setup-plugin-flags",
-      "mcp-allowlist",
-      "schema-deprecations",
-      "bundled-command-descriptors",
-      "host-proxy-allowlist",
-    ],
+    ["setup-plugin-flags", "mcp-allowlist", "bundled-command-descriptors", "host-proxy-allowlist"],
   ],
   ["compiled-decoders", "derived", "build-compiled-decoders.ts", "repo"],
   [
@@ -167,7 +160,6 @@ const expectedCatalogRows = [
       "command-registry-manifest",
     ],
   ],
-  ["persisted-schema-snapshot", "derived", "build-persisted-schema-snapshot.ts", "repo", ["provider-images"]],
   [
     "command-reference",
     "derived",
@@ -432,7 +424,6 @@ describe("codegen catalog", () => {
     expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("command-registry-manifest"));
     expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("build-guide-scenarios"));
     expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("mutagen-versions"));
-    expect(waveOf("schema-deprecations")).toBeLessThan(waveOf("command-registry-manifest"));
     // The manifest builder imports the command graph, which reads the generated host-proxy allowlist.
     expect(waveOf("host-proxy-allowlist")).toBeLessThan(waveOf("command-registry-manifest"));
     // Dependency-free entries join the wave after the foundation instead of sharing wave 0.

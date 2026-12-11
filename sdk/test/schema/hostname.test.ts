@@ -9,7 +9,7 @@ import {
   RoutePlan,
   ServiceName,
   certificateNameForHostname,
-  getJsonSchema,
+  getJsonSchemaWithDeprecations,
   hostnameMatchesRoute,
   isWildcardHostname,
   routeHostnameMatchSource,
@@ -237,19 +237,22 @@ test.each(["/", "/api", "/a:b", "/a%20b", "", "api", "/a b", "/api\n", "/a?b", "
   },
 );
 
-test.each(["RouteHostname", "DomainName", "RoutePathPrefix", "HostAliasName", "CertificateName"] as const)(
-  "publishes %s pattern",
-  (name) => {
-    // Given / When
-    const json = getJsonSchema(name);
-    // Then
-    expect(JSON.stringify(json)).toMatch(/"pattern":|"format":|"anyOf":/);
-  },
-);
+test.each([
+  ["RouteHostname", RouteHostname],
+  ["DomainName", DomainName],
+  ["RoutePathPrefix", RoutePathPrefix],
+  ["HostAliasName", HostAliasName],
+  ["CertificateName", CertificateName],
+] as const)("publishes %s pattern", (_name, schema) => {
+  // Given / When
+  const json = getJsonSchemaWithDeprecations(schema);
+  // Then
+  expect(JSON.stringify(json)).toMatch(/"pattern":|"format":|"anyOf":/);
+});
 
 test("RoutePlan published JSON Schema keeps object properties", () => {
   // Given / When
-  const json = getJsonSchema("RoutePlan");
+  const json = getJsonSchemaWithDeprecations(RoutePlan);
   // Then
   expect(json.type).toBe("object");
   expect(json.properties).toMatchObject({

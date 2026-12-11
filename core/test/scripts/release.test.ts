@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { UpdateManifestSchema } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { buildUpdateManifest, updateChannelForReleaseVersion } from "../../../scripts/build-update-manifest";
-import { checkDeprecationReleaseGate } from "../../../scripts/check-deprecations";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms";
 import {
   isPlaceholderCoreVersion,
@@ -23,8 +22,6 @@ import { generateReleaseSboms } from "../../../scripts/release-sbom";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
 
 type ReleaseStage = (typeof RELEASE_STAGES)[number];
-
-const passingDeprecationGate = async () => ({ ok: true as const, offenders: [] });
 
 const passingManifestGate = async () => ({ ok: true as const, violations: [] });
 
@@ -110,7 +107,6 @@ describe("release orchestrator", () => {
     };
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       env: localRehearsalEnv,
@@ -219,7 +215,6 @@ describe("release orchestrator", () => {
     const release = runRelease({
       throughStage: "2-container-helper",
       env: {},
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       runner: {
         spawn: async ({ stageId }) => {
@@ -246,7 +241,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "all",
         env: localRehearsalEnv,
@@ -284,7 +278,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: async () => ({
           ok: false,
           violations: [{ key: "linux-x64", message: "sizeBytes must be a positive integer, got 0" }],
@@ -315,7 +308,6 @@ describe("release orchestrator", () => {
     const observed: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       // Intentionally no manifestGate override: exercise the real default gate.
       target: "all",
       throughStage: "3-typecheck",
@@ -340,7 +332,6 @@ describe("release orchestrator", () => {
     const shellStages: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "12-manifest",
@@ -383,7 +374,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "6-schema-artifacts",
@@ -410,7 +400,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "6-schema-artifacts",
@@ -435,7 +424,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "8-compile",
@@ -460,7 +448,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       env: localRehearsalEnv,
@@ -597,7 +584,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       env: localRehearsalEnv,
@@ -643,7 +629,6 @@ describe("release orchestrator", () => {
   test("non-local release fails closed for missing platform signing credentials", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -671,7 +656,6 @@ describe("release orchestrator", () => {
     const windowsCommands: Array<ReadonlyArray<string>> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -686,7 +670,6 @@ describe("release orchestrator", () => {
     });
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -709,7 +692,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -760,7 +742,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -811,7 +792,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -841,7 +821,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "11-notarize",
@@ -873,7 +852,6 @@ describe("release orchestrator", () => {
   test("wraps macOS signing command failures in tagged release errors", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -897,7 +875,6 @@ describe("release orchestrator", () => {
   test("non-local release fails closed when provenance credentials are missing", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "13-provenance-sbom",
@@ -926,7 +903,6 @@ describe("release orchestrator", () => {
     ]) {
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -950,7 +926,6 @@ describe("release orchestrator", () => {
       const shellStages: Array<{ stageId: string; script: string }> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "12-manifest",
@@ -986,7 +961,6 @@ describe("release orchestrator", () => {
       const shellStages: Array<{ stageId: string; script: string }> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "12-manifest",
@@ -1089,7 +1063,6 @@ describe("release orchestrator", () => {
       const provenanceCommands: Array<ReadonlyArray<string>> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "all",
         throughStage: "13-provenance-sbom",
@@ -1150,7 +1123,6 @@ describe("release orchestrator", () => {
       const spawnStages: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1183,7 +1155,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1363,7 +1334,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1398,7 +1368,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1437,7 +1406,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1483,7 +1451,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1570,7 +1537,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1975,7 +1941,6 @@ describe("release orchestrator", () => {
       const logs: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "12-manifest",
@@ -2041,7 +2006,6 @@ describe("release orchestrator", () => {
       const signedBinaries: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2066,7 +2030,6 @@ describe("release orchestrator", () => {
       const signedBinaries: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2091,7 +2054,6 @@ describe("release orchestrator", () => {
       const signingCommands: Array<ReadonlyArray<string>> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2134,7 +2096,6 @@ describe("release orchestrator", () => {
     test("maps signtool and cosign failures to the signing stage", async () => {
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "10-sign",
@@ -2185,7 +2146,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "14-publish",
@@ -2208,7 +2168,6 @@ describe("release orchestrator", () => {
     ).toBe(false);
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "14-publish",
@@ -2227,7 +2186,6 @@ describe("release orchestrator", () => {
     );
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "14-publish",
@@ -2595,7 +2553,6 @@ describe("release orchestrator", () => {
 
       // When: the orchestrator reaches Windows compilation.
       const failure = await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "8-compile",
@@ -2707,7 +2664,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2757,7 +2713,6 @@ describe("release orchestrator", () => {
     let now = 0;
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2810,7 +2765,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2838,7 +2792,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2870,7 +2823,6 @@ describe("release orchestrator", () => {
   test("compile stage reports duration and fails the linux-x64 cold-build budget", async () => {
     let now = 0;
     const failure = await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2908,7 +2860,6 @@ describe("release orchestrator", () => {
     let now = 0;
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -2931,149 +2882,5 @@ describe("release orchestrator", () => {
     expect(compileDurationIndex).toBeGreaterThanOrEqual(0);
     expect(signingSkipIndex).toBeGreaterThan(compileDurationIndex);
     expect(notarizeSkipIndex).toBeGreaterThan(compileDurationIndex);
-  });
-
-  describe("deprecation gate", () => {
-    test("runs the deprecation gate after codegen and before type-check", async () => {
-      const events: Array<string> = [];
-
-      await runRelease({
-        target: "all",
-        env: localRehearsalEnv,
-        deprecationGate: async () => {
-          events.push("deprecation-gate");
-          return { ok: true, offenders: [] };
-        },
-        runner: {
-          spawn: async ({ stageId }) => {
-            events.push(stageId);
-          },
-          shell: async ({ stageId }) => {
-            events.push(stageId);
-          },
-        },
-        logger: () => {},
-      });
-
-      const codegenIndex = events.indexOf("1-codegen");
-      const gateIndex = events.indexOf("deprecation-gate");
-      const helperIndex = events.indexOf("2-container-helper");
-      const typecheckIndex = events.indexOf("3-typecheck");
-      expect(codegenIndex).toBeGreaterThanOrEqual(0);
-      expect(gateIndex).toBe(codegenIndex + 1);
-      expect(helperIndex).toBe(gateIndex + 1);
-      expect(typecheckIndex).toBe(helperIndex + 1);
-    });
-
-    test("blocks the release when a deprecation removeIn has arrived (synthetic fixture)", async () => {
-      await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(
-          root,
-          "sdk/src/public.ts",
-          `
-            import { Effect } from "effect";
-            import { markDeprecated } from "@lando/sdk/services";
-            const staleNotice = { since: "4.1.0", removeIn: "5.0.0", note: "Use newApi instead." };
-            /** @deprecated Deprecated since 4.1.0; remove in 5.0.0. Use newApi instead. */
-            export const staleApi = markDeprecated(staleNotice, "staleApi", () => Effect.succeed("ok"));
-          `,
-        );
-
-        const failure = await runRelease({
-          target: "all",
-          throughStage: "3-typecheck",
-          env: {},
-          deprecationGate: ({ env }) =>
-            checkDeprecationReleaseGate({
-              root,
-              targetRelease: "5.0.0",
-              releasedOrPending: ["4.1.0", "4.2.0", "5.0.0", "5.1.0"],
-              env,
-            }),
-          runner: {
-            spawn: async () => {},
-            shell: async () => {},
-          },
-          logger: () => {},
-        }).then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-
-        expect(failure).toMatchObject({ _tag: "ReleaseStageError", stageId: "deprecation-gate" });
-        const cause = (failure as { cause: Error }).cause;
-        expect(cause).toBeInstanceOf(Error);
-        const message = cause.message;
-        expect(message).toContain("staleApi");
-        expect(message).toContain("sdk/src/public.ts");
-        expect(message).toContain("removeIn=5.0.0");
-        expect(message).toContain("Remove staleApi before releasing 5.0.0");
-      });
-    });
-
-    test("formats each blocked surface with file, removeIn, and the removal action", async () => {
-      const failure = await runRelease({
-        target: "all",
-        throughStage: "3-typecheck",
-        env: {},
-        deprecationGate: async () => ({
-          ok: false,
-          offenders: [
-            {
-              file: "/tmp/example/sdk/src/public.ts",
-              line: 7,
-              exportName: "staleApi",
-              reason: "DeprecationStaleError: surface is still present at removeIn 5.0.0",
-              removeIn: "5.0.0",
-              expectedAction: "Remove staleApi before releasing 5.0.0; its removeIn (5.0.0) has arrived.",
-            },
-          ],
-        }),
-        runner: {
-          spawn: async () => {},
-          shell: async () => {},
-        },
-        logger: () => {},
-      }).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-
-      expect(failure).toMatchObject({
-        _tag: "ReleaseStageError",
-        stageId: "deprecation-gate",
-        artifactFamily: "binary+library",
-        commandSummary: "bun run scripts/check-deprecations.ts",
-      });
-      const message = (failure as { cause: Error }).cause.message;
-      expect(message).toContain("staleApi");
-      expect(message).toContain("public.ts:7");
-      expect(message).toContain("removeIn=5.0.0");
-      expect(message).toContain("Remove staleApi before releasing 5.0.0; its removeIn (5.0.0) has arrived.");
-    });
-
-    test("runs the same deprecation gate in local rehearsal and CI release mode", async () => {
-      const calls: Array<boolean> = [];
-      const recordingGate = (localRehearsal: boolean) => async () => {
-        calls.push(localRehearsal);
-        return { ok: true as const, offenders: [] };
-      };
-
-      for (const local of [true, false]) {
-        await runRelease({
-          target: "all",
-          throughStage: "3-typecheck",
-          env: local ? { LOCAL_REHEARSAL: "1" } : {},
-          deprecationGate: recordingGate(local),
-          runner: {
-            spawn: async () => {},
-            shell: async () => {},
-          },
-          logger: () => {},
-        });
-      }
-
-      expect(calls).toEqual([true, false]);
-    });
   });
 });

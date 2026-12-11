@@ -504,10 +504,10 @@ export const TEST_PRESETS = [
     ignore: ["**/*.integration.test.ts"],
     paths: [
       "sdk/test/schema/",
-      "core/test/build/x-extension-*.test.ts",
+      "core/test/build/x-extension-keys.test.ts",
       "core/test/build/schema-snapshot.test.ts",
-      "core/test/build/schema-compatibility*.test.ts",
-      "scripts/schema-compatibility/",
+      "core/test/build/persisted-store-registration.test.ts",
+      "core/test/build/persisted-store-roundtrip.test.ts",
     ],
   },
   {

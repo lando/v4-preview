@@ -24,6 +24,8 @@ export const ToolingFlagShape = Schema.Struct({
     description: "Value used when the caller omits this flag.",
   }),
   deprecated: Schema.optionalKey(DeprecationNotice),
+}).annotate({
+  description: "Named flag accepted by a tooling task or script.",
 });
 export type ToolingFlagShape = typeof ToolingFlagShape.Type;
 
@@ -47,6 +49,8 @@ export const ToolingArgShape = Schema.Struct({
     description: "Value used when the caller omits this positional argument.",
   }),
   deprecated: Schema.optionalKey(DeprecationNotice),
+}).annotate({
+  description: "Named positional argument accepted by a tooling task or script.",
 });
 export type ToolingArgShape = typeof ToolingArgShape.Type;
 

@@ -233,7 +233,9 @@ export const LandoEvent = Schema.Union([
   CodeSnippetEvent,
   DiffRenderEvent,
   MarkdownBlockEvent,
-]);
+]).annotate({
+  description: "Discriminated union of all structured lifecycle, progress, and renderer events.",
+});
 export type LandoEvent = typeof LandoEvent.Type;
 
 export const SubscriberPriority = {

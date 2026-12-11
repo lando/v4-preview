@@ -4,7 +4,9 @@ import { Glob } from "bun";
 
 import { ALL_PACKAGE_SOURCE_ROOTS } from "../boundary/workspace-roots.ts";
 import type { LifecycleDeclaration, StoreLifecycle } from "./internal-stores.ts";
-import { type JsonValue, isJsonObject } from "./model.ts";
+
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A durable `StateStore.open` / `PluginStateStore.open` bucket spec written in shipped source. */
 export interface DurableBucketSite {
@@ -85,7 +87,7 @@ export const enumFields = (document: unknown): ReadonlyMap<string, ReadonlySet<s
     const ref = decodeURIComponent(node.$ref.replace(/^#\/\$defs\//u, ""));
     return { node: defs[ref] ?? null, ref };
   };
-  const members = (node: unknown): ReadonlyArray<JsonValue> =>
+  const members = (node: unknown): ReadonlyArray<unknown> =>
     isJsonObject(node)
       ? (["anyOf", "oneOf", "allOf"] as const).flatMap((key) => {
           const value = node[key];
