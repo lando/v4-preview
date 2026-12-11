@@ -246,7 +246,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     readonly volumeBaseline?: AppPlan;
     readonly disabledIds?: ReadonlySet<string>;
     readonly shrinkRecord?: boolean;
-    readonly atomic?: boolean;
+    readonly bindings?: ReadonlyArray<readonly [string, string]>;
     readonly routeExcludedIds?: ReadonlySet<string>;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
     readonly beforeApply?: Effect.Effect<void, BeforeE, BeforeR>;
@@ -268,9 +268,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   >[number][] = [];
 
   const outcomes = yield* Effect.forEach(
-    apply.replacement === undefined && apply.atomic !== true
-      ? serviceGroups(apply.services)
-      : [apply.services],
+    apply.replacement === undefined ? serviceGroups(apply.services, apply.bindings) : [apply.services],
     (group) =>
       Effect.gen(function* () {
         const names = group.map((s) => s.name);
@@ -417,7 +415,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           providerCapabilities: provider.capabilities,
         });
         const disabledIds = new Set(resolution.entries.filter((e) => !e.enabled).map((e) => e.id));
-        const { finalSelected, removeIdle, dropIds, atomic } = yield* reconcileSelectedGlobalSiblings({
+        const { finalSelected, removeIdle, dropIds, bindings } = yield* reconcileSelectedGlobalSiblings({
           provider,
           desired: loaded.plan,
           prior,
@@ -468,7 +466,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
             ...(replacement === undefined ? {} : { replacement }),
             ...(options.preparedOverlays === undefined ? {} : { preparedOverlays: options.preparedOverlays }),
             ...recordedPlanOptions,
-            ...(atomic ? { atomic: true } : {}),
+            ...(bindings.length === 0 ? {} : { bindings }),
             routeExcludedIds: disabledIds,
             beforeApply,
             options: {

@@ -131,20 +131,32 @@ export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
 /** Partition global services into connected dependency components so independent services isolate failures. */
 export const serviceGroups = (
   services: ReadonlyArray<ServicePlan>,
+  bindings: ReadonlyArray<readonly [string, string]> = [],
 ): ReadonlyArray<ReadonlyArray<ServicePlan>> => {
   const byName = new Map(services.map((service) => [service.name, service]));
+  const bound = new Map<string, Set<string>>();
+  for (const [left, right] of bindings) {
+    if (left === right) continue;
+    const leftSet = bound.get(left) ?? new Set<string>();
+    leftSet.add(right);
+    bound.set(left, leftSet);
+    const rightSet = bound.get(right) ?? new Set<string>();
+    rightSet.add(left);
+    bound.set(right, rightSet);
+  }
   const remaining = new Set(services.map((service) => service.name));
   const groups: Array<ReadonlyArray<ServicePlan>> = [];
   for (const service of services) {
     if (!remaining.has(service.name)) continue;
     const members = new Set([service.name]);
+    remaining.delete(service.name);
     for (const name of members) {
       for (const candidate of services) {
         if (!remaining.has(candidate.name)) continue;
         if (
-          candidate.name === name ||
           candidate.dependsOn.some((dep) => dep.service === name) ||
-          byName.get(name)?.dependsOn.some((dep) => dep.service === candidate.name)
+          byName.get(name)?.dependsOn.some((dep) => dep.service === candidate.name) ||
+          bound.get(String(name))?.has(String(candidate.name))
         ) {
           members.add(candidate.name);
           remaining.delete(candidate.name);

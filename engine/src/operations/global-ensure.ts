@@ -291,11 +291,72 @@ const globalNetworkingSignature = (plan: AppPlan): string =>
       .sort(),
   });
 
+const chainBindings = (ids: ReadonlyArray<string>): Array<readonly [string, string]> => {
+  const pairs: Array<readonly [string, string]> = [];
+  for (let i = 1; i < ids.length; i++) {
+    const prev = ids[i - 1];
+    const curr = ids[i];
+    if (prev !== undefined && curr !== undefined) pairs.push([prev, curr]);
+  }
+  return pairs;
+};
+
+const changedNetworkBindings = (
+  prior: AppPlan,
+  desired: AppPlan,
+  selected: ReadonlySet<string>,
+): Array<readonly [string, string]> => {
+  const bindings: Array<readonly [string, string]> = [];
+  if (prior.networking?.perAppBridge?.name !== desired.networking?.perAppBridge?.name) {
+    const aliasMembers = [
+      ...new Set([
+        ...Object.keys(prior.networking?.perAppBridge?.aliases ?? {}),
+        ...Object.keys(desired.networking?.perAppBridge?.aliases ?? {}),
+      ]),
+    ].filter((id) => selected.has(id));
+    const bridgeMembers = (aliasMembers.length > 0 ? aliasMembers : [...selected]).sort();
+    bindings.push(...chainBindings(bridgeMembers));
+  }
+  if (prior.networking?.sharedNetworkMembership?.name !== desired.networking?.sharedNetworkMembership?.name) {
+    const sharedMembers = [
+      ...new Set([
+        ...Object.keys(prior.networking?.sharedNetworkMembership?.aliases ?? {}),
+        ...Object.keys(desired.networking?.sharedNetworkMembership?.aliases ?? {}),
+      ]),
+    ]
+      .filter((id) => selected.has(id))
+      .sort();
+    bindings.push(...chainBindings(sharedMembers));
+  }
+  const priorAuthored = new Map(
+    (prior.networking?.authoredNetworks ?? []).map((n) => [
+      n.name,
+      `${n.driver ?? ""}:${n.external ? "1" : "0"}`,
+    ]),
+  );
+  const desiredAuthored = new Map((desired.networking?.authoredNetworks ?? []).map((n) => [n.name, n]));
+  const allAuthoredNames = new Set([...priorAuthored.keys(), ...desiredAuthored.keys()]);
+  for (const name of allAuthoredNames) {
+    const next = desiredAuthored.get(name);
+    const nextSig = next === undefined ? undefined : `${next.driver ?? ""}:${next.external ? "1" : "0"}`;
+    if (priorAuthored.get(name) === nextSig) continue;
+    const priorNet = (prior.networking?.authoredNetworks ?? []).find((n) => n.name === name);
+    const members = [
+      ...new Set([...Object.keys(priorNet?.members ?? {}), ...Object.keys(next?.members ?? {})]),
+    ]
+      .filter((id) => selected.has(id))
+      .sort();
+    bindings.push(...chainBindings(members));
+  }
+  return bindings;
+};
+
 /**
- * Reconcile unselected global siblings when a slug migration, bridge/network shift, or route
- * hostname collision occurs: running siblings migrate into `finalSelected`, while stopped/idle
- * or absent siblings are never woken and instead scheduled for cleanup and removal from the
- * recorded plan.
+ * Reconcile unselected global siblings when a slug migration, bridge/network shift, route
+ * hostname collision, or missing applied-state recovery occurs: running siblings migrate into
+ * `finalSelected`, stopped/idle siblings are never woken (and cleaned up on network/route
+ * conflicts), and `bindings` couples only the services that actually conflict or share a changed
+ * network so unrelated groups remain isolated.
  */
 export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSelectedSiblings")(
   function* (input: {
@@ -310,25 +371,41 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
     const { provider, desired, prior, replacement, selectedIds, disabledIds, closeSelection } = input;
     const networkingChanged =
       prior !== undefined && globalNetworkingSignature(prior) !== globalNetworkingSignature(desired);
+    const missingPriorPartial =
+      prior === undefined &&
+      replacement === undefined &&
+      selectedIds.size < Object.keys(desired.services).length;
+    const conflictingRoutePairs: Array<readonly [string, string]> = [];
     const conflictingRouteOwners = new Set<string>();
     if (prior !== undefined) {
-      const selectedHostnames = new Set(
-        desired.routes.filter((r) => selectedIds.has(String(r.service))).map((r) => r.hostname),
-      );
+      const claimantsByHost = new Map<string, Set<string>>();
+      for (const route of desired.routes) {
+        const claimant = String(route.service);
+        if (!selectedIds.has(claimant)) continue;
+        const set = claimantsByHost.get(route.hostname) ?? new Set<string>();
+        set.add(claimant);
+        claimantsByHost.set(route.hostname, set);
+      }
       for (const route of prior.routes) {
         const owner = String(route.service);
-        if (selectedHostnames.has(route.hostname) && !selectedIds.has(owner)) {
-          conflictingRouteOwners.add(owner);
-        }
+        const claimants = claimantsByHost.get(route.hostname);
+        if (claimants === undefined || selectedIds.has(owner)) continue;
+        conflictingRouteOwners.add(owner);
+        for (const claimant of claimants) conflictingRoutePairs.push([owner, claimant]);
       }
     }
 
-    if (replacement === undefined && !networkingChanged && conflictingRouteOwners.size === 0) {
+    if (
+      replacement === undefined &&
+      !networkingChanged &&
+      conflictingRouteOwners.size === 0 &&
+      !missingPriorPartial
+    ) {
       return {
         finalSelected: closeSelection(selectedIds),
         removeIdle: [] as ReadonlyArray<ServiceRuntimeInfo>,
         dropIds: new Set<string>(),
-        atomic: false,
+        bindings: [] as ReadonlyArray<readonly [string, string]>,
       };
     }
 
@@ -357,6 +434,10 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
       for (const id of ownedByService.keys()) {
         if (!selectedIds.has(id)) candidateIds.add(id);
       }
+    } else if (missingPriorPartial) {
+      for (const id of ownedByService.keys()) {
+        if (!selectedIds.has(id)) candidateIds.add(id);
+      }
     } else {
       for (const id of conflictingRouteOwners) {
         if (!selectedIds.has(id)) candidateIds.add(id);
@@ -374,7 +455,7 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
       const enabledInDesired = Object.hasOwn(desired.services, id) && !disabledIds.has(id);
       if (enabledInDesired && (active || (replacement !== undefined && !explicitlyStopped))) {
         joinedIds.add(id);
-      } else {
+      } else if (!missingPriorPartial) {
         dropIds.add(id);
         if (replacement === undefined && rows.length > 0) {
           idleById.set(id, rows);
@@ -390,7 +471,16 @@ export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSel
     }
     for (const rows of idleById.values()) removeIdle.push(...rows);
 
-    return { finalSelected, removeIdle, dropIds, atomic: true };
+    const bindings: Array<readonly [string, string]> = [
+      ...conflictingRoutePairs.filter(
+        ([owner, claimant]) => finalSelected.has(owner) && finalSelected.has(claimant),
+      ),
+      ...(prior !== undefined && networkingChanged
+        ? changedNetworkBindings(prior, desired, finalSelected)
+        : []),
+    ];
+
+    return { finalSelected, removeIdle, dropIds, bindings };
   },
 );
 
