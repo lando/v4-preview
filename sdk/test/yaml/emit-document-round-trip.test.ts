@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
-import { YamlEmitError, emitYamlDocument } from "@lando/sdk/yaml";
-import { Arbitrary, Effect, Schema } from "effect";
+import {
+  PLAIN_YAML_POLICY,
+  YamlEmitError,
+  emitYamlDocument,
+  readYamlDocument,
+  yamlDocumentValue,
+} from "@lando/sdk/yaml";
+import { Arbitrary, Schema } from "effect";
 import { parse } from "yaml";
+import { checkProperty } from "../../../test/property.ts";
+import { yamlKey, yamlText } from "./property-inputs.ts";
 
 test("emitYamlDocument preserves YAML 1.1 strings, numbers, and oversized mapping keys", () => {
   const plain = "A".repeat(1025);
@@ -142,18 +150,8 @@ test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 +
   },
 );
 
-test("emitYamlDocument round-trips generated finite JSON documents across YAML readers", async () => {
+test("emitYamlDocument round-trips generated finite JSON documents across YAML readers", () => {
   type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
-  const fragment = Arbitrary.schema(
-    Schema.Literals([...yamlRoundTripCorpus, "<<", "__proto__", "日本", ..."é🌿\0\u0085\u2028\u2029"]),
-  );
-  const ordinary = Arbitrary.schema(Schema.String).pipe(Arbitrary.map((value) => value.toWellFormed()));
-  const adversarial = Arbitrary.array(fragment, { maxLength: 5 }).pipe(
-    Arbitrary.map((parts) => parts.join("")),
-  );
-  const string = Arbitrary.schema(Schema.Boolean).pipe(
-    Arbitrary.flatMap((special) => (special ? adversarial : ordinary)),
-  );
   const scalar = Arbitrary.schema(
     Schema.Union([
       Schema.Finite,
@@ -163,18 +161,16 @@ test("emitYamlDocument round-trips generated finite JSON documents across YAML r
     ]),
   );
   const leaf: Arbitrary.Arbitrary<Json> = Arbitrary.schema(Schema.Boolean).pipe(
-    Arbitrary.flatMap((text): Arbitrary.Arbitrary<Json> => (text ? string : scalar)),
+    Arbitrary.flatMap((text): Arbitrary.Arbitrary<Json> => (text ? yamlText : scalar)),
   );
   const tree = (depth: number): Arbitrary.Arbitrary<Json> => {
     if (depth === 0) return leaf;
     const child = tree(depth - 1);
     const array = Arbitrary.array(child, { maxLength: 4 });
-    const object = Arbitrary.array(Arbitrary.all([string, child]), { maxLength: 5 }).pipe(
-      Arbitrary.map((entries) => {
-        const record: Record<string, Json> = Object.create(null);
-        for (const [key, value] of entries) record[key] = value;
-        return record;
-      }),
+    const object = Arbitrary.array(Arbitrary.all([yamlKey, child]), { maxLength: 5 }).pipe(
+      Arbitrary.map((entries) =>
+        Object.fromEntries(entries.map(([{ key }, value]) => [key, value] as const)),
+      ),
     );
     const branches = { leaf, array, object };
     return Arbitrary.schema(Schema.Literals(["leaf", "array", "object"])).pipe(
@@ -185,31 +181,19 @@ test("emitYamlDocument round-trips generated finite JSON documents across YAML r
     value !== null &&
     typeof value === "object" &&
     (Object.hasOwn(value, "<<") || Object.values(value).some(hasMergeKey));
-  const result = await Effect.runPromise(
-    Arbitrary.checkEffect(
-      tree(2),
-      (value) =>
-        Effect.try({
-          try: () => {
-            const doc = emitYamlDocument(value);
-            expect(doc.endsWith("\n") && !doc.endsWith("\n\n"), "single terminal newline").toBe(true);
-            const expected = JSON.stringify(value);
-            for (const version of ["1.2", "1.1"] as const) {
-              expect(
-                JSON.stringify(parse(doc, { version, uniqueKeys: false })),
-                `YAML ${version}: ${doc}`,
-              ).toBe(expected);
-            }
-            // Bun.YAML has a known quoted merge-key limitation (#3286).
-            if (!hasMergeKey(value))
-              expect(JSON.stringify(Bun.YAML.parse(doc)), `Bun.YAML: ${doc}`).toBe(expected);
-            return true;
-          },
-          catch: (error) => (error instanceof Error ? error.message : String(error)),
-        }),
-      { seed: 2604, runs: 1500, concurrency: 1 },
-    ),
-  );
-  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
-  expect(result).toMatchObject({ runs: 1500, discards: 0 });
+  return checkProperty(tree(2), { seed: 2604, runs: 1500 }, (value) => {
+    const doc = emitYamlDocument(value);
+    expect(doc.endsWith("\n") && !doc.endsWith("\n\n"), "single terminal newline").toBe(true);
+    for (const version of ["1.2", "1.1"] as const) {
+      expect(parse(doc, { version, uniqueKeys: false }), `YAML ${version}`).toStrictEqual(value);
+    }
+    // Bun.YAML has a known quoted merge-key limitation (#3286).
+    if (!hasMergeKey(value)) expect(Bun.YAML.parse(doc), "Bun.YAML").toStrictEqual(value);
+    if (typeof value === "number") {
+      // Lando's authored YAML requires a mapping root.
+      expect(yamlDocumentValue(readYamlDocument(`value: ${doc}`, PLAIN_YAML_POLICY)), "Lando").toStrictEqual({
+        value,
+      });
+    }
+  });
 });
