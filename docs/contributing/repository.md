@@ -30,7 +30,7 @@ bun run bootstrap
 It first checks the running Bun: below the `engines.bun` floor it stops and names
 the install command for the pinned version, and a version other than the pin gets a
 warning because CI and release builds use the pin. It then installs dependencies,
-runs `bun run codegen`, builds the SDK, and restores the container helper from a
+runs `bun run codegen` (including SDK declarations), and restores the container helper from a
 per-user cache when any checkout on this machine already built it for the same
 sources. It ends with a short report, or a JSON one with
 `--json`. A `Ready` line means `bun run typecheck`, `bun test`, and
@@ -157,7 +157,7 @@ sources, and building the helper when the selected tests need it.
 
 | Command | Purpose |
 | --- | --- |
-| `bun run bootstrap` | Install dependencies, run codegen, build the SDK, and restore a cached container helper |
+| `bun run bootstrap` | Install dependencies, run codegen (including SDK declarations), and restore a cached container helper |
 | `bun run gate:pr` | Typecheck, lint, generated-output drift, test ownership, boundaries, and guide drift against `origin/main` |
 | `bun test` | Full test suite; live tests may have additional prerequisites |
 | `bun run test:unit` | Unsharded run of the CI unit file set: every `*.test.ts` outside the dedicated library, recipe, docs and nightly suites |

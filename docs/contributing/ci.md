@@ -5,7 +5,7 @@ description: Reproduce CI checks locally and inspect their failure artifacts.
 
 # CI runbook
 
-Use this runbook to reproduce a failing CI job and find its diagnostics. Run commands from the repository root with the Bun version pinned in `.bun-version`. A clean checkout or new worktree needs `bun run bootstrap`, which runs `bun install`, `bun run codegen`, and the SDK build, then restores the container helper when another checkout already built it for the same sources. Tests that compile or run the container helper need that helper; see [In-container helper](#in-container-helper) to build it.
+Use this runbook to reproduce a failing CI job and find its diagnostics. Run commands from the repository root with the Bun version pinned in `.bun-version`. A clean checkout or new worktree needs `bun run bootstrap`, which runs `bun install` and `bun run codegen` (including SDK declarations), then restores the container helper when another checkout already built it for the same sources. Tests that compile or run the container helper need that helper; see [In-container helper](#in-container-helper) to build it.
 
 For a pre-PR check, use `bun run gate:pr` as described in the root repository instructions. To investigate a specific failure, go directly to [static checks](#static-checks), [generated schema checks](#generated-schema-and-bundled-codegen-gates), [guide scenarios](#guide-e2e-smoke-subset), or the [docs build](#docs-build). Live provider sections have additional host prerequisites; do not run their setup commands as part of a static-only check.
 

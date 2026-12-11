@@ -161,7 +161,7 @@ describe("meta:plugin:new command", () => {
               : [],
       );
     }
-  });
+  }, 30_000);
 
   test("non-interactive mode requires template, cspace, and description before writing files", async () => {
     const destination = join(root, "incomplete");

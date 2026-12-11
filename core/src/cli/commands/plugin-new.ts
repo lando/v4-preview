@@ -12,6 +12,12 @@ import type { PromptSpec } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { type InteractionPrompter, makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { makeInteractionService } from "../../interaction/service";
+import {
+  authoringManifestPins,
+  loadAuthoringKitSource,
+  preparePluginAuthoring,
+  sdkVendorFileName,
+} from "../../plugins/authoring-kit";
 import { parseAnswerFlags } from "../../recipes/prompts/index";
 import { CliInvocation } from "../../runtime/invocation-context";
 
@@ -77,7 +83,9 @@ const asString = (value: unknown): string | undefined => (typeof value === "stri
 const defaultInteractionPrompter = (): InteractionPrompter =>
   makePromiseInteractionPrompter(makeInteractionService());
 
-const resolvePluginNewOptions = async (options: PluginNewOptions): Promise<PluginScaffoldInput> => {
+const resolvePluginNewOptions = async (
+  options: PluginNewOptions,
+): Promise<Omit<PluginScaffoldInput, "authoring">> => {
   const cwd = options.cwd ?? process.cwd();
   const fileAnswers =
     options.answersFile === undefined ? {} : await parseAnswersFile(resolve(cwd, options.answersFile));
@@ -193,22 +201,37 @@ const targetMustNotExist = async (destination: string): Promise<void> => {
   }
 };
 
-export const pluginNew = (
-  options: PluginNewOptions,
-): Effect.Effect<PluginNewResult, NotImplementedError, never> =>
-  Effect.flatMap(CliInvocation, (invocation) =>
-    Effect.tryPromise({
-      try: async () => {
-        const resolved = await resolvePluginNewOptions({ ...options, cwd: options.cwd ?? invocation.cwd });
-        await targetMustNotExist(resolved.destination);
-        return await materializePluginScaffold(resolved);
-      },
-      catch: (error) =>
-        error instanceof NotImplementedError
-          ? error
-          : commandError("Unable to scaffold plugin.", causeMessage(error)),
-    }),
-  );
+const scaffoldError = (error: unknown): NotImplementedError =>
+  error instanceof NotImplementedError
+    ? error
+    : commandError("Unable to scaffold plugin.", causeMessage(error));
+
+export const pluginNew = Effect.fn("PluginNew.create")(function* (options: PluginNewOptions) {
+  const invocation = yield* CliInvocation;
+  const resolved = yield* Effect.tryPromise({
+    try: () => resolvePluginNewOptions({ ...options, cwd: options.cwd ?? invocation.cwd }),
+    catch: scaffoldError,
+  });
+  yield* Effect.tryPromise({
+    try: () => targetMustNotExist(resolved.destination),
+    catch: scaffoldError,
+  });
+  // The kit decides the pins the project is created with, and then installs the same bytes.
+  const source = yield* loadAuthoringKitSource(resolved.destination);
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      materializePluginScaffold({
+        ...resolved,
+        authoring: authoringManifestPins(source.plan.descriptor),
+      }),
+    catch: scaffoldError,
+  });
+  yield* preparePluginAuthoring(result.destination, { source });
+  return {
+    ...result,
+    files: [...result.files, `vendor/${sdkVendorFileName(source.plan.descriptor.sdkDigest)}`].sort(),
+  };
+});
 
 export const renderPluginNewResult = (result: PluginNewResult): string =>
   [

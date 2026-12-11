@@ -905,6 +905,7 @@
       "PendingStartScopeError",
       "PhpMyAdminHostsCredsError",
       "PlanReplanRequiredError",
+      "PluginAuthoringError",
       "PluginDescriptorMismatchError",
       "PluginLoadError",
       "PluginManifestError",

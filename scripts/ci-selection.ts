@@ -140,6 +140,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
   "core/test/build/fixtures/opentui-prompt.ts",
+  "core/test/build/fixtures/plugin-authoring-project.ts",
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
@@ -153,10 +154,13 @@ const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$
 
 const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/operations/plugin-scaffold.ts" ||
+  path.startsWith("core/src/plugins/authoring-kit/") ||
+  /^core\/src\/cli\/commands\/plugin-(?:new|test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|build-command-registry-manifest|build-compiled-binary|sanitize-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-command-registry-manifest|build-compiled-binary|sanitize-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
 

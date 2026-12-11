@@ -10,33 +10,47 @@ tags: [docs, plugins, authoring]
 
 Run these from the plugin root (or a nested cwd). Lando walks up to the nearest plugin `package.json`.
 
-Your development project needs its declared dependencies, including compatible
-`@lando/sdk`, `effect`, and `@types/bun` declarations for the TypeScript build.
-Lando's runtime-provided SDK and Effect modules do not supply those declarations.
+A project created by [`lando meta:plugin:new`](./authoring-new-plugin.mdx) already
+has a local authoring kit: the SDK, Effect, Bun declarations, and TypeScript
+compiler that match the Lando build which scaffolded it. Typechecking, testing,
+and building use those local copies. You do not install them first, and Lando
+does not need Bun or Node.js on your host.
+
+If you cloned the project without its `node_modules`, run one of the commands
+below first. The first `lando meta:plugin:test`, `lando meta:plugin:build`, or
+`lando meta:plugin:publish` restores the kit from the same Lando installation, so
+the SDK version matches the Lando you are running. Then `lando bun run typecheck`
+works again.
+
+## Typecheck
+
+```sh
+lando bun run typecheck
+```
+
+This runs the project-local compiler against `src/` and `test/`. A type error in
+either tree fails the command with the compiler's own message and exit code.
+
+## Test
 
 ```sh
 lando meta:plugin:test
-lando meta:plugin:build
 ```
 
-After both commands succeed, check `dist/` for the built entrypoints and
-`dist/package.json` for the package metadata. To select test files or pass Bun
-flags, use the form below.
-
-## Test
+To select test files or pass Bun flags, use the form below.
 
 ```sh
 lando meta:plugin:test test/plugin.test.ts -- --bail
 ```
 
-Paths before `--` are test files. Flags after `--` go to Bun `test` unchanged. The command validates the plugin manifest first.
+Paths before `--` are test files. Flags after `--` go to Bun `test` unchanged. The
+command validates the plugin manifest first.
 
-Both commands run Bun through the Lando executable you invoked, so no separate
-Bun install is needed. Test and build output streams to your terminal as it
-runs. A failing test or build exits with Bun's own code; under `--format=json`
-you get one envelope with `ok: false`, `result.exitCode`, and the collected
-output. Fix what Bun reported and rerun. The envelope shape and the other
-failure tags are in
+Test and build run Bun through the Lando executable you invoked, so no separate
+Bun install is needed. Output streams to your terminal as it runs. A failing test
+or build exits with Bun's own code; under `--format=json` you get one envelope
+with `ok: false`, `result.exitCode`, and the collected output. Fix what Bun
+reported and rerun. The envelope shape and the other failure tags are in
 [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands).
 
 ## Build
@@ -45,16 +59,26 @@ failure tags are in
 lando meta:plugin:build
 ```
 
-Build reads `package.json` `exports`, compiles those entrypoints to `./dist` as ESM for Bun, emits declaration files, then writes `dist/package.json`. Nested `dist/` under a source export tree, or `package.json` `exports` that mix source and dist entrypoints, are rejected rather than built.
+Build reads `package.json` `exports`, compiles those entrypoints to `./dist` as
+ESM for Bun, emits declaration files, then writes `dist/package.json`. Nested
+`dist/` under a source export tree, or `package.json` `exports` that mix source
+and dist entrypoints, are rejected rather than built.
+
+The published metadata lists your other runtime dependencies but leaves out the
+scaffold's local `@lando/sdk` and `effect` development dependencies. Lando
+supplies those at runtime.
 
 ## Verify
 
 ```sh
+lando bun run typecheck
 lando meta:plugin:test
 lando meta:plugin:build
 ```
 
-A passing pair leaves `dist/` with the built entrypoints.
+A passing trio leaves `dist/` with the built entrypoints and declarations. The
+[scaffold guide](./authoring-new-plugin.mdx#verify) runs the same loop from a new
+project.
 
 ## Next
 

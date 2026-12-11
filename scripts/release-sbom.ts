@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path/posix";
+import { authoringKitComponents } from "./authoring-kit-components.ts";
+import { CI_PLATFORMS } from "./ci-platforms.ts";
 
 export type ReleaseSbomArtifactKind = "binary" | "library" | "installer" | "trust-root";
 
@@ -149,6 +151,7 @@ const assertGeneratedManifestSboms = async (manifest: ReleaseManifest): Promise<
 
 const readPackageComponents = async (
   releaseVersion: string,
+  target: string | undefined,
 ): Promise<ReadonlyArray<Record<string, unknown>>> => {
   const [coreVersion, sdkVersion, goVersion] = await Promise.all([
     packageVersion(corePackageJson, releaseVersion),
@@ -166,8 +169,13 @@ const readPackageComponents = async (
       description: "Go standard library and runtime statically linked into the in-container helper",
       licenses: [{ license: { id: "BSD-3-Clause" } }],
     },
+    ...(target === undefined ? [] : await authoringKitComponents(target)),
   ];
 };
+
+/** Release target a binary artifact name identifies, e.g. `lando-linux-x64` or `lando-windows-x64.exe`. */
+const artifactTarget = (artifactName: string): string | undefined =>
+  CI_PLATFORMS.find((platform) => artifactName.startsWith(`lando-${platform.id}`))?.id;
 
 const buildCycloneDxSbom = async (
   artifact: ReleaseSbomArtifactInput,
@@ -175,6 +183,7 @@ const buildCycloneDxSbom = async (
   artifactSha256: string,
 ): Promise<Record<string, unknown>> => {
   const artifactName = basename(normalizeManifestPath(artifact.path));
+  const target = artifact.kind === "binary" ? artifactTarget(artifactName) : undefined;
   return {
     bomFormat: "CycloneDX",
     specVersion: "1.6",
@@ -197,7 +206,7 @@ const buildCycloneDxSbom = async (
         properties: [{ name: "lando:artifact-kind", value: artifact.kind }],
       },
     },
-    components: await readPackageComponents(version),
+    components: await readPackageComponents(version, target),
   };
 };
 

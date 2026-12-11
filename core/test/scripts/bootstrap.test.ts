@@ -8,7 +8,7 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
  * A checkout with no node_modules that runs the real bootstrap scripts over stub workspaces, so
- * install, codegen, the SDK build, and the helper build each take milliseconds.
+ * install, codegen, and the helper build each take milliseconds.
  */
 interface BunToolchain {
   readonly pin: string;
@@ -125,7 +125,6 @@ test.each([
       ["bun", "ok"],
       ["install", "ok"],
       ["codegen", "ok"],
-      ["sdk build", "ok"],
     ]);
   },
 );
@@ -147,7 +146,6 @@ test("bootstrap refuses a Bun below the floor before installing and names the pi
     ["bun", "failed"],
     ["install", "skipped"],
     ["codegen", "skipped"],
-    ["sdk build", "skipped"],
   ]);
   expect(await Bun.file(join(checkout.root, "node_modules")).exists()).toBe(false);
 });
@@ -165,7 +163,6 @@ test("bootstrap warns and continues when Bun meets the floor but is not the pin"
     ["bun", "warning"],
     ["install", "ok"],
     ["codegen", "ok"],
-    ["sdk build", "ok"],
   ]);
   expect(steps[0].detail).toContain("0.0.2");
 });
