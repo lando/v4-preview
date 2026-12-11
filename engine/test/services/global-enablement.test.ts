@@ -3,14 +3,14 @@ import { GlobalAppError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
 import {
-  commitGlobalPolicy,
+  type PendingGlobalServiceContribution,
   emptyGlobalPolicy,
   globalContributionPolicy,
   globalPolicyBucket,
   prepareGlobalPolicy,
   readGlobalPolicy,
-} from "../../src/global-app/enablement.ts";
-import type { PendingGlobalServiceContribution } from "../../src/services/global-services.ts";
+  writeGlobalPolicy,
+} from "../../src/global-app/catalog.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const contributions: ReadonlyArray<PendingGlobalServiceContribution> = [
@@ -168,8 +168,8 @@ describe("owned global policy", () => {
   });
 });
 
-describe("policy persistence and preflight revisions", () => {
-  test("commits only the preflighted revision and leaves a competing writer intact", async () => {
+describe("policy persistence", () => {
+  test("writes and reads global policy and preserves stored bytes when unchanged", async () => {
     const state = makeTestStateStore();
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -177,72 +177,11 @@ describe("policy persistence and preflight revisions", () => {
           selectors: ["mailpit"],
           enabled: false,
         });
-        const competing = yield* prepareGlobalPolicy(emptyGlobalPolicy(), contributions, {
-          selectors: ["traefik"],
-          enabled: false,
-        });
-        yield* commitGlobalPolicy(0, first.policy);
-        const rejected = yield* Effect.result(commitGlobalPolicy(0, competing.policy));
-        expect(rejected._tag).toBe("Failure");
-        const current = yield* readGlobalPolicy();
-        expect(current).toEqual(first.policy);
-        const retry = yield* prepareGlobalPolicy(current, contributions, {
-          selectors: ["traefik"],
-          enabled: false,
-        });
-        const committed = yield* commitGlobalPolicy(current.revision, retry.policy);
-        expect(committed.revision).toBe(2);
-        expect(preference(committed, "mailpit").enabled).toBe(false);
-        expect(preference(committed, "traefik").enabled).toBe(false);
-      }).pipe(Effect.provide(state.layer)),
-    );
-  });
-
-  test("rejects a changed candidate that did not advance its revision", async () => {
-    const state = makeTestStateStore();
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const prepared = yield* prepareGlobalPolicy(emptyGlobalPolicy(), contributions);
-        const invalid = { ...prepared.policy, revision: 0 };
-        const rejected = yield* Effect.result(commitGlobalPolicy(0, invalid));
-        expect(rejected._tag).toBe("Failure");
-        expect(yield* readGlobalPolicy()).toEqual(emptyGlobalPolicy());
-      }).pipe(Effect.provide(state.layer)),
-    );
-  });
-
-  test("concurrent candidates cannot both commit the same preflight revision", async () => {
-    const state = makeTestStateStore();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const a = yield* prepareGlobalPolicy(emptyGlobalPolicy(), contributions, {
-          selectors: ["mailpit"],
-          enabled: false,
-        });
-        const b = yield* prepareGlobalPolicy(emptyGlobalPolicy(), contributions, {
-          selectors: ["traefik"],
-          enabled: false,
-        });
-        return yield* Effect.all(
-          [Effect.result(commitGlobalPolicy(0, a.policy)), Effect.result(commitGlobalPolicy(0, b.policy))],
-          { concurrency: "unbounded" },
-        );
-      }).pipe(Effect.provide(state.layer)),
-    );
-    expect(result.filter((entry) => entry._tag === "Success")).toHaveLength(1);
-    expect(result.filter((entry) => entry._tag === "Failure")).toHaveLength(1);
-  });
-
-  test("an unchanged action preserves revision and stored bytes", async () => {
-    const state = makeTestStateStore();
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const prepared = yield* prepareGlobalPolicy(emptyGlobalPolicy(), contributions);
-        yield* commitGlobalPolicy(0, prepared.policy);
+        yield* writeGlobalPolicy(first.policy);
+        expect(yield* readGlobalPolicy()).toEqual(first.policy);
         const before = [...state.snapshot().values()][0];
-        const repeat = yield* prepareGlobalPolicy(prepared.policy, contributions);
+        const repeat = yield* prepareGlobalPolicy(first.policy, contributions);
         expect(repeat.changed).toBe(false);
-        yield* commitGlobalPolicy(prepared.policy.revision, repeat.policy);
         expect([...state.snapshot().values()][0]).toEqual(before);
         const bucket = yield* globalPolicyBucket();
         expect(Bun.YAML.parse(new TextDecoder().decode(before))).toEqual(yield* bucket.get);

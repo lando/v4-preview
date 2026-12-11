@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import {
   executeGlobalStopSelection,
   resolveGlobalStopSelection,
-} from "../../src/operations/global-teardown.ts";
+} from "../../src/operations/global-lifecycle.ts";
 import { type Resolved, harness, plan } from "./global-stop-selection-fixture.ts";
 
 test("selected teardown preserves a foreign-labeled planned container and its siblings", async () => {

@@ -10,14 +10,12 @@ import {
   type ServiceConfig,
 } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Schema } from "effect";
-
-import { emptyGlobalPolicy, prepareGlobalPolicy } from "../../src/global-app/enablement.ts";
-
 import {
   materializeGlobalServices,
   resolveGlobalServiceContributions,
   validateGlobalServiceContributions,
-} from "../../src/services/global-services";
+} from "../../src/global-app/catalog";
+import { emptyGlobalPolicy, prepareGlobalPolicy } from "../../src/global-app/catalog.ts";
 
 const capabilities = (overrides: Partial<ProviderCapabilities> = {}): ProviderCapabilities => ({
   artifactBuild: false,
@@ -92,7 +90,7 @@ test("a contribution loads host peers in a fresh process without a plugin entry"
     `,
     );
     const driver = `
-      import { defaultGlobalServiceModuleLoader } from ${JSON.stringify(join(import.meta.dir, "../../src/services/global-services.ts"))};
+      import { defaultGlobalServiceModuleLoader } from ${JSON.stringify(join(import.meta.dir, "../../src/global-app/catalog.ts"))};
       import { Effect } from ${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))};
       import { Schema, Services, defineLandofile } from ${JSON.stringify(Bun.resolveSync("@lando/sdk", import.meta.dir))};
       const config = await Effect.runPromise(defaultGlobalServiceModuleLoader.load({ plugin: "external", contribution: { id: "external", module: ${JSON.stringify(contribution)} } }));

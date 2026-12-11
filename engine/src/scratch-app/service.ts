@@ -60,15 +60,13 @@ import {
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { globalCreateProviderId } from "../global-app/placement.ts";
+import { requireSelectableRouter } from "../global-app/routing.ts";
 import { loadUserLandofileFile, makeEngineUserAppResolution } from "../landofile/app-resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { routeAddress } from "../operations/connection-url.ts";
-import {
-  type GlobalConsumerAdmissionServices,
-  requireSelectableRouter,
-} from "../operations/global-consumer-admission.ts";
+import type { GlobalConsumerAdmissionServices } from "../operations/global-ensure.ts";
 import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";

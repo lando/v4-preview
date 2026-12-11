@@ -40,54 +40,35 @@ mock.module("node:fs/promises", () => ({
   },
 }));
 const fsModule = await import("../../../src/services/file-system.ts");
-const { withGlobalActivationScope, withGlobalPolicyChange, withGlobalRoutePublication } = await import(
-  "../../../src/global-app/activation-scope.ts"
-);
 const fileSystem = await Effect.runPromise(FileSystem.pipe(Effect.provide(fsModule.layer)));
 let receipt: unknown;
 try {
   await original.writeFile(file, "initial");
   receipt = await Effect.runPromise(
-    withGlobalActivationScope(
-      Effect.gen(function* () {
-        const writer = yield* Effect.forkChild(
-          withGlobalRoutePublication(fileSystem.writeAtomic(file, "old-B-route")),
-        );
-        yield* Effect.promise(() => entered);
-        const interrupting = yield* Effect.forkChild(Fiber.interrupt(writer));
-        const interruption = yield* Effect.raceFirst(
-          Fiber.join(interrupting).pipe(Effect.as("joined")),
-          Effect.sleep("25 millis").pipe(Effect.as("pending")),
-        );
-        const premature = yield* Effect.result(
-          withGlobalPolicyChange(
-            "disable",
-            Effect.sync(() => {
-              events.push("premature-policy-admitted");
-            }),
-          ),
-        );
-        release();
-        yield* Fiber.join(interrupting);
-        yield* Effect.promise(() => completed);
-        yield* withGlobalPolicyChange("disable", fileSystem.writeAtomic(file, "withdrawn-B-route"));
-        return {
-          interruption,
-          prematurePolicy: premature._tag,
-          final: yield* fileSystem.readText(file),
-          events,
-        };
-      }).pipe(Effect.ensuring(Effect.sync(release))),
-    ).pipe(Effect.timeout("2 seconds")),
+    Effect.gen(function* () {
+      const writer = yield* Effect.forkChild(fileSystem.writeAtomic(file, "old-B-route"));
+      yield* Effect.promise(() => entered);
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(writer));
+      const interruption = yield* Effect.raceFirst(
+        Fiber.join(interrupting).pipe(Effect.as("joined")),
+        Effect.sleep("25 millis").pipe(Effect.as("pending")),
+      );
+      release();
+      yield* Fiber.join(interrupting);
+      yield* Effect.promise(() => completed);
+      yield* fileSystem.writeAtomic(file, "withdrawn-B-route");
+      return {
+        interruption,
+        final: yield* fileSystem.readText(file),
+        events,
+      };
+    })
+      .pipe(Effect.ensuring(Effect.sync(release)))
+      .pipe(Effect.timeout("2 seconds")),
   );
   console.log(JSON.stringify(receipt));
-  const result = receipt as { interruption: string; prematurePolicy: string; final: string };
-  if (
-    result.interruption !== "pending" ||
-    result.prematurePolicy !== "Failure" ||
-    result.final !== "withdrawn-B-route"
-  )
-    process.exitCode = 1;
+  const result = receipt as { interruption: string; final: string };
+  if (result.interruption !== "pending" || result.final !== "withdrawn-B-route") process.exitCode = 1;
 } finally {
   release();
   await original.rm(root, { recursive: true, force: true });

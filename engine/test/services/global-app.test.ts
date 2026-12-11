@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 
-import { GlobalAppError, GlobalDistConflictError, GlobalLandofilePathConflictError } from "@lando/sdk/errors";
+import { GlobalDistConflictError, GlobalLandofilePathConflictError } from "@lando/sdk/errors";
 import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
 import { FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
@@ -36,24 +36,6 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
 };
 
 const bunFileSystem = Effect.runSync(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
-
-// Runs `change` right after the service's step `method` on `path`, standing in for an editor that
-// ignores Lando's locks and saves between the service's read and its write.
-const serviceWithChangeAfter = (
-  root: string,
-  method: "lstat" | "mkdir",
-  path: string,
-  change: () => Promise<void>,
-) => {
-  const after = <A, E>(target: string, step: Effect.Effect<A, E>) =>
-    target === path ? step.pipe(Effect.ensuring(Effect.promise(change))) : step;
-  return GlobalAppServiceLayer.makeGlobalAppServiceForRoot(
-    Effect.succeed(AbsolutePath.make(root)),
-    method === "lstat"
-      ? { ...bunFileSystem, lstat: (target) => after(target, bunFileSystem.lstat(target)) }
-      : { ...bunFileSystem, mkdir: (target) => after(target, bunFileSystem.mkdir(target)) },
-  );
-};
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>): E | undefined => {
   if (Exit.isSuccess(exit)) return undefined;
@@ -358,77 +340,13 @@ describe("GlobalAppServiceLayer.layer", () => {
     });
   });
 
-  describe("when another program writes between the read and the write", () => {
+  describe("symlink protection on generated dist", () => {
     const withGlobalRoot = (run: (root: string) => Promise<void>) =>
       withTempRoots(async (dataRoot) => {
         const root = join(dataRoot, "global");
         await mkdir(root, { recursive: true });
         await run(root);
       });
-    const traefik = (image: string) => ({ traefik: { image } });
-
-    test("ensureUserLandofile keeps a .lando.yml saved after its missing check", async () => {
-      await withGlobalRoot(async (root) => {
-        const userPath = join(root, ".lando.yml");
-        const service = serviceWithChangeAfter(root, "lstat", userPath, () =>
-          writeFile(userPath, "name: mine\n"),
-        );
-
-        const result = await Effect.runPromise(service.ensureUserLandofile);
-
-        expect(result).toEqual({ path: AbsolutePath.make(userPath), created: false });
-        expect(await readFile(userPath, "utf8")).toBe("name: mine\n");
-      });
-    });
-
-    test("regenerateDist refuses a foreign dist that appears after it read none", async () => {
-      await withGlobalRoot(async (root) => {
-        const distPath = join(root, ".lando.dist.yml");
-        const service = serviceWithChangeAfter(root, "mkdir", root, () =>
-          writeFile(distPath, "name: someone-else\n"),
-        );
-
-        const failure = failureOf(await Effect.runPromiseExit(service.regenerateDist()));
-
-        expect(failure).toBeInstanceOf(GlobalDistConflictError);
-        expect(failure instanceof GlobalDistConflictError && failure.reason).toBe("foreign-file");
-        expect(await readFile(distPath, "utf8")).toBe("name: someone-else\n");
-      });
-    });
-
-    test("regenerateDist refuses a manual edit made after it validated the dist", async () => {
-      await withGlobalRoot(async (root) => {
-        const distPath = join(root, ".lando.dist.yml");
-        const edited = GlobalAppServiceLayer.renderGlobalDist({}).replace(
-          "runtime: 4",
-          "runtime: 4\nrecipe: hacked",
-        );
-        await writeFile(distPath, GlobalAppServiceLayer.renderGlobalDist({}));
-        const service = serviceWithChangeAfter(root, "mkdir", root, () => writeFile(distPath, edited));
-
-        const failure = failureOf(
-          await Effect.runPromiseExit(service.regenerateDist({ services: traefik("traefik:v3") })),
-        );
-
-        expect(failure).toBeInstanceOf(GlobalDistConflictError);
-        expect(failure instanceof GlobalDistConflictError && failure.reason).toBe("manual-edit");
-        expect(await readFile(distPath, "utf8")).toBe(edited);
-      });
-    });
-
-    test("regenerateDist leaves an equal Lando-generated dist that appears after it read none", async () => {
-      await withGlobalRoot(async (root) => {
-        const distPath = join(root, ".lando.dist.yml");
-        const service = serviceWithChangeAfter(root, "mkdir", root, () =>
-          writeFile(distPath, GlobalAppServiceLayer.renderGlobalDist({})),
-        );
-
-        const result = await Effect.runPromise(service.regenerateDist());
-
-        expect(result.status).toBe("unchanged");
-        expect(await readFile(distPath, "utf8")).toBe(GlobalAppServiceLayer.renderGlobalDist({}));
-      });
-    });
 
     test.each(["live", "dangling"] as const)(
       "regenerateDist refuses a %s symlink at the dist path and leaves it",
@@ -451,26 +369,5 @@ describe("GlobalAppServiceLayer.layer", () => {
         });
       },
     );
-
-    test("regenerateDist fails instead of overwriting a dist that keeps changing", async () => {
-      await withGlobalRoot(async (root) => {
-        const distPath = join(root, ".lando.dist.yml");
-        await writeFile(distPath, GlobalAppServiceLayer.renderGlobalDist({}));
-        let generation = 0;
-        const latest = () => GlobalAppServiceLayer.renderGlobalDist(traefik(`traefik:v${generation}`));
-        const service = serviceWithChangeAfter(root, "mkdir", root, async () => {
-          generation += 1;
-          await writeFile(distPath, latest());
-        });
-
-        const failure = failureOf(
-          await Effect.runPromiseExit(service.regenerateDist({ services: traefik("traefik:v3") })),
-        );
-
-        expect(failure).toBeInstanceOf(GlobalAppError);
-        expect(failure instanceof GlobalAppError && failure.operation).toBe("regenerateDist");
-        expect(await readFile(distPath, "utf8")).toBe(latest());
-      });
-    });
   });
 });

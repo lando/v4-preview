@@ -217,7 +217,6 @@ test("atomic route writes settle before interruption releases publication owners
   expect(code).toBe(0);
   expect(JSON.parse(stdout)).toMatchObject({
     interruption: "pending",
-    prematurePolicy: "Failure",
     final: "withdrawn-B-route",
   });
 });

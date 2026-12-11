@@ -2,7 +2,7 @@ import {
   type GlobalRestartResult,
   GlobalRestartResultSchema,
   globalRestart,
-} from "@lando/engine/operations/global-restart";
+} from "@lando/engine/operations/global-lifecycle";
 import { renderGlobalRestartResult } from "../../../commands/meta/global-restart";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../../spec/command-base";
 

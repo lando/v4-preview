@@ -10,7 +10,7 @@ import {
   recordGlobalRouterStartupPlan,
   revalidateAppliedGlobalRouterStartup,
   withGlobalRouterStartupPlanObserver,
-} from "../../src/global-app/router-admission.ts";
+} from "../../src/global-app/routing.ts";
 
 const routerServicePlan = (name: string): ServicePlan =>
   Schema.decodeUnknownSync(ServicePlan)({

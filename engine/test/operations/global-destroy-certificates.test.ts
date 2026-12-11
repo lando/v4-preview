@@ -7,7 +7,7 @@ import { AbsolutePath, ProviderId, ServiceName, appIdentityKey } from "@lando/sd
 import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
-import { globalDestroy } from "../../src/operations/global-destroy.ts";
+import { globalDestroy } from "../../src/operations/global-lifecycle.ts";
 import {
   openArtifactBuildResults,
   recordArtifactBuildResult,

@@ -6,12 +6,12 @@ import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@la
 import { AppPlanner, ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
+import { loadObservedGlobalPlan } from "../../src/global-app/catalog.ts";
 import {
   globalCreateProviderId,
   globalObserveProviderId,
   resolveGlobalPlacement,
 } from "../../src/global-app/placement.ts";
-import { loadObservedGlobalPlan } from "../../src/operations/global-plan.ts";
 import { HostProviderOverride, hostProviderId } from "../../src/providers/host-provider.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";

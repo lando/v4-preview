@@ -6,9 +6,13 @@ import { AbsolutePath, ProviderId, ServiceName, type ServiceShutdownObservation 
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
-import { GlobalDestroyResultSchema, globalDestroy } from "../../src/operations/global-destroy.ts";
-import { GlobalStopResultSchema, globalStop } from "../../src/operations/global-stop.ts";
-import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
+import {
+  GlobalDestroyResultSchema,
+  GlobalStopResultSchema,
+  globalDestroy,
+  globalStop,
+  removeGlobalResources,
+} from "../../src/operations/global-lifecycle.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 import { harness as globalHarness, id, plan } from "./global-stop-selection-fixture.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";

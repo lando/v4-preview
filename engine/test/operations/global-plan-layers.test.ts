@@ -14,12 +14,13 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
-import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import {
+  type GlobalPolicy,
   type LoadGlobalPlanResult,
+  globalPolicyBucket,
   loadGlobalPlan,
   readGlobalLandofile,
-} from "../../src/operations/global-plan.ts";
+} from "../../src/global-app/catalog.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { appRootOf, documentsOf } from "../provenance-support.ts";

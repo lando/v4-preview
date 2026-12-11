@@ -12,7 +12,7 @@ import { Effect } from "effect";
 import {
   executeGlobalStopSelection,
   resolveGlobalStopSelection,
-} from "../../src/operations/global-teardown.ts";
+} from "../../src/operations/global-lifecycle.ts";
 import { tearDownOrphans } from "../../src/operations/orphan-teardown.ts";
 import { harness as globalHarness, id as globalId } from "./global-stop-selection-fixture.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";

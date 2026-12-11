@@ -5,10 +5,8 @@ import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { readGlobalPolicy } from "../../src/global-app/enablement.ts";
-import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
+import { globalInstall, installAndLoadGlobalPlan, readGlobalPolicy } from "../../src/global-app/catalog.ts";
 import { renderGlobalDist } from "../../src/global-app/service.ts";
-import { globalInstall, installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
 
 const withFixture = async (
@@ -74,31 +72,6 @@ test("invalid ordinary install leaves fresh root and seeded policy untouched", a
   }, 'depends_on: [{ service: "absent", condition: "service_started", required: true }],');
 });
 
-test("a changed authored input rejects prepared publication until explicit fresh preparation", async () => {
-  await withFixture(async (f) => {
-    await mkdir(f.root);
-    const authored = join(f.root, ".lando.yml");
-    await writeFile(authored, "name: global\n");
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const preparation = yield* prepareGlobalConfiguration();
-          const prepared = yield* preparation.compile(yield* preparation.resolve());
-          yield* Effect.promise(() =>
-            writeFile(
-              authored,
-              "name: global\nservices:\n  custom:\n    type: compose\n    image: changed:v1\n",
-            ),
-          );
-          const result = yield* Effect.result(prepared.verify);
-          expect(result._tag).toBe("Failure");
-          expect(yield* Effect.promise(() => Bun.file(prepared.paths.distLandofile).exists())).toBe(false);
-        }).pipe(Effect.provide(f.layer)),
-      ),
-    );
-  });
-});
-
 test("writer rejects inconsistent prepared bytes before creating bind paths or the root", async () => {
   await withFixture(async (f) => {
     const outcome = await Effect.runPromise(
@@ -135,35 +108,5 @@ test("prepared identical publication preserves the generated file identity", asy
     );
     expect(result.status).toBe("unchanged");
     expect((await stat(first.paths.distLandofile)).ino).toBe(before.ino);
-  });
-});
-
-test("startup refuses provider capability changes rather than reusing stale preparation", async () => {
-  await withFixture(async (f) => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const global = yield* GlobalAppService;
-        return yield* Effect.result(
-          installAndLoadGlobalPlan().pipe(
-            Effect.provideService(GlobalAppService, {
-              ...global,
-              regenerateDist: (input) =>
-                global.regenerateDist(input).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      f.setCapabilities({
-                        ...f.provider.capabilities,
-                        sharedCrossAppNetwork: !f.provider.capabilities.sharedCrossAppNetwork,
-                      });
-                    }),
-                  ),
-                ),
-            }),
-          ),
-        );
-      }).pipe(Effect.provide(f.layer)),
-    );
-    expect(result._tag).toBe("Failure");
-    expect(f.planned).toEqual([]);
   });
 });

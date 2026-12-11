@@ -17,8 +17,7 @@ import type {
 import { applyAndObserveServices } from "./apply-observe.ts";
 import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
 import { collectPlanConnections, observeService, startedServices } from "./connection-collector.ts";
-import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
-import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
+import { withGlobalConsumerAdmission } from "./global-ensure.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
@@ -115,10 +114,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                     yield* verifyActiveVolumeCoordination(provider);
                     if (pendingStart !== undefined) yield* pendingStart.advance("record-apply-intent");
                   }
-                  const beforeApply =
-                    resetOptions === undefined
-                      ? verifyGlobalConsumerAdmission.pipe(Effect.andThen(admitted.prepareUpgrade))
-                      : verifyGlobalConsumerAdmission;
+                  const beforeApply = resetOptions === undefined ? admitted.prepareUpgrade : undefined;
                   return yield* applyAndObserveServices({
                     apply: applyActivation({
                       routeUrls,
@@ -132,7 +128,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                       ...resetOptions,
                       ...(environment === undefined ? {} : { environment }),
                       ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
-                      beforeApply,
+                      ...(beforeApply === undefined ? {} : { beforeApply }),
                       ...(resetOptions === undefined || pendingStart === undefined
                         ? {}
                         : {
@@ -209,7 +205,6 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                   entry.ref.app === ref.app && entry.ref.scope === ref.scope && entry.ref.store === ref.store,
               ),
             );
-            yield* verifyGlobalConsumerAdmission;
             // Normal acquisition (including pulls), builds, and route preparation precede removal.
             // A provider's create-time missing-image retry can still pull during apply. Its failure
             // is post-deletion: the ledger reports storageDeleted and recovery is an ordinary start.

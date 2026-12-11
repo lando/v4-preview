@@ -2,8 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GlobalDestroyResultSchema, globalDestroy } from "@lando/engine/operations/global-destroy";
-import { GlobalStopResultSchema, globalStop } from "@lando/engine/operations/global-stop";
+import {
+  GlobalDestroyResultSchema,
+  GlobalStopResultSchema,
+  globalDestroy,
+  globalStop,
+} from "@lando/engine/operations/global-lifecycle";
 import { AbsolutePath, AppId, ServiceName, type VolumeInfo } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { renderGlobalDestroyResult } from "../../src/cli/commands/meta/global-destroy.ts";

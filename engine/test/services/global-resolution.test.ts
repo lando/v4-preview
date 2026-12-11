@@ -8,17 +8,18 @@ import { GlobalConfig, PluginManifest, type ServiceConfig } from "@lando/sdk/sch
 import { ConfigService, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
-import { emptyGlobalPolicy, prepareGlobalPolicy } from "../../src/global-app/enablement.ts";
-import { readGlobalResolution, withGlobalResolutionCapabilities } from "../../src/global-app/resolution.ts";
-import { GlobalPluginManifests } from "../../src/plugins/global-manifests.ts";
 import {
   type PendingGlobalServiceContribution,
   assertEffectiveGlobalServices,
   assertGlobalResolution,
+  emptyGlobalPolicy,
+  prepareGlobalPolicy,
+  readGlobalResolution,
   resolveEffectiveGlobalServices,
   resolveGlobalServices,
-} from "../../src/services/global-services.ts";
+  withGlobalResolutionCapabilities,
+} from "../../src/global-app/catalog.ts";
+import { GlobalPluginManifests } from "../../src/plugins/global-manifests.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const capability = TestRuntimeProvider.capabilities;

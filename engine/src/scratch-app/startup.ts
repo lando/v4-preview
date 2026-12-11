@@ -12,11 +12,7 @@ import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import type { PreparedCertificates } from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
-import {
-  requiresGlobalConsumerAdmission,
-  withGlobalConsumerAdmission,
-} from "../operations/global-consumer-admission.ts";
-import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
+import { requiresGlobalConsumerAdmission, withGlobalConsumerAdmission } from "../operations/global-ensure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
   type PreparedDebuggerOverlay,
@@ -68,7 +64,6 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
       certificates: request.certificates,
       reconcile: false,
       ...(request.volumeBaseline === undefined ? {} : { volumeBaseline: request.volumeBaseline }),
-      beforeApply: verifyGlobalConsumerAdmission,
     }).pipe(
       Effect.provideService(EnvironmentValueResolver, services.environmentResolver),
       Effect.provideService(StateStore, services.stateStore),

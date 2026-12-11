@@ -24,8 +24,7 @@ import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
-import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
-import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
+import { withGlobalConsumerAdmission } from "./global-ensure.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
 import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
@@ -189,7 +188,6 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
             });
             yield* refuseRetainedRouteConsumers({ retained, runtimePlan, proof: routeUrls, operation });
             const environment = yield* openDatabaseCredentialSession(runtimePlan);
-            yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
             yield* bringDownSelectedServices({
               app: target.app,
@@ -213,7 +211,6 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
                 completionPlan: readinessPlan,
                 ...(environment === undefined ? {} : { environment }),
                 ...(signal === undefined ? {} : { signal }),
-                beforeApply: verifyGlobalConsumerAdmission,
               }),
               prepareGpgHome,
               provider,

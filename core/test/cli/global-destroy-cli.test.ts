@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { withScenarioContext } from "@lando/core/testing";
-import { GlobalStatusResultSchema } from "@lando/engine/operations/global-status";
+import { GlobalStatusResultSchema } from "@lando/engine/operations/global-policy";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 

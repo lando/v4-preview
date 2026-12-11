@@ -1,4 +1,4 @@
-import type { GlobalStartResult } from "@lando/engine/operations/global-start";
+import type { GlobalStartResult } from "@lando/engine/operations/global-lifecycle";
 import { joinServiceRows, lifecycleLine } from "../service-summary";
 import { renderGlobalServiceRow } from "./global-common";
 

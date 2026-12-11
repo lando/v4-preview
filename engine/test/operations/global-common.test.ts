@@ -5,7 +5,7 @@ import {
   selectGlobalServices,
   unknownGlobalServiceError,
   withGlobalLifecycleEvents,
-} from "@lando/engine/operations/global-common";
+} from "@lando/engine/operations/global-lifecycle";
 import { AbsolutePath, AppId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 

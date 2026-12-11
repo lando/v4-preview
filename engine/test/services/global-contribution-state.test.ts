@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
-import { emptyGlobalPolicy } from "../../src/global-app/enablement.ts";
 import {
   GlobalContributionStateSchema,
+  emptyGlobalPolicy,
   projectEffectiveGlobalResolution,
   resolveGlobalServices,
-} from "../../src/services/global-services.ts";
+} from "../../src/global-app/catalog.ts";
 
 test.each([
   { enabled: false, state: "disabled", valid: true },

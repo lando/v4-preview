@@ -8,7 +8,7 @@ import { FileSystem, RouterService } from "@lando/sdk/services";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
-import { globalStop } from "../../src/operations/global-stop.ts";
+import { globalStop } from "../../src/operations/global-lifecycle.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 import { makeRouterStateStore } from "../subsystems/proxy/router-state-fixture.ts";

@@ -33,9 +33,6 @@ const HeldGlobalAppRoot = Context.Reference<string | undefined>("@lando/engine/H
   defaultValue: () => undefined,
 });
 
-/** Used by the global coordinator to reject actual-root to policy lock-order upgrades. */
-export const heldGlobalAppMutationRoot = HeldGlobalAppRoot;
-
 /**
  * Stable operation-locks key: user app roots survive renames; scratch and global
  * identities retain their id plus the canonical (realpath) root at

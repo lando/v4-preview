@@ -10,8 +10,13 @@ import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, type Layer, Schema } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
-import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
-import { globalInstall, installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
+import {
+  compileGlobalCandidate,
+  globalInstall,
+  installAndLoadGlobalPlan,
+  readGlobalResolution,
+} from "../../src/global-app/catalog.ts";
+import { globalCreateProviderId } from "../../src/global-app/placement.ts";
 import { globalEnable, globalReconcile } from "../../src/operations/global-policy.ts";
 import { withReadOnlyLandofile } from "../../src/services/landofile-live.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
@@ -100,8 +105,9 @@ const writePin = () =>
     `includes:\n  - source: ${pin.source}\n    version: main\n    resolved: ${revision}\n    checksum: ${pin.checksum}\n`,
   );
 const compile = Effect.gen(function* () {
-  const preparation = yield* prepareGlobalConfiguration();
-  return yield* preparation.compile(yield* preparation.resolve());
+  const providerId = yield* globalCreateProviderId();
+  const resolution = yield* readGlobalResolution({ providerId });
+  return yield* compileGlobalCandidate(resolution, providerId);
 });
 
 test.each([false, true])(
@@ -251,7 +257,7 @@ test("unchanged reconciliation retains failed compilation without reevaluating i
   // When
   const result = await run(Effect.result(globalReconcile()));
   // Then
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "GlobalPolicyReconciliationError" } });
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileWriteValidationError" } });
   expect(acquisitions).toEqual(["main"]);
   expect(await Bun.file(join(fixture.root, ".lando.lock.yml")).exists()).toBe(false);
 });

@@ -7,7 +7,7 @@ import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lan
 import {
   ensureGlobalServicesRunning,
   requiredGlobalServicesForPlan,
-} from "@lando/engine/operations/ensure-global-services";
+} from "@lando/engine/operations/global-ensure";
 import { Cause, DateTime, Effect, Exit } from "effect";
 import { type Harness, makeHarness } from "../_support/ensure-global-harness.ts";
 

@@ -32,6 +32,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { makeGlobalAppService } from "../global-app/service.ts";
+import * as EventServiceLayer from "../services/event-service.ts";
 import * as BunFileSystem from "../services/file-system.ts";
 import { globalLifecyclePlan } from "./global-lifecycle-plan.ts";
 import { makeTestStateStore } from "./state-store.ts";
@@ -143,6 +144,7 @@ export const makeGlobalLifecycleFixture = (
   const state = makeTestStateStore();
   const base = Layer.mergeAll(
     state.layer,
+    EventServiceLayer.layer,
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     Layer.succeed(ConfigService, configService),

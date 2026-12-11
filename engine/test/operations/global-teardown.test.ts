@@ -26,7 +26,7 @@ import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegi
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer } from "effect";
 
-import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-teardown.ts";
+import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-lifecycle.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";

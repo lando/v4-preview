@@ -22,7 +22,7 @@ import {
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Stream } from "effect";
-import { executeGlobalTeardown } from "../../src/operations/global-teardown.ts";
+import { executeGlobalTeardown } from "../../src/operations/global-lifecycle.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test.each(["applied", "orphans", "owned", "absent"] as const)(

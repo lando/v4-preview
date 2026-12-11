@@ -3,7 +3,7 @@ import { GlobalAppError, ProxySetupError } from "@lando/sdk/errors";
 import { GlobalAppService, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
-import { type GlobalMutationServices, withGlobalMutation } from "../../global-app/mutation.ts";
+import { type GlobalMutationServices, withGlobalMutation } from "../../global-app/placement.ts";
 
 // Coordinate global mutations before the plugin takes its own route lock.
 export const coordinateRouterStartup = Effect.map(

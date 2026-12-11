@@ -7,7 +7,7 @@ import { parseLandofile } from "@lando/sdk/landofile";
 import { ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { parse } from "yaml";
-import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
+import { renderGlobalDist } from "../../src/global-app/service.ts";
 
 test("encodes global dist endpoints and filters as kind and reloads them through the shared loader", async () => {
   // Given decoded service configs produced from authored wire.

@@ -1,11 +1,11 @@
-import type { GlobalStatusResult } from "@lando/engine/operations/global-status";
+import type { GlobalStatusResult } from "@lando/engine/operations/global-policy";
 
 export {
   type GlobalStatusOptions,
   type GlobalStatusResult,
   GlobalStatusResultSchema,
   globalStatus,
-} from "@lando/engine/operations/global-status";
+} from "@lando/engine/operations/global-policy";
 
 import { linkKnownHttpUrls } from "@lando/renderer/console-layout";
 import { type SummaryDocument, formatSummary, worstSummaryTone } from "@lando/renderer/summary";

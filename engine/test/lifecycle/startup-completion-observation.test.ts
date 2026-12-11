@@ -5,7 +5,6 @@ import { BuildOrchestrator, EventService, StateStore } from "@lando/sdk/services
 import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
-import { withGlobalConsumerAdmissionCheck } from "../../src/operations/global-consumer-lease.ts";
 import { withActivationObservations } from "../../src/services/build-app-observation.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import { openAppBuildResults } from "../../src/services/build-results.ts";
@@ -145,7 +144,6 @@ test("readiness rejects external replacement after a snapshot-based build reuse"
   await withTempRoots(async () => {
     let commands = 0;
     let inspections = 0;
-    let buildInspections: number | undefined;
     const plan = planWith({ web: [{ id: "install", phase: "app", command: { command: ["install"] } }] });
     const initial = new Map([
       [
@@ -183,28 +181,23 @@ test("readiness rejects external replacement after a snapshot-based build reuse"
         Effect.gen(function* () {
           const builds = yield* BuildOrchestrator;
           yield* withActivationObservations(builds.buildApp(plan), initial);
+          expect(inspections).toBe(0);
           commands = 0;
           return yield* Effect.flip(
-            withGlobalConsumerAdmissionCheck(
-              Effect.sync(() => {
-                buildInspections = inspections;
-              }),
-              completeStartup({
-                policy: "user-start",
-                provider,
-                plan,
-                services: [ServiceName.make("web")],
-                initial,
-                builds,
-                events: yield* EventService,
-                router: TestRouterService,
-              }),
-            ),
+            completeStartup({
+              policy: "user-start",
+              provider,
+              plan,
+              services: [ServiceName.make("web")],
+              initial,
+              builds,
+              events: yield* EventService,
+              router: TestRouterService,
+            }),
           );
         }),
       ).pipe(Effect.provide(makeLayer(provider))),
     );
-    expect(buildInspections).toBe(0);
     expect(commands).toBe(0);
     expect(failure).toMatchObject({
       _tag: "ServiceNotReadyError",

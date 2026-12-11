@@ -1,4 +1,4 @@
-import type { GlobalListResult } from "@lando/engine/operations/global-list";
+import type { GlobalListResult } from "@lando/engine/operations/global-policy";
 import { type SummaryDocument, formatSummary } from "@lando/renderer/summary";
 import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../../renderer-boundary";
 

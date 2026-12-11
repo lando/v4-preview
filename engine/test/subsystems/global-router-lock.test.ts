@@ -13,7 +13,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { Deferred, Effect, Fiber, Layer, Semaphore, Stream } from "effect";
 
-import { type GlobalMutationServices, withGlobalMutation } from "../../src/global-app/mutation.ts";
+import { type GlobalMutationServices, withGlobalMutation } from "../../src/global-app/placement.ts";
 import { appMutationLockKey } from "../../src/operations/app-mutation-lock.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";

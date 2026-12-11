@@ -3,8 +3,8 @@ import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { landofileSyntax } from "@lando/engine/config-write/verbs";
 import { writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
-import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
+import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/catalog";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { detectTemplateDirective } from "@lando/landofile/template-render";

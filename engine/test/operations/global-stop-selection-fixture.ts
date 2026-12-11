@@ -20,12 +20,12 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
-import { globalPolicyBucket } from "../../src/global-app/enablement.ts";
+import { globalPolicyBucket } from "../../src/global-app/catalog.ts";
 import {
   executeGlobalStopSelection,
   resolveGlobalStopSelection,
   type resolveGlobalTeardown,
-} from "../../src/operations/global-teardown.ts";
+} from "../../src/operations/global-lifecycle.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 

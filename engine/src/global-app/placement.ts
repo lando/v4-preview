@@ -1,13 +1,23 @@
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
-import { AppPlacementError, GlobalAppError } from "@lando/sdk/errors";
-import { GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { AppLockTimeoutError, AppPlacementError, GlobalAppError } from "@lando/sdk/errors";
+import {
+  GlobalAppService,
+  type PathsService,
+  RuntimeProviderRegistry,
+  type StateStore,
+} from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, type Scope } from "effect";
+
+import { withAppMutationLock } from "../operations/app-mutation-lock.ts";
 import {
   ensureAppPlacementState,
   requireOwningEngine,
   resolveAppPlacement,
 } from "../providers/app-placement.ts";
 import { hostProviderSelection } from "../providers/host-provider.ts";
+
+export type GlobalMutationServices = GlobalAppService | PathsService | StateStore | PrivateFileAccessService;
 
 const globalPlacementInput = Effect.gen(function* () {
   const selection = yield* hostProviderSelection;
@@ -65,3 +75,30 @@ export const selectGlobalCreateProvider = Effect.fn("GlobalApp.selectCreateProvi
 export const globalObserveProviderId = resolveGlobalPlacement().pipe(
   Effect.map(({ desired, realized }) => realized ?? desired),
 );
+
+/** Serialize mutating global-app operations under one advisory lock on the global root. */
+export const withGlobalMutation = Effect.fnUntraced(function* <A, E, R>(
+  body: Effect.Effect<A, E, R>,
+): Effect.fn.Return<A, E | GlobalAppError, Exclude<R, Scope.Scope> | GlobalMutationServices> {
+  const globalApp = yield* GlobalAppService;
+  const paths = yield* globalApp.paths;
+  // Capturing the full body exit preserves typed failure roles and defects outside lock error mapping.
+  const outcome = yield* withAppMutationLock(
+    { id: "global", root: paths.root },
+    Effect.exit(Effect.scoped(body)),
+  ).pipe(
+    mapFailures(
+      (cause) =>
+        new GlobalAppError({
+          operation: "coordination",
+          message:
+            cause instanceof AppLockTimeoutError
+              ? "Another command is changing the global app."
+              : "Unable to coordinate changes to the global app.",
+          remediation: cause.remediation,
+          cause,
+        }),
+    ),
+  );
+  return yield* outcome;
+});
