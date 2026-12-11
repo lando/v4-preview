@@ -59,6 +59,7 @@ export type GlobalGroups<E> = {
     readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
   };
+  readonly beforeRoutes?: Effect.Effect<void, E>;
   readonly signal?: AbortSignal;
 };
 

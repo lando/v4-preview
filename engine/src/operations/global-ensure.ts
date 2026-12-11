@@ -17,6 +17,7 @@ import {
   type RouterConfig,
   type ServicePlan,
   type StartedService,
+  isActiveRunStatus,
   landoNativeAppSlug,
   planAppIdentity,
 } from "@lando/sdk/schema";
@@ -31,6 +32,7 @@ import {
   RouterService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit, Option } from "effect";
@@ -40,6 +42,7 @@ import { resolveRouterConfigForApp, routerEnabled } from "../config/router-confi
 import {
   type GlobalResolution,
   installAndLoadGlobalPlan,
+  readGlobalPolicy,
   readGlobalResolution,
 } from "../global-app/catalog.ts";
 import {
@@ -262,6 +265,145 @@ const mergeNetworking = (
   };
 };
 
+export const capturePolicyRevisionGuard = Effect.fn("GlobalApp.capturePolicyRevision")(function* () {
+  const stateStore = yield* StateStore;
+  const initial = (yield* readGlobalPolicy()).revision;
+  return Effect.gen(function* () {
+    const current = (yield* readGlobalPolicy()).revision;
+    if (current !== initial) {
+      return yield* Effect.fail(
+        new GlobalAppError({
+          operation: "startup-admission",
+          message: `Global service policy changed during startup (expected revision ${initial}, found ${current}).`,
+          remediation: "Retry the command so it plans against the updated global policy.",
+        }),
+      );
+    }
+  }).pipe(Effect.provideService(StateStore, stateStore));
+});
+
+const globalNetworkingSignature = (plan: AppPlan): string =>
+  JSON.stringify({
+    bridge: plan.networking?.perAppBridge?.name,
+    shared: plan.networking?.sharedNetworkMembership?.name,
+    authored: (plan.networking?.authoredNetworks ?? [])
+      .map((n) => `${n.name}:${n.driver ?? ""}:${n.external ? "1" : "0"}`)
+      .sort(),
+  });
+
+/**
+ * Reconcile unselected global siblings when a slug migration, bridge/network shift, or route
+ * hostname collision occurs: running siblings migrate into `finalSelected`, while stopped/idle
+ * or absent siblings are never woken and instead scheduled for cleanup and removal from the
+ * recorded plan.
+ */
+export const reconcileSelectedGlobalSiblings = Effect.fn("GlobalApp.reconcileSelectedSiblings")(
+  function* (input: {
+    readonly provider: RuntimeProviderShape;
+    readonly desired: AppPlan;
+    readonly prior: AppPlan | undefined;
+    readonly replacement: AppPlan | undefined;
+    readonly selectedIds: ReadonlySet<string>;
+    readonly disabledIds: ReadonlySet<string>;
+    readonly closeSelection: (ids: Iterable<string>) => Set<string>;
+  }) {
+    const { provider, desired, prior, replacement, selectedIds, disabledIds, closeSelection } = input;
+    const networkingChanged =
+      prior !== undefined && globalNetworkingSignature(prior) !== globalNetworkingSignature(desired);
+    const conflictingRouteOwners = new Set<string>();
+    if (prior !== undefined) {
+      const selectedHostnames = new Set(
+        desired.routes.filter((r) => selectedIds.has(String(r.service))).map((r) => r.hostname),
+      );
+      for (const route of prior.routes) {
+        const owner = String(route.service);
+        if (selectedHostnames.has(route.hostname) && !selectedIds.has(owner)) {
+          conflictingRouteOwners.add(owner);
+        }
+      }
+    }
+
+    if (replacement === undefined && !networkingChanged && conflictingRouteOwners.size === 0) {
+      return {
+        finalSelected: closeSelection(selectedIds),
+        removeIdle: [] as ReadonlyArray<ServiceRuntimeInfo>,
+        dropIds: new Set<string>(),
+      };
+    }
+
+    const observed = yield* Effect.result(provider.list({ app: desired.id, includeUnplanned: true }));
+    const root = desired.identity?.appRoot ?? desired.root;
+    const ownedByService = new Map<string, ServiceRuntimeInfo[]>();
+    if (observed._tag === "Success") {
+      for (const row of observed.success) {
+        if (
+          row.app === desired.id &&
+          row.providerId === desired.provider &&
+          row.appRoot === root &&
+          row.containerId !== undefined
+        ) {
+          const name = String(row.service);
+          const list = ownedByService.get(name) ?? [];
+          list.push(row);
+          ownedByService.set(name, list);
+        }
+      }
+    }
+
+    const candidateIds = new Set<string>();
+    if (replacement !== undefined || networkingChanged) {
+      for (const id of Object.keys((replacement ?? prior)?.services ?? {})) {
+        if (!selectedIds.has(id)) candidateIds.add(id);
+      }
+      for (const id of ownedByService.keys()) {
+        if (!selectedIds.has(id)) candidateIds.add(id);
+      }
+    } else {
+      for (const id of conflictingRouteOwners) {
+        if (!selectedIds.has(id)) candidateIds.add(id);
+      }
+    }
+
+    const joinedIds = new Set<string>(selectedIds);
+    const idleById = new Map<string, ReadonlyArray<ServiceRuntimeInfo>>();
+    const dropIds = new Set<string>();
+
+    for (const id of candidateIds) {
+      const rows = ownedByService.get(id) ?? [];
+      const active = rows.some((row) => isActiveRunStatus(row.status));
+      const explicitlyStopped = rows.length > 0 && !active;
+      const enabledInDesired = Object.hasOwn(desired.services, id) && !disabledIds.has(id);
+      if (enabledInDesired && (active || (replacement !== undefined && !explicitlyStopped))) {
+        joinedIds.add(id);
+      } else {
+        dropIds.add(id);
+        if (replacement === undefined && rows.length > 0) {
+          idleById.set(id, rows);
+        }
+      }
+    }
+
+    const finalSelected = closeSelection(joinedIds);
+    const removeIdle: ServiceRuntimeInfo[] = [];
+    for (const id of finalSelected) {
+      dropIds.delete(id);
+      idleById.delete(id);
+    }
+    for (const rows of idleById.values()) removeIdle.push(...rows);
+
+    return { finalSelected, removeIdle, dropIds };
+  },
+);
+
+export const removeIdleGlobalContainers = (
+  provider: RuntimeProviderShape,
+  rows: ReadonlyArray<ServiceRuntimeInfo>,
+) =>
+  Effect.forEach(rows, (row) => Effect.asVoid(provider.bringDownObserved(row, "remove")), {
+    concurrency: 1,
+    discard: true,
+  });
+
 /** Filter `disabledIds` to only services with no remaining container on `provider`, so failed cleanups stay recorded. */
 export const removableDisabledGlobalIds = Effect.fn("GlobalApp.removableDisabledIds")(function* (
   provider: RuntimeProviderShape,
@@ -389,6 +531,7 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
     const available = planServices.map((s) => String(s.name));
     const availableSet = new Set(available);
     const missing = requested.filter((id) => !availableSet.has(id));
+    const verifyPolicy = yield* capturePolicyRevisionGuard();
 
     yield* events.publish(
       PreGlobalStartEvent.make({
@@ -411,6 +554,7 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
       return yield* Effect.fail(missingServiceError(requested, missing, available, resolution));
     }
 
+    yield* verifyPolicy;
     const { prior, provider, replacement, strictPlan } = yield* prepareGlobalApply(plan, selectedProvider);
     const resolution = yield* readGlobalResolution({
       providerId: plan.provider,
@@ -429,18 +573,19 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
         ),
       );
     }
-    const requestedSet =
-      replacement === undefined
-        ? initial
-        : includeAvailableDependencies(
-            [
-              ...initial,
-              ...Object.keys(replacement.services).filter(
-                (id) => Object.hasOwn(plan.services, id) && !disabledIds.has(id),
-              ),
-            ],
-            planServices,
-          );
+    const {
+      finalSelected: requestedSet,
+      removeIdle,
+      dropIds,
+    } = yield* reconcileSelectedGlobalSiblings({
+      provider,
+      desired: plan,
+      prior,
+      replacement,
+      selectedIds: initial,
+      disabledIds,
+      closeSelection: (ids) => includeAvailableDependencies(ids, planServices),
+    });
     const selected = planServices.filter((s) => requestedSet.has(String(s.name)));
     const planToApply: AppPlan =
       selected.length === planServices.length
@@ -458,9 +603,18 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
     const preparedOverlays = yield* prepareDebuggerOverlay(realizedPlan);
     const builtPlan = yield* withBuildProvider((yield* BuildOrchestrator).build(realizedPlan), provider);
     const removableDisabled = yield* removableDisabledGlobalIds(provider, prior, disabledIds);
+    const droppedIds = new Set([...removableDisabled, ...dropIds]);
     const shrinkRecord =
-      prior !== undefined && [...removableDisabled].some((id) => Object.hasOwn(prior.services, id));
-    const finalPlan = yield* mergeGlobalRecordedPlan(builtPlan, prior, removableDisabled);
+      prior !== undefined && [...droppedIds].some((id) => Object.hasOwn(prior.services, id));
+    const finalPlan = yield* mergeGlobalRecordedPlan(builtPlan, prior, droppedIds);
+    const beforeApply = Effect.gen(function* () {
+      yield* verifyPolicy;
+      if (replacement !== undefined) {
+        yield* retireGlobalReplacement(provider, replacement, builtPlan);
+      } else if (removeIdle.length > 0) {
+        yield* removeIdleGlobalContainers(provider, removeIdle);
+      }
+    });
     const applied = yield* applyActivation({
       provider,
       plan: projectDebuggerOverlay(builtPlan, preparedOverlays),
@@ -472,9 +626,7 @@ export const ensureGlobalServicesRunning = Effect.fn("GlobalApp.ensureRunning")(
       ...(shrinkRecord ? { complete: true } : {}),
       recordedPlan: finalPlan,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(replacement === undefined
-        ? {}
-        : { beforeApply: retireGlobalReplacement(provider, replacement, builtPlan) }),
+      beforeApply,
     });
 
     const ready = yield* waitForServiceReadiness({

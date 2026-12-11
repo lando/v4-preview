@@ -44,6 +44,7 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     completed,
   );
   if (error !== undefined) return yield* Effect.fail(error);
+  if (request.beforeRoutes !== undefined) yield* request.beforeRoutes;
   yield* publishGlobalRoutes(request.router, provider, outcome.builtPlan, {
     started: new Set(completed.services.map((service) => service.name)),
     failed: new Set(),
