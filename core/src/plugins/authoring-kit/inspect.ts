@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join, posix } from "node:path";
 
 import {
   KIT_BIN_DIRECTORY,
@@ -68,14 +68,15 @@ export const inspectInstalledKit = async (
   const parents = new Set<string>([
     "node_modules",
     KIT_VENDOR_DIRECTORY,
-    join("node_modules", KIT_BIN_DIRECTORY),
+    posix.join("node_modules", KIT_BIN_DIRECTORY),
   ]);
   for (const pkg of descriptor.packages) {
-    const parent = dirname(join("node_modules", pkg.name)).replaceAll("\\", "/");
+    const parent = posix.dirname(posix.join("node_modules", pkg.name));
     if (parent !== "node_modules") parents.add(parent);
   }
   const refused = new Set<string>();
   for (const parent of parents) {
+    if (under(parent, refused)) continue;
     const refusal = await parentRefusal(pluginRoot, parent);
     if (refusal !== undefined) refused.add(refusal);
   }
@@ -83,12 +84,11 @@ export const inspectInstalledKit = async (
 
   const packages = new Map<string, InstalledKitPackage>();
   for (const pkg of descriptor.packages) {
-    const relativePath = join("node_modules", pkg.name);
+    const relativePath = posix.join("node_modules", pkg.name);
     const target = join(nodeModules, pkg.name);
     const entry = under(relativePath, refused) ? undefined : await lstatOrUndefined(target);
     if (entry === undefined || !entry.isDirectory()) {
-      // A linked package root is refused, never read through and never reused.
-      if (entry?.isSymbolicLink() === true) refused.add(relativePath);
+      if (entry !== undefined) refused.add(relativePath);
       packages.set(pkg.name, { present: false });
       continue;
     }
@@ -96,7 +96,7 @@ export const inspectInstalledKit = async (
     packages.set(pkg.name, { present: true, ...(version === undefined ? {} : { version }) });
   }
 
-  const sdkRelative = join("node_modules", "@lando/sdk");
+  const sdkRelative = "node_modules/@lando/sdk";
   const sdkEntry = under(sdkRelative, refused)
     ? undefined
     : await lstatOrUndefined(join(pluginRoot, sdkRelative));
@@ -105,12 +105,12 @@ export const inspectInstalledKit = async (
       ? await readInstalledSdkDigest(join(pluginRoot, sdkRelative))
       : undefined;
 
-  const vendorRelative = join(KIT_VENDOR_DIRECTORY, sdkVendorFileName(descriptor.sdkDigest));
+  const vendorRelative = posix.join(KIT_VENDOR_DIRECTORY, sdkVendorFileName(descriptor.sdkDigest));
   const vendorEntry = under(vendorRelative, refused)
     ? undefined
     : await lstatOrUndefined(join(pluginRoot, vendorRelative));
 
-  const shimRelative = join("node_modules", KIT_BIN_DIRECTORY, typescriptShimName());
+  const shimRelative = posix.join("node_modules", KIT_BIN_DIRECTORY, typescriptShimName());
   const shimEntry = under(shimRelative, refused)
     ? undefined
     : await lstatOrUndefined(join(pluginRoot, shimRelative));

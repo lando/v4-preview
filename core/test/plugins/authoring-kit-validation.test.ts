@@ -78,17 +78,34 @@ describe("plugin authoring refusals", () => {
       try {
         await writeFile(join(root, "package.json"), managedPackageJson(kit));
         await mkdir(join(root, "node_modules"), { recursive: true });
+        await mkdir(join(external, "sdk"));
+        const marker = join(external, "sdk", SDK_MARKER_FILE);
+        await writeFile(marker, "not JSON");
         await symlink(external, join(root, "node_modules/@lando"), "junction");
 
         // When
         const failure = await failureOf(preparePluginAuthoring(root, { source: kit.source }));
 
         // Then: nothing is read from or written through the link.
+        expect(failure).toMatchObject({ packageName: "@lando" });
         expect(failure.message).toContain("symbolic link");
-        expect(await readdir(external)).toEqual([]);
+        expect(await Bun.file(marker).text()).toBe("not JSON");
       } finally {
         await rm(external, { recursive: true, force: true });
       }
+    });
+  });
+
+  test("refuses a non-directory node_modules before inspecting its children", async () => {
+    await temporary("authoring-not-directory-", async (root) => {
+      const kit = createSourceKit();
+      await writeFile(join(root, "package.json"), managedPackageJson(kit));
+      await writeFile(join(root, "node_modules"), "keep me");
+
+      const failure = await failureOf(preparePluginAuthoring(root, { source: kit.source }));
+
+      expect(failure).toMatchObject({ packageName: "node_modules" });
+      expect(await Bun.file(join(root, "node_modules")).text()).toBe("keep me");
     });
   });
 

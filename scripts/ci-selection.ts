@@ -143,6 +143,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/build/fixtures/plugin-authoring-project.ts",
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
+  "core/test/plugins/fixtures/authoring-kit-fixture.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
