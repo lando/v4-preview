@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
@@ -11,7 +11,7 @@ import { HostExecutionDefaults } from "../../src/services/host-execution-context
 
 test.each([false, true])("cached plan version bypass uses captured env (skip=%s)", async (skip) => {
   const cacheRoot = await mkdtemp(join(tmpdir(), "lando-plan-captured-env-"));
-  const plan: AppPlan = makeExecutableAppPlanFixture({
+  const plan = makeExecutableAppPlanFixture({
     id: AppId.make("captured"),
     name: "captured",
     slug: "captured",

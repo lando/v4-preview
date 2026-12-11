@@ -9,7 +9,7 @@ import type { LandoPluginModule, PluginStateStore } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   ProviderId,
@@ -54,7 +54,7 @@ export const discardScratchRoots = async () => {
   await Promise.all(scratchRoots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 };
 
-const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppPlan =>
+const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppliedAppPlan =>
   makeAppliedAppPlanFixture({
     id: AppId.make(id),
     name: id,
@@ -89,7 +89,7 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
   const appliedDir = (provider: TestProvider) =>
     join(paths.pluginStateDir(pluginName(provider)), "applied-plans");
 
-  const seeded: ReadonlyArray<readonly [TestProvider, AppPlan]> = [
+  const seeded: ReadonlyArray<readonly [TestProvider, AppliedAppPlan]> = [
     ["lando", appPlan("shop", AbsolutePath.make("/srv/shop"), "lando")],
     ["lando", appPlan("blog", AbsolutePath.make("/srv/blog"), "lando")],
     ["docker", appPlan("docs", AbsolutePath.make("/srv/docs"), "docker")],

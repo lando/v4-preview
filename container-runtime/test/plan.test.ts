@@ -11,10 +11,12 @@ import {
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   HealthcheckInput,
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Result, Schema } from "effect";
@@ -231,12 +233,17 @@ describe("container plan helpers", () => {
     const oldService = { ...service, name: "database" } as ServicePlan;
     const changedService = { ...service, environment: { UPDATED: "yes" } } as ServicePlan;
     const previous = {
-      ...plan,
+      ...appliedPlanRecord(plan),
       routes: [],
       stores: [],
       services: { database: oldService, web: service },
-    } as AppPlan;
-    const incoming = { ...plan, routes: [], stores: [], services: { web: changedService } } as AppPlan;
+    } as AppliedAppPlan;
+    const incoming = {
+      ...appliedPlanRecord(plan),
+      routes: [],
+      stores: [],
+      services: { web: changedService },
+    } as AppliedAppPlan;
 
     expect(mergeAppliedPlan(previous, incoming).services).toEqual({
       [ServiceName.make("database")]: oldService,

@@ -12,11 +12,11 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppliedAppPlan,
   AbsolutePath,
   AppId,
   type AppPlan,
   type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type VolumeSnapshotArtifact,
@@ -156,7 +156,7 @@ describe("BunDataMover.layer call-time provider", () => {
   test("a snapshot refuses an app recorded on another engine before reading the volume", async () => {
     const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-foreign-"));
     const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
-    const plan: AppPlan & { readonly engineIdentity: { fingerprint: string; endpoint: string } } = {
+    const plan: AppliedAppPlan & { readonly engineIdentity: { fingerprint: string; endpoint: string } } = {
       valueModel: 1,
       id: AppId.make("foreign"),
       name: "Foreign app",

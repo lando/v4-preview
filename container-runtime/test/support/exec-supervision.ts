@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type ContainerHelperTarget,
   PortablePath,
   type ServicePlan,
@@ -54,7 +54,7 @@ export const fixtureHelperCommandMounts = CONTAINER_HELPER_COMMANDS.map((name) =
 export const fixtureHelperProfileStubBind = `${containerHelperProfileStubPath(artifact)}:${CONTAINER_HELPER_PROFILE_TARGET}:ro`;
 
 /** Labels of a container created with the fixture helper, lowered by the provider's own mount preparation. */
-export const fixtureContainerLabels = (plan: AppPlan, service: ServicePlan): Record<string, string> => {
+export const fixtureContainerLabels = (plan: AppPlanBase, service: ServicePlan): Record<string, string> => {
   const prepared = Effect.runSync(
     prepareContainerHelperMounts(
       { ...plan, services: { [service.name]: service } },

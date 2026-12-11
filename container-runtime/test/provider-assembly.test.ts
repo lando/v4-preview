@@ -203,7 +203,7 @@ describe("provider assembly", () => {
       test(`remembers the selected plan with complete=${complete} when recorded=${recordedPlan !== undefined}`, async () => {
         const calls: unknown[] = [];
         const cache = {
-          rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+          rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
             Effect.sync(() => {
               calls.push([value, options]);
             }),
@@ -221,7 +221,7 @@ describe("provider assembly", () => {
   test("recording ignores reconcile, which only forces recreation", async () => {
     const calls: unknown[] = [];
     const cache = {
-      rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+      rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
         Effect.sync(() => {
           calls.push([value, options]);
         }),

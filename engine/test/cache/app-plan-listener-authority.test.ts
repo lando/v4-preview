@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, type AppPlan, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
@@ -20,7 +20,7 @@ test("preserves service listener authority through the persisted plan cache code
     keepAlive: true as const,
     variables: ["PORT"] as const,
   };
-  const plan: AppPlan = makeExecutableAppPlanFixture({
+  const plan = makeExecutableAppPlanFixture({
     id: AppId.make("listener-authority"),
     name: "Listener Authority",
     slug: "listener-authority",

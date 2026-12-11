@@ -9,7 +9,6 @@ import {
 import type { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import {
-  appliedPlanRecord,
   AbsolutePath,
   AppId,
   AppPlan,
@@ -17,6 +16,7 @@ import {
   MountPlan,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
@@ -698,7 +698,7 @@ describe("applied plan records", () => {
           Effect.provideService(AppPlanSanitizer, {
             sanitizeForPersistence: (input) => {
               const { eventSites: _sites, ...extensions } = input.extensions;
-              return { ...input, extensions };
+              return { ...appliedPlanRecord(input), extensions };
             },
           }),
         ),

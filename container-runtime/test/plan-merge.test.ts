@@ -1,6 +1,13 @@
 import { expect, expectTypeOf, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
-import { type AppPlan, type AppliedAppPlan, PortablePath, RoutePlan, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  RoutePlan,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { plan, service } from "./fixtures/environment-values.ts";
@@ -111,7 +118,9 @@ test("carries only mounted previous stores while incoming store definitions win"
     { name: "shared", scope: "global", kind: "cache" },
     { name: "data", scope: "app", kind: "data" },
   ]);
-  expect<AppliedAppPlan>(mergeAppliedPlan(previous, incoming, { complete: true })).toBe(incoming);
+  expect<AppliedAppPlan>(mergeAppliedPlan(previous, incoming, { complete: true })).toEqual(
+    appliedPlanRecord(incoming),
+  );
   expect(mergeAppliedPlan(previous, incoming, { complete: false })).toEqual(merged);
 });
 

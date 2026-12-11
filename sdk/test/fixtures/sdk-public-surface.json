@@ -141,8 +141,8 @@
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
-      "build:(plan:AppPlan,options?:BuildOptions) => Effect.Effect<AppPlan,BuildError>",
-      "buildApp:(plan:AppPlan,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
+      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<P,BuildError>",
+      "buildApp:<P extends AppPlanBase>(plan:P,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
     ],
     "CacheService": [
       "invalidate:(key:string) => Effect.Effect<void,CacheError>",
@@ -228,7 +228,7 @@
     ],
     "FileSyncEngine": [
       "appLifecycle?:{ invalidateDrain:(app:AppRef) => Effect.Effect<void,FileSyncStartError>;drain:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;dispose:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;completeDisposal:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;disposalPhase:(app:AppRef) => Effect.Effect<FileSyncDisposalPhase,FileSyncStopError>;}",
-      "bindPreparedTargets?:(plan:AppPlan,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
+      "bindPreparedTargets?:(plan:AppPlanBase,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
       "capabilities:FileSyncEngineCapabilities",
       "createSession:(spec:FileSyncSessionSpec) => Effect.Effect<FileSyncSessionRef,FileSyncError,Scope.Scope>",
       "displayName:string",
@@ -278,7 +278,7 @@
     ],
     "HealthcheckRunner": [
       "id:string",
-      "run:(plan:HealthcheckPlan,appId:AppId,service:ServiceName,appPlan?:AppPlan) => Effect.Effect<HealthcheckResult,HealthcheckRunError>"
+      "run:(plan:HealthcheckPlan,appId:AppId,service:ServiceName,appPlan?:AppPlanBase) => Effect.Effect<HealthcheckResult,HealthcheckRunError>"
     ],
     "InteractionService": [
       "confirm:(spec:ConfirmSpec) => Effect.Effect<boolean,InteractionError,Scope.Scope>",
@@ -526,7 +526,7 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlan;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError>"
     ],
     "ShellRunner": [
       "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
@@ -550,7 +550,7 @@
     ],
     "ToolingEngine": [
       "id:string",
-      "run:(invocation:ToolingInvocation,plan:AppPlan,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ProviderError|ToolingCompileError|ToolingExecError>"
+      "run:(invocation:ToolingInvocation,plan:AppPlanBase,provider:RuntimeProviderShape) => Effect.Effect<ToolingEngineResult,ProviderError|ToolingCompileError|ToolingExecError>"
     ],
     "TunnelService": [
       "capabilities:TunnelCapabilities",
@@ -563,7 +563,7 @@
     "UpdateService": ["id:string"],
     "UrlScanner": [
       "id:string",
-      "scan:(appId:AppId,options:{ plan?:AppPlan;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
@@ -1401,6 +1401,7 @@
       "AgentSocketKind",
       "AgentSocketProviderCapabilities",
       "AgentSocketUpstream",
+      "AnyAppPlan",
       "AppEnvironmentDefaults",
       "AppId",
       "AppIdentity",

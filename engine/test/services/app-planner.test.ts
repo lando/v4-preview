@@ -43,7 +43,7 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
   planWithCapabilities,
@@ -6064,7 +6064,7 @@ describe("AppPlannerLayer.layer", () => {
         );
         const web = validPlan.services[ServiceName.make("web")];
         if (web === undefined) throw new Error("Expected cached web service plan");
-        const invalidPlan: AppPlan = makeAppPlanFixture({
+        const invalidPlan = makeExecutableAppPlanFixture({
           ...validPlan,
           services: {
             ...validPlan.services,
