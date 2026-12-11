@@ -516,9 +516,13 @@ function* assemblePlan(
     ...router.globalServices(finalized.routes.length),
     ...appFeatureResult.requires.globalServices,
   ];
+  // Events are part of a desired plan, so they are compiled before the strict decode rather than
+  // grafted onto the decoded result: `CurrentExecutableAppPlan` must see them in the plan it parses.
+  const compiledEvents = compileEffectiveEvents({ ...eventContext, services: finalized.services });
   const plan = attachCompiledInvocationPlan(
     attachResolutionTooling(
       yield* decodeAppPlan(appRoot, {
+        events: compiledEvents,
         id: appId,
         valueModel: 1,
         name: appName,
@@ -555,7 +559,7 @@ function* assemblePlan(
       toolingResolution,
     ),
     executableSites,
-    compileEffectiveEvents({ ...eventContext, services: finalized.services }),
+    compiledEvents,
   );
   yield* assertComposeKnobsSupported(capabilityContext, plan.services);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);

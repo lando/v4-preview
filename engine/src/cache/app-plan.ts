@@ -18,7 +18,6 @@ import {
 import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
 import {
-  AppPlanBase,
   CurrentExecutableAppPlan,
   type LandofileShape,
   type PluginManifest,
@@ -38,7 +37,7 @@ import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 81n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 82n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -323,7 +322,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
   readonly appName: string;
   readonly appRoot: string;
   readonly key: string;
-  readonly plan: AppPlanBase;
+  readonly plan: CurrentExecutableAppPlan;
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly now?: () => number;
   readonly shadowHostChecks?: readonly ShadowHostCheck[];
@@ -342,7 +341,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
       shadowHostChecks: input.shadowHostChecks ?? [],
       gitHostChecks: input.gitHostChecks ?? [],
       generatedAtMs,
-      plan: Schema.encodeSync(AppPlanBase)(input.plan),
+      plan: Schema.encodeSync(CurrentExecutableAppPlan)(input.plan),
     }),
   );
   return path;
