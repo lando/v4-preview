@@ -4,7 +4,10 @@ import { ServiceConfig } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { serviceTypes } from "../src/index.ts";
 import { listenerContracts } from "../src/service-type-facts.ts";
+import { SUPPORTED_GO_FRAMEWORKS } from "../src/services/go.ts";
 import { LANDO_ERROR_PAGES_BUILD_STEP_ID } from "../src/services/http-errors.ts";
+import { PYTHON_LISTENERS, SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
+import { RUBY_LISTENERS, SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const PORT = 43210;
@@ -71,14 +74,23 @@ const exemptions: Readonly<Record<string, string>> = {
 const commandText = (command: string | readonly string[] | undefined): string =>
   typeof command === "string" ? command : (command ?? []).join(" ");
 
+const frameworkVariants = (
+  frameworks: readonly string[],
+): readonly Partial<Pick<ServiceConfig, "framework">>[] => [
+  {},
+  ...frameworks.filter((framework) => framework !== "none").map((framework) => ({ framework })),
+];
+
 const listenerVariants = (family: string): readonly Partial<Pick<ServiceConfig, "via" | "framework">>[] => {
   switch (family) {
     case "php":
       return [{}, { via: "fpm" }, { via: "cli" }];
     case "python":
-      return [{}, { framework: "django" }, { framework: "fastapi" }, { framework: "flask" }];
+      return frameworkVariants(SUPPORTED_PYTHON_FRAMEWORKS);
     case "ruby":
-      return [{}, { framework: "rails" }, { framework: "sinatra" }];
+      return frameworkVariants(SUPPORTED_RUBY_FRAMEWORKS);
+    case "go":
+      return frameworkVariants(SUPPORTED_GO_FRAMEWORKS);
     default:
       return [{}];
   }
@@ -260,6 +272,22 @@ describe("bundled catalog listen-port conformance", () => {
     test(`${family} declares its listener contract or an explicit exemption`, () => {
       expect(contracts[family] ?? exemptions[family]).toBeDefined();
     });
+  }
+  for (const [family, presets] of [
+    ["python", PYTHON_LISTENERS],
+    ["ruby", RUBY_LISTENERS],
+  ] as const) {
+    for (const [framework, preset] of Object.entries(presets)) {
+      const key = framework === "none" ? family : `${family}/${framework}`;
+      test(`${key} listener contract matches runtime preset port and variables`, () => {
+        expect(contracts[key]).toMatchObject({
+          port: preset.port,
+          daemon: preset.daemon,
+          variables: preset.variables,
+          ...(preset.hostDefaults === undefined ? {} : { hostDefaults: preset.hostDefaults }),
+        });
+      });
+    }
   }
   for (const [family, contract] of Object.entries(contracts)) {
     test(`${family} resolves to a registered service family and describes its applicability`, () => {

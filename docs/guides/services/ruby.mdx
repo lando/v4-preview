@@ -148,7 +148,7 @@ See the [Ruby listener reference](../../reference/service-listeners.mdx#ruby) fo
 
 Set `port:` to change the internal HTTP endpoint and `PORT` together. An authored `environment.PORT` must be a literal integer equal to the planned port; malformed or unequal values fail planning at `services.app.environment.PORT`, including inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. `BINDING` is an overridable host default, not a port setting.
 
-Set `framework: sinatra` to use Sinatra's conventional port 4567 instead of Ruby's default 3000. For Sinatra in development, pass `-o 0.0.0.0` when starting the app. Sinatra reads `PORT` but otherwise binds localhost in development, and non-Rails servers don't gain Rails' `BINDING` behavior. A tooling task keeps the flag in one place:
+Set `framework: sinatra` to use Sinatra's conventional port 4567 instead of Ruby's default 3000. For Sinatra in development, pass `-o 0.0.0.0` (or `set :bind, "0.0.0.0"`) when starting the app. Sinatra reads `PORT` but otherwise binds localhost in development, and non-Rails servers don't gain Rails' `BINDING` behavior. If Sinatra starts bound only to loopback, Lando's listener diagnostics report that bind hint on `lando start`, `lando check`, and `lando doctor --app`. A tooling task keeps the flag in one place:
 
 ```yaml
 services:

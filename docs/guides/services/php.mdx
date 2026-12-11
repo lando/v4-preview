@@ -56,7 +56,7 @@ Lando enables `mod_rewrite` while building stock Apache services. Set
 `allowOverride: true` if your app uses `.htaccess` rewrite rules; it defaults to
 `false`. PHP framework recipes such as Laravel and Backdrop already set it.
 Custom images, `build.context`, and authored `command:` or `entrypoint:` values own their Apache
-configuration, including module setup. After upgrading Lando, run `lando start`
+configuration, including module setup, and reject `allowOverride:` during planning and lint. After upgrading Lando, run `lando start`
 to apply the updated default build key to existing apps.
 
 If you replace Apache with your own `command:`, see [which stop signal your command receives](./stop-cleanly.mdx#set-the-signal-and-grace-period).
@@ -329,7 +329,7 @@ See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
 ## Set the webroot yourself
 
-`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. No framework name switches the served webroot for Drupal, Laravel, Symfony, or WordPress. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
+`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 
 ## Run Composer
 
@@ -369,7 +369,7 @@ security release usually reaches your app on the next `lando start` or
 `lando restart` after that check is due. `lando rebuild` checks immediately.
 See [Pick up a PHP security release](./php-security-updates.mdx).
 
-  <Scenario id="wordpress-preset" render={false} reason="Stock PHP framework: wordpress installs WP-CLI and sets WP_CLI_ALLOW_ROOT without changing webroot, while custom images and other frameworks skip it">
+  <Scenario id="wordpress-preset" render={false} reason="Stock PHP framework: wordpress installs WP-CLI and sets WP_CLI_ALLOW_ROOT without changing webroot, custom images and framework: none skip it, and unsupported framework names fail lint">
     <Step name="plan-wordpress-preset">
       <UseFixture name="php-demo" />
       <Run runtime="library" displayCode="# Plan PHP wordpress preset ownership" code={`{
@@ -383,9 +383,9 @@ yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
   "  wp:",
   '    type: "php:8.3"',
   "    framework: wordpress",
-  "  other:",
+  "  plain:",
   '    type: "php:8.3"',
-  "    framework: drupal",
+  "    framework: none",
   "  custom:",
   '    type: "php:8.3"',
   "    framework: wordpress",
@@ -412,15 +412,32 @@ const stepIds = (name: string): readonly string[] => {
   return steps.map((step) => step.id);
 };
 const wp = plan.services[ServiceName.make("wp")];
-const other = plan.services[ServiceName.make("other")];
+const plain = plan.services[ServiceName.make("plain")];
 const custom = plan.services[ServiceName.make("custom")];
 expect(wp?.environment.WP_CLI_ALLOW_ROOT).toBe("1");
 expect(wp?.environment.LANDO_WEBROOT).toBe("/app");
 expect(stepIds("wp")).toContain("service-lando.php:wp-cli");
-expect(other?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
-expect(stepIds("other")).not.toContain("service-lando.php:wp-cli");
+expect(plain?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
+expect(stepIds("plain")).not.toContain("service-lando.php:wp-cli");
 expect(custom?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
 expect(stepIds("custom")).not.toContain("service-lando.php:wp-cli");
+
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: php-wordpress-preset",
+  "services:",
+  "  app:",
+  '    type: "php:8.3"',
+  "    framework: drupal",
+  "",
+].join("\n")));
+const rejected = yield* context.runCli("lando app:config:lint --format=json");
+expect(rejected.exitCode).toBe(1);
+const lint = JSON.parse(rejected.stdout).result;
+expect(lint.valid).toBe(false);
+expect(lint.violations).toContainEqual(expect.objectContaining({
+  path: ["services", "app", "framework"],
+  message: expect.stringContaining('Unsupported PHP framework "drupal"'),
+}));
 }`} />
     </Step>
     <Step name="cleanup-wordpress-preset">
