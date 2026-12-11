@@ -253,3 +253,6 @@ export const REQUIRED_CAPABILITY_KEYS = CAPABILITY_KEYS.filter((key) => !OPTIONA
 
 export const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
+
+/** Context property names that reveal provider identity or capabilities to a feature. */
+export const providerCapabilityReads = new Set(["capabilities", "provider", "providerId"]);

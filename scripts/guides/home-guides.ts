@@ -131,6 +131,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "plugins/sql/src/command-input.ts",
+      "plugins/sql/src/command-paths.ts",
+      "plugins/sql/src/command-runtime.ts",
+      "plugins/sql/src/command-types.ts",
+      "plugins/sql/src/execute.ts",
+      "plugins/sql/src/seed-source.ts",
+      "plugins/sql/src/seed.ts",
+      "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
       "plugins/sql/src/commands/prune.ts",
@@ -539,7 +547,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "sdk-app-feature-contract",
     guide: "docs/guides/library/testing-runtime.mdx",
-    sources: ["sdk/src/test/service-contract.ts"],
+    sources: ["sdk/src/test/app-feature-contract.ts", "sdk/src/test/app-feature-harness.ts"],
   },
   {
     feature: "sdk-plan-fixtures",

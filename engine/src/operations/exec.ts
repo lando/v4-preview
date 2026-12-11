@@ -25,7 +25,7 @@ import { withTerminalEnv } from "../config/terminal-env.ts";
 import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
-import { HostExecutionDefaults } from "../services/host-execution-context.ts";
+import { HostExecutionDefaults, resolveScopedInvocationCwd } from "../services/host-execution-context.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { execExitUnobserved } from "./exec-stream-drain.ts";
@@ -148,7 +148,7 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
     ...(options.env === undefined ? {} : { env: options.env }),
   });
   const mergedEnv = typedEnv === undefined ? undefined : yield* session.resolveEnvironment(typedEnv);
-  const cwd = resolveContainerCwd(service, options.cwd, host?.cwd ?? process.cwd());
+  const cwd = resolveContainerCwd(service, options.cwd, yield* resolveScopedInvocationCwd());
   const spec: CommandSpec = {
     command: options.command,
     ...(cwd === undefined ? {} : { cwd }),

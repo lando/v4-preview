@@ -77,8 +77,10 @@ const asString = (value: unknown): string | undefined => (typeof value === "stri
 const defaultInteractionPrompter = (): InteractionPrompter =>
   makePromiseInteractionPrompter(makeInteractionService());
 
-const resolvePluginNewOptions = async (options: PluginNewOptions): Promise<PluginScaffoldInput> => {
-  const cwd = options.cwd ?? process.cwd();
+const resolvePluginNewOptions = async (
+  options: PluginNewOptions & { readonly cwd: string },
+): Promise<PluginScaffoldInput> => {
+  const cwd = options.cwd;
   const fileAnswers =
     options.answersFile === undefined ? {} : await parseAnswersFile(resolve(cwd, options.answersFile));
   const flagAnswers = parseAnswerFlags(options.answers ?? []);

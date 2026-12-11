@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import {
   AbsolutePath,
@@ -43,6 +43,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
@@ -222,6 +223,23 @@ describe("@lando/core App-handle library contract", () => {
       expect(result.logsStream).toBe("function");
       expect(result.eventsStream).toBe("function");
       expect(result.logsIsStream).toBe(true);
+    });
+  });
+
+  test("a retained runtime resolves a relative cwd against the supplied invocation, not the process", async () => {
+    await withTwoTempApps(async (_left, right) => {
+      const id = await Effect.runPromise(
+        Effect.scoped(
+          openLandoRuntime({
+            cwd: basename(right),
+            plugins: { policy: "bundled-only", layers: testProviderLayers },
+          }).pipe(
+            Effect.flatMap((runtime) => runtime.app()),
+            Effect.map((app) => String(app.id)),
+          ),
+        ).pipe(Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: dirname(right) })),
+      );
+      expect(id).toBe("other-app");
     });
   });
 

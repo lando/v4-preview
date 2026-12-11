@@ -20,7 +20,7 @@ import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
-import { HostExecutionDefaults } from "./host-execution-context.ts";
+import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
 
 const availableServiceList = (services: AppPlan["services"]) =>
   Object.values(services)
@@ -144,7 +144,7 @@ const runCommands = Effect.fnUntraced(function* (
   const service = yield* resolveService(invocation, plan);
   const host = yield* HostExecutionDefaults;
   const hostEnv = host?.env ?? process.env;
-  const cwd = resolveContainerCwd(service, invocation.cwd, host?.cwd ?? process.cwd());
+  const cwd = resolveContainerCwd(service, invocation.cwd, yield* resolveScopedInvocationCwd());
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const typedEnv = withAgentContextEnv(invocation.env, hostEnv, {
     lowerThanEnv: service.environment,
