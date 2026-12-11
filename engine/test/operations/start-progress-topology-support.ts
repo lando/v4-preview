@@ -17,7 +17,6 @@ import {
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   appIdentityKey,
   planAppIdentity,
@@ -38,7 +37,13 @@ import {
   type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
@@ -64,21 +69,12 @@ const capabilities: ProviderCapabilities = {
   hostProxy: { containerTargets: [{ os: "linux", arch: "x64" }] },
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "start-progress-topology.test",
-  runtime: 4 as const,
-};
-
 import * as BunFileSystem from "../../src/services/file-system.ts";
-export const web: ServicePlan = {
-  name: ServiceName.make("web"),
+export const web: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
       kind: "published",
@@ -88,18 +84,12 @@ export const web: ServicePlan = {
       publication: { hostPort: 3000 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
 process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
 
-export const plan: AppPlan = {
-  valueModel: 1,
+const { events: _events, ...planWithoutEvents } = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),
   name: "test-start",
   slug: "test-start",
@@ -112,12 +102,8 @@ export const plan: AppPlan = {
   provider: providerId,
   primaryService: web.name,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
+export const plan: AppPlan = planWithoutEvents;
 
 export const byTag = <T extends LandoEvent["_tag"]>(events: ReadonlyArray<LandoEvent>, tag: T) =>
   events.filter((event): event is Extract<LandoEvent, { readonly _tag: T }> => event._tag === tag);

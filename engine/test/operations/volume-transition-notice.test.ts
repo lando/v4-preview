@@ -8,6 +8,7 @@ import {
   PortablePath,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 import { paths, previousHome, runNotice, runTransition, withHome } from "./volume-transition-support.ts";
@@ -27,10 +28,12 @@ const vendorShadow = {
   target: PortablePath.make("/app/vendor"),
   readOnly: false,
 } as const satisfies MountPlan;
-const withMounts = (...mounts: readonly MountPlan[]): AppPlan => ({
-  ...plan,
-  services: { [web.name]: { ...web, mounts } },
-});
+const withMounts = (...mounts: readonly MountPlan[]): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: makeServicePlanFixture({ ...web, mounts }) },
+    primaryService: plan.primaryService,
+  });
 const shadowedVendor = withMounts({ ...appMount, excludes: ["vendor"] }, vendorShadow);
 
 test.each([
@@ -107,18 +110,20 @@ test("a removed shadow does not advise a reinstall when a prepare job runs on th
 
 test("a removed shadow warns once for its service, not again for the service's prepare job", async () => {
   const job = ServiceName.make("web-prepare");
-  const prepared = (mounts: readonly MountPlan[]): AppPlan => ({
-    ...plan,
-    services: {
-      [web.name]: { ...web, mounts },
-      [job]: {
-        ...web,
-        name: job,
-        mounts,
-        extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: String(web.name), digest: "abc" } },
+  const prepared = (mounts: readonly MountPlan[]): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      services: {
+        [web.name]: makeServicePlanFixture({ ...web, mounts }),
+        [job]: makeServicePlanFixture({
+          ...web,
+          name: job,
+          mounts,
+          extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: String(web.name), digest: "abc" } },
+        }),
       },
-    },
-  });
+      primaryService: plan.primaryService,
+    });
   const warnings = await runNotice(
     prepared([{ ...appMount, excludes: ["vendor"] }, vendorShadow]),
     prepared([appMount]),

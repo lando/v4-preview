@@ -8,14 +8,12 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  AppPlan as AppPlanSchema,
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
   type PluginManifest,
   ProviderId,
   ServiceName,
-  ServicePlan,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -31,7 +29,13 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
@@ -324,30 +328,22 @@ const makeFixture = async (directory: string) => {
         plan: (landofile) =>
           Effect.sync(() => {
             calls.planning++;
-            const planned: AppPlan = {
-              valueModel: 1 as const,
+            return makeExecutableAppPlanFixture({
               id: AppId.make("global"),
               name: "global",
               slug: "global",
               root,
               provider: providerId,
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
               metadata,
+              primaryService: undefined,
               services: Object.fromEntries(
                 Object.entries(landofile.document.services ?? {}).map(([name, service]) => [
                   name,
-                  Schema.decodeUnknownSync(ServicePlan)({
+                  makeServicePlanFixture({
                     name: ServiceName.make(name),
                     type: "compose",
                     provider: providerId,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
-                    environment: {},
-                    mounts: [],
-                    endpoints: [],
-                    routes: [],
                     hostAliases:
                       debuggerHost === undefined
                         ? []
@@ -361,17 +357,16 @@ const makeFixture = async (directory: string) => {
                           }
                         : {
                             ...dependency,
+                            service: ServiceName.make(dependency.service),
                             condition: dependency.condition ?? "service_started",
                             required: dependency.required ?? true,
                           },
                     ),
-                    metadata: { ...metadata, resolvedAt: DateTime.formatIso(metadata.resolvedAt) },
-                    extensions: {},
+                    metadata,
                   }),
                 ]),
               ),
-            };
-            return { ...AppPlanSchema.make(planned), valueModel: 1 as const };
+            });
           }),
       }),
     ),

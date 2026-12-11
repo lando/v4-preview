@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { AppId, type AppPlan, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -20,17 +20,20 @@ import {
 } from "../../src/providers/applied-state-resolution.ts";
 import { plan as basePlan, makeHarness } from "./start-progress-topology-support.ts";
 
-const plan: AppPlan = {
-  ...basePlan,
+const { events: _events, ...recordedBase } = basePlan;
+const plan = makeAppliedAppPlanFixture({
+  ...recordedBase,
   identity: { appRoot: basePlan.root, ownerKey: appIdentityKey("owner", basePlan.root) },
-};
+  primaryService: basePlan.primaryService,
+});
 const user = { kind: "user" as const, id: plan.id, root: plan.root };
 const scratchId = "scratch-placement-test";
-const scratch: AppPlan = {
+const scratch: AppPlan = makeAppliedAppPlanFixture({
   ...plan,
   id: AppId.make(scratchId),
   extensions: { "@lando/core/scratch": { id: scratchId } },
-};
+  primaryService: plan.primaryService,
+});
 
 test.each(["start", "info", "logs", "stop", "destroy"] as const)(
   "%s keeps a user app independent from a mount-cwd scratch realization",

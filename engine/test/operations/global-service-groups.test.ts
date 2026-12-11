@@ -25,7 +25,7 @@ import {
   PathsService,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/mutation.ts";
@@ -100,42 +100,35 @@ const applyGlobalServiceGroups = <E, R, AdmissionE = never, AdmissionR = never>(
     }),
   ).pipe(Effect.provide(leaseLayer));
 
-const globalPlan: AppPlan = {
+const globalPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
   name: "global",
   slug: "global",
   root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: { resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 
-const service = (name: string, dependencies: ReadonlyArray<string> = []): ServicePlan => ({
-  type: "test",
-  provider: globalPlan.provider,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  hostAliases: [],
-  metadata: globalPlan.metadata,
-  extensions: {},
-  name: ServiceName.make(name),
-  artifact: { kind: "ref", ref: `unbuilt:${name}` },
-  dependsOn: dependencies.map((name) => ({
-    service: ServiceName.make(name),
-    condition: "service_started",
-    required: true,
-  })),
-});
-const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  ...globalPlan,
-  services: Object.fromEntries(services.map((service) => [service.name, service])),
-});
+const service = (name: string, dependencies: ReadonlyArray<string> = []): ServicePlan =>
+  makeServicePlanFixture({
+    type: "test",
+    provider: globalPlan.provider,
+    metadata: globalPlan.metadata,
+    name: ServiceName.make(name),
+    artifact: { kind: "ref", ref: `unbuilt:${name}` },
+    dependsOn: dependencies.map((name) => ({
+      service: ServiceName.make(name),
+      condition: "service_started",
+      required: true,
+    })),
+  });
+const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeAppPlanFixture({
+    ...globalPlan,
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+    primaryService: globalPlan.primaryService,
+  });
 const build = (plan: AppPlan) =>
   Effect.succeed({
     ...plan,
@@ -405,11 +398,12 @@ describe("global service groups", () => {
 
   test("reports each start warning once before fanning out, even when every build fails", async () => {
     // Given two independent groups that each run a low-port listener as a named user.
-    const lowPort = (name: string): ServicePlan => ({
-      ...service(name),
-      user: "nobody",
-      endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
-    });
+    const lowPort = (name: string): ServicePlan =>
+      makeServicePlanFixture({
+        ...service(name),
+        user: "nobody",
+        endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+      });
     const plan = planWith([lowPort("first"), lowPort("second")]);
     const warnings = makeCommandWarnings();
     // When both builds fail.

@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, appIdentityKey, landoCacheStoreName } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { haltAppRuntime } from "../../src/operations/stop.ts";
@@ -79,10 +80,12 @@ test("idle stop uses the same status observation for coordination and provider a
 
 test("halt does not look up a retained global cache", async () => {
   const cache = landoCacheStoreName("composer");
-  const applied: AppPlan = {
-    ...plan,
+  const { events: _events, ...recordedBase } = plan;
+  const applied: AppPlan = makeAppliedAppPlanFixture({
+    ...recordedBase,
     stores: [...plan.stores, { name: cache, scope: "global", kind: "cache" }],
-  };
+    primaryService: plan.primaryService,
+  });
   const located: string[] = [];
   const harness = makeHarness({
     plannedApp: applied,

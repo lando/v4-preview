@@ -8,7 +8,8 @@ import {
   ensureGlobalServicesRunning,
   requiredGlobalServicesForPlan,
 } from "@lando/engine/operations/ensure-global-services";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { type Harness, makeHarness } from "../_support/ensure-global-harness.ts";
 
 const providerId = ProviderId.make("docker");
@@ -47,24 +48,15 @@ const withHarness = async <T>(
     }
   });
 
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("ensure-global-services"),
   name: "ensure-global-services",
   slug: "ensure-global-services",
   root: AbsolutePath.make("/tmp/ensure-global-services"),
   provider: providerId,
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-    source: "ensure-global-services.test",
-    runtime: 4,
-  },
-  extensions: {},
   requires: { globalServices: ["traefik"] },
-};
+});
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): unknown => {
   expect(Exit.isFailure(exit)).toBe(true);

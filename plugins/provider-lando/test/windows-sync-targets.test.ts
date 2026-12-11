@@ -9,61 +9,47 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { type WindowsSyncTargetOperations, prepareWindowsSyncTargets } from "../src/windows-sync-targets.ts";
 
 const image = `example.invalid/lando-sync@sha256:${"a".repeat(64)}`;
 const root = AbsolutePath.make("C:\\Users\\me\\demo");
 const appId = AppId.make("demo-id");
 const provider = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "windows-sync-targets.test.ts",
-  runtime: 4 as const,
-};
 
-const service = (name: "web" | "worker"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: root,
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      realization: "accelerated",
-      excludes: [],
-      includes: [],
-      mountKey: "app-mount",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: "web" | "worker"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: root,
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        realization: "accelerated",
+        excludes: [],
+        includes: [],
+        mountKey: "app-mount",
+      },
+    ],
+  });
 
 const plan = (): AppPlan => {
   const web = service("web");
   const worker = service("worker");
-  return {
+  return makeAppPlanFixture({
     id: appId,
     name: "demo",
     slug: "demo",
     root,
     provider,
     services: { [web.name]: web, [worker.name]: worker },
-    routes: [],
-    stores: [],
     fileSync: [web, worker].map((entry) => ({
       engineId: "mutagen",
       session: {
@@ -80,9 +66,8 @@ const plan = (): AppPlan => {
         excludes: [".git"],
       },
     })),
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const failure = (message: string) =>

@@ -1,48 +1,24 @@
 import { expect, test } from "bun:test";
 import { type DockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const name = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-27T00:00:00Z"),
-  source: "test",
-  runtime: 4,
-} as const;
-const service = {
+const service = makeServicePlanFixture({
   name,
   type: "lando",
   provider: providerId,
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata,
-  endpoints: [],
-} as const satisfies ServicePlan;
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("run-observation"),
   name: "run-observation",
   slug: "run-observation",
   root: AbsolutePath.make("/tmp/run-observation"),
   provider: providerId,
   services: { [name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});
 
 const providerFor = (
   state: object | undefined,

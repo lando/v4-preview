@@ -10,6 +10,7 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
@@ -107,9 +108,10 @@ const planFor = (fileSource: string): AppPlan => {
   const template = networkPlan.services[ServiceName.make("web")];
   if (template === undefined) throw new TypeError("Missing fixture service");
   const services = Object.entries(corpus(fileSource)).map(
-    ([name, fields]): ServicePlan => ({ ...template, name: ServiceName.make(name), ...fields }),
+    ([name, fields]): ServicePlan =>
+      makeServicePlanFixture({ ...template, name: ServiceName.make(name), ...fields }),
   );
-  return {
+  return makeAppPlanFixture({
     ...networkPlan,
     services: Object.fromEntries(services.map((service) => [service.name, service])),
     networking: landoNetworkingPlan({
@@ -122,7 +124,8 @@ const planFor = (fileSource: string): AppPlan => {
         { key: "sibling", external: true, name: "sibling net", members: { web: ["public-web"] } },
       ],
     }),
-  };
+    primaryService: networkPlan.primaryService,
+  });
 };
 
 const strings = (value: unknown): ReadonlyArray<string> =>

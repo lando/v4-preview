@@ -5,6 +5,7 @@ import {
   ServiceName,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 
 export const withAcceleratedBind = (plan: AppPlan, service: ServiceName, mount: BindMountPlan): AppPlan => {
   const owner = plan.services[service];
@@ -15,7 +16,7 @@ export const withAcceleratedBind = (plan: AppPlan, service: ServiceName, mount: 
   };
   const sessions = plannedFileSyncSessions(mounted);
   if (sessions === undefined) throw new TypeError("Accelerated fixture binds need mount keys");
-  return {
+  return makeAppPlanFixture({
     ...mounted,
     fileSync: sessions.map((session) => ({
       engineId: "mutagen",
@@ -29,5 +30,6 @@ export const withAcceleratedBind = (plan: AppPlan, service: ServiceName, mount: 
         excludes: session.excludes,
       },
     })),
-  };
+    primaryService: mounted.primaryService,
+  });
 };

@@ -118,6 +118,7 @@ If you are looking for a public surface or policy:
 | `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
+| Shared app-feature activation, selection, and mutation-conflict rules (`@lando/sdk/app-features`), used by planning and the app-feature contract kit | 06 + 09 | §6.11.4 + §16.2 |
 | Provider-independent service/app endpoint declarations (`EndpointDeclaration.Encoded`, strict decode once, tagged feature failures), effective numeric route declarations before application, finalization replay from original inputs, immutable selection facts, and non-endpoint application | 06 | §6.11.0 + §6.11.4 |
 | Read-only service-type resolution metadata in app-feature declaration and application | 06 | §6.11.4 |
 | Generated companion services: `addClonedService`, `AppFeatureCloneError`, the shell requirement (`extraBuildSteps`, `requiresShell`), shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
@@ -160,6 +161,7 @@ If you are looking for a public surface or policy:
 | Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
+| Shared lexical and physical path containment, strict descendants, and native or explicit platform semantics | 07 | §7.5.1 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
 | Includes, fragments, lockfile, cache, and security | 07 | §7.7 |
 | Project host approval for host code and host exposure | 07 | §7.9 |
@@ -179,6 +181,7 @@ If you are looking for a public surface or policy:
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, command input, and command errors | 08 | §8.3 |
+| Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
 | CLI-owned `--yes`/`-y` confirmation flags | 08 | §8.3.1 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
@@ -233,6 +236,7 @@ If you are looking for a public surface or policy:
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
+| SQL dump paths, invocation directory, and relative `--from-path` selectors | 11 | §10.7 |
 | Setup and host integration | 11 | §10.8 |
 | Doctor diagnostics and resilience | 11 | §10.9 |
 | Host-proxy protocol and errors | 11 | §10.10 |
@@ -261,7 +265,7 @@ If you are looking for a public surface or policy:
 | Hot-path caches, compiled decoder targets, and offline-state policies | 12 | §12.5 + §12.6 |
 | `StateStore`, buckets, newer-version policy (`newer-version` reason, `onNewerVersion` discard opt-ins, record classes), kernel lock modes and waits, app/worker locks, consumers, and plugin access | 12 | §12.1 + §12.7 |
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
-| Test and contract-suite layers | 13 | §13.1 |
+| Test and contract-suite layers, including app-feature contract outcomes and synthetic plan fixtures | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.4 |
 | Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |

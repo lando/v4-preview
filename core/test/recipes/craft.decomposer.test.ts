@@ -73,7 +73,6 @@ describe("craft decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "craft",
           uploadDirs: ["cpresources"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",

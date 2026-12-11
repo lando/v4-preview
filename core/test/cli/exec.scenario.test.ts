@@ -22,7 +22,12 @@ import { validateToolInput } from "@lando/mcp/registry";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { withOptionalStderrOutput } from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream, Struct } from "effect";
 import { execSpec } from "../../src/cli/command-specs/app/exec";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input";
@@ -54,36 +59,26 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const makeService = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment,
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeService = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    environment,
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): CurrentExecutableAppPlan => ({
-  valueModel: 1,
-  id: AppId.make("scenario"),
-  name: "scenario",
-  slug: "scenario",
-  root: AbsolutePath.make("/tmp/scenario"),
-  provider: providerId,
-  ...(primaryName === undefined ? {} : { primaryService: ServiceName.make(primaryName) }),
-  services: Object.fromEntries(services.map((service) => [String(service.name), service])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): CurrentExecutableAppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("scenario"),
+    name: "scenario",
+    slug: "scenario",
+    root: AbsolutePath.make("/tmp/scenario"),
+    provider: providerId,
+    primaryService: primaryName === undefined ? undefined : ServiceName.make(primaryName),
+    services: Object.fromEntries(services.map((service) => [String(service.name), service])),
+    metadata,
+  });
 
 interface ExecRecord {
   readonly service: string;

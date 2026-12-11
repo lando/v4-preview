@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { AppPlacementError } from "@lando/sdk/errors";
 import { type AppPlan, type EngineIdentity, appIdentityKey } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, type Layer, Result, Stream } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { execApp } from "../../src/operations/exec.ts";
@@ -20,10 +20,11 @@ const identity = (host: string): EngineIdentity => ({
   endpoint: `unix:///${host}/podman.sock`,
 });
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   ...basePlan,
   identity: { appRoot: basePlan.root, ownerKey: appIdentityKey("owner", basePlan.root) },
-};
+  primaryService: basePlan.primaryService,
+});
 const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
 
 type Harness = ReturnType<typeof makeHarness>;
@@ -62,7 +63,8 @@ const recording = (base: RuntimeProviderShape) => {
 };
 
 const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) => {
-  const recorded = { ...plan, engineIdentity: identity("first") };
+  const { events: _events, ...recordedPlan } = plan;
+  const recorded = { ...recordedPlan, engineIdentity: identity("first") };
   const { provider, calls } = recording(selected ?? testProvider(current));
   const harness = makeHarness({
     plannedApp: plan,

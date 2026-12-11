@@ -41,6 +41,7 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -68,24 +69,16 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
-const planAt = (root: string, provider = providerId): AppPlan => ({
-  id: AppId.make("stop-at-root"),
-  name: "stop-at-root",
-  slug: "stop-at-root",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string, provider = providerId) =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make("stop-at-root"),
+    name: "stop-at-root",
+    slug: "stop-at-root",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider,
+    services: {},
+  });
 
 const acceleratedPlanAt = (root: string): AppPlan =>
   withAcceleratedBind({ ...planAt(root), services: { [web.name]: web } }, web.name, {
@@ -340,7 +333,12 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 describe("stopAppAtRoot", () => {
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
-      const applied: AppPlan = { ...planAt(root), services: { [web.name]: web } };
+      const base = planAt(root);
+      const applied = makeAppliedAppPlanFixture({
+        ...base,
+        services: { [web.name]: web },
+        primaryService: base.primaryService,
+      });
       const harness = makeHarness({ appliedPlan: applied });
       const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("stopped");

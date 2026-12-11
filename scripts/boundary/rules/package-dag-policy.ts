@@ -100,7 +100,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/mcp": {
-    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/redaction"],
+    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/paths", "@lando/redaction"],
     // Pipe regressions exercise the renderer-owned production Stdio adapter.
     devDependencies: ["@lando/renderer"],
   },
@@ -171,7 +171,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
   "@lando/sql": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
     // Recovery retention tests compose the real snapshot store without a live container runtime.
-    devDependencies: ["@lando/paths", "@lando/state-store"],
+    devDependencies: ["@lando/state-store"],
   },
   "@lando/schedule": {
     // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.

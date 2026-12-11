@@ -3,10 +3,10 @@ import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererRuntime from "@lando/renderer/runtime";
 import { renderPlain } from "@lando/renderer/runtime";
-import { AbsolutePath, AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer, Schema } from "effect";
+import { makeAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
 import { SPINNER_FRAMES, styleFrame } from "../src/task-tree-render.ts";
@@ -214,19 +214,14 @@ describe("provider-free injected-event pipeline", () => {
     // A service-less plan is the smallest plan the provider contract admits; applying it
     // changes nothing, and destroying it afterwards leaves no applied state behind.
     const appRoot = AbsolutePath.make("/tmp/lando-renderer-visual-qa");
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "visual-qa",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("visual-qa"),
       name: "visual-qa",
       slug: "visual-qa",
       root: appRoot,
-      provider: provider.id,
+      provider: ProviderId.make(provider.id),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
       identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-      extensions: {},
-      metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: `${appRoot}/.lando.yml`, runtime: 4 },
     });
     const applied = await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
     expect(applied).toEqual({ changed: false, createdVolumes: [] });

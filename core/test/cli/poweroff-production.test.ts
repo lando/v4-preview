@@ -13,7 +13,8 @@ import {
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { AppliedOrphanGroup, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { poweroffSpec } from "../../src/cli/command-specs/apps/poweroff";
 import {
   PoweroffResultSchema,
@@ -25,24 +26,16 @@ import { makePoweroffFixture } from "./poweroff-support";
 
 const providerId = ProviderId.make("lando");
 
-const planAt = (root: string): AppPlan => ({
-  id: AppId.make("poweroff-app"),
-  name: "poweroff-app",
-  slug: "poweroff-app",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string): AppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make("poweroff-app"),
+    name: "poweroff-app",
+    slug: "poweroff-app",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const serviceAt = (root: string): ServiceRuntimeInfo => ({
   app: AppId.make("poweroff-app"),

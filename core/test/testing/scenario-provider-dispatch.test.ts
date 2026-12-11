@@ -5,16 +5,10 @@ import { withScenarioContext } from "@lando/core/testing";
 import { resolveDesiredAppTarget } from "@lando/engine/landofile/app-resolution";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
@@ -22,51 +16,34 @@ import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 // Scenario commands run the real CLI, including real starts that wait out service readiness.
 setDefaultTimeout(30_000);
 
-const planAt = (id: string, appRoot: AbsolutePath): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: appRoot,
-  identity: { appRoot, ownerKey: `${id}-owner` },
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "scenario-provider-dispatch.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (id: string, appRoot: AbsolutePath): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: appRoot,
+    identity: { appRoot, ownerKey: `${id}-owner` },
+    services: {},
+  });
 
 type ScenarioProvider = ReturnType<typeof makeScenarioProvider>;
 
-const serviceAt = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: ProviderId.make("test"),
-  artifact: { kind: "ref", ref: `${name}:test` },
-  command: [],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "scenario-provider-dispatch.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const serviceAt = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    artifact: { kind: "ref", ref: `${name}:test` },
+    command: [],
+  });
 
-const planWith = (id: string, appRoot: AbsolutePath, services: ReadonlyArray<string>): AppPlan => ({
-  ...planAt(id, appRoot),
-  services: Object.fromEntries(services.map((service) => [service, serviceAt(service)])),
-});
+const planWith = (id: string, appRoot: AbsolutePath, services: ReadonlyArray<string>): AppPlan => {
+  const base = planAt(id, appRoot);
+  return makeAppPlanFixture({
+    ...base,
+    services: Object.fromEntries(services.map((service) => [service, serviceAt(service)])),
+    primaryService: base.primaryService,
+  });
+};
 
 const appliedServices = async (provider: ScenarioProvider, app: string): Promise<ReadonlyArray<string>> => {
   const records = await Effect.runPromise(provider.appliedPlans);
@@ -191,7 +168,7 @@ test("resolves the applied plan when later commands use a symlink alias of the r
   );
 });
 
-test("prefers the longest matching applied plan the way production ancestor matching does", async () => {
+test.each(["nested", "..workspace"])("prefers the longest matching applied plan for %s", async (name) => {
   const provider = makeScenarioProvider();
   const parent = planAt("parent-app", AbsolutePath.make("/tmp/scenario-parent"));
   const child = planAt("child-app", AbsolutePath.make("/tmp/scenario-parent/child"));
@@ -201,7 +178,7 @@ test("prefers the longest matching applied plan the way production ancestor matc
   const planned = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* RuntimeProviderRegistry;
-      return yield* registry.resolveAppliedPlan(AbsolutePath.make("/tmp/scenario-parent/child/nested"));
+      return yield* registry.resolveAppliedPlan(AbsolutePath.make(join("/tmp/scenario-parent/child", name)));
     }).pipe(Effect.provide(provider.layer)),
   );
 

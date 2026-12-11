@@ -8,23 +8,29 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { LogTarget } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { logsApp } from "../../src/operations/logs.ts";
 import { plan as applied, appliedPlanRecord, makeHarness, web } from "./start-progress-topology-support.ts";
 
 // The Landofile now also plans a dependency-environment job and a worker; neither apply is recorded.
-const job: ServicePlan = {
+const job: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("python-env"),
   endpoints: [],
   extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers: ["web"] } },
-};
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
-const desired: AppPlan = {
+});
+const worker: ServicePlan = makeServicePlanFixture({
+  ...web,
+  name: ServiceName.make("worker"),
+  endpoints: [],
+});
+const desired: AppPlan = makeAppPlanFixture({
   ...applied,
   services: { ...applied.services, [job.name]: job, [worker.name]: worker },
-};
+  primaryService: applied.primaryService,
+});
 
 const dataRoots: string[] = [];
 afterAll(() => {

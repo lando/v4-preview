@@ -76,6 +76,7 @@ export const listenerContracts = (): Readonly<Record<string, ListenerContract>> 
   redis: REDIS_LISTENER,
   ruby: RUBY_LISTENERS.none,
   "ruby/rails": RUBY_LISTENERS.rails,
+  "ruby/sinatra": RUBY_LISTENERS.sinatra,
   solr: SOLR_LISTENER,
   static: STATIC_LISTENER,
   "static/caddy": STATIC_LISTENERS.caddy,

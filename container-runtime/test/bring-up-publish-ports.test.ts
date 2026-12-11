@@ -9,7 +9,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { dockerLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { SERVICE_PUBLISH_PORT_MIN, type ServicePublishProbe } from "../src/service-publish-ports.ts";
@@ -19,21 +20,14 @@ const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("publish-ports");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-publish-ports.test.ts",
-  runtime: 4 as const,
-};
 const containerName = "lando-publish-ports--web";
 
 const planWithPublication = (publication: EndpointPublication): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "web",
     provider: providerId,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-    environment: {},
-    mounts: [],
     endpoints: [
       {
         kind: "published",
@@ -43,27 +37,17 @@ const planWithPublication = (publication: EndpointPublication): AppPlan => {
         publication,
       },
     ],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Publish Ports",
     slug: "publish-ports",
     root: AbsolutePath.make("/tmp/lando-publish-ports"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "publish-ports-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const inspectBody = (hostPort: string, running: boolean): string =>
@@ -224,10 +208,10 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({ bindAddress: "127.0.0.1" });
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           environment: { LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock" },
           mounts: [
@@ -239,9 +223,10 @@ describe("create-body service publish ports", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(
       bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind: successProbe }),
@@ -264,10 +249,10 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({ bindAddress: "127.0.0.1", hostPort: 18_080 });
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           environment: { LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock" },
           mounts: [
@@ -279,9 +264,10 @@ describe("create-body service publish ports", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(
       bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind: successProbe }),
@@ -348,15 +334,16 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({});
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           endpoints: [{ kind: "published", port: 8080, protocol: "udp", publication: {} }],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind }));
 
@@ -452,8 +439,9 @@ describe("create-body service publish ports", () => {
   test.each([false, true])(
     "shared-only Docker start recovery reconnects only the existing container (existing=%s)",
     async (existing) => {
-      const plan: AppPlan = {
-        ...planWithPublication({}),
+      const base = planWithPublication({});
+      const plan: AppPlan = makeExecutableAppPlanFixture({
+        ...base,
         networking: {
           perAppBridge: null,
           sharedNetworkMembership: {
@@ -461,7 +449,8 @@ describe("create-body service publish ports", () => {
             aliases: { [serviceName]: ["web.global.internal"] },
           },
         },
-      };
+        primaryService: base.primaryService,
+      });
       const fake = makeFakeApi({
         plan,
         exists: existing,

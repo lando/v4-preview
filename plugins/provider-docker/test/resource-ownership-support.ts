@@ -16,6 +16,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -35,8 +36,7 @@ const fixtureAt = (directory: string) => {
   const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
   const state = makePluginStateStore(stateStore, stateRoot, ownerOnlyFileAccess);
   const store = makeResourceOwnershipStore("docker", state);
-  const plan: AppPlan = {
-    valueModel: 1,
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("owned"),
     slug: "owned",
     name: "owned",
@@ -44,12 +44,8 @@ const fixtureAt = (directory: string) => {
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     provider: ProviderId.make("docker"),
     services: {},
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
     metadata: { source: "ownership-test", runtime: 4, resolvedAt: DateTime.makeUnsafe(0) },
-  };
+  });
   const calls: EngineHttpRequest[] = [];
   const observations = new Map<string, object>();
   let deleteStatus = 204;
@@ -98,23 +94,20 @@ const fixtureAt = (directory: string) => {
   };
 };
 
-export const webFor = (plan: AppPlan): AppPlan => ({
-  ...plan,
-  services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
-      type: "node",
-      provider: plan.provider,
-      artifact: { kind: "ref", ref: "node:22" },
-      command: [],
-      environment: { PRIVATE: "never-persist-this" },
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: plan.metadata,
-      extensions: {},
+export const webFor = (plan: AppPlan): AppPlan => {
+  const { events: _events, ...webPlan } = makeAppPlanFixture({
+    ...plan,
+    services: {
+      [ServiceName.make("web")]: makeServicePlanFixture({
+        type: "node",
+        provider: plan.provider,
+        artifact: { kind: "ref", ref: "node:22" },
+        command: [],
+        environment: { PRIVATE: "never-persist-this" },
+        metadata: plan.metadata,
+      }),
     },
-  },
-});
+    primaryService: plan.primaryService,
+  });
+  return webPlan;
+};

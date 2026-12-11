@@ -16,6 +16,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Result, Schema } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import {
@@ -80,7 +81,7 @@ const service = {
 describe("container plan helpers", () => {
   test("delivers a read-only named volume at a simple container target", () => {
     // Given a borrowed volume, not an app-owned store.
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -90,7 +91,7 @@ describe("container plan helpers", () => {
           readOnly: true,
         },
       ],
-    };
+    });
     // When
     const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     // Then
@@ -101,7 +102,7 @@ describe("container plan helpers", () => {
     (realization) => {
       // Given
       const target = PortablePath.make("/home/user:ro");
-      const withColons: ServicePlan = {
+      const withColons: ServicePlan = makeServicePlanFixture({
         ...service,
         mounts: [
           {
@@ -131,7 +132,7 @@ describe("container plan helpers", () => {
           },
         ],
         extensions: { compose: { configs: [{ source: "config", target: "/etc/config:v1" }] } },
-      };
+      });
       // When
       const host = Result.getOrThrow(
         containerHostConfigFragment(
@@ -174,7 +175,7 @@ describe("container plan helpers", () => {
 
   test("binds the sync volume of the service that owns an accelerated mount's session", () => {
     // Given
-    const job: ServicePlan = {
+    const job: ServicePlan = makeServicePlanFixture({
       ...service,
       name: ServiceName.make("web-prepare"),
       mounts: [
@@ -189,7 +190,7 @@ describe("container plan helpers", () => {
           syncOwner: "web",
         },
       ],
-    };
+    });
     // When
     const host = Result.getOrThrow(containerHostConfigFragment(plan, job));
     // Then
@@ -259,7 +260,7 @@ describe("container plan helpers", () => {
   });
 
   test("builds common labels and host config fragments", () => {
-    const serviceWithLabels: ServicePlan = {
+    const serviceWithLabels: ServicePlan = makeServicePlanFixture({
       ...service,
       extensions: {
         compose: {
@@ -271,7 +272,7 @@ describe("container plan helpers", () => {
           },
         },
       },
-    };
+    });
 
     expect(
       Result.getOrThrow(commonContainerLabels(plan, serviceWithLabels, { "dev.lando.scratch": "TRUE" })),
@@ -290,12 +291,12 @@ describe("container plan helpers", () => {
   });
 
   test("uses a local endpoint copy for PortBindings without rewriting desired state", () => {
-    const unpinned: ServicePlan = {
+    const unpinned: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [
         { kind: "published", port: 8080, protocol: "tcp", publication: { bindAddress: "127.0.0.1" } },
       ],
-    };
+    });
     const localCopy = [
       {
         kind: "published" as const,
@@ -318,7 +319,7 @@ describe("container plan helpers", () => {
   });
 
   test("emits option-bearing mounts as HostConfig Mounts without duplicate Binds", () => {
-    const serviceWithMountOptions: ServicePlan = {
+    const serviceWithMountOptions: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -354,7 +355,7 @@ describe("container plan helpers", () => {
         },
         { type: "volume", store: "lando-cache", target: PortablePath.make("/cache"), readOnly: false },
       ],
-    };
+    });
 
     const hostConfig = Result.getOrThrow(containerHostConfigFragment(plan, serviceWithMountOptions));
 
@@ -381,7 +382,7 @@ describe("container plan helpers", () => {
   });
 
   test("rejects duplicate targets rather than dropping an overlapping bind", () => {
-    const serviceWithOverlap: ServicePlan = {
+    const serviceWithOverlap: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         ...service.mounts,
@@ -394,7 +395,7 @@ describe("container plan helpers", () => {
           realization: "passthrough",
         },
       ],
-    };
+    });
 
     expect(loweringFailure(containerHostConfigFragment(plan, serviceWithOverlap))).toMatchObject({
       _tag: "ServiceLoweringError",
@@ -412,7 +413,7 @@ describe("container plan helpers", () => {
       expected: "ro,size=64m,mode=1777,noexec",
     },
   ])("realizes tmpfs at $target with $expected", ({ target, readOnly, options, expected }) => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -422,7 +423,7 @@ describe("container plan helpers", () => {
           ...(options === undefined ? {} : { options }),
         },
       ],
-    };
+    });
     const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     expect(host.Tmpfs).toEqual({ [target]: expected });
     expect(host).not.toHaveProperty("Mounts");
@@ -430,7 +431,7 @@ describe("container plan helpers", () => {
   });
 
   test("retains a nested bind beneath a volume in plan order", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         { type: "volume", store: "vendor", target: PortablePath.make("/app/vendor"), readOnly: false },
@@ -442,13 +443,13 @@ describe("container plan helpers", () => {
           realization: "passthrough",
         },
       ],
-    };
+    });
     const host = Result.getOrThrow(containerHostConfigFragment(plan, mounted));
     expect(host.Binds).toEqual(["vendor:/app/vendor", "/host/sdk:/app/vendor/acme/sdk"]);
   });
 
   test("preserves colon targets and canonical tmpfs options without splitting the target", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -459,7 +460,7 @@ describe("container plan helpers", () => {
         },
         { type: "tmpfs", target: PortablePath.make("/ordinary"), readOnly: false, options: "size=32m" },
       ],
-    };
+    });
     expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run:app": "ro,size=67108864,mode=1770",
       "/ordinary": "size=32m",
@@ -467,13 +468,13 @@ describe("container plan helpers", () => {
   });
 
   test("realizes tmpfs mounts with and without options from the mount list", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         { type: "tmpfs", target: PortablePath.make("/run"), readOnly: false },
         { type: "tmpfs", target: PortablePath.make("/tmp"), readOnly: false, options: "size=64m,mode=1777" },
       ],
-    };
+    });
     expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run": "",
       "/tmp": "size=64m,mode=1777",
@@ -481,7 +482,7 @@ describe("container plan helpers", () => {
   });
 
   test("delivers canonical long-form tmpfs options to the runtime", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -491,20 +492,20 @@ describe("container plan helpers", () => {
           options: "size=67108864,mode=1770",
         },
       ],
-    };
+    });
     expect(Result.getOrThrow(containerHostConfigFragment(plan, mounted)).Tmpfs).toEqual({
       "/run/app": "ro,size=67108864,mode=1770",
     });
   });
 
   test("rejects duplicate tmpfs destinations instead of overwriting options", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         { type: "tmpfs", target: PortablePath.make("/tmp"), readOnly: false, options: "size=64m" },
         { type: "tmpfs", target: PortablePath.make("/tmp"), readOnly: false, options: "mode=1777" },
       ],
-    };
+    });
     expect(loweringFailure(containerHostConfigFragment(plan, mounted))).toMatchObject({
       _tag: "ServiceLoweringError",
       fragment: "mounts",
@@ -512,7 +513,7 @@ describe("container plan helpers", () => {
   });
 
   test("rejects a Compose config grant at a planned mount target", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         { type: "tmpfs", target: PortablePath.make("/etc/app.ini"), readOnly: false },
@@ -525,7 +526,7 @@ describe("container plan helpers", () => {
         },
       ],
       extensions: { compose: { configs: [{ source: "appini", target: "/etc/app.ini" }] } },
-    };
+    });
     const withConfig = {
       ...plan,
       root: AbsolutePath.make("/srv/app"),
@@ -538,7 +539,7 @@ describe("container plan helpers", () => {
   });
 
   test("rejects acceleration without a planner mount identity", () => {
-    const mounted: ServicePlan = {
+    const mounted: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -549,7 +550,7 @@ describe("container plan helpers", () => {
           realization: "accelerated",
         },
       ],
-    };
+    });
     expect(loweringFailure(containerHostConfigFragment(plan, mounted))).toMatchObject({
       _tag: "ServiceLoweringError",
       fragment: "mounts",
@@ -739,12 +740,12 @@ describe("container plan helpers", () => {
   });
 
   test("uses preserved user labels in the default create body with Lando labels winning", () => {
-    const serviceWithLabels: ServicePlan = {
+    const serviceWithLabels: ServicePlan = makeServicePlanFixture({
       ...service,
       extensions: {
         compose: { labels: { "example.com/role": "web", "dev.lando.service": "user-value" } },
       },
-    };
+    });
 
     expect(Result.getOrThrow(containerCreateBodyFragment(plan, serviceWithLabels))).toMatchObject({
       Labels: {

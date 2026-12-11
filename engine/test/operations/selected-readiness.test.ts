@@ -7,7 +7,12 @@ import {
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { infoApp } from "../../src/operations/info.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -30,10 +35,10 @@ const runtime = (extras: Partial<ServiceRuntimeFields> | ServiceRunObservation =
 });
 const jobPlan = (): AppPlan => {
   const consumer = ServiceName.make("consumer");
-  return {
+  return makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         healthcheck: {
           kind: "command",
@@ -42,14 +47,15 @@ const jobPlan = (): AppPlan => {
           timeoutSeconds: 1,
           retries: 1,
         },
-      },
-      [consumer]: {
+      }),
+      [consumer]: makeServicePlanFixture({
         ...web,
         name: consumer,
         dependsOn: [{ service: web.name, condition: "service_completed_successfully", required: true }],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 test("selected info preserves full-plan completion intent without inspecting unrelated services", async () => {
@@ -106,8 +112,9 @@ test.each([0, 1])("completion-intent services require verified exit 0 (actual %s
 test.each(["restart", "rebuild"] as const)(
   "selected %s preserves completion intent from the full plan",
   async (operation) => {
-    const plannedApp: AppPlan = {
-      ...jobPlan(),
+    const base = jobPlan();
+    const plannedApp = makeAppPlanFixture({
+      ...base,
       router: { enabled: true },
       routes: [
         {
@@ -118,7 +125,8 @@ test.each(["restart", "rebuild"] as const)(
           backend: { service: web.name, protocol: "http", port: 3000 },
         },
       ],
-    };
+      primaryService: base.primaryService,
+    });
     const harness = makeHarness({
       plannedApp,
       onApply: (_applied, options) => {

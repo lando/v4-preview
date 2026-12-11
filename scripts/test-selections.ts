@@ -155,6 +155,7 @@ export const TEST_SELECTIONS = [
       "core/test/build/plugin-authoring-compiled.integration.test.ts",
       "core/test/cli/plugin-new-publish.test.ts",
       "core/test/plugins/authoring-kit-validation.test.ts",
+      "paths/test/host-directory.test.ts",
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",

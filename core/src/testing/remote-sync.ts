@@ -36,8 +36,8 @@ import type {
   LandoEvent,
   RemoteSourceShape,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema, Stream } from "effect";
-
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -62,19 +62,15 @@ const artifact: DataEndpoint = {
 };
 const localStore: VolumeRef = { app, store: "database", scope: "app" };
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "Remote Contract App",
   slug: "remote-contract-app",
   root: AbsolutePath.make("/tmp/lando-remote-contract-app"),
   provider,
   services: {},
-  routes: [],
   stores: [{ name: "database", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata: { resolvedAt: TIMESTAMP, source: "@lando/core/testing", runtime: 4 },
-  extensions: {},
-};
+});
 
 type RemoteEgressRecord = { readonly request: { readonly url: string } };
 type ToolProvisionRecord = { readonly request: DownloadRequest };

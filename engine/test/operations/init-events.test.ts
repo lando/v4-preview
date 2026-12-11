@@ -4,9 +4,9 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { LandofileEventStepFailedError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { EventService, RuntimeProviderRegistry, ToolingEngine } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, DateTime, Effect, Layer, Option, Stream } from "effect";
+import { Cause, Effect, Layer, Option, Stream } from "effect";
 import { runAppEvent, runAppInitEvents } from "../../src/operations/events.ts";
 import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
@@ -14,23 +14,14 @@ import * as EnvSecretStore from "../../src/services/secret-store.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withAuthoredProjectEvents as withProjectEvents } from "./event-plan.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("init-events"),
-  name: "init-events",
-  slug: "init-events",
-  root: AbsolutePath.make("/tmp/init-events"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"),
-    source: "test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("init-events"),
+    name: "init-events",
+    slug: "init-events",
+    root: AbsolutePath.make("/tmp/init-events"),
+    services: {},
+  });
 
 const eventRuntime = (
   executed: string[],

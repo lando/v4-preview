@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "@lando/engine/install/uninstall-discovery";
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
 import { makeLandoPaths } from "@lando/paths";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { makeRuntimeProvider, plugin } from "../src/index.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -36,84 +36,70 @@ import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/servic
 
 const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
 
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { inspectAppliedFileSync } from "../src/applied-file-sync.ts";
 import { inspectAppliedPlan } from "../src/applied-state.ts";
 
 const providerId = ProviderId.make("lando");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "applied-state-persistence.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "applied_state_db",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [
-          {
-            kind: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 3000 },
-          },
-        ]
-      : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "applied_state_db",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 3000 },
+            },
+          ]
+        : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
-const plan: AppPlan = {
+const plan = makeAppliedAppPlanFixture({
   id: AppId.make("applied-state"),
   name: "applied-state",
   slug: "applied-state",
   root: AbsolutePath.make("/tmp/lando-applied-state-app"),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [{ name: "applied_state_db", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
-const proxyPlan: AppPlan = {
+const proxyPlan: AppPlan = makeAppliedAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: {
-      ...web,
-      environment: { HTTPS_PROXY: proxyUrl },
-    },
+    [web.name]: makeServicePlanFixture({ ...web, environment: { HTTPS_PROXY: proxyUrl } }),
   },
-};
+  primaryService: plan.primaryService,
+});
 
 const withStateDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await mkdtemp(join(tmpdir(), "lando-applied-state-"));
@@ -219,13 +205,20 @@ describe("provider-lando applied state persistence", () => {
   test("list inspects only applied plans for the requested app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const first: AppPlan = { ...plan, id: AppId.make("first-app"), name: "first-app", slug: "first-app" };
-      const second: AppPlan = {
+      const first: AppPlan = makeAppliedAppPlanFixture({
+        ...plan,
+        id: AppId.make("first-app"),
+        name: "first-app",
+        slug: "first-app",
+        primaryService: plan.primaryService,
+      });
+      const second: AppPlan = makeAppliedAppPlanFixture({
         ...plan,
         id: AppId.make("second-app"),
         name: "second-app",
         slug: "second-app",
-      };
+        primaryService: plan.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(state, first));
       await Effect.runPromise(persistAppliedPlan(state, second));
       const requests: string[] = [];
@@ -381,11 +374,11 @@ describe("provider-lando applied state persistence", () => {
   test("file-sync inspection fails closed on foreign names, API errors, and malformed responses", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const planned: AppPlan = {
+      const planned: AppPlan = makeAppliedAppPlanFixture({
         ...plan,
         services: {
           ...plan.services,
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             mounts: [
               {
@@ -400,7 +393,7 @@ describe("provider-lando applied state persistence", () => {
                 mountKey: "app-mount",
               },
             ],
-          },
+          }),
         },
         fileSync: [
           {
@@ -420,7 +413,8 @@ describe("provider-lando applied state persistence", () => {
             },
           },
         ],
-      };
+        primaryService: plan.primaryService,
+      });
       const foreign = { Name: "applied-state-web-app-mount", Labels: { "dev.lando.app": "other" } };
       const foreignApi = {
         request: () => Effect.succeed({ status: 200, body: JSON.stringify({ Volumes: [foreign] }) }),
@@ -542,7 +536,13 @@ describe("provider-lando applied state persistence", () => {
   test("listAppliedPlans enumerates persisted plans including the global app", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const globalPlan: AppPlan = { ...plan, id: AppId.make("global"), name: "global", slug: "global" };
+      const globalPlan: AppPlan = makeAppliedAppPlanFixture({
+        ...plan,
+        id: AppId.make("global"),
+        name: "global",
+        slug: "global",
+        primaryService: plan.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await Effect.runPromise(persistAppliedPlan(state, globalPlan));
 

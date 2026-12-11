@@ -1,51 +1,28 @@
 import { expect, test } from "bun:test";
 import { type DockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const name = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-27T00:00:00Z"),
-  source: "test",
-  runtime: 4,
-} as const;
-const service = {
+const service = makeServicePlanFixture({
   name,
   type: "lando",
   provider: providerId,
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata,
   endpoints: [
     { kind: "published", protocol: "https", port: 443, name: "websecure", publication: {} },
     { kind: "published", protocol: "tcp", port: 6379, name: "redis", publication: {} },
   ],
-} as const satisfies ServicePlan;
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("endpoint-test"),
   name: "endpoint-test",
   slug: "endpoint-test",
   root: AbsolutePath.make("/tmp/endpoint-test"),
   provider: providerId,
   services: { [name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});
 const inspectBody = JSON.stringify({
   State: { Running: true },
   NetworkSettings: {

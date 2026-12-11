@@ -7,8 +7,9 @@ import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit, Option, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import {
   listAppliedPlans,
   loadAppliedPlanStrict,
@@ -20,44 +21,27 @@ import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("podman");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-29T00:00:00Z"),
-  source: "provider-podman applied-state test",
-  runtime: 4 as const,
-};
 const proxyUrl = "http://proxy-user:proxy-password@proxy.internal:8443";
 
 const planFor = (id: string, proxy?: string): AppPlan => {
   const appId = AppId.make(id);
-  return {
+  return makeAppliedAppPlanFixture({
     id: appId,
     name: id,
     slug: id,
     root: AbsolutePath.make(`/tmp/${id}`),
     provider: providerId,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         name: serviceName,
         type: "node",
         provider: providerId,
         artifact: { kind: "ref", ref: "node:22-alpine" },
         command: ["node", "server.js"],
         environment: proxy === undefined ? {} : { HTTPS_PROXY: proxy },
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 const withStateRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {

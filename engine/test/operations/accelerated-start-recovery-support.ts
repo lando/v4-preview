@@ -10,7 +10,7 @@ import {
   type ServiceName,
 } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Option } from "effect";
 import { beginOrResumeAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { disposalPhaseTracker } from "./file-sync-disposal-support.ts";
@@ -26,10 +26,10 @@ export const session = {
   mode: "two-way-safe",
   excludes: [".git"],
 } as const;
-export const acceleratedPlan: AppPlan = {
+export const acceleratedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -44,10 +44,11 @@ export const acceleratedPlan: AppPlan = {
           mountKey: "app-mount",
         },
       ],
-    },
+    }),
   },
   fileSync: [{ engineId: "mutagen", session }],
-};
+  primaryService: plan.primaryService,
+});
 export const target = { plan: acceleratedPlan, root: plan.root, app };
 
 export const recoveryHarness = Effect.fnUntraced(function* (

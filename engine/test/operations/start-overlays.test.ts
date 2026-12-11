@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { type AppPlan, PortablePath } from "@lando/sdk/schema";
 import { BuildOrchestrator, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -24,7 +24,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
       const calls: string[] = [];
       const gpg = failure.startsWith("gpg");
       const proxy = failure === "host-proxy-collision";
-      const desired: AppPlan = {
+      const desired: AppPlan = makeAppPlanFixture({
         ...plan,
         extensions: {
           [gpg ? "@lando/core/gpg-agent" : "@lando/core/ssh-agent"]: gpg
@@ -32,7 +32,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
             : { mode: "host" },
         },
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             extensions: proxy
               ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } }
@@ -55,9 +55,10 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
                   },
                 ]
               : [],
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const target = {
         plan: desired,
         root: desired.root,

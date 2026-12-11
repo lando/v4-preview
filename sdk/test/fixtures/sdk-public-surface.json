@@ -585,6 +585,12 @@
     ],
     "./abortable-promise": ["tryPromiseSettled"],
     "./app": [],
+    "./app-features": [
+      "appFeatureServiceView",
+      "makeAppFeatureMutationLedger",
+      "selectAppFeatureServices",
+      "triggeredAppFeatureServices"
+    ],
     "./certificates": [
       "CertificateMaterial",
       "CertificatePairPreparation",
@@ -2551,9 +2557,12 @@
       "encodePanelRequest",
       "encodePanelView",
       "encodeReadyResponse",
+      "makeAppPlanFixture",
+      "makeAppliedAppPlanFixture",
       "makeConfigTranslatorContractSuite",
       "makeDatasetContractSuite",
       "makeDoctorCheckContractSuite",
+      "makeExecutableAppPlanFixture",
       "makeFileSyncAppLifecycleContractSuite",
       "makeHttpClientContractSuite",
       "makeInteractionContractRenderer",
@@ -2566,6 +2575,7 @@
       "makeRouteFilterContractSuite",
       "makeRouterServiceContractSuite",
       "makeSecretStoreContractSuite",
+      "makeServicePlanFixture",
       "makeTestCertificateAuthority",
       "makeTestHealthcheckRunner",
       "makeTestPrivilegeService",

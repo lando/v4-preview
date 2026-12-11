@@ -4,7 +4,6 @@ import {
   PLUGIN_NEW_TEMPLATE_IDS,
   type PluginNewResult,
   type PluginNewTemplateId,
-  type PluginScaffoldInput,
 } from "@lando/engine/operations/plugin-scaffold";
 import { NotImplementedError, type PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
 import type { PromptSpec } from "@lando/sdk/schema";
@@ -14,7 +13,7 @@ import { makeInteractionService } from "../../interaction/service";
 import { loadAuthoringKitSource } from "../../plugins/authoring-kit";
 import { parseAnswerFlags } from "../../recipes/prompts/index";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { materializeStagedPlugin } from "./plugin-new-scaffold";
+import { type StagedPluginScaffold, materializeStagedPlugin } from "./plugin-new-scaffold";
 
 export interface PluginNewOptions {
   readonly name?: string | undefined;
@@ -79,9 +78,9 @@ const defaultInteractionPrompter = (): InteractionPrompter =>
   makePromiseInteractionPrompter(makeInteractionService());
 
 const resolvePluginNewOptions = async (
-  options: PluginNewOptions,
-): Promise<Omit<PluginScaffoldInput, "authoring">> => {
-  const cwd = options.cwd ?? process.cwd();
+  options: PluginNewOptions & { readonly cwd: string },
+): Promise<StagedPluginScaffold> => {
+  const cwd = options.cwd;
   const fileAnswers =
     options.answersFile === undefined ? {} : await parseAnswersFile(resolve(cwd, options.answersFile));
   const flagAnswers = parseAnswerFlags(options.answers ?? []);

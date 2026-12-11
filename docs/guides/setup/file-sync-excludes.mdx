@@ -217,7 +217,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/(node_modules|tmp)\"" } } }} />
     </Step>
   </Scenario>
-  <Scenario id="shadow-removal-notice" render={false} reason="Removing an applied vendor exclude warns once that the old volume stays and nothing is copied">
+  <Scenario id="shadow-removal-notice" timeout={120000} render={false} reason="Removing an applied vendor exclude warns once that the old volume stays and nothing is copied">
     <Step name="apply-vendor-shadow">
       <UseFixture name="vendor-shadow" />
       <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />

@@ -9,7 +9,7 @@ import {
   type VolumeMountPlan,
   planDataId,
 } from "@lando/sdk/schema";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { previewAppStorageReset, resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -26,28 +26,29 @@ export const volumeMount = (store: string, target: string): VolumeMountPlan => (
   readOnly: false,
   origin: "service",
 });
-export const database: ServicePlan = {
+export const database: ServicePlan = makeServicePlanFixture({
   ...web,
   name: db,
   endpoints: [],
   mounts: [volumeMount(dbStore, "/var/lib/mysql")],
   dependsOn: [{ service: queue, condition: "service_started", required: true }],
-};
-export const prerequisite: ServicePlan = {
+});
+export const prerequisite: ServicePlan = makeServicePlanFixture({
   ...web,
   name: queue,
   endpoints: [],
   mounts: [volumeMount(queueStore, "/data")],
-};
-export const desired: AppPlan = {
+});
+export const desired: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     [db]: database,
     [queue]: prerequisite,
-    [web.name]: { ...web, mounts: [volumeMount(webStore, "/data")] },
+    [web.name]: makeServicePlanFixture({ ...web, mounts: [volumeMount(webStore, "/data")] }),
   },
   stores: [dbStore, webStore, queueStore].map((name) => ({ name, scope: "service", kind: "data" })),
-};
+  primaryService: plan.primaryService,
+});
 export const target = {
   plan: desired,
   root: desired.root,

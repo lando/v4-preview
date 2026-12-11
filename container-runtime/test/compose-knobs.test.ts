@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime, Result } from "effect";
-
+import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import type { EngineDialect } from "../src/dialect.ts";
 import { realizePodmanComposeKnobs } from "../src/podman/compose-knobs.ts";
 import {
@@ -15,19 +15,12 @@ interface InvalidCall {
   readonly details: Record<string, unknown>;
 }
 
-const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "web",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "/app/.lando.yml", runtime: 4 },
-  extensions: compose === undefined ? {} : { compose },
-});
+const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    type: "web",
+    provider: ProviderId.make("lando"),
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const realize = (compose: Record<string, unknown>, dialect: EngineDialect = "libpod"): KnobRealization =>
   Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(compose), dialect));

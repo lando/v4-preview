@@ -14,6 +14,7 @@ import {
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { NGINX_DEFAULT_IMAGE } from "@lando/service-lando/services/default-images";
 import { DateTime, Effect } from "effect";
 import { currentTestPlan } from "../_support/value-contracts.ts";
@@ -96,14 +97,12 @@ const nginxStartScript = [
   "exec nginx -g 'daemon off;'",
 ].join("\n");
 
-const nginxService: ServicePlan = {
+const nginxService: ServicePlan = makeServicePlanFixture({
   name: backend.service,
   type: "compose",
   provider: providerId,
   artifact: { kind: "ref", ref: NGINX_DEFAULT_IMAGE },
   command: ["sh", "-c", nginxStartScript],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
       kind: "published",
@@ -113,12 +112,7 @@ const nginxService: ServicePlan = {
       publication: { hostPort: BACKEND_PORT },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const traefikStartScript = [
   `mkdir -p ${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
@@ -140,14 +134,12 @@ const traefikStartScript = [
   ].join(" "),
 ].join("\n");
 
-const traefikService: ServicePlan = {
+const traefikService: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("traefik"),
   type: "compose",
   provider: providerId,
   artifact: { kind: "ref", ref: TRAEFIK_IMAGE },
   command: ["sh", "-c", traefikStartScript],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
       kind: "published",
@@ -157,12 +149,7 @@ const traefikService: ServicePlan = {
       publication: { hostPort: TRAEFIK_WEB_PORT },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const fetchThroughTraefik = async (hostname: string, timeoutMs: number): Promise<Response> => {
   const deadline = Date.now() + timeoutMs;

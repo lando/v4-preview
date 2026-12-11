@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/schema";
 import type { CommandSpec, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { PathsService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import { connectionChanged } from "../../src/operations/database-credentials.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -27,45 +28,43 @@ const connection = (
   creds: { user: "lando", password: "original", database: "appdb", ...overrides },
 });
 
-const dbService = (overrides: Partial<DatabaseConnection["creds"]> = {}, port = 3306): ServicePlan => ({
-  name: dbName,
-  type: "postgres",
-  serviceTypeId: "postgres",
-  provider: plan.provider,
-  artifact: { kind: "ref", ref: "postgres:16" },
-  environment: {},
-  mounts: [
-    {
-      type: "volume",
-      store: "db-data",
-      target: PortablePath.make("/var/lib/postgresql/data"),
-      readOnly: false,
-    },
-  ],
-  endpoints: [
-    {
-      kind: "published",
-      port: 3306,
-      protocol: "tcp",
-      name: "db",
-      publication: { hostPort: 3306 },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: plan.metadata,
-  extensions: { "@lando/core/catalog-database": "postgres:16" },
-  connection: connection(overrides, port),
-});
+const dbService = (overrides: Partial<DatabaseConnection["creds"]> = {}, port = 3306): ServicePlan =>
+  makeServicePlanFixture({
+    name: dbName,
+    type: "postgres",
+    serviceTypeId: "postgres",
+    provider: plan.provider,
+    artifact: { kind: "ref", ref: "postgres:16" },
+    mounts: [
+      {
+        type: "volume",
+        store: "db-data",
+        target: PortablePath.make("/var/lib/postgresql/data"),
+        readOnly: false,
+      },
+    ],
+    endpoints: [
+      {
+        kind: "published",
+        port: 3306,
+        protocol: "tcp",
+        name: "db",
+        publication: { hostPort: 3306 },
+      },
+    ],
+    metadata: plan.metadata,
+    extensions: { "@lando/core/catalog-database": "postgres:16" },
+    connection: connection(overrides, port),
+  });
 
 const dbPlan = (overrides: Partial<DatabaseConnection["creds"]> = {}): AppPlan => {
   const service = dbService(overrides);
-  return {
+  return makeAppPlanFixture({
     ...plan,
     stores: [{ name: "db-data", kind: "data", scope: "service" }],
     services: { [service.name]: service },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const observation = (
@@ -206,25 +205,27 @@ test("a start whose creds descriptor changed checks the running database", async
 });
 
 test("a start checks only the database services whose answer can change", async () => {
-  const named = (name: "alpha" | "beta"): ServicePlan => ({
-    ...dbService(),
-    name: ServiceName.make(name),
-    mounts: [
-      {
-        type: "volume",
-        store: `${name}-data`,
-        target: PortablePath.make("/var/lib/postgresql/data"),
-        readOnly: false,
-      },
-    ],
-  });
+  const named = (name: "alpha" | "beta"): ServicePlan =>
+    makeServicePlanFixture({
+      ...dbService(),
+      name: ServiceName.make(name),
+      mounts: [
+        {
+          type: "volume",
+          store: `${name}-data`,
+          target: PortablePath.make("/var/lib/postgresql/data"),
+          readOnly: false,
+        },
+      ],
+    });
   const alpha = named("alpha");
   const beta = named("beta");
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...plan,
     stores: ["alpha-data", "beta-data"].map((name) => ({ name, scope: "service", kind: "data" })),
     services: { [alpha.name]: alpha, [beta.name]: beta },
-  };
+    primaryService: plan.primaryService,
+  });
   const checked: string[] = [];
   const harness = makeHarness({
     plannedApp: desired,

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { CommandSpec } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { exec } from "../src/podman/exec.ts";
@@ -11,40 +11,22 @@ import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervi
 
 const providerId = ProviderId.make("lando");
 const service = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-24T00:00:00Z"),
-  source: "container-runtime/exec-not-running.test.ts",
-  runtime: 4 as const,
-};
 
-const plan = {
+const plan = makeAppPlanFixture({
   id: AppId.make("exec-stopped-app"),
   name: "exec-stopped-app",
   slug: "exec-stopped-app",
   root: AbsolutePath.make("/tmp/exec-stopped-app"),
   provider: providerId,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "node",
       provider: providerId,
       artifact: { kind: "ref", ref: "node:22-alpine" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-} as const satisfies AppPlan;
+});
 
 const containerName = serviceContainerName(plan, service);
 const containerId = "cid-web";

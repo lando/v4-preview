@@ -12,6 +12,7 @@ import {
   type ServicePlan,
 } from "../schema/index.ts";
 import type { ExecChunk } from "../services/index.ts";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "./plan-fixtures.ts";
 
 export class ContractFailure extends Schema.TaggedError<ContractFailure>()("ContractFailure", {
   message: Schema.String,
@@ -181,40 +182,25 @@ const CONTRACT_SERVICE_SCRIPT =
 export const runsContractServiceScript = (service: ServicePlan | undefined): boolean =>
   typeof service?.command !== "string" && service?.command?.[2] === CONTRACT_SERVICE_SCRIPT;
 
-export const makeTestServicePlan = (providerId: ProviderId): ServicePlan => ({
-  name: TEST_SERVICE_NAME,
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "-e", CONTRACT_SERVICE_SCRIPT],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: planMetadata,
-  extensions: {},
-});
+export const makeTestServicePlan = (providerId: ProviderId): ServicePlan =>
+  makeServicePlanFixture({
+    name: TEST_SERVICE_NAME,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "-e", CONTRACT_SERVICE_SCRIPT],
+  });
 
 export const makeTestAppPlan = (providerId: ProviderId): CurrentExecutableAppPlan => {
   const testServicePlan = makeTestServicePlan(providerId);
 
-  return {
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: TEST_APP_ID,
-    name: "My App",
-    slug: "myapp",
     root: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
     provider: providerId,
     services: { [TEST_SERVICE_NAME]: testServicePlan },
     primaryService: TEST_SERVICE_NAME,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: planMetadata,
-    extensions: {},
-  };
+  });
 };
 
 export const contractFailure = (assertion: string, details?: unknown): ContractFailure =>
@@ -267,3 +253,6 @@ export const REQUIRED_CAPABILITY_KEYS = CAPABILITY_KEYS.filter((key) => !OPTIONA
 
 export const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
+
+/** Context property names that reveal provider identity or capabilities to a feature. */
+export const providerCapabilityReads = new Set(["capabilities", "provider", "providerId"]);

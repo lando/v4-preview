@@ -238,7 +238,7 @@ the live host file; changing its contents alone does not force an image build.
 Use `image:` for an image you maintain, or `build.context` to build one from
 your own Dockerfile. Either choice makes you responsible for the image's
 tools, extensions, and serving configuration, even when your Dockerfile starts
-from an official PHP image. Adding only `build.artifact` or `build.app` steps
+from an official PHP image. Adding only `build.artifact`, `build.prepare`, or `build.app` steps
 does not replace the stock setup.
 
 Compose's shorthand `build: .` also selects a context. A contextual build is

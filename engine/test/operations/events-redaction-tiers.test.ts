@@ -3,9 +3,9 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, ToolingEngine } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import * as EventService from "../../src/services/event-service.ts";
@@ -13,25 +13,21 @@ import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 test("event lowered env keeps an authorized literal whole-token in failure output", async () => {
-  const base: AppPlan = {
+  const base: AppPlan = makeAppPlanFixture({
     id: AppId.make("tier-event"),
     name: "tier-event",
     slug: "tier-event",
     root: AbsolutePath.make("/tmp/tier-event"),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-  };
-  const plan: AppPlan = {
-    ...withProjectEvents(base, {
-      "pre-start": [{ cmd: "fail", env: { DB_PASSWORD: "wordpress" }, silent: true }],
-    }),
+  });
+  const withEvents = withProjectEvents(base, {
+    "pre-start": [{ cmd: "fail", env: { DB_PASSWORD: "wordpress" }, silent: true }],
+  });
+  const plan: AppPlan = makeAppPlanFixture({
+    ...withEvents,
     committedLiteralDigests: [sha256Hex("wordpress")],
-  };
+    primaryService: withEvents.primaryService,
+  });
   const redaction = makeRedactionService();
   const resolver = testEnvironmentResolverLayerFor(redaction);
   const runtime = Layer.mergeAll(

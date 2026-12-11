@@ -3,15 +3,16 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { LandoEvent, type MessageWarnEvent } from "@lando/sdk/events";
 import { type ListenerObservation, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import { runPostStartScan } from "../../src/operations/post-start-scan.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   ...web,
   endpoints: [{ kind: "internal", protocol: "http", port: 3000, primary: true }],
   listenerAuthority: { owner: "application", daemon: "node", port: 3000, variables: ["PORT"] },
-};
+});
 const plannedApp = { ...plan, services: { [web.name]: service } };
 const target = {
   service: web.name,

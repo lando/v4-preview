@@ -14,6 +14,7 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -26,7 +27,7 @@ import {
 } from "./accelerated-start-recovery-support.ts";
 import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const adminer: ServicePlan = {
+const adminer: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("adminer"),
   endpoints: [],
@@ -39,15 +40,16 @@ const adminer: ServicePlan = {
       readOnly: false,
     },
   ],
-};
+});
 
-const desired: AppPlan = { ...plan };
+const desired: AppPlan = makeAppPlanFixture({ ...plan, primaryService: plan.primaryService });
 
-const withAdminer: AppPlan = {
+const withAdminer: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: web, [adminer.name]: adminer },
   stores: [{ name: "adminer-data", scope: "app", kind: "data" }],
-};
+  primaryService: plan.primaryService,
+});
 
 const target = {
   plan: desired,
@@ -156,18 +158,18 @@ test("a whole-app start removes a removed service's owned container and drops it
 
 test("removing a service keeps its shared data store in use without suggesting prune", async () => {
   const shared = { ...web, mounts: adminer.mounts };
-  const applied: AppPlan = {
+  const applied: AppPlan = makeAppPlanFixture({
     ...withAdminer,
     services: {
       [web.name]: shared,
-      [adminer.name]: {
+      [adminer.name]: makeServicePlanFixture({
         ...adminer,
         mounts: [
           ...adminer.mounts,
           { type: "volume", store: "global-data", target: PortablePath.make("/global"), readOnly: false },
           { type: "volume", store: "shared-cache", target: PortablePath.make("/cache"), readOnly: false },
         ],
-      },
+      }),
     },
     stores: [
       ...withAdminer.stores,
@@ -175,7 +177,8 @@ test("removing a service keeps its shared data store in use without suggesting p
       { name: "shared-cache", kind: "cache", scope: "global" },
       { name: "unmounted-data", kind: "data", scope: "app" },
     ],
-  };
+    primaryService: withAdminer.primaryService,
+  });
   const remaining = { ...desired, services: { [web.name]: shared }, stores: withAdminer.stores };
   const containers = runningContainer();
   const harness = makeHarness({
@@ -577,11 +580,11 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
   );
   const acceleratedWeb = acceleratedPlan.services[web.name];
   if (acceleratedWeb === undefined) throw new TypeError("Missing accelerated web fixture");
-  const changedPlan: AppPlan = {
+  const changedPlan: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     services: {
       ...acceleratedPlan.services,
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...acceleratedWeb,
         mounts: [
           ...acceleratedWeb.mounts,
@@ -596,7 +599,7 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
             mountKey: "data-mount",
           },
         ],
-      },
+      }),
     },
     fileSync: [
       ...acceleratedPlan.fileSync,
@@ -613,7 +616,8 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
         },
       },
     ],
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
 
   // When start runs against a different mount plan.
   const result = await Effect.runPromise(

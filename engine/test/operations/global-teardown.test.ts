@@ -22,9 +22,14 @@ import {
   type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 
 import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -33,20 +38,16 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("global");
-const planAt = (root: AbsolutePath): AppPlan => ({
-  id: appId,
-  name: "global",
-  slug: "global",
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "applied-state", runtime: 4 },
-  extensions: {},
-});
+const planAt = (root: AbsolutePath): AppPlan =>
+  makeAppliedAppPlanFixture({
+    id: appId,
+    name: "global",
+    slug: "global",
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const withRoot = async (use: (dataRoot: string, root: AbsolutePath) => Promise<void>) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-teardown-"));
