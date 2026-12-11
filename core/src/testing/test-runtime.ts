@@ -1,12 +1,11 @@
 /**
  * `@lando/core/testing` — deterministic Effect service test fixtures.
  */
-import { isAbsolute, relative, resolve } from "node:path";
 import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
 import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
-import { makeLandoPaths } from "@lando/paths";
+import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/errors";
@@ -311,13 +310,6 @@ const appRefForScratch = (id: string, root: AbsolutePath) => ({
   root,
 });
 
-const matchesTrustedRoot = (trustedRoot: string, candidate: string): boolean => {
-  const resolvedRoot = resolve(trustedRoot);
-  const resolvedCandidate = resolve(candidate);
-  const relativePath = relative(resolvedRoot, resolvedCandidate);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
-};
-
 const makeScratchId = (base: string): string => {
   const normalized = slugFromName(base).replace(/^scratch-+/u, "");
   return `scratch-${normalized}-000000`;
@@ -459,9 +451,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
         };
       }),
     isAuthoringRootTrusted: (path) =>
-      Effect.sync(() =>
-        pluginTrustState.trustedAuthoringRoots.some((root) => matchesTrustedRoot(root, path)),
-      ),
+      Effect.sync(() => pluginTrustState.trustedAuthoringRoots.some((root) => isPathWithin(root, path))),
     trustAuthoringRoot: (path) =>
       Effect.sync(() => {
         pluginTrustState = {

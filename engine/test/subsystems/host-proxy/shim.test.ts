@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
 
 import {
   remapContainerCwd,
@@ -96,6 +97,12 @@ describe("remapContainerCwd", () => {
 });
 
 describe("remapHostCwd", () => {
+  test("maps a dot-prefixed child through the native host mount", () => {
+    const hostRoot = resolve("app");
+    const cwd = join(hostRoot, "..workspace", "src");
+    expect(remapHostCwd(cwd, { hostRoot, containerRoot: "/app" })).toBe("/app/..workspace/src");
+  });
+
   const mount = { containerRoot: "/app", hostRoot: "/home/u/site" };
 
   test("remaps a host path under the mount to the container root", () => {
