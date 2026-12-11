@@ -7,18 +7,13 @@ services:
       artifact:
         - "pecl install xhprof"
         - "docker-php-ext-enable xhprof"
-    mounts:
-      - source: "./xhprof.ini"
-        target: "/usr/local/etc/php/conf.d/zz-xhprof.ini"
-        readOnly: true
+    ini:
+      auto_prepend_file: /app/xhgui-header.php
   xhgui:
     type: compose
-    image: xhgui/xhgui:0.23
+    image: ghcr.io/perftools/xhgui:0.25
     appMount: false
     mounts:
-      - source: "./xhgui-nginx.conf"
-        target: "/etc/nginx/http.d/default.conf"
-        readOnly: true
       - source: "./xhgui-php.ini"
         target: "/etc/php83/conf.d/zz-xhgui.ini"
         readOnly: true
@@ -43,3 +38,4 @@ tooling:
     service: app
     cmd: [composer]
     dir: /app
+    wrapper: true

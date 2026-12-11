@@ -8,10 +8,10 @@ import {
   LANDO_DATA_ROOT_LABEL,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, DateTime, Effect, Exit, Option, Result, Schema } from "effect";
@@ -27,8 +27,7 @@ import { resourcesForPlan } from "../src/resource-ownership-inventory.ts";
 import { volumeOwnershipLabels } from "../src/volume-ownership.ts";
 import { bringUp } from "./support/service-creation.ts";
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("creation"),
   name: "creation",
   slug: "creation",
@@ -36,26 +35,15 @@ const plan: AppPlan = {
   provider: ProviderId.make("podman"),
   identity: { appRoot: AbsolutePath.make("/owner"), ownerKey: appIdentityKey("owner", "/owner") },
   services: {},
-  routes: [],
   stores: [{ name: "data", scope: "app", kind: "data" }],
-  fileSync: [],
   metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+});
+const service: ServicePlan = makeServicePlanFixture({
   type: "nginx",
   provider: plan.provider,
   artifact: { kind: "ref", ref: "nginx:alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: plan.metadata,
-  extensions: {},
-};
+});
 const Request = Schema.Struct({
   Name: Schema.String,
   Labels: Schema.Record(Schema.String, Schema.String),
@@ -125,25 +113,27 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   const stores = [store, ...["node-modules", "tmp", "vendor"].map((name) => ({ ...store, name }))];
   const dataRoot = AbsolutePath.make("/local-data");
   const networking = { perAppBridge: { name: "lando-creation", driver: "bridge" as const } };
-  const old: AppPlan = {
+  const old: AppPlan = makeAppPlanFixture({
     ...plan,
     networking,
     stores,
     services: {
-      [service.name]: {
+      [service.name]: makeServicePlanFixture({
         ...service,
         mounts: [{ type: "volume", store: store.name, target: PortablePath.make("/data"), readOnly: false }],
-      },
+      }),
     },
-  };
-  const desired: AppPlan = {
+    primaryService: plan.primaryService,
+  });
+  const desired: AppPlan = makeAppPlanFixture({
     ...old,
     identity: {
       appRoot: plan.root,
       ownerKey: appIdentityKey("owner", plan.root),
       dataRoot,
     },
-  };
+    primaryService: old.primaryService,
+  });
   const container = serviceContainerName(old, service.name);
   const legacyLabels = {
     [APP_LABEL]: old.id,
@@ -423,11 +413,12 @@ test.each([false, true])(
 test.each([false, true])(
   "creation receipts finish before services start (receipt fails=%s)",
   async (fails) => {
-    const servicePlan: AppPlan = {
+    const servicePlan: AppPlan = makeAppPlanFixture({
       ...plan,
       stores: [...plan.stores, { name: "cache", scope: "app", kind: "cache" }],
       services: { [service.name]: service },
-    };
+      primaryService: plan.primaryService,
+    });
     const events: string[] = [];
     let running = false;
     const failure = new ProviderInternalError({
@@ -492,7 +483,11 @@ test.each(["fails", "interrupts"] as const)(
   "a receipt that %s retains the networks and volume this apply created",
   async (outcome) => {
     // Given: an apply that creates its app network, then a volume whose receipt does not complete.
-    const servicePlan: AppPlan = { ...plan, services: { [service.name]: service } };
+    const servicePlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [service.name]: service },
+      primaryService: plan.primaryService,
+    });
     const deleted: string[] = [];
     const networks = new Map<string, object>();
     const volumes = new Map<string, typeof Request.Type>();

@@ -3,7 +3,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError, type SqlCredentialFailureKind } from "@lando/sdk/errors";
-import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
   type DatabaseCredentialConvergenceRequest,
   type DatabaseCredentialConvergenceResult,
@@ -18,6 +18,7 @@ import { settleOrdinaryFailure } from "../../lifecycle/failure-compensation.ts";
 import { chooseAdmin, validPassword } from "./admin.ts";
 import { credentialClient } from "./client.ts";
 import { containerAddress } from "./container-address.ts";
+import type { CredentialClock } from "./credential-clock.ts";
 import { matchedBatch } from "./matched-probe.ts";
 import { mongodb } from "./mongodb.ts";
 import { mssql } from "./mssql.ts";
@@ -57,7 +58,7 @@ const changed = (delta: readonly CredentialStep[]) =>
   credentialMembers.filter((member) => delta.some((step) => step.members.includes(member)));
 
 export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly provider: RuntimeProviderShape;
   readonly desired: DatabaseConnection;
@@ -69,6 +70,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   readonly applying?: ActivatedDatabaseTarget;
   readonly retained?: readonly ServicePlan[];
   readonly mutationEvidence?: CredentialMutationEvidence;
+  readonly clock?: CredentialClock;
 }) {
   const {
     plan,
@@ -191,7 +193,13 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   const oldRoot = yield* resolve(old.rootPassword, false);
   const target = { app: plan.id, service: service.name, plan, expectedContainerId: observed.containerId };
   const clientFor = (stageFailure: AdapterContext["failure"]) =>
-    credentialClient({ provider, target, family, failure: stageFailure });
+    credentialClient({
+      provider,
+      target,
+      family,
+      failure: stageFailure,
+      ...(input.clock === undefined ? {} : { clock: input.clock }),
+    });
   const run = clientFor(failure);
   let managedPassword: string | undefined;
   if (family === "postgres") managedPassword = "";
@@ -245,6 +253,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
         `${containerAddress}\naddress=$(container_address); test -n "$address"; timeout 2 bash -c ': >"/dev/tcp/$1/$2"' _ "$address" "$PORT"`,
       ],
       env: { PORT: String(input.desired.port) },
+      helper: true,
     });
     if (listener.exitCode !== 0) {
       return yield* failure("The final MongoDB listener is not ready.", listener.exitCode, "transient");
@@ -260,6 +269,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     const address = yield* run({
       argv: ["sh", "-ec", `${ping}${containerAddress}\ncontainer_address`],
       env: { PORT: String(input.desired.port) },
+      helper: true,
     });
     if (address.exitCode !== 0)
       return yield* failure("The final database TCP listener is not ready.", address.exitCode, "transient");

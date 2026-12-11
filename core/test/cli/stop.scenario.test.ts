@@ -45,7 +45,13 @@ import type {
   FileSyncEngineShape,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 
 const providerId = ProviderId.make("lando");
 
@@ -86,62 +92,49 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "stop.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "test_stop_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ kind: "internal" as const, port: 3000, protocol: "http" as const, name: "http" }]
-      : [{ kind: "internal" as const, port: 5432, protocol: "tcp" as const, name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "test_stop_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "internal" as const, port: 3000, protocol: "http" as const, name: "http" }]
+        : [{ kind: "internal" as const, port: 5432, protocol: "tcp" as const, name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-stop-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-stop"),
   name: "test-stop",
   slug: "test-stop",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [{ kind: "data" as const, name: "test_stop_database_data", scope: "app" as const }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const testSessionSpec = (mountKey: string) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
@@ -350,11 +343,12 @@ describe("lando stop", () => {
 
   test("uses the captured scratch AppRef when stopping a resolved scratch target", async () => {
     await withTempCwd(async (root) => {
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(root),
         identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeStopLayer(scratchPlan);
       const scratchRef = { kind: "scratch" as const, id: scratchPlan.id, root: scratchPlan.root };
 
@@ -420,7 +414,11 @@ describe("lando stop", () => {
   });
 
   test("does not auto-stop global services when the app plan declares global requirements", async () => {
-    const planWithGlobalRequirement: AppPlan = { ...plan, requires: { globalServices: ["traefik"] } };
+    const planWithGlobalRequirement: AppPlan = makeAppPlanFixture({
+      ...plan,
+      requires: { globalServices: ["traefik"] },
+      primaryService: plan.primaryService,
+    });
     const harness = makeStopLayer(planWithGlobalRequirement);
 
     await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));

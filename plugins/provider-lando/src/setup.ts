@@ -1,8 +1,13 @@
-import { existsSync } from "node:fs";
-import { chmod, lstat, readFile, rename } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { chmod, lstat, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
-import { withoutPodmanRedirectsDefined } from "@lando/container-runtime/podman/managed-invocation";
+import {
+  managedPodmanVersionProbeEnv,
+  withoutPodmanRedirectsDefined,
+} from "@lando/container-runtime/podman/managed-invocation";
 import { parseManagedMachineState } from "@lando/container-runtime/podman/managed-status";
 import {
   MINIMUM_PODMAN_VERSION,
@@ -275,35 +280,124 @@ const createdMachineOwnership = Effect.fnUntraced(function* (
   };
 });
 
-const readText = (stream: ReadableStream<Uint8Array> | null) =>
-  stream === null ? Promise.resolve("") : new Response(stream).text();
+export interface ManagedPodmanVersionProcess {
+  readonly stdout: ReadableStream<Uint8Array> | number | null | undefined;
+  readonly stderr: ReadableStream<Uint8Array> | number | null | undefined;
+  readonly exited: Promise<number>;
+  readonly exitCode: number | null;
+  readonly kill: (signal?: number | NodeJS.Signals) => void;
+}
+
+const readText = (stream: ManagedPodmanVersionProcess["stdout"]) =>
+  stream instanceof ReadableStream ? new Response(stream).text() : Promise.resolve("");
+
+export type ManagedPodmanVersionSpawn = (
+  argv: ReadonlyArray<string>,
+  options: {
+    readonly stderr: "pipe";
+    readonly stdout: "pipe";
+    readonly windowsHide: true;
+    readonly env: Readonly<Record<string, string>>;
+  },
+) => ManagedPodmanVersionProcess;
+
+const defaultPodmanVersionSpawn: ManagedPodmanVersionSpawn = (argv, options) =>
+  Bun.spawn([...argv], {
+    stderr: options.stderr,
+    stdout: options.stdout,
+    windowsHide: options.windowsHide,
+    env: options.env,
+  });
+
+const runPodmanVersion = (
+  command: string,
+  env: Readonly<Record<string, string>>,
+  spawn: ManagedPodmanVersionSpawn = defaultPodmanVersionSpawn,
+): Effect.Effect<string, PodmanNotInstalledError> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const proc = yield* Effect.acquireRelease(
+        Effect.try({
+          try: () =>
+            spawn([command, "--version"], {
+              stderr: "pipe",
+              stdout: "pipe",
+              windowsHide: true,
+              env,
+            }),
+          catch: (cause) => new PodmanNotInstalledError(cause),
+        }),
+        (spawned) =>
+          Effect.tryPromise({
+            try: async () => {
+              if (spawned.exitCode === null) {
+                try {
+                  spawned.kill("SIGKILL");
+                } catch {
+                  // Process may have exited between the check and kill.
+                }
+              }
+              await spawned.exited;
+            },
+            catch: () => undefined,
+          }).pipe(Effect.ignore),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.tryPromise({
+        try: () => Promise.all([readText(proc.stdout), readText(proc.stderr), proc.exited]),
+        catch: (cause) => new PodmanNotInstalledError(cause),
+      });
+      if (exitCode !== 0) {
+        return yield* Effect.fail(new PodmanNotInstalledError({ stderr, exitCode }));
+      }
+      return stdout.trim();
+    }),
+  );
 
 export const makeSystemPodmanCommandRunner = (
   command = "podman",
   hostEnv?: Readonly<Record<string, string | undefined>>,
 ): PodmanCommandRunner => ({
-  version: Effect.tryPromise({
-    try: async () => {
-      const proc = Bun.spawn([command, "--version"], {
-        stderr: "pipe",
-        stdout: "pipe",
-        windowsHide: true,
-        env: managedMachineCliEnv(hostEnv),
+  version: runPodmanVersion(command, managedMachineCliEnv(hostEnv)),
+});
+
+export const makeManagedLinuxPodmanCommandRunner = (
+  command: string,
+  runtimeBinDir: string,
+  hostEnv?: Readonly<Record<string, string | undefined>>,
+  spawn: ManagedPodmanVersionSpawn = defaultPodmanVersionSpawn,
+): PodmanCommandRunner => ({
+  version: Effect.scoped(
+    Effect.gen(function* () {
+      const effectiveHostEnv = hostEnv ?? process.env;
+      const probeDir = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => mkdtemp(join(tmpdir(), "lando-podman-version-")),
+          catch: (cause) => new PodmanNotInstalledError(cause),
+        }),
+        (dir) =>
+          Effect.tryPromise({
+            try: () => rm(dir, { recursive: true, force: true }),
+            catch: () => undefined,
+          }).pipe(Effect.ignore),
+      );
+      yield* Effect.tryPromise({
+        try: () => chmod(probeDir, 0o700),
+        catch: (cause) => new PodmanNotInstalledError(cause),
       });
-      const [stdout, stderr, exitCode] = await Promise.all([
-        readText(proc.stdout),
-        readText(proc.stderr),
-        proc.exited,
-      ]);
-
-      if (exitCode !== 0) {
-        throw new PodmanNotInstalledError({ stderr, exitCode });
-      }
-
-      return stdout.trim();
-    },
-    catch: (cause) => (cause instanceof PodmanNotInstalledError ? cause : new PodmanNotInstalledError(cause)),
-  }),
+      return yield* runPodmanVersion(
+        command,
+        managedPodmanVersionProbeEnv(
+          {
+            probeDir,
+            runtimeBinDir,
+            ...(effectiveHostEnv.PATH === undefined ? {} : { hostPath: effectiveHostEnv.PATH }),
+          },
+          effectiveHostEnv,
+        ),
+        spawn,
+      );
+    }),
+  ),
 });
 
 const WINDOWS_MACHINE_PREREQUISITE_FAILURE =
@@ -874,11 +968,23 @@ const missingBundledMachineHelperError = (helper: string): ProviderUnavailableEr
     details: { helper },
   });
 
+const defaultPodmanToolingExists =
+  (platform: HostPlatform) =>
+  (podmanBin: string): boolean => {
+    if (hostPlatformFamily(platform) === "win32") return existsSync(podmanBin);
+    try {
+      const info = statSync(podmanBin);
+      return info.isFile() && (info.mode & 0o111) !== 0;
+    } catch {
+      return false;
+    }
+  };
+
 // Require bundled Podman on disk before spawn so failures use missingBundledMachineToolingError, not PodmanNotInstalledError.
 const resolveSetupPodmanCommandRunner = (
   platform: HostPlatform,
   runtimeBinDir: string | undefined,
-  toolingExists: (podmanBin: string) => boolean,
+  toolingExists: (podmanBin: string) => boolean = defaultPodmanToolingExists(platform),
   hostEnv?: Readonly<Record<string, string | undefined>>,
 ): Effect.Effect<PodmanCommandRunner, ProviderUnavailableError> => {
   if (runtimeBinDir === undefined) {
@@ -890,7 +996,10 @@ const resolveSetupPodmanCommandRunner = (
     return Effect.fail(missingBundledMachineToolingError(platform, podmanBin));
   }
 
-  const runner = makeSystemPodmanCommandRunner(podmanBin, hostEnv);
+  const runner =
+    hostPlatformFamily(platform) === "linux"
+      ? makeManagedLinuxPodmanCommandRunner(podmanBin, runtimeBinDir, hostEnv)
+      : makeSystemPodmanCommandRunner(podmanBin, hostEnv);
   return Effect.succeed({
     version: runner.version.pipe(
       mapFailures((cause) => bundledPodmanLaunchError(platform, podmanBin, cause)),
@@ -1298,7 +1407,7 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
             : resolveSetupPodmanCommandRunner(
                 platform,
                 options.runtimeBinDir,
-                options._machineToolingExists ?? existsSync,
+                options._machineToolingExists,
                 options.env,
               ).pipe(Effect.flatMap((runner) => runner.version))
           ).pipe(

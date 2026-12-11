@@ -5,7 +5,7 @@ import {
   ProxySetupError,
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
-import type { AppPlan, RouterConfig } from "@lando/sdk/schema";
+import type { AppPlanBase, RouterConfig } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -59,7 +59,7 @@ export const captureGlobalConsumerAdmission = Effect.gen(function* () {
   return Context.makeUnsafe<GlobalConsumerAdmissionServices>(selected.mapUnsafe);
 });
 
-export const requiresGlobalConsumerAdmission = (plan: AppPlan): boolean =>
+export const requiresGlobalConsumerAdmission = (plan: AppPlanBase): boolean =>
   (plan.requires?.globalServices.length ?? 0) > 0 || (routerEnabled(plan) && plan.routes.length > 0);
 
 /**
@@ -67,7 +67,7 @@ export const requiresGlobalConsumerAdmission = (plan: AppPlan): boolean =>
  * selectable, so a routed activation can refuse before it changes anything.
  */
 export const requireSelectableRouter = Effect.fn("GlobalConsumerAdmission.requireSelectableRouter")(
-  function* (plan: AppPlan): Effect.fn.Return<void, ProxySetupError, RouterService> {
+  function* (plan: AppPlanBase): Effect.fn.Return<void, ProxySetupError, RouterService> {
     if (!routerEnabled(plan) || plan.routes.length === 0) return;
     const unavailable = unavailableRouterReason(yield* RouterService);
     if (unavailable === undefined) return;
@@ -85,11 +85,11 @@ export const requireSelectableRouter = Effect.fn("GlobalConsumerAdmission.requir
  * Global activations publish the routes of the services they start once apply finishes; refuse
  * before any destroy, build, or apply when those routes need a router and none is selectable.
  */
-export const requireSelectableGlobalRouter = (plan: AppPlan, services: ReadonlySet<string>) =>
+export const requireSelectableGlobalRouter = (plan: AppPlanBase, services: ReadonlySet<string>) =>
   requireSelectableRouter({ ...plan, routes: plan.routes.filter((route) => services.has(route.service)) });
 
 export interface GlobalConsumerAdmission {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly signal?: AbortSignal;
   readonly landofileRouter?: RouterConfig;
   /** Selected restart/rebuild set up the router before publishing their composed route table. */

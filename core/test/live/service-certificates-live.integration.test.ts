@@ -39,10 +39,12 @@ const leafFiles = async (dir: string) => {
   const entries = await readdir(dir);
   const certs = entries.filter((entry) => entry.endsWith(".crt"));
   const keys = entries.filter((entry) => entry.endsWith(".key"));
-  expect({ certs: certs.length, keys: keys.length, total: entries.length }).toEqual({
+  // Beside the pair, the owner's copy of the local root its services trust.
+  const others = entries.filter((entry) => !certs.includes(entry) && !keys.includes(entry));
+  expect({ certs: certs.length, keys: keys.length, others }).toEqual({
     certs: 1,
     keys: 1,
-    total: 2,
+    others: ["lando-local-ca.pem"],
   });
   const certPath = join(dir, certs[0] ?? "");
   const keyPath = join(dir, keys[0] ?? "");
@@ -116,6 +118,7 @@ describe.serial("generated service certificates and router-less teardown", () =>
           ),
           names.join(","),
         ).toBe(true);
+        expect(await readFile(join(ownerCerts, "lando-local-ca.pem"), "utf8")).toBe(rootPem);
         expect(existsSync(join(paths.certsDir, "issued"))).toBe(false);
         expect(existsSync(routeFile), routeFile).toBe(true);
         const running = await inspectContainer();

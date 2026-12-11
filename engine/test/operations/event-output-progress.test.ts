@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import {
   EventService,
   RuntimeProviderRegistry,
@@ -8,8 +8,8 @@ import {
   ToolingEngine,
   createCollectingStreamFrameSink,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { withStreamedTail } from "../../src/operations/event-step-output.ts";
 import { runAppEvent } from "../../src/operations/events.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
@@ -23,19 +23,13 @@ for (const kind of ["cmd", "task"] as const) {
       // Given
       const secret = "hook-progress-canary";
       const task = { service: "web", cmd: "hook", env: { API_TOKEN: secret } };
-      const basePlan: AppPlan = {
+      const basePlan: AppPlan = makeAppPlanFixture({
         id: AppId.make("event-output"),
         name: "event-output",
         slug: "event-output",
         root: AbsolutePath.make(process.cwd()),
-        provider: ProviderId.make("test"),
         services: {},
-        routes: [],
-        fileSync: [],
-        stores: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "test", runtime: 4 },
-      };
+      });
       const plan = attachEffectiveTooling(
         withProjectEvents(basePlan, { "post-start": [kind === "cmd" ? task : { task: "named" }] }),
         { named: task },
@@ -89,19 +83,13 @@ import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const eventFailurePlan = (): AppPlan => {
   const task = { service: "web", cmd: "hook" };
-  const basePlan: AppPlan = {
+  const basePlan: AppPlan = makeAppPlanFixture({
     id: AppId.make("event-failure"),
     name: "event-failure",
     slug: "event-failure",
     root: AbsolutePath.make(process.cwd()),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    fileSync: [],
-    stores: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "test", runtime: 4 },
-  };
+  });
   return attachEffectiveTooling(withProjectEvents(basePlan, { "post-start": [task] }), {});
 };
 

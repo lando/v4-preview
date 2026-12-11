@@ -43,6 +43,52 @@ Use `lando storage:list --format=json` for scripts. Read the planned volumes fro
     </Hidden>
   </Scenario>
 
+## Share storage across apps
+
+A data store belongs to one app. `scope: service` keeps it to one service, and `scope: app` shares it across the app's services. Lando refuses `scope: global` on a data store because it does not share data across apps, and the error points at the two ways to share data instead. Both are service-level keys: replace the refused `storage:` entry in the service that declares it rather than adding a second `storage:` key.
+
+**Rebuildable data: a cache. Data that must survive: a host bind.** This service uses both:
+
+```yaml fixture="share-storage/.lando.yml"
+services:
+  web:
+    type: "node:22"
+    storage:
+      - store: npm-cache
+        target: /var/lib/npm-cache
+        kind: cache
+        key: npm-cache
+    mounts:
+      - "~/shared:/shared"
+```
+
+A `kind: cache` store holds data any app can rebuild, such as downloaded packages or model weights. Every app on the same provider that declares the same `key` mounts one cache. The schema requires `store`, but it is syntax here: the `key` names the cache. Without a `key`, the name is the lowercase kebab form of the target, so unrelated targets such as `/foo/bar` and `/foo-bar` can share one cache; give each kind of data its own key. A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Any app that declares it can remove it with `lando destroy --purge-caches`, which deletes the cache when no container holds it; when something does, Lando keeps it, says why, and finishes the rest of the teardown. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records; a held or unverified cache stays, and there is no host-wide cache sweep. `lando storage:reset` never resets a cache and `lando storage:prune` never deletes one, so reclaim a cache with `--purge-caches`. Stock [Node services](../services/node.mdx#share-package-downloads-across-apps) and [PHP Composer workflows](../tooling/php-composer-workflows.mdx) already do this for their package managers.
+
+A host bind keeps data that must survive and be shared. The files stay on your host, so no Lando command deletes them, and every app you start with that line sees the same files. `~` is your home directory. A bind from outside the app directory also exposes that host data to the containers, and on macOS and Windows the runtime mediates it through a VM, so it is slower than a named volume. See [Choose mount and storage keys](../landofile/your-landofile.mdx#choose-mount-and-storage-keys) and the [mount input reference](../../reference/schemas/mount-input.mdx).
+
+  <Scenario id="share-storage-across-apps" render={false} reason="The offered cache and host-bind alternatives lint clean and plan a shared cache">
+    <Step name="lint-offered-alternatives">
+      <UseFixture name="share-storage" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"lando-cache-npm-cache\"" } }} />
+    </Step>
+    <Step name="share-storage-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="share-storage-global-refused" render={false} reason="A scope: global data store fails the plan with the remediation and leaves the file alone">
+    <Step name="refuse-global-data">
+      <UseFixture name="share-storage-refused" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="NotImplementedError" expect={{ regex: "services\\.web\\.storage\\[0\\]" }} />
+      <Verify file="share-storage-refused/.lando.yml" expect={{ regex: "scope: global" }} />
+    </Step>
+    <Step name="share-storage-refused-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Remove volumes your Landofile no longer uses
 
 Removing or commenting out a service makes its volumes unused if nothing else in the Landofile still mounts them. `lando storage:prune` deletes those volumes. If the removed service's container is still there, even stopped, prune removes it along with the volumes, so you don't need to run `lando start` first.
@@ -425,7 +471,8 @@ expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts)
   ]),
 );
 const boundary: Array<"notice" | "delete"> = [];
-const applied = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const applied = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const cwd = join(context.testDir, "storage-reset");
 let applyFault: "typed" | "defect" | undefined;
 // The planner canonicalizes the app root (on Windows it can differ from the temp path), so fault the root the app reports.
@@ -451,7 +498,7 @@ const provider = LandoCore.RuntimeProvider.of({
         return Effect.die(new Error("Fixture apply defect."));
       case undefined:
         return memory.apply(plan, options).pipe(
-          Effect.tap(() => Effect.sync(() => applied.set(plan.root, plan))),
+          Effect.tap(() => Effect.sync(() => applied.set(plan.root, appliedPlanRecord(plan)))),
         );
     }
   },
@@ -613,7 +660,7 @@ Without `--path`, Lando keeps the following volumes for the named services. If m
 | `reason` | Kept volume |
 | --- | --- |
 | `cache` | A cache volume, such as a package download cache. |
-| `global` | A volume declared with `scope: global`. |
+| `global` | A persisted volume labeled `scope: global`, such as data migrated from an earlier installation. New data declarations with this scope are refused. |
 | `subpath` | A volume a named service mounts only a subdirectory of. |
 | `home` | A named service's persisted home directory. |
 | `shared` | A volume a service you didn't name also mounts. Generated companions and prepare jobs count with their owning service. |

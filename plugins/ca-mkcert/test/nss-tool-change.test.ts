@@ -34,7 +34,11 @@ test.each([
     await mkdir(bin);
     await writeFile(join(bin, "apt-get"), "#!/bin/sh\n", { mode: 0o755 });
     if (row.tool) await writeFile(join(bin, "certutil"), "#!/bin/sh\n", { mode: 0o755 });
-    if (row.database) await mkdir(join(harness.root, ".pki", "nssdb"), { recursive: true });
+    if (row.database) {
+      const nssdb = join(harness.root, ".pki", "nssdb");
+      await mkdir(nssdb, { recursive: true });
+      await writeFile(join(nssdb, "cert9.db"), "");
+    }
     const { ca } = makeCa(harness, makeFakeMkcertRunner({ caRoot: harness.caRoot }), {
       env: { HOME: harness.root, PATH: bin },
       exists: (path) => row.paths.some((candidate) => candidate === path),
@@ -71,6 +75,7 @@ test.each([0, 42])("setup handles NSS package exit %d before inspecting or writi
     const nssdb = join(harness.root, ".pki", "nssdb");
     await mkdir(bin);
     await mkdir(nssdb, { recursive: true });
+    await writeFile(join(nssdb, "cert9.db"), "");
     await mkdir(harness.caRoot);
     await writeFile(join(harness.caRoot, "rootCA.pem"), rootA);
     const mkcert = makeFakeMkcertRunner({ caRoot: harness.caRoot });

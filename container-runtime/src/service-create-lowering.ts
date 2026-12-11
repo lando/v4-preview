@@ -1,6 +1,6 @@
 import { ProviderConfigError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EndpointPlan,
   type EnvironmentValue,
   type ServiceNetworkAttachment,
@@ -17,7 +17,7 @@ import {
 import { type ContainerMountIntent, containerMountIntent } from "./container-mounts.ts";
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
-import type { LifecycleDialect } from "./dialect.ts";
+import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
@@ -76,6 +76,7 @@ export interface ServiceCreateLowering {
   readonly startIntervalNs: number | undefined;
   readonly stop: CreateStop;
   readonly knobs: PodmanComposeKnobRealization;
+  readonly defaultLogConfig: ContainerLogConfig;
   readonly networks: CreateNetworks;
 }
 
@@ -120,7 +121,7 @@ const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
 
 /** Docker honors one endpoint configuration at create; the rest are connected after it. */
 export const createNetworks = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: Pick<LifecycleDialect, "sharedNetworkAttachment">,
 ): CreateNetworks => {
@@ -161,7 +162,7 @@ const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobReali
 };
 
 export const lowerServiceCreate = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: LifecycleDialect,
   inputs: CreateLoweringInputs = { stage: "planned" },
@@ -206,6 +207,7 @@ export const lowerServiceCreate = (
       startIntervalNs,
       stop: createStop(process, knobs),
       knobs,
+      defaultLogConfig: dialect.defaultLogConfig,
       networks: createNetworks(plan, service, dialect),
     };
   });
@@ -214,7 +216,7 @@ export const lowerServiceCreate = (
  * Provider-entry admission: every service of the incoming plan must lower before the provider
  * touches the engine, so a bad value in any service refuses the whole apply.
  */
-export const validateServiceCreates = (plan: AppPlan, dialect: LifecycleDialect) =>
+export const validateServiceCreates = (plan: AppPlanBase, dialect: LifecycleDialect) =>
   Effect.forEach(
     Object.values(plan.services),
     (service) =>

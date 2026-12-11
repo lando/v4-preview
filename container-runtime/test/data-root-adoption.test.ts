@@ -7,9 +7,10 @@ import {
   ProviderId,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { adoptLegacyDataRoot } from "../src/data-root-adoption.ts";
 import type { EngineHttpApi } from "../src/engine-api.ts";
 import { makeOwnedResourcesCleanup } from "../src/resource-cleanup.ts";
@@ -17,7 +18,7 @@ import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 import { volumeOwnershipLabels } from "../src/volume-ownership.ts";
 
 const volume = { name: "demo-data", scope: "app", kind: "data" } as const;
-const previous: AppPlan = {
+const previous: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
@@ -25,11 +26,7 @@ const previous: AppPlan = {
   provider: ProviderId.make("docker"),
   services: {},
   stores: [volume],
-  routes: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 const plan = {
   ...previous,
   identity: { ...planAppIdentity(previous), dataRoot: AbsolutePath.make("/roots/local") },

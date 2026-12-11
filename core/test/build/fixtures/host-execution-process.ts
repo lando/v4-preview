@@ -64,14 +64,19 @@ const OUTPUT_LIMIT = 128 * 1024;
 export const hostDirectoryProbe =
   'echo "ACTUAL=$(pwd)"; echo "ENV=<$PWD>"; bun -e \'console.log("IDENTITY="+require("node:fs").readFileSync(".host-marker","utf8"))\'';
 
-export const runCaptured = async (cmd: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => {
+export const runCaptured = async (
+  cmd: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 30_000,
+) => {
   const controller = new AbortController();
   const child = Bun.spawn({
     cmd: [...cmd],
     cwd,
     env,
     signal: controller.signal,
-    timeout: 30_000,
+    timeout: timeoutMs,
     stdout: "pipe",
     stderr: "pipe",
   });

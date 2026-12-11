@@ -87,13 +87,13 @@ If you are looking for a public surface or policy:
 | Plugin manifest contribution registration | 04 | §4.4 |
 | Mandatory abstraction guarantees | 04 | §4.5 |
 | `RuntimeProvider` service and capability schema | 05 | §5.3 + §5.4 |
-| Stable creation-time helper mount, single non-TTY exec with framed stdin, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
+| Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
 | Early volume creation receipts and seed eligibility after failed apply | 05 + 11 | §5.3 + §10.7 |
 | Observed-state teardown, invalid configuration, and orphan cleanup | 05 | §5.3.1 |
 | Container create-config identity and ordinary apply recreate | 05 | §5.3.2 |
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v19 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v20 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Provider extensions and error family, including `AppliedStateVersionError` and `ServiceStartError.publishRefusal` | 05 | §5.6 + §5.7 |
@@ -118,6 +118,7 @@ If you are looking for a public surface or policy:
 | `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
+| Shared app-feature activation, selection, and mutation-conflict rules (`@lando/sdk/app-features`), used by planning and the app-feature contract kit | 06 + 09 | §6.11.4 + §16.2 |
 | Provider-independent service/app endpoint declarations (`EndpointDeclaration.Encoded`, strict decode once, tagged feature failures), effective numeric route declarations before application, finalization replay from original inputs, immutable selection facts, and non-endpoint application | 06 | §6.11.0 + §6.11.4 |
 | Read-only service-type resolution metadata in app-feature declaration and application | 06 | §6.11.4 |
 | Generated companion services: `addClonedService`, `AppFeatureCloneError`, the shell requirement (`extraBuildSteps`, `requiresShell`), shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
@@ -160,6 +161,7 @@ If you are looking for a public surface or policy:
 | Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
+| Shared lexical and physical path containment, strict descendants, and native or explicit platform semantics | 07 | §7.5.1 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
 | Includes, fragments, lockfile, cache, and security | 07 | §7.7 |
 | Project host approval for host code and host exposure | 07 | §7.9 |
@@ -179,6 +181,7 @@ If you are looking for a public surface or policy:
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, command input, and command errors | 08 | §8.3 |
+| Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
 | CLI-owned `--yes`/`-y` confirmation flags | 08 | §8.3.1 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
@@ -233,6 +236,7 @@ If you are looking for a public surface or policy:
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
+| SQL dump paths, invocation directory, and relative `--from-path` selectors | 11 | §10.7 |
 | Setup and host integration | 11 | §10.8 |
 | Doctor diagnostics and resilience | 11 | §10.9 |
 | Host-proxy protocol and errors | 11 | §10.10 |
@@ -254,14 +258,14 @@ If you are looking for a public surface or policy:
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |
 | MCP `lando://diagnostics` resource, authorization filtering, and repair without reconnecting | 11 | §10.14 |
 | Cache catalog and encodings, including app-plan revisions and scratch desired-plan cache misses | 12 | §12.1 + §12.2 + §12.7 |
-| `CompiledEventStep`, `AppliedAppPlan`, and the no-authored-input payload gate | 05 + 12 + 13 | §5.3.1 + §5.5 + §5.5.2 + §12.1 + §12.7.1 + §13.2 |
+| `AppPlanBase`, `AppPlan`, `AppliedAppPlan`, `AnyAppPlan`, `appliedPlanRecord`, `CompiledEventStep`, and the no-authored-input payload gate | 05 + 12 + 13 | §5.3.1 + §5.5 + §5.5.2 + §12.1 + §12.7.1 + §13.2 |
 | Atomic cache writes and persistent artifacts | 12 | §12.3 + §12.4 |
 | Managed-file transaction journal and recovery | 12 | §12.4.1 |
 | Durable resource-ownership manifest | 12 | §12.4.2 |
 | Hot-path caches, compiled decoder targets, and offline-state policies | 12 | §12.5 + §12.6 |
 | `StateStore`, buckets, newer-version policy (`newer-version` reason, `onNewerVersion` discard opt-ins, record classes), kernel lock modes and waits, app/worker locks, consumers, and plugin access | 12 | §12.1 + §12.7 |
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
-| Test and contract-suite layers | 13 | §13.1 |
+| Test and contract-suite layers, including app-feature contract outcomes and synthetic plan fixtures | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.4 |
 | Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |
@@ -347,7 +351,7 @@ Canonical owners:
 
 - Built-in commands, aliases, flags, args, bootstrap levels, completion policies, template-step eligibility, and command docs metadata: the `LandoCommandSpec` registry (§8.2, §8.3).
 - Plugin command identity, aliases, listing metadata, and MCP eligibility: manifest command descriptors (§9.4); plugin command inputs and execution: the command module's `ExecutableCommandSpec` (§8.3, §9.7).
-- Public schemas, event payload schemas, tagged errors, and plugin-facing contract metadata: the `@lando/sdk` schema, error, and event registries (§7.8, §13.2).
+- Public schemas, event payload schemas, tagged errors, and plugin-facing contract metadata: the `@lando/sdk` schema, error, and event registries (§7.8, §13.2). A composition-only schema is exported and named in its owning part without a JSON Schema artifact; that rule lives in §7.8.
 - Core service tags and public service exports: §3.4 plus `@lando/core/services` (§16.2).
 - Secret and PII redaction: `@lando/sdk/secrets` owns the value layer, pattern-class catalog, `secrets`/`telemetry`/`transcript` profiles, and `[redacted]` sentinel, surfaced through `RedactionService` (§3.7, §3.4). This invariant is non-replaceable, has no `redactors:` plugin surface (§4.2), composes into every sensitive emitter, and is protected by the §13.4 boundary gate.
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).

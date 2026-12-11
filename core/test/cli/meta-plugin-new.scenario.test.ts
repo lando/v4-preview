@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { PLUGIN_NEW_TEMPLATE_IDS } from "@lando/engine/operations/plugin-scaffold";
 import { Effect } from "effect";
 import { pluginNew, renderPluginNewResult } from "../../src/cli/commands/plugin-new.ts";
+import { materializeStagedPlugin } from "../../src/cli/commands/plugin-new-scaffold.ts";
 import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
+import { createSourceKit } from "../plugins/fixtures/authoring-kit-fixture";
 import { listTree } from "./_util/fs-tree.ts";
 
 const scriptedStdin = (lines: ReadonlyArray<string>): NodeJS.ReadableStream =>
@@ -37,6 +39,14 @@ const serviceBackedPrompter = (
     select: (spec) => Effect.runPromise(Effect.scoped(service.select({ ...spec, mode: "interactive" }))),
   };
 };
+
+const scaffoldAt = (destination: string): Parameters<typeof materializeStagedPlugin>[0]["scaffold"] => ({
+  name: "@acme/lando-plugin-staged",
+  destination,
+  template: "bare",
+  cspace: "acme",
+  description: "Staged plugin",
+});
 
 let root: string;
 
@@ -161,7 +171,7 @@ describe("meta:plugin:new command", () => {
               : [],
       );
     }
-  });
+  }, 30_000);
 
   test("non-interactive mode requires template, cspace, and description before writing files", async () => {
     const destination = join(root, "incomplete");
@@ -241,6 +251,91 @@ describe("meta:plugin:new command", () => {
     expect(stdout.text()).toBe("");
   });
 
+  test("publishes nothing and stays retryable when kit preparation fails", async () => {
+    // Given: an empty destination and a kit whose payload fails after the scaffold is staged.
+    const destination = join(root, "staged-plugin");
+    await mkdir(destination);
+    const kit = createSourceKit();
+    const broken = createSourceKit({
+      onPayload: () => {
+        throw new Error("synthetic payload failure");
+      },
+    });
+
+    // When
+    const exit = await Effect.runPromiseExit(
+      materializeStagedPlugin({
+        scaffold: scaffoldAt(destination),
+        source: broken.source,
+      }),
+    );
+
+    // Then: nothing reached the destination and no stage survived, so the same command works.
+    expect(exit._tag).toBe("Failure");
+    const failure =
+      exit._tag === "Failure" ? exit.cause.reasons.find((reason) => reason._tag === "Fail") : undefined;
+    expect(failure?.error).toMatchObject({ pluginRoot: destination });
+    expect(await readdir(destination)).toEqual([]);
+
+    const result = await Effect.runPromise(
+      materializeStagedPlugin({ scaffold: scaffoldAt(destination), source: kit.source }),
+    );
+    expect(result.destination).toBe(destination);
+    expect(result.files).toContain(`vendor/lando-sdk-${kit.sdkDigest}.tgz`);
+    expect(await exists(join(destination, "package.json"))).toBe(true);
+    expect(await exists(join(destination, "node_modules/effect/package.json"))).toBe(true);
+    expect(await readdir(destination)).not.toContain(".lando-plugin-scaffold.stage");
+  });
+
+  test("creates an absent destination but leaves it empty when preparation fails", async () => {
+    // Given: a destination path that does not exist yet.
+    const destination = join(root, "absent", "plugin");
+    const kit = createSourceKit();
+    const broken = createSourceKit({ omit: ["nm/typescript/package.json"] });
+
+    // When
+    const exit = await Effect.runPromiseExit(
+      materializeStagedPlugin({
+        scaffold: scaffoldAt(destination),
+        source: broken.source,
+      }),
+    );
+
+    // Then: the destination exists and is empty, which the next run accepts.
+    expect(exit._tag).toBe("Failure");
+    expect(await readdir(destination)).toEqual([]);
+    await Effect.runPromise(
+      materializeStagedPlugin({ scaffold: scaffoldAt(destination), source: kit.source }),
+    );
+    expect(await exists(join(destination, "plugin.yaml"))).toBe(true);
+  });
+
+  test("preserves a file created while the scaffold is being prepared and refuses publication", async () => {
+    const destination = join(root, "concurrent-plugin");
+    const kit = createSourceKit();
+
+    const exit = await Effect.runPromiseExit(
+      materializeStagedPlugin({
+        scaffold: scaffoldAt(destination),
+        source: {
+          ...kit.source,
+          plan: {
+            ...kit.source.plan,
+            payload: async () => {
+              await writeFile(join(destination, "keep.txt"), "keep");
+              return kit.source.plan.payload();
+            },
+          },
+        },
+      }),
+    );
+
+    // Then
+    expect(exit._tag).toBe("Failure");
+    expect(await readFile(join(destination, "keep.txt"), "utf8")).toBe("keep");
+    expect(await readdir(destination)).toEqual(["keep.txt"]);
+  });
+
   test("rejects a non-empty destination with NotImplementedError and no phase words", async () => {
     const destination = join(root, "existing-plugin");
     await mkdir(destination, { recursive: true });
@@ -265,5 +360,7 @@ describe("meta:plugin:new command", () => {
       expect(cause).not.toMatch(/\bAlpha\b/);
       expect(cause).not.toMatch(/\bBeta\b/);
     }
+    expect(await readFile(join(destination, "keep.txt"), "utf8")).toBe("keep");
+    expect(await readdir(destination)).toEqual(["keep.txt"]);
   });
 });

@@ -7,7 +7,7 @@ import {
   RuntimeProviderRegistry,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, type Layer } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -18,14 +18,15 @@ import { acceleratedPlan, session } from "./accelerated-start-recovery-support.t
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const coordinationKey = "endpoint/data";
-const stored: AppPlan = {
+const stored: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: { ...web, dotenv: { file: ".env", values: { DB_HOST: "database" } } },
+    [web.name]: makeServicePlanFixture({ ...web, dotenv: { file: ".env", values: { DB_HOST: "database" } } }),
   },
   stores: [{ name: "data", kind: "data", scope: "app" }],
-};
+  primaryService: plan.primaryService,
+});
 const lifecycleEvents = new Set([
   "pre-init",
   "post-init",
@@ -175,7 +176,7 @@ test.each([
   expect(trace).toEqual([...admitted, ...body]);
 });
 
-const routed: AppPlan = {
+const routed: AppPlan = makeAppPlanFixture({
   ...stored,
   routes: [
     {
@@ -187,11 +188,12 @@ const routed: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
-const invalidOverlay: AppPlan = {
+  primaryService: stored.primaryService,
+});
+const invalidOverlay: AppPlan = makeAppPlanFixture({
   ...stored,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
       mounts: [
@@ -204,14 +206,16 @@ const invalidOverlay: AppPlan = {
           origin: "authored",
         },
       ],
-    },
+    }),
   },
-};
-const unknownEngine: AppPlan = {
+  primaryService: stored.primaryService,
+});
+const unknownEngine: AppPlan = makeAppPlanFixture({
   ...acceleratedPlan,
   stores: stored.stores,
   fileSync: [{ engineId: "missing", session }],
-};
+  primaryService: acceleratedPlan.primaryService,
+});
 const unavailable = new ProviderUnavailableError({
   providerId: String(stored.provider),
   operation: "ensureReady",

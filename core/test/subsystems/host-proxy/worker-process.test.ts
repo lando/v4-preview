@@ -6,11 +6,12 @@ import { startDetachedHostProxyWorker as startDetachedHostProxyWorkerRaw } from 
 import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
 import { workerStatePath } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Option } from "effect";
+import { Cause, Effect, Option } from "effect";
 import "../../../src/runtime/engine-composition.ts";
 import { hostProxyWorkerEntry } from "@lando/engine/composition";
 import * as WorkerConfig from "@lando/engine/services/config";
 import { hostProxyWorkerArgv } from "@lando/engine/subsystems/host-proxy/worker-process";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { closedInputWorker } from "./closed-input-worker.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -19,23 +20,14 @@ const startDetachedHostProxyWorker = (options: Parameters<typeof startDetachedHo
     Effect.provide(WorkerConfig.layerWith({ env: {}, sources: { user: false, env: false } })),
   );
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
   root: app.root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-    source: "worker-process.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const hasNodeCode = (cause: unknown, code: string): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === code;

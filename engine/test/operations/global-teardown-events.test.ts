@@ -6,10 +6,11 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { AppliedTeardownEvidence, LandoEvent, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -19,8 +20,13 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 import { executeGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
@@ -34,24 +40,17 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
     const appId = AppId.make("global");
     const calls: string[] = [];
     const events: LandoEvent[] = [];
-    const plan: AppPlan = {
-      id: appId,
-      name: "global",
-      slug: "global",
-      provider: providerId,
-      services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-        source: "global-app",
-        runtime: 4,
-      },
-      extensions: {},
-      root,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    };
+    const plan: AppliedAppPlan = appliedPlanRecord(
+      makeAppPlanFixture({
+        id: appId,
+        name: "global",
+        slug: "global",
+        provider: providerId,
+        services: {},
+        root,
+        identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      }),
+    );
     const provider = {
       ...TestRuntimeProvider,
       bringDown: () =>

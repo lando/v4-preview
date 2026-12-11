@@ -8,9 +8,10 @@ import {
   appIdentityKey,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { makeOwnedResourcesCleanup } from "../src/resource-cleanup.ts";
 import { type OwnedResource, makeResourceOwnershipStore } from "../src/resource-ownership.ts";
@@ -443,20 +444,18 @@ test.each([
     );
     const cache = { name: "lando-cache-composer", kind: "cache", scope: "global" } as const;
     await Effect.runPromise(
-      store.prepare({
-        id: appId,
-        name: appId,
-        slug: appId,
-        provider: providerId,
-        root,
-        identity: planAppIdentity({ root }),
-        services: {},
-        routes: [],
-        stores: [{ name: "data", kind: "data", scope: "app" }, cache],
-        fileSync: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "scratch", runtime: 4 },
-      }),
+      store.prepare(
+        makeAppPlanFixture({
+          id: appId,
+          name: appId,
+          slug: appId,
+          provider: providerId,
+          root,
+          identity: planAppIdentity({ root }),
+          services: {},
+          stores: [{ name: "data", kind: "data", scope: "app" }, cache],
+        }),
+      ),
     );
     const requests: string[] = [];
     const cleanup = makeOwnedResourcesCleanup({

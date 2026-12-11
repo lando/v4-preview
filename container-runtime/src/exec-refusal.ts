@@ -14,6 +14,7 @@ export const InspectState = Schema.Struct({
 /** The container-inspect `Mounts` fields that prove a creation-time bind. Engines omit `Source` and `RW` on tmpfs and some volume entries. */
 export const InspectMounts = Schema.Array(
   Schema.Struct({
+    Type: Schema.optionalKey(Schema.String),
     Source: Schema.optionalKey(Schema.String),
     Destination: Schema.String,
     RW: Schema.optionalKey(Schema.Boolean),

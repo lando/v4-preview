@@ -8,6 +8,17 @@ import {
 } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
 
+// Lando 4 asks for missing tooling flags, and reads args without `order`, in declaration order,
+// so that key order is meaning, not noise.
+export const keepsKeyOrder = (path: ReadonlyArray<string | number>): boolean =>
+  path.length === 3 && path[0] === "tooling" && (path[2] === "flags" || path[2] === "args");
+
+export const sameKeyOrder = (left: object, right: object): boolean => {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index]);
+};
+
 export const equal = (left: unknown, right: unknown, path: ReadonlyArray<string | number> = []): boolean => {
   if (Object.is(left, right)) return true;
   if (isMergeDirective(left) || isMergeDirective(right))
@@ -23,6 +34,7 @@ export const equal = (left: unknown, right: unknown, path: ReadonlyArray<string 
     return a.length === b.length && a.every((value, index) => equal(value, b[index], [...path, index]));
   }
   if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
+  if (keepsKeyOrder(path) && !sameKeyOrder(left, right)) return false;
   return (
     Object.keys(left).length === Object.keys(right).length &&
     Object.keys(left).every(
@@ -31,16 +43,18 @@ export const equal = (left: unknown, right: unknown, path: ReadonlyArray<string 
   );
 };
 
-export const sorted = (value: unknown): unknown => {
+/** Record keys in output order: as written where order is meaning, sorted everywhere else. */
+export const orderedKeys = (
+  value: Readonly<Record<string, unknown>>,
+  path: ReadonlyArray<string | number>,
+): ReadonlyArray<string> => (keepsKeyOrder(path) ? Object.keys(value) : Object.keys(value).sort());
+
+export const sorted = (value: unknown, path: ReadonlyArray<string | number> = []): unknown => {
   if (isLandofileReset(value)) return value;
-  if (isLandofileOverride(value)) return override(sorted(value.value));
-  if (Array.isArray(value)) return value.map(sorted);
+  if (isLandofileOverride(value)) return override(sorted(value.value, path));
+  if (Array.isArray(value)) return value.map((item, index) => sorted(item, [...path, index]));
   if (!isPlainRecord(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, sorted(value[key])]),
-  );
+  return Object.fromEntries(orderedKeys(value, path).map((key) => [key, sorted(value[key], [...path, key])]));
 };
 
 export const record = (value: unknown): Record<string, unknown> => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStartError, type StateStoreError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, ServiceName } from "@lando/sdk/schema";
 import { StateStore, type StateWrite } from "@lando/sdk/services";
 import { illegalTransitionMessage } from "@lando/sdk/transitions";
 import { storeErrorRemediation } from "@lando/state-store";
@@ -52,7 +52,7 @@ export const readJournal = Effect.fnUntraced(function* (app: AppRef) {
 });
 
 const plannedStartRecord = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   services?: readonly ServiceName[],
 ) {
@@ -105,7 +105,7 @@ const identityError = (record: PendingStart, path: string) =>
 
 export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   app: AppRef,
-  plan?: AppPlan,
+  plan?: AppPlanBase,
   services?: readonly ServiceName[],
 ) {
   const root = yield* journalRoot(String(app.root));
@@ -123,7 +123,10 @@ export const readPendingAcceleratedStart = Effect.fnUntraced(function* (
   return pending;
 });
 
-export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (app: AppRef, desired: AppPlan) {
+export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (
+  app: AppRef,
+  desired: AppPlanBase,
+) {
   const { pending: record, path } = yield* readJournal(app);
   if (record === null || record.phase === "completed") return null;
   const refuse = () => identityError(record, path);
@@ -142,7 +145,7 @@ export const resolvePendingAcceleratedStart = Effect.fnUntraced(function* (app: 
 });
 
 export const beginOrResumeAcceleratedStart = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   services?: readonly ServiceName[],
 ) {

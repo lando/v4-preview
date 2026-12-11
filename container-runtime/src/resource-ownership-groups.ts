@@ -1,7 +1,7 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import {
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type EngineIdentity,
   landoOwnedNetworkNames,
   planAppIdentity,
@@ -50,7 +50,7 @@ export const mergePlanGroups = (input: {
   readonly groups: readonly InventoryGroup[];
   readonly engine: EngineIdentity | undefined;
   readonly resources: readonly OwnedResource[];
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
 }): InventoryGroup[] => {
   const { groups, engine, resources, plan } = input;
   const owner = planAppIdentity(plan);

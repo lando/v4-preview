@@ -14,7 +14,29 @@ export interface WriteManagedRuntimeContainersConfOptions {
   readonly serviceHealthchecks?: boolean;
 }
 
-const escapeTomlString = (value: string): string => value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
+const TOML_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": "\\\\",
+  '"': '\\"',
+  "\b": "\\b",
+  "\t": "\\t",
+  "\n": "\\n",
+  "\f": "\\f",
+  "\r": "\\r",
+};
+
+export const escapeTomlString = (value: string): string => {
+  let out = "";
+  for (const ch of value) {
+    const escaped = TOML_STRING_ESCAPES[ch];
+    if (escaped !== undefined) {
+      out += escaped;
+    } else {
+      const code = ch.charCodeAt(0);
+      out += code <= 0x1f || code === 0x7f ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
+    }
+  }
+  return out;
+};
 
 // Podman's empty default binds published ports on every interface; loopback-only
 // keeps managed-runtime bindings off the LAN.

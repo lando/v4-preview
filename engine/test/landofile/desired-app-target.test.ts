@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { NotImplementedError } from "@lando/sdk/errors";
-import { CurrentExecutableAppPlan } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { planDesiredApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { plan as observedPlan } from "../subsystems/gpg-agent/fixture.ts";
 
-const plan = CurrentExecutableAppPlan.make({ ...observedPlan, valueModel: 1 });
+const plan = makeExecutableAppPlanFixture({ ...observedPlan, primaryService: observedPlan.primaryService });
 const landofile = literalTestLandofile({ name: "desired", services: {} });
 const failure = new NotImplementedError({
   message: "planning failed",

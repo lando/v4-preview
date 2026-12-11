@@ -25,7 +25,7 @@ import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { detachStdioWrites, isStdioRendererIO } from "@lando/renderer/io";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SshAgentTransportError } from "@lando/sdk/errors";
-import { AbsolutePath, AgentSocketUpstream, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AgentSocketUpstream, type AppPlanBase } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Match, Option, Schema } from "effect";
 import {
@@ -130,7 +130,7 @@ export const scopedAgentRelayWorker = Effect.fn("AgentRelay.scopedWorker")(funct
           );
         }
         const registry = registryOption.value;
-        const plan: AppPlan = {
+        const plan: AppPlanBase = {
           ...input.plan,
           name: input.app.id,
           slug: input.app.id,

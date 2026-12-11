@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Layer } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Context, Effect, Layer } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor";
 import * as BunShellRunner from "../_support/shell-runner";
 import { environmentResolverLayer } from "../_support/value-contracts";
@@ -20,19 +21,13 @@ test("event script maps preserve sparse identity and false without requiring a p
       join(root, ".lando/scripts/inspect.bun.sh"),
       '# ---\n# flags:\n#   loud:\n#     boolean: true\n#     default: true\n# args:\n#   first:\n#   second:\n# ---\necho "$LANDO_INPUT"\n',
     );
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("event-script"),
       name: "event-script",
       slug: "event-script",
       root: AbsolutePath.make(root),
-      provider: ProviderId.make("test"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: join(root, ".lando.yml"), runtime: 4 },
-    };
+    });
     const layer = Layer.mergeAll(
       BunProcessRunner.layer,
       BunShellRunner.layer(() => {

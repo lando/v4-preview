@@ -28,54 +28,43 @@ import {
   RuntimeProviderRegistry,
   ShellRunner,
 } from "@lando/sdk/services";
-import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Context, DateTime, Effect, Layer, Queue, Stream } from "effect";
+import {
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Context, Effect, Layer, Queue, Stream } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 const providerId = ProviderId.make("test");
 const webName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "event-script-route-facts.test",
-  runtime: 4 as const,
-};
-const web: ServicePlan = {
+const web: ServicePlan = makeServicePlanFixture({
   name: webName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 const route: RoutePlan = {
   hostname: "applied.test",
   scheme: "https",
   service: webName,
-  priority: 1,
+  priority: 2,
   backend: { service: webName, port: 3000, protocol: "http" },
 };
 
-const plan = (root: string): AppPlan => ({
-  id: AppId.make("event-script-route-facts"),
-  name: "event-script-route-facts",
-  slug: "event-script-route-facts",
-  root: AbsolutePath.make(root),
-  provider: providerId,
-  services: { [webName]: web },
-  routes: [route],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("event-script-route-facts"),
+    name: "event-script-route-facts",
+    slug: "event-script-route-facts",
+    root: AbsolutePath.make(root),
+    provider: providerId,
+    services: { [webName]: web },
+    routes: [route],
+  });
 
 const eventService: EventServiceShape = {
   publish: () => Effect.void,

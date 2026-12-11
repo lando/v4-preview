@@ -17,7 +17,12 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema, Stream } from "effect";
 import {
@@ -99,12 +104,11 @@ const makeFixture = async (
   const events: LandoEvent[] = [];
   const destroyed: string[] = [];
   const applied: AppPlan[] = [];
-  const source: AppPlan = {
+  const base = makeAppPlanFixture({
     ...plan,
     root: sourceRoot,
     routes:
-      routes ??
-      (router === undefined
+      router === undefined
         ? []
         : [
             {
@@ -115,10 +119,10 @@ const makeFixture = async (
               endpoint: 3000,
               backend: { service: web.name, protocol: "http", port: 3000 },
             },
-          ]),
+          ],
     router: { enabled: router !== undefined },
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         ...webOverrides,
         healthcheck: {
@@ -128,9 +132,11 @@ const makeFixture = async (
           intervalSeconds: 0,
           timeoutSeconds: 10,
         },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
+  const source: AppPlan = routes === undefined ? base : { ...base, routes };
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     setup: () => Effect.die("Host setup is forbidden in scratch startup tests"),

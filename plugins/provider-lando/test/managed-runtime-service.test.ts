@@ -94,6 +94,14 @@ describe("managed runtime service spec", () => {
 
     expect(spec.command).toBe(`${paths.runtimeBinDir}/podman.exe`);
   });
+
+  test("percent-encodes %, %20, # and spaces in unix:// socket args while keeping raw socketPath", () => {
+    const paths = makeLandoPaths({ userDataRoot: "/tmp/lando%zz%20# root" });
+    const spec = buildManagedRuntimeServiceSpec({ ...paths, platform: "linux" });
+
+    expect(spec.socketPath).toBe("/tmp/lando%zz%20# root/runtime/run/podman.sock");
+    expect(spec.args.at(-1)).toBe("unix:///tmp/lando%25zz%2520%23%20root/runtime/run/podman.sock");
+  });
 });
 
 describe("verifyOwnedRuntimePid", () => {
@@ -123,6 +131,60 @@ describe("verifyOwnedRuntimePid", () => {
 
   test("returns true when the pid is alive and argv matches exactly", async () => {
     expect(await run(verifyOwnedRuntimePid(baseSpec, makeProcessSeam()))).toBe(true);
+  });
+
+  test("recognizes both percent-encoded and pre-fix raw unix:// daemons for paths with %, %20, # and spaces", async () => {
+    const paths = makeLandoPaths({ userDataRoot: "/tmp/lando%zz%20# root" });
+    const spec = buildManagedRuntimeServiceSpec({ ...paths, platform: "linux" });
+    const encodedCmdline = [spec.command, ...spec.args];
+    const preFixRawCmdline = [spec.command, ...spec.args.slice(0, -1), `unix://${spec.socketPath}`];
+    const wrongSocketCmdline = [spec.command, ...spec.args.slice(0, -1), "unix:///tmp/other/podman.sock"];
+
+    expect(
+      await run(
+        verifyOwnedRuntimePid(spec, makeProcessSeam({ readCmdline: () => Effect.succeed(encodedCmdline) })),
+      ),
+    ).toBe(true);
+    expect(
+      await run(
+        verifyOwnedRuntimePid(spec, makeProcessSeam({ readCmdline: () => Effect.succeed(preFixRawCmdline) })),
+      ),
+    ).toBe(true);
+    expect(
+      await run(
+        verifyOwnedRuntimePid(
+          spec,
+          makeProcessSeam({ readCmdline: () => Effect.succeed(wrongSocketCmdline) }),
+        ),
+      ),
+    ).toBe(false);
+
+    const terminatedPids: number[] = [];
+    const unlinkedPaths: string[] = [];
+    const result = await run(
+      terminateOwnedRuntimeService(spec, {
+        process: makeProcessSeam({
+          readCmdline: () => Effect.succeed(preFixRawCmdline),
+          terminate: (pid) =>
+            Effect.sync(() => {
+              terminatedPids.push(pid);
+            }),
+        }),
+        fs: {
+          unlink: (path) =>
+            Effect.sync(() => {
+              unlinkedPaths.push(path);
+            }),
+        },
+        execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
+        apiClient: () => ({ request: () => Effect.succeed({ status: 200, body: "[]" }) }),
+        privateRuntimeDir: () => Effect.succeed(undefined),
+      }),
+    );
+
+    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(terminatedPids).toEqual([123]);
+    expect(unlinkedPaths).toEqual([spec.socketPath, spec.pidPath]);
   });
 });
 

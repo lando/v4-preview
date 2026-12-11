@@ -3,6 +3,13 @@ import { DeprecationNotice } from "./deprecation.ts";
 import { ToolingVarLiteral } from "./primitives.ts";
 
 // ==== Authored input declarations
+const PROMPT_DESCRIPTION =
+  "Ask for this value on an interactive terminal when the caller leaves it out: yes or no for a boolean, a list for choices, masked input for a sensitive value, text otherwise. A supplied value is never asked for, and other runs use the default or report the missing input.";
+const prompt = Schema.Struct({
+  message: Schema.String.annotate({ description: "Question shown when the value is asked for." }),
+}).annotate({ description: PROMPT_DESCRIPTION });
+const promptKey = Schema.optionalKey(prompt).annotateKey({ description: PROMPT_DESCRIPTION });
+
 export const ToolingFlagShape = Schema.Struct({
   alias: Schema.optionalKey(Schema.String).annotateKey({ description: "Optional single-token flag alias." }),
   choices: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
@@ -23,6 +30,7 @@ export const ToolingFlagShape = Schema.Struct({
   default: Schema.optionalKey(ToolingVarLiteral).annotateKey({
     description: "Value used when the caller omits this flag.",
   }),
+  prompt: promptKey,
   deprecated: Schema.optionalKey(DeprecationNotice),
 });
 export type ToolingFlagShape = typeof ToolingFlagShape.Type;
@@ -46,6 +54,7 @@ export const ToolingArgShape = Schema.Struct({
   default: Schema.optionalKey(ToolingVarLiteral).annotateKey({
     description: "Value used when the caller omits this positional argument.",
   }),
+  prompt: promptKey,
   deprecated: Schema.optionalKey(DeprecationNotice),
 });
 export type ToolingArgShape = typeof ToolingArgShape.Type;
@@ -63,11 +72,15 @@ export const ToolingAuthoredInputFields = {
 };
 
 // ==== Canonical normalized declaration and invocation protocol
+const normalizedPromptKey = Schema.optionalKey(prompt).annotate({
+  description: "Presentation-only question for an interactive terminal run that omits this input.",
+});
 const normalizedFlagFields = {
   name: Schema.String.annotate({ description: "Canonical declared flag name." }),
   alias: Schema.optionalKey(Schema.String).annotate({ description: "Alternate short argv spelling." }),
   required: Schema.Boolean.annotate({ description: "Whether omission is refused." }),
   description: Schema.optionalKey(Schema.String).annotate({ description: "Presentation-only help text." }),
+  prompt: normalizedPromptKey,
 };
 const sensitiveInputFields = {
   sensitive: Schema.Literal(true).annotate({
@@ -126,6 +139,7 @@ const normalizedArgFields = {
   }),
   required: Schema.Boolean.annotate({ description: "Whether omission is refused." }),
   description: Schema.optionalKey(Schema.String).annotate({ description: "Presentation-only help text." }),
+  prompt: normalizedPromptKey,
 };
 export const NormalizedToolingArg = Schema.Union([
   Schema.Struct({ ...normalizedArgFields, ...sensitiveInputFields }),

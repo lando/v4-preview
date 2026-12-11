@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import {
   AppPlanSanitizer,
@@ -11,9 +21,10 @@ import {
   EventService,
   PathsService,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Effect, Exit, Layer, Stream } from "effect";
 import { dataHelperImage } from "../src/data-plane.ts";
 import {
   bindResolvedProviderOps,
@@ -34,48 +45,29 @@ const passthroughRedactor = {
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 
-const plan = Schema.decodeSync(AppPlan)({
-  id: "app",
+const plan = makeAppPlanFixture({
+  id: AppId.make("app"),
   name: "app",
   slug: "app",
-  root: "/app",
-  provider: "lando",
+  root: AbsolutePath.make("/app"),
+  provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
 });
 const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
 
-const failingPlan = Schema.decodeSync(AppPlan)({
-  id: "app",
+const failingPlan = makeAppPlanFixture({
+  id: AppId.make("app"),
   name: "app",
   slug: "app",
-  root: "/app",
-  provider: "lando",
+  root: AbsolutePath.make("/app"),
+  provider: ProviderId.make("lando"),
   services: {
-    web: {
-      name: "web",
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "generic",
-      provider: "lando",
+      provider: ProviderId.make("lando"),
       artifact: { kind: "ref", ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
 });
 
 test.each(["missing", "lock-only", "record"] as const)(
@@ -103,7 +95,7 @@ test("recorded ownership lists the decoded summary of every inventory and fails 
     const stores = [{ name: "data", kind: "data", scope: "app" } as const];
     const scratchId = AppId.make("scratch-demo-abcdef");
     const scratchRoot = AbsolutePath.make("/data/scratch/scratch-demo-abcdef/root");
-    const scratchPlan: AppPlan = {
+    const scratchPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: scratchId,
       name: scratchId,
@@ -111,7 +103,8 @@ test("recorded ownership lists the decoded summary of every inventory and fails 
       root: scratchRoot,
       identity: planAppIdentity({ root: scratchRoot }),
       stores,
-    };
+      primaryService: plan.primaryService,
+    });
     expect(await Effect.runPromise(listResourceOwnershipRecords("lando", root, state))).toEqual([]);
     await Effect.runPromise(Effect.all([store.prepare({ ...plan, stores }), store.prepare(scratchPlan)]));
 
@@ -189,7 +182,10 @@ const paths = PathsService.of({
 });
 const resolveContainerHelper: typeof ContainerHelperAssets.Service.resolve = () =>
   Effect.die("helper resolution must stay lazy");
-const sanitizeForPersistence = (value: AppPlan) => ({ ...value, name: "sanitized" });
+const sanitizeForPersistence = (value: AppPlanBase): AppliedAppPlan => ({
+  ...appliedPlanRecord(value),
+  name: "sanitized",
+});
 const hostLayer = Layer.mergeAll(
   Layer.succeed(PathsService, paths),
   Layer.succeed(ContainerHelperAssets, { resolve: resolveContainerHelper }),
@@ -202,7 +198,7 @@ describe("provider assembly", () => {
       test(`remembers the selected plan with complete=${complete} when recorded=${recordedPlan !== undefined}`, async () => {
         const calls: unknown[] = [];
         const cache = {
-          rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+          rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
             Effect.sync(() => {
               calls.push([value, options]);
             }),
@@ -220,7 +216,7 @@ describe("provider assembly", () => {
   test("recording ignores reconcile, which only forces recreation", async () => {
     const calls: unknown[] = [];
     const cache = {
-      rememberPlan: (value: AppPlan, options: { readonly complete?: boolean } = {}) =>
+      rememberPlan: (value: AppPlanBase, options: { readonly complete?: boolean } = {}) =>
         Effect.sync(() => {
           calls.push([value, options]);
         }),

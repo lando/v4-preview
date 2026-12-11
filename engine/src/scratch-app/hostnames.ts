@@ -1,6 +1,6 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlan, type RoutePlan, isWildcardHostname } from "@lando/sdk/schema";
+import { type AppPlanBase, type RoutePlan, isWildcardHostname } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
@@ -41,8 +41,8 @@ export const suffixScratchHostname = (
   return labels.join(".");
 };
 
-export const applyScratchHostnames = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   input: Pick<ScratchAcquireInput, "noHostnameSuffix" | "hostnames">,
 ) {
   if (input.noHostnameSuffix === true || plan.routes.length === 0) return plan;

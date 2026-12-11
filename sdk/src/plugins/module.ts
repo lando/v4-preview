@@ -15,7 +15,7 @@ import type { HostUninstallOutcome, HostUninstallStep } from "../schema/host-mai
 import type {
   AbsolutePath,
   AppId,
-  AppPlan,
+  AppliedAppPlan,
   AppliedStateInventory,
   HostPlatform,
   PluginManifest,
@@ -151,7 +151,11 @@ export interface RuntimeProviderContribution {
   readonly readAppliedPlanStrict: (
     ctx: LandoPluginContext,
     appId: AppId,
-  ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError, PathsService>;
+  ) => Effect.Effect<
+    AppliedAppPlan | undefined,
+    ProviderUnavailableError | AppliedStateVersionError,
+    PathsService
+  >;
   /** Prune one stale applied-plan record when its stored id and app root both match `target`. */
   readonly pruneAppliedPlan?: (
     ctx: LandoPluginContext,

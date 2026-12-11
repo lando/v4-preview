@@ -1,8 +1,9 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
   type ServicePlan,
   duplicateMountTarget,
+  fileSyncOwner,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
@@ -14,7 +15,7 @@ export const mountSuffix = (readOnly: boolean): string => (readOnly ? ":ro" : ""
 
 /** The planner owns sync identities; renderers must never invent a replacement. */
 export const acceleratedMountVolume = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   mount: BindMountPlan,
 ): Result.Result<string, ServiceLoweringError> =>
@@ -30,7 +31,7 @@ export const acceleratedMountVolume = (
           details: { target: mount.target },
         }),
       )
-    : Result.succeed(fileSyncVolumeName(plan.name, service.name, mount.mountKey));
+    : Result.succeed(fileSyncVolumeName(plan.name, fileSyncOwner(service.name, mount), mount.mountKey));
 
 type ContainerMountObject = {
   readonly Source: string;
@@ -56,7 +57,7 @@ export type BindSources = "prepared" | "planned";
 
 /** One traversal preserves the planner's shallow-to-deep order within each API field. */
 export const containerMountIntent = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   sources: BindSources = "prepared",
 ): Result.Result<ContainerMountIntent, ServiceLoweringError> =>
@@ -136,7 +137,7 @@ export const containerMountIntent = (
   });
 
 export const bindMountStrings = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
 ): Result.Result<ReadonlyArray<string>, ServiceLoweringError> =>
   Result.map(containerMountIntent(plan, service), ({ binds }) => binds);

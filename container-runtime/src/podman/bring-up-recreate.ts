@@ -1,6 +1,6 @@
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
   type ServicePlan,
   landoServiceNetworkAttachments,
@@ -123,7 +123,7 @@ export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspec
 };
 
 export const plannedNetworkMissing = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
 ): boolean => {
@@ -152,7 +152,7 @@ export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspect
  * cannot be told apart from other drift and reports `config`.
  */
 const createConfigDrift = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
 ): "park" | "unpark" | "config" => {
@@ -173,7 +173,7 @@ const createConfigDrift = (
 };
 
 export const bringUpRecreateReasons = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
 ): Result.Result<ReadonlyArray<BringUpRecreateReason>, ServiceLoweringError> =>

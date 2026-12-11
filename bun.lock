@@ -175,6 +175,7 @@
       "dependencies": {
         "@lando/engine": "workspace:*",
         "@lando/landofile": "workspace:*",
+        "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -363,13 +364,11 @@
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/data-mover": "workspace:*",
+        "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/state-store": "workspace:*",
         "effect": "catalog:",
-      },
-      "devDependencies": {
-        "@lando/paths": "workspace:*",
       },
     },
     "plugins/ssh-agent": {

@@ -479,7 +479,7 @@ needs its own `--allow db:snapshots` entry.
 
 One session can work on several apps. Every tool accepts an `appPath` argument
 next to `flags` and `args`. Set it to a directory inside the app you want; a
-relative path resolves against the directory `lando mcp` was started in. This
+relative path resolves against the directory `lando mcp` was started in. A relative database dump path resolves from the call’s `appPath`, not the directory of the MCP server. This
 call reads the app in `../shop` while the session runs in another app:
 
 ```json

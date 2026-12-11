@@ -1,5 +1,6 @@
 import { CapabilityError, PublicationUnsupportedError } from "@lando/sdk/errors";
 import type {
+  EventsPlan,
   MountPlan,
   ProviderCapabilities,
   ProviderId,
@@ -7,6 +8,7 @@ import type {
   ServiceProjectUser,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import {
   missingCapability,
@@ -134,6 +136,43 @@ export const assertParkedServicesSupported = (
         ),
       );
 };
+
+export const ephemeralStepsUnsupported = (provider: string): CapabilityError =>
+  new CapabilityError({
+    message: "Event steps with ephemeral: true require provider capability ephemeralServiceRun.",
+    feature: "ephemeral event steps",
+    capability: "ephemeralServiceRun",
+    providerId: provider,
+    remediation:
+      "Choose a provider that runs one-off service containers, or remove ephemeral: true from the event steps.",
+  });
+
+/** Steps that run in a one-off container of their service need a provider that creates one. */
+export const assertEphemeralStepsSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  used: boolean,
+): Effect.Effect<void, CapabilityError> =>
+  !used || capabilities.ephemeralServiceRun === true
+    ? Effect.void
+    : Effect.fail(ephemeralStepsUnsupported(provider));
+
+/** Whether any active compiled event step runs in a one-off container. */
+export const planUsesEphemeralSteps = (events: EventsPlan | undefined): boolean =>
+  Object.values(events ?? {}).some((steps) =>
+    steps.some((entry) => entry.status === "active" && isEphemeralStep(entry.step)),
+  );
+
+/** How the provider must run a plan's service containers: native init and one-off event-step copies. */
+export const assertServiceRunsSupported = (
+  provider: ProviderId,
+  capabilities: ProviderCapabilities,
+  services: Parameters<typeof assertServiceInitSupported>[2],
+  events: EventsPlan | undefined,
+): Effect.Effect<void, CapabilityError> =>
+  assertServiceInitSupported(provider, capabilities, services).pipe(
+    Effect.andThen(assertEphemeralStepsSupported(provider, capabilities, planUsesEphemeralSteps(events))),
+  );
 
 export const assertRouteNetworkingSupported = (
   provider: ProviderId,

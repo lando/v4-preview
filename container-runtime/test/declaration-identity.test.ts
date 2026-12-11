@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
+import { AppliedAppPlan, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
 import { commonContainerLabels } from "../src/plan.ts";
@@ -11,12 +11,12 @@ test.each([undefined, "derived-web"])(
   async (previousId) => {
     // Given
     const previous = {
-      ...plan,
+      ...appliedPlanRecord(plan),
       services: { web: { ...service, ...(previousId === undefined ? {} : { serviceTypeId: previousId }) } },
     };
     const database = { ...service, name: ServiceName.make("database"), serviceTypeId: "derived-database" };
     const incoming = { ...plan, services: { database } };
-    const written: AppPlan[] = [];
+    const written: AppliedAppPlan[] = [];
     const cache = makeAppliedPlanCache({
       providerId: plan.provider,
       providerName: "test",
@@ -25,8 +25,8 @@ test.each([undefined, "derived-web"])(
       persist: (_state, applied) =>
         Effect.sync(() => {
           written.push(
-            Schema.decodeUnknownSync(AppPlan)(
-              JSON.parse(JSON.stringify(Schema.encodeSync(AppPlan)(applied))),
+            Schema.decodeUnknownSync(AppliedAppPlan)(
+              JSON.parse(JSON.stringify(Schema.encodeSync(AppliedAppPlan)(applied))),
               { onExcessProperty: "error" },
             ),
           );

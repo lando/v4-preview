@@ -14,7 +14,7 @@ import {
 import { commandWarningEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
-  AppPlan,
+  AppPlanBase,
   ContainerBringDownReceipt,
   OwnedResourcesCleanupResult,
   ServiceShutdownObservation,
@@ -78,7 +78,7 @@ const now = () => DateTime.nowUnsafe();
  * value for both even though no plan survives. It describes no resources: every container and
  * volume here is acted on by the identity the provider itself observed.
  */
-export const orphanSelectionPlan = (group: AppliedOrphanGroup, root: AbsolutePath): AppPlan => ({
+export const orphanSelectionPlan = (group: AppliedOrphanGroup, root: AbsolutePath): AppPlanBase => ({
   id: group.appId,
   name: String(group.appId),
   slug: String(group.appId),

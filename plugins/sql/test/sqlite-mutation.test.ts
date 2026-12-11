@@ -14,13 +14,13 @@ import { AbsolutePath, AppId, ServiceName, planAppIdentity } from "@lando/sdk/sc
 import { type EphemeralRunSpec, StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Option } from "effect";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { mutateSqlite } from "../src/sqlite-mutation.ts";
 import { sqliteMutationPrelude } from "../src/sqlite-mutation-control.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { FakeRestoreError } from "./support/errors.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 
 afterEach(cleanupSqlTestDeps);
 const fixture = async (

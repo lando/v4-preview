@@ -1,7 +1,10 @@
 import { resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
+import type { StateStoreError } from "@lando/sdk/errors";
 import { FileSystem } from "@lando/sdk/services";
+import { withAdvisoryLock } from "@lando/state-store/lock";
 import { Effect, Option, Schema, Stream } from "effect";
+import { writeFileAtomicViaRename } from "../cache/atomic";
 
 const Sha256 = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{64}$/)));
 
@@ -130,6 +133,71 @@ export const readInstallRecord = Effect.fnUntraced(function* (
     );
   return Option.some(yield* decodeInstallRecord(json, file));
 });
+
+/**
+ * Lists `profile` in the record's `shellProfiles`, replacing an older entry for the same path, so
+ * uninstall still finds the block after the user's shell or `LANDO_SHELL_PROFILE` changes. A
+ * missing record stays missing: it proves which executable Lando installed, so only the
+ * installer creates one. Returns whether a record lists the profile.
+ */
+export const recordInstallShellProfile = (
+  file: string,
+  profile: InstallRecord["data"]["shellProfiles"][number],
+): Effect.Effect<boolean, InstallRecordError, FileSystem> =>
+  FileSystem.pipe(
+    Effect.flatMap((fs) => fs.exists(file)),
+    mapFailures((cause) =>
+      recordError({ reason: "io", file, detail: "Cannot inspect install record.", cause }),
+    ),
+    Effect.flatMap((exists) => (exists ? lockedRecordShellProfile(file, profile) : Effect.succeed(false))),
+  );
+
+// Checked before locking too: taking the lock would create the install directory for no record.
+const lockedRecordShellProfile = (file: string, profile: InstallRecord["data"]["shellProfiles"][number]) =>
+  withInstallRecordLock(
+    file,
+    "record-shell-profile",
+    Effect.gen(function* () {
+      const record = yield* readInstallRecord(file);
+      if (Option.isNone(record)) return false;
+      const profiles = record.value.data.shellProfiles;
+      if (
+        profiles.some(({ path, blockSha256 }) => path === profile.path && blockSha256 === profile.blockSha256)
+      ) {
+        return true;
+      }
+      const next: InstallRecord = {
+        ...record.value,
+        data: {
+          ...record.value.data,
+          shellProfiles: [...profiles.filter(({ path }) => path !== profile.path), profile],
+        },
+      };
+      yield* Effect.tryPromise({
+        try: () => writeFileAtomicViaRename(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
+        catch: (cause) =>
+          recordError({ reason: "io", file, detail: "Cannot rewrite install record.", cause }),
+      });
+      return true;
+    }),
+  ).pipe(
+    mapFailures((cause: InstallRecordError | StateStoreError) =>
+      cause instanceof InstallRecordError
+        ? cause
+        : recordError({ reason: "io", file, detail: "Cannot lock install record.", cause }),
+    ),
+  );
+
+/**
+ * Runs `body`, which reads the install record and rewrites it, under the record's advisory lock,
+ * so a concurrent setup or update cannot overwrite the change with the record it read earlier.
+ */
+export const withInstallRecordLock = <A, E, R>(
+  file: string,
+  operation: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | StateStoreError, R> =>
+  withAdvisoryLock(file, operation, body, { resource: "Lando install record", wait: "operation" });
 
 export const verifyInstallRecordOwnership = Effect.fnUntraced(function* (
   file: string,

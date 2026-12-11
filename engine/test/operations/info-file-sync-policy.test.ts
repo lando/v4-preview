@@ -1,17 +1,19 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, type AppPlan, type MountPlan, PortablePath } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { projectFileSyncInfo, projectFileSyncPolicy } from "../../src/operations/info-file-sync.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { appMount, plan, runInfo, service, withAppMount } from "./info-storage-fixture.ts";
 
-const ordinary: AppPlan = {
+const ordinary: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [service.name]: withAppMount() },
   fileSyncPolicy: {
     reason: "native-provider",
     services: { web: { mode: "ordinary", reason: "native-provider" } },
   },
-};
+  primaryService: plan.primaryService,
+});
 
 test("separates planned policy from recorded applied policy without claiming daemon state", () => {
   const result = projectFileSyncInfo(ordinary, acceleratedPlan);
@@ -34,10 +36,11 @@ test("reports host-backed includes even when an exact include cancels its overla
 });
 
 test("projects includes beneath an app mount at the container root", () => {
-  const rooted: AppPlan = {
+  const rooted: AppPlan = makeAppPlanFixture({
     ...ordinary,
     services: { [service.name]: withAppMount(service, { ...appMount, target: PortablePath.make("/") }) },
-  };
+    primaryService: ordinary.primaryService,
+  });
   expect(projectFileSyncPolicy(rooted).services[0]?.hostBackedIncludes).toEqual([
     { source: "/host/app/.git", target: "/.git" },
   ]);
@@ -62,38 +65,40 @@ for (const shadow of [
 ] satisfies readonly MountPlan[]) {
   test(`omits includes hidden by an authored ${shadow.type}`, () => {
     // Given an include hidden by a different effective mount.
-    const hidden: AppPlan = {
+    const hidden: AppPlan = makeAppPlanFixture({
       ...ordinary,
-      services: { [service.name]: { ...withAppMount(), mounts: [appMount, shadow] } },
-    };
+      services: { [service.name]: makeServicePlanFixture({ ...withAppMount(), mounts: [appMount, shadow] }) },
+      primaryService: ordinary.primaryService,
+    });
     // When projecting the policy.
     const result = projectFileSyncPolicy(hidden);
     // Then the include is not presented as host-backed.
     expect(result.services[0]?.hostBackedIncludes).toEqual([]);
   });
   test(`omits nested includes hidden below an authored ${shadow.type}`, () => {
-    const hidden: AppPlan = {
+    const hidden: AppPlan = makeAppPlanFixture({
       ...ordinary,
       services: {
-        [service.name]: {
+        [service.name]: makeServicePlanFixture({
           ...withAppMount(),
           mounts: [
             { ...appMount, includes: ["vendor/local"] },
             { ...shadow, target: PortablePath.make("/app/vendor") },
           ],
-        },
+        }),
       },
-    };
+      primaryService: ordinary.primaryService,
+    });
     expect(projectFileSyncPolicy(hidden).services[0]?.hostBackedIncludes).toEqual([]);
   });
 }
 
 test("retains an include restored beneath an intervening authored mount", () => {
   // Given a nested include with its own matching bind below a shadow.
-  const nested: AppPlan = {
+  const nested: AppPlan = makeAppPlanFixture({
     ...ordinary,
     services: {
-      [service.name]: {
+      [service.name]: makeServicePlanFixture({
         ...withAppMount(),
         mounts: [
           { ...appMount, includes: ["vendor/local"] },
@@ -112,9 +117,10 @@ test("retains an include restored beneath an intervening authored mount", () => 
             realization: "passthrough",
           },
         ],
-      },
+      }),
     },
-  };
+    primaryService: ordinary.primaryService,
+  });
   // When projecting, then only the restored mapping is emitted.
   expect(projectFileSyncPolicy(nested).services[0]?.hostBackedIncludes).toEqual([
     { source: "/host/app/vendor/local", target: "/app/vendor/local" },
@@ -123,7 +129,11 @@ test("retains an include restored beneath an intervening authored mount", () => 
 
 test("unknown realization cannot claim a pending policy change", () => {
   // Given an applied accelerated mount with its required sessions missing.
-  const malformed: AppPlan = { ...acceleratedPlan, fileSync: [] };
+  const malformed: AppPlan = makeAppPlanFixture({
+    ...acceleratedPlan,
+    fileSync: [],
+    primaryService: acceleratedPlan.primaryService,
+  });
   // When comparing the snapshots, then unknown evidence is not a pending change.
   expect(projectFileSyncInfo(ordinary, malformed)).toMatchObject({
     applied: { mode: "unknown" },
@@ -133,22 +143,24 @@ test("unknown realization cannot claim a pending policy change", () => {
 });
 
 test("rejects recorded explanatory metadata that contradicts session and mount facts", () => {
-  const misleading: AppPlan = {
+  const misleading: AppPlan = makeAppPlanFixture({
     ...ordinary,
     fileSyncPolicy: {
       engineId: "invented",
       reason: "explicit-engine",
       services: { web: { mode: "accelerated", reason: "explicit-engine" } },
     },
-  };
+    primaryService: ordinary.primaryService,
+  });
   expect(projectFileSyncPolicy(misleading)).toMatchObject({ mode: "ordinary", reason: "unknown" });
-  const falseReason: AppPlan = {
+  const falseReason: AppPlan = makeAppPlanFixture({
     ...ordinary,
     fileSyncPolicy: {
       reason: "explicit-engine",
       services: { web: { mode: "ordinary", reason: "explicit-engine" } },
     },
-  };
+    primaryService: ordinary.primaryService,
+  });
   expect(projectFileSyncPolicy(falseReason).reason).toBe("unknown");
 });
 
@@ -185,13 +197,14 @@ test.each([
 });
 
 test("does not describe mounted ordinary services as absent app mounts", () => {
-  const misleading: AppPlan = {
+  const misleading: AppPlan = makeAppPlanFixture({
     ...ordinary,
     fileSyncPolicy: {
       reason: "absent-app-mount",
       services: { web: { mode: "ordinary", reason: "absent-app-mount" } },
     },
-  };
+    primaryService: ordinary.primaryService,
+  });
   expect(projectFileSyncPolicy(misleading).reason).toBe("unknown");
   expect(projectFileSyncPolicy(misleading).services[0]?.reason).toBe("unknown");
 });

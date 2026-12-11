@@ -6,6 +6,8 @@ import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import {
   APACHE_FEATURE_ID,
   APACHE_LISTEN_BUILD_STEP_ID,
+  APACHE_REWRITE_MODULE_BUILD_STEP_ID,
+  APACHE_SSL_MODULE_BUILD_STEP_ID,
   apacheServiceFeature,
   apacheServiceType,
 } from "../src/services/apache.ts";
@@ -181,6 +183,57 @@ describe("apache ServiceType", () => {
       ...apacheHiddenPathDirectives().flatMap((directive) => ["-c", directive]),
     ]);
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("enables AllowOverride All and loads mod_rewrite when allowOverride is true", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true });
+
+    // Then
+    const directives = apacheDirectives(plan.command);
+    expect(directives).toContain("AllowOverride All");
+    expect(directives).not.toContain("AllowOverride None");
+    const step = buildStepsFor(plan).find(({ id }) => id === APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+    expect(step?.user).toBe("root");
+    const script = String((step?.command as ReadonlyArray<string> | undefined)?.[2] ?? "");
+    expect(script).toContain("/usr/local/apache2/conf/httpd.conf");
+    expect(script).toContain("rewrite_module modules/mod_rewrite.so");
+  });
+
+  test("keeps AllowOverride None and adds no rewrite build step when allowOverride is false", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: false });
+
+    // Then
+    expect(apacheDirectives(plan.command)).toContain("AllowOverride None");
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("keeps AllowOverride None and skips httpd.conf edits on a custom image", async () => {
+    // Given / When
+    const plan = await composeApachePlan({
+      type: "apache",
+      image: "registry.example.com/httpd:custom",
+      allowOverride: true,
+    });
+
+    // Then: custom images own their Apache modules, so Lando neither sets AllowOverride All nor edits httpd.conf.
+    expect(apacheDirectives(plan.command)).toContain("AllowOverride None");
+    expect(apacheDirectives(plan.command)).not.toContain("AllowOverride All");
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("applies AllowOverride All to both plain and TLS virtual hosts when certs is true", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true, certs: true });
+
+    // Then
+    const directives = apacheDirectives(plan.command);
+    expect(directives.filter((directive) => directive === "AllowOverride All")).toHaveLength(2);
+    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual(
+      expect.arrayContaining([APACHE_REWRITE_MODULE_BUILD_STEP_ID, APACHE_SSL_MODULE_BUILD_STEP_ID]),
+    );
   });
 
   test("an authored port of 80 still owns the listener", async () => {

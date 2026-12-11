@@ -1,10 +1,11 @@
 import { join, posix } from "node:path";
 import { sameRealpath } from "@lando/paths";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncInfo,
   FileSyncPolicyInfo,
   type FileSyncPolicyReason,
+  fileSyncOwner,
   serviceAppMount,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -28,7 +29,10 @@ const matchesReason = (
   }
 };
 
-export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[]): FileSyncPolicyInfo => {
+export const projectFileSyncPolicy = (
+  plan: AppPlanBase,
+  services?: readonly string[],
+): FileSyncPolicyInfo => {
   const bundle = normalizeFileSyncBundle(plan);
   const valid = Result.isSuccess(bundle);
   const engineId = valid && bundle.success.kind === "accelerated" ? bundle.success.id : undefined;
@@ -63,7 +67,8 @@ export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[
     services: selectedServices.map(([name, service]) => {
       const mount = serviceAppMount(service);
       const accelerated = mount?.realization === "accelerated";
-      const sessions = plan.fileSync.filter(({ session }) => session.service === name);
+      const owner = mount === undefined ? name : fileSyncOwner(name, mount);
+      const sessions = plan.fileSync.filter(({ session }) => session.service === owner);
       return {
         service: name,
         mode: !valid ? "unknown" : mount === undefined ? "absent" : accelerated ? "accelerated" : "ordinary",
@@ -114,8 +119,8 @@ export const projectFileSyncPolicy = (plan: AppPlan, services?: readonly string[
 };
 
 export const projectFileSyncInfo = (
-  planned: AppPlan | undefined,
-  applied: AppPlan | undefined,
+  planned: AppPlanBase | undefined,
+  applied: AppPlanBase | undefined,
   services?: readonly string[],
 ): FileSyncInfo => {
   const plannedPolicy = planned === undefined ? undefined : projectFileSyncPolicy(planned, services);

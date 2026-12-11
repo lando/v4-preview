@@ -1,19 +1,23 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, DEBUGGER_HOST_ALIAS, GlobalConfig, HOST_GATEWAY_TARGET } from "@lando/sdk/schema";
 import { ConfigService, EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { selectPreparedProvider } from "../../src/providers/prepared.ts";
 import { applyScratchStartup } from "../../src/scratch-app/startup.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const desired: AppPlan = {
+const desired: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: { ...web, hostAliases: [{ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET }] },
+    [web.name]: makeServicePlanFixture({
+      ...web,
+      hostAliases: [{ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET }],
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 const debuggerAlias = (value: AppPlan) => value.services[web.name]?.hostAliases[0]?.ip;
 const config = Schema.decodeUnknownSync(GlobalConfig)({ debugger: { host: "192.0.2.40" } });
 const configLayer = Layer.succeed(

@@ -3,7 +3,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
 import type { MessageWarnEvent } from "@lando/sdk/events";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   EventService,
@@ -12,8 +12,13 @@ import {
   RuntimeProviderRegistry,
   SshService,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Fiber, Schema } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
 import { startSshSidecar } from "../../src/operations/start-ssh-sidecar.ts";
@@ -24,33 +29,20 @@ const testPaths = makeLandoPaths();
 const runWithPaths = <A, E>(effect: Effect.Effect<A, E, PathsService>) =>
   Effect.runPromise(effect.pipe(Effect.provideService(PathsService, testPaths)));
 
-const metadata = { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 };
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "demo",
+const plan = makeAppPlanFixture({
+  id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
-  root: "/app/demo",
-  provider: "lando",
+  root: AbsolutePath.make("/app/demo"),
+  provider: ProviderId.make("lando"),
+  primaryService: undefined,
   services: {
-    web: {
-      name: "web",
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "lando",
-      provider: "lando",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
+      provider: ProviderId.make("lando"),
       extensions: { "@lando/core/ssh-agent": { mode: "sidecar" } },
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
 });
 const app = { kind: "user" as const, id: "demo", root: plan.root };
 const capabilities = { agentSocket: { delivery: "guest-bridge" as const } };
@@ -92,7 +84,7 @@ const registry = (state: "running" | "exited", selected: string[], providerId = 
     readAppliedPlanStrict: () => Effect.succeed(appliedGlobal),
     resolveAppliedPlan: () => Effect.succeed({ ...appliedGlobal, provider: providerId }),
     list: Effect.succeed([providerId]),
-    select: (selectedPlan?: AppPlan | ProviderId) => {
+    select: (selectedPlan?: AppPlanBase | ProviderId) => {
       selected.push(String(typeof selectedPlan === "string" ? selectedPlan : selectedPlan?.provider));
       return Effect.succeed({
         ...TestRuntimeProvider,

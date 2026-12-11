@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { CacheError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
 import { CacheService } from "@lando/sdk/services";
-import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
-import { Context, DateTime, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, planWithCapabilities } from "@lando/sdk/test";
+import { Context, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { AppPlanCacheWriter, publishAppPlanCache } from "../../src/cache/app-plan-writer.ts";
@@ -28,20 +28,14 @@ const cacheRuntime = Layer.merge(AppCacheService.layer, AppPlanCacheWriter.layer
 test("a burst of writes to one plan file publishes only the in-flight plan and the latest queued plan", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-coalesced-plan-")));
   const location = { cacheRoot: join(root, "cache"), appRoot: root, appName: "coalesced" };
-  const plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make(location.appName),
     name: location.appName,
     slug: location.appName,
     root: AbsolutePath.make(root),
     provider: ProviderId.make("lando"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "test", runtime: 4 },
-  };
+  });
   const started = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
   let writes = 0;

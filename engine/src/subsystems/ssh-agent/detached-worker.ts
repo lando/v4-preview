@@ -3,7 +3,7 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { mapFailures } from "@lando/sdk/command-result";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { SshAgentTransportError, causeMessage } from "@lando/sdk/errors";
-import type { AppPlan, AppRef } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { hostProxyWorkerEntry } from "../../composition.ts";
 import { acquireWorker, workerSessionLifetime } from "../detached-worker/lifecycle.ts";
@@ -41,7 +41,7 @@ import {
 
 export interface DetachedAgentRelayWorkerOptions extends TerminateAgentRelayWorkerOptions {
   readonly app: AppRef;
-  readonly plan: Pick<AppPlan, "id" | "provider">;
+  readonly plan: Pick<AppPlanBase, "id" | "provider">;
   readonly upstream: AgentRelayWorkerInput["upstream"];
   readonly delivery: AgentRelayWorkerInput["delivery"];
   readonly kind: AgentRelayWorkerInput["kind"];

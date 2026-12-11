@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths } from "@lando/paths";
@@ -23,7 +23,10 @@ for (const scenario of [
   test(`managed ${scenario} cleanup gates subsequent machine, storage and state destruction`, async () => {
     // Given an owned installation with the reported managed resource usage.
     const roots = makeUninstallRoots("lando-uninstall-proof-");
-    mkdirSync(join(roots.userDataRoot, "runtime"), { recursive: true });
+    mkdirSync(join(roots.userDataRoot, "runtime", "bin"), { recursive: true });
+    writeFileSync(join(roots.userDataRoot, "runtime", "bin", "podman"), "fixture");
+    mkdirSync(join(roots.userDataRoot, "runtime", "storage"), { recursive: true });
+    writeFileSync(join(roots.userDataRoot, "runtime", "storage", "storage.lock"), "");
     const mutations: string[] = [];
     const remaining = new Set([roots.userDataRoot, roots.userCacheRoot]);
     const calls: string[][] = [];
@@ -120,3 +123,51 @@ test("cleanup of a data root with no runtime tree does not create a private runt
     rmSync(roots.root, { recursive: true, force: true });
   }
 });
+
+test.each(["helpers-only", "empty-storage"] as const)(
+  "end-to-end purge removes a partial Linux runtime (%s) without podman even when private runtime dir cannot be prepared",
+  async (scenario) => {
+    const roots = makeUninstallRoots(`lando-uninstall-partial-${scenario}-`);
+    const runtimeDir = makeLandoPaths({ userDataRoot: roots.userDataRoot }).runtimeDir;
+    mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+    mkdirSync(join(runtimeDir, "config"), { recursive: true });
+    mkdirSync(join(runtimeDir, "run"), { recursive: true });
+    writeFileSync(join(runtimeDir, "bin", "nft"), "helper");
+    writeFileSync(join(runtimeDir, "config", "containers.conf"), "[engine]\n");
+    writeFileSync(join(runtimeDir, "run", "service.log"), "setup failed\n");
+    if (scenario === "empty-storage") mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    try {
+      const result = await Effect.runPromise(
+        uninstall({
+          ...sandboxUninstallOptions(roots),
+          purge: true,
+          yes: true,
+          prepareResourceCleanup: makePrepareUninstallCleanup(
+            [],
+            async (_file, args) => {
+              execCalls.push([...args]);
+              throw new Error("partial runtime tree must not be spawned");
+            },
+            "linux",
+            {
+              prepareRuntimeDir: (dir) => {
+                prepareCalls.push(dir);
+                return Effect.fail(new Error("XDG_RUNTIME_DIR unavailable"));
+              },
+            },
+          ),
+          terminateRuntimeBinProcesses: async () => {},
+          teardownRuntimeService: async () => ({ terminated: false }),
+        }),
+      );
+      expect(result.failed).toBe(false);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+      expect(existsSync(runtimeDir)).toBe(false);
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  },
+);

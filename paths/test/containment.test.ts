@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { join, resolve, sep } from "node:path";
+import { join, posix, resolve, sep, win32 } from "node:path";
 import { isPathWithin } from "../src/paths.ts";
 
 for (const [suffix, contained] of [
@@ -49,6 +49,18 @@ test("handles same-drive descendants with the host separator", () => {
   const result = isPathWithin(root, candidate);
   // Then a dot-prefixed segment stays inside
   expect(result).toBe(true);
+});
+
+test("uses the explicit platform's path segments independently of the native host", () => {
+  expect(isPathWithin("/app", "/app/..data/file", posix)).toBe(true);
+  expect(isPathWithin("/app", "/app/..\\data", posix)).toBe(true);
+  expect(isPathWithin("/app", "/app", posix)).toBe(true);
+  expect(isPathWithin("/app", "/outside", posix)).toBe(false);
+
+  expect(isPathWithin("C:\\app", "C:\\app\\..data\\file", win32)).toBe(true);
+  expect(isPathWithin("C:\\app", "c:\\APP", win32)).toBe(true);
+  expect(isPathWithin("C:\\app", "C:\\outside", win32)).toBe(false);
+  expect(isPathWithin("C:\\app", "D:\\app\\file", win32)).toBe(false);
 });
 
 /** Every path of up to three segments from `a`, `b`, `..`, `.`, empty, and `..a`, absolute or relative, with or without a trailing separator. */

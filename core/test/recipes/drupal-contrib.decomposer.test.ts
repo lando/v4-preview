@@ -89,7 +89,6 @@ describe("drupal-contrib decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "drupal",
           webroot: "/app/web",
           composer: "{{ recipe.composer }}",
           working_dir: contribDir,

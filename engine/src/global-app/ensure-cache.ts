@@ -14,6 +14,7 @@ import { GlobalAppError } from "@lando/sdk/errors";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   type AppPlan,
+  type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
   type LoadScopedLandofile,
   type ServiceName,
@@ -57,7 +58,7 @@ export const forgetGlobalEnsure = (registry: RuntimeProviderRegistry["Service"],
   records.get(registry)?.delete(root);
 };
 
-const cacheableServices = (landofile: LoadScopedLandofile, plan: AppPlan): boolean => {
+const cacheableServices = (landofile: LoadScopedLandofile, plan: AppPlanBase): boolean => {
   if (landofile.document.recipe !== undefined) return false;
   for (const service of Object.values(landofile.document.services ?? {})) {
     // Local build contexts, service-type project inputs, config files and deferred
@@ -83,7 +84,7 @@ const readSource = async (file: string, expected?: LandofileSourceDigest) => {
 
 /** Fail closed to the normal path when complete declarative source provenance is unavailable. */
 export const captureGlobalEnsureInputs = Effect.fnUntraced(
-  function* (plan: AppPlan, landofile: LoadScopedLandofile, provider: RuntimeProviderShape) {
+  function* (plan: AppPlanBase, landofile: LoadScopedLandofile, provider: RuntimeProviderShape) {
     if (!cacheableServices(landofile, plan)) return undefined;
     const provenance = provenanceOf(landofile);
     if (provenance === undefined) return undefined;

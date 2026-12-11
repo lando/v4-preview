@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { type ApplyOptions, RuntimeProviderRegistry, SshService } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
@@ -23,15 +23,19 @@ test.each(["sidecar", "host"] as const)(
       socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
     );
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
       extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } },
       services: {
-        [web.name]: { ...web, extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } } },
-        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
+        [web.name]: makeServicePlanFixture({
+          ...web,
+          extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } },
+        }),
+        [ServiceName.make("other")]: makeServicePlanFixture({ ...web, name: ServiceName.make("other") }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const applied: AppPlan[] = [];
     const applyOptions: (ApplyOptions | undefined)[] = [];
     const harness = makeHarness({
@@ -135,11 +139,17 @@ test.each(["sidecar", "host"] as const)(
   "selected-service rebuild honors %s failure policy without agent delivery",
   async (mode) => {
     // Given
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } },
-      services: { [web.name]: { ...web, extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } } } },
-    };
+      services: {
+        [web.name]: makeServicePlanFixture({
+          ...web,
+          extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } },
+        }),
+      },
+      primaryService: plan.primaryService,
+    });
     const applied: AppPlan[] = [];
     const harness = makeHarness({
       plannedApp: selected,

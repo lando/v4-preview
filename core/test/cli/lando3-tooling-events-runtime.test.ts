@@ -26,7 +26,7 @@ import {
   RuntimeProviderRegistry,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
@@ -108,23 +108,17 @@ const run = (landofile: LandofileShape, failOn?: string) => {
     executed.push(label);
     return label === failOn ? 7 : 0;
   };
-  const basePlan: AppPlan = {
+  const basePlan: AppPlan = makeAppPlanFixture({
     id: AppId.make("brackets"),
     name: "brackets",
     slug: "brackets",
     root: AbsolutePath.make(process.cwd()),
-    provider: ProviderId.make("test"),
     primaryService: ServiceName.make("appserver"),
     services: {
       [ServiceName.make("appserver")]: service("appserver"),
       [ServiceName.make("node")]: service("node"),
     },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const plan = attachEffectiveTooling(
     withProjectEvents(basePlan, landofile.events ?? {}),
     landofile.tooling ?? {},

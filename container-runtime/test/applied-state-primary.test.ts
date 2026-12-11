@@ -3,7 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { AbsolutePath, AppliedAppPlan, PortablePath, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppliedAppPlan,
+  PortablePath,
+  ServiceName,
+  appliedPlanRecord,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
@@ -11,7 +18,7 @@ import { plan, service } from "./fixtures/environment-values.ts";
 
 const worker = ServiceName.make("worker");
 const recorded: AppliedAppPlan = {
-  ...plan,
+  ...appliedPlanRecord(plan),
   identity: planAppIdentity(plan),
   engineIdentity: { fingerprint: "recorded", endpoint: "unix:///recorded.sock" },
   services: {

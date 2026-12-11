@@ -11,7 +11,7 @@ import {
   SqlRecoveryUnavailableError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, planAppIdentity } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, planAppIdentity } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult, StateStoreShape } from "@lando/sdk/services";
 import { PathsService, StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
@@ -19,10 +19,10 @@ import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
 import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
-import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { openSqliteSidecar } from "./support/sqlite-sidecar.ts";
 
 const socket = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
@@ -279,7 +279,7 @@ test.skipIf(dockerHost === undefined)(
       ),
     );
     const identity = planAppIdentity({ root: AbsolutePath.make(appDir) });
-    const applied = {
+    const applied: AppliedAppPlan = {
       id: AppId.make("sqlite-it"),
       name: "sqlite-it",
       slug: "sqlite-it",
@@ -292,7 +292,7 @@ test.skipIf(dockerHost === undefined)(
       identity,
       metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "sqlite-it", runtime: 4 },
       extensions: {},
-    } as AppPlan;
+    };
     const harness = makeSqlTestDeps({ password: "secret", initiallyRunning: false });
     const dbPath = join(appDir, "data", "app.sqlite");
     const deps: SqlCommandDeps = {
@@ -889,7 +889,7 @@ test.skipIf(dockerHost === undefined)(
         ),
       );
       const identity = planAppIdentity({ root: AbsolutePath.make(appDir) });
-      const applied = {
+      const applied: AppliedAppPlan = {
         id: AppId.make("sqlite-subpath-it"),
         name: "sqlite-subpath-it",
         slug: "sqlite-subpath-it",
@@ -906,7 +906,7 @@ test.skipIf(dockerHost === undefined)(
           runtime: 4,
         },
         extensions: {},
-      } as AppPlan;
+      };
       const service = {
         name: "appserver",
         type: "php:8.3",

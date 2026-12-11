@@ -149,6 +149,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
     runtime: 4 as const,
   };
   const appPlan = AppPlan.make({
+    events: {},
     id: AppId.make(harness.deps.plan.id),
     name: harness.deps.plan.name,
     slug: "sql-app",

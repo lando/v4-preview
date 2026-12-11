@@ -15,53 +15,36 @@ import {
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { CommandSpec } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("exec-stdin-app");
 const serviceName = ServiceName.make("web");
 const containerName = "lando-exec-stdin-app--web";
 const createPath = `/containers/${containerName}/exec` as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-docker/exec-stdin.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Exec Stdin App",
   slug: "exec-stdin-app",
   root: AbsolutePath.make("/tmp/exec-stdin-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const makeFakeApi = () => {
   const calls: DockerHttpRequest[] = [];

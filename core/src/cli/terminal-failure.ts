@@ -5,11 +5,20 @@ import { encodeCommandResult, encodeStreamResultFrame } from "@lando/sdk/command
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Schema } from "effect";
 import { formatBugReport } from "./bug-report";
-import { commandFailureOutcome, commandInterruptionExitCode } from "./command-interruption";
+import {
+  commandFailureOutcome,
+  commandInterruptionExitCode,
+  isHostSigintInterruption,
+} from "./command-interruption";
 import { DEFAULT_RESULT_FORMAT } from "./format-flags";
 import { resolveOutputRouting } from "./output-routing";
 import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
-import { type TerminalDocument, diagnosticLine, resultLine } from "./terminal-document";
+import {
+  type TerminalDocument,
+  diagnosticLine,
+  interruptionFreshLine,
+  resultLine,
+} from "./terminal-document";
 
 export const recordCliDefect = (cause: Cause.Cause<unknown>, redactor: Redactor, io: RendererIO) =>
   Cause.hasDies(cause)
@@ -65,6 +74,9 @@ export const planTerminalFailure = <A, R, RE>(
         Effect.map((line): TerminalDocument => ({ writes: [resultLine(line)], exitCode })),
       );
     case "human": {
+      // A command that runs the user's own process ends on the user's own Ctrl+C.
+      if (options.quietInterruption === true && isHostSigintInterruption(cause, options.signal))
+        return Effect.succeed({ writes: interruptionFreshLine(options.io), exitCode });
       const message = formatBugReport({
         ...outcome,
         ...(options.context && { sourceEnv: options.context.env }),

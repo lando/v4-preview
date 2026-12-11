@@ -11,6 +11,7 @@ import { Duration, Effect, Semaphore } from "effect";
 import { ensureRuntime } from "../src/ensure-runtime.ts";
 import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { makeRuntimeShutdownStore, openRuntimeShutdown } from "../src/runtime-shutdown.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const unavailable = () =>
   new ProviderUnavailableError({
@@ -26,6 +27,7 @@ describe("ensureRuntime launch serialization", () => {
     async (fail) => {
       const dir = await mkdtemp(join(tmpdir(), "lando-admission-"));
       try {
+        await installLinuxRuntimeFixture(join(dir, "bin"));
         const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(join(dir, "state")));
         const receipt = await Effect.runPromise(
           makeRuntimeShutdownStore(stateStore, () => Effect.succeed("boot")),
@@ -125,6 +127,7 @@ describe("ensureRuntime launch serialization", () => {
   test("a second ensure waits for the first launch to become ready before inspecting it", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-cold-launch-"));
     try {
+      await installLinuxRuntimeFixture(join(dir, "bin"));
       let launches = 0;
       let postLaunchPings = 0;
       let alive = false;
@@ -200,6 +203,7 @@ describe("ensureRuntime launch serialization", () => {
   test("two racing ensures share the cross-process lock and launch once", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-serialization-"));
     try {
+      await installLinuxRuntimeFixture(join(dir, "bin"));
       let launched = false;
       let launches = 0;
       let activeLocks = 0;

@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlCredentialTargetError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ServicePlan,
   type VolumeLocator,
   clonedServiceParent,
@@ -44,7 +44,11 @@ export const catalogDatabaseDataMount = (service: ServicePlan) => {
   return mount?.type === "volume" ? mount : undefined;
 };
 
-export const catalogMount = (plan: AppPlan, service: ServicePlan, retained: readonly ServicePlan[] = []) => {
+export const catalogMount = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  retained: readonly ServicePlan[] = [],
+) => {
   const mount = catalogDatabaseDataMount(service);
   if (mount === undefined || mount.subpath !== undefined) return undefined;
   if (service.mounts.some((entry) => entry.target.startsWith(`${mount.target}/`))) return undefined;
@@ -62,7 +66,7 @@ export interface ActivatedDatabaseTarget {
 }
 
 export const observeTarget = Effect.fn("DatabaseConvergence.observeTarget")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly provider: RuntimeProviderShape;
   readonly applying?: ActivatedDatabaseTarget;

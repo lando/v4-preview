@@ -1,7 +1,7 @@
 import { exactSecretReference } from "@lando/landofile/secret-reference";
 import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import { type AppSelector, PathsService, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Option, Redacted } from "effect";
@@ -13,7 +13,7 @@ import { sshAgentSessionPaths } from "../subsystems/ssh-agent/session.ts";
 import { readAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-state.ts";
 
 export const appOutputEnvironmentNames = (
-  plans: ReadonlyArray<AppPlan>,
+  plans: ReadonlyArray<AppPlanBase>,
 ): Readonly<Record<string, ReadonlyArray<string>>> => {
   const names = new Map<string, Set<string>>();
   for (const plan of plans) {
@@ -39,7 +39,7 @@ export const appOutputEnvironmentNames = (
 export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   readonly target: AppSelector;
   readonly provider: RuntimeProviderShape;
-  readonly appliedPlans: ReadonlyArray<AppPlan>;
+  readonly appliedPlans: ReadonlyArray<AppPlanBase>;
 }) {
   const { target, provider } = input;
   const redaction = yield* RedactionService;

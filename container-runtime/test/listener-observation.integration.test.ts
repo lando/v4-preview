@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Duration, Effect, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Duration, Effect, Stream } from "effect";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
 import { observeTcpListener } from "../src/listener-observation.ts";
 import { serviceContainerName } from "../src/plan.ts";
@@ -26,38 +27,21 @@ test.skipIf(socket === undefined)(
     const request = api.request;
     if (request === undefined) throw new TypeError("Missing request API");
     await Effect.runPromise(api.ping);
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-      source: "listener-live",
-      runtime: 4,
-    } as const;
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       name: ServiceName.make("cache"),
       type: "redis",
       provider: ProviderId.make("lando"),
-      environment: {},
-      mounts: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata,
       endpoints: [{ kind: "internal", protocol: "tcp", port: 6380, primary: true }],
-    };
-    const plan: AppPlan = {
+    });
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make(`listener-${crypto.randomUUID().slice(0, 8)}`),
       name: "Listener live",
       slug: `listener-${crypto.randomUUID().slice(0, 8)}`,
-      valueModel: 1,
       provider: service.provider,
       root: AbsolutePath.make("/tmp/listener-live"),
       services: { [service.name]: service },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
-    };
+      primaryService: undefined,
+    });
     const name = serviceContainerName(plan, service.name);
     await Effect.runPromise(
       Effect.scoped(

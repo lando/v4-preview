@@ -1,4 +1,4 @@
-import type { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
 import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
@@ -32,7 +32,6 @@ export type DbCommandInput = {
   readonly fromApp?: string;
   readonly fromPath?: string;
   readonly fromService?: string;
-  readonly hostCwd?: string;
   readonly keepLatest?: number;
   readonly preview?: boolean;
   readonly recovery?: boolean;
@@ -43,6 +42,8 @@ export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
     readonly plan: SqlPlan;
+    readonly invocationDirectory: Effect.Effect<AbsolutePath, FileIoError>;
+    readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
     readonly exec: (
       service: string,
       command: ReadonlyArray<string>,
@@ -56,7 +57,7 @@ export type SqlCommandDeps = SqlMover &
     readonly findAppliedSource?: (
       selector: { readonly id: string } | { readonly root: AbsolutePath },
     ) => Effect.Effect<
-      import("@lando/sdk/schema").AppPlan | undefined,
+      import("@lando/sdk/schema").AppPlanBase | undefined,
       import("@lando/sdk/services").ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
     >;
     readonly inspectSource: RuntimeProvider["Service"]["inspect"];

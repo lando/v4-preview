@@ -16,6 +16,7 @@ import {
   ConfigService,
   type FileSystem,
   PathsService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
@@ -32,7 +33,7 @@ const withUnresolvedDataRoot = async (
   failure: "initial" | "recheck",
   run: (fixture: {
     readonly layer: Layer.Layer<
-      ConfigService | PathsService | RuntimeProviderRegistry | StateStore | FileSystem
+      ConfigService | PathsService | RuntimeCwd | RuntimeProviderRegistry | StateStore | FileSystem
     >;
     readonly legacyPath: string;
     readonly modernPath: string;
@@ -134,6 +135,7 @@ const withUnresolvedDataRoot = async (
         get: (key) => Effect.succeed(config[key]),
       }),
       Layer.succeed(PathsService, paths),
+      Layer.succeed(RuntimeCwd, paths.roots.userDataRoot),
       Layer.succeed(RuntimeProviderRegistry, registry),
       Layer.succeed(StateStore, store),
       BunFileSystem.layer,

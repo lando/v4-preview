@@ -16,7 +16,7 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
@@ -56,7 +56,7 @@ export const activation = (
     mariadb: { image: "mariadb:10.11", mount: "/var/lib/mysql", port: 3306, user: "app_user" },
   }[family];
   const { command: _command, sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...base } = web;
-  const db: ServicePlan = {
+  const db: ServicePlan = makeServicePlanFixture({
     ...base,
     extensions: options.authorOwned
       ? {}
@@ -89,12 +89,13 @@ export const activation = (
         ...(options.rootPassword === undefined ? {} : { rootPassword: options.rootPassword }),
       },
     },
-  };
-  const target: AppPlan = {
+  });
+  const target: AppPlan = makeAppPlanFixture({
     ...plan,
     stores: [{ name: store, kind: "data", scope: "service" }],
     services: { [db.name]: db },
-  };
+    primaryService: plan.primaryService,
+  });
   const calls = { inspect: 0, volume: 0, exec: 0 };
   const physical = {
     nativeName: store,

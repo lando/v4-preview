@@ -63,7 +63,7 @@ import {
   definePlugin,
 } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   type ProviderCapabilities,
@@ -371,6 +371,7 @@ export const podmanCapabilitiesForPlatform = (
     composeKnobs: { supported: composeKnobsForDialect("libpod") },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    appNetworkAttach: true,
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(platform, containerTargets, "host.containers.internal"),
@@ -556,7 +557,7 @@ export interface ProviderLayerOptions {
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
   readonly resolveContainerHelper?: ResolveContainerHelper;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
 }
 
 const makeNoPlanError = noPlanErrorFactory({

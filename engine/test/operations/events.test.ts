@@ -1,10 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 
 import {
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
   ProviderInternalError,
+  ServiceExecError,
   ServiceNotFoundError,
   ToolingCommandLookupError,
   ToolingCompileError,
@@ -22,24 +27,39 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import {
+  BuildOrchestrator,
+  type CommandSpec,
+  type EphemeralServiceTarget,
   EventService,
+  type ExecChunk,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ShellRunner,
+  SshService,
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  makeAppPlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Cause, type Context, DateTime, Effect, Layer } from "effect";
+import { heldVolumeLocks } from "@lando/state-store/volume-lock";
+import { Cause, type Context, DateTime, Effect, Layer, Stream } from "effect";
+import * as composition from "../../src/composition.ts";
+import { userAppRef } from "../../src/landofile/app-resolution.ts";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import * as workerCleanup from "../../src/operations/destroy-provider.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
   runAppEvent,
   runPostAppEvent,
+  skipEphemeralSteps,
 } from "../../src/operations/events.ts";
+import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
+import { adoptStepRelays, withStepRelayHandoff } from "../../src/operations/step-relay-handoff.ts";
 import {
   compileEffectiveEvents,
   withEventsPlan,
@@ -52,22 +72,26 @@ import {
 } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
+import * as hostProxyWorker from "../../src/subsystems/host-proxy/worker.ts";
+import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
+import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts";
+import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import { stubContainerHelper } from "../../src/testing/container-helper.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("event-reentry"),
-  name: "event-reentry",
-  slug: "event-reentry",
-  root: AbsolutePath.make("/tmp/event-reentry"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("event-reentry"),
+    name: "event-reentry",
+    slug: "event-reentry",
+    root: AbsolutePath.make("/tmp/event-reentry"),
+    services: {},
+    metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
+  });
 
 test("publishes the supplied event before running its steps", async () => {
   // Given
@@ -1547,5 +1571,665 @@ describe("scoped start events", () => {
       "Skipped config.yml hostEvents.post-start[0]: service worker is exited.",
     );
     expect(result.invocations).toHaveLength(0);
+  });
+});
+
+describe("events that run while a service may be down", () => {
+  const service = (name: string) => ({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: ProviderId.make("test"),
+    image: "alpine:3",
+    mounts: [],
+    environment: {},
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata: eventPlan().metadata,
+    extensions: {},
+  });
+  const appWith = (
+    landofileEvents: NonNullable<Parameters<typeof compileEffectiveEvents>[0]["landofile"]["events"]>,
+  ) =>
+    withEventsPlan(
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("web"),
+        services: { web: service("web"), worker: service("worker") },
+      },
+      compileEffectiveEvents({
+        landofile: { events: landofileEvents },
+        hostEvents: {},
+        services: { web: {}, worker: {} },
+        primary: "web",
+      }),
+    );
+  const registry = (plan: AppPlan, statuses: Readonly<Record<string, "running" | "exited">>) =>
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([ProviderId.make("test")]),
+        select: () =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+              Effect.succeed({
+                app: plan.id,
+                service: target.service,
+                providerId: ProviderId.make("test"),
+                publications: { status: "unknown" as const },
+                status: statuses[String(target.service)] ?? ("running" as const),
+              }),
+          }),
+      }),
+    );
+  const idleRefusal = (invocation: ToolingInvocation) =>
+    new ServiceExecError({
+      providerId: ProviderId.make("test"),
+      operation: "exec",
+      service: invocation.service ?? "web",
+      message: `Service ${invocation.service ?? "web"} is not running.`,
+      details: { containerState: "exited" },
+      remediation: "Run `lando start`, then retry.",
+    });
+
+  test.each(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const)(
+    "%s skips a container step whose service is down with a warning and runs the others",
+    async (event) => {
+      // Given
+      const plan = appWith({
+        [event]: [
+          { cmd: "backup", service: "worker" },
+          { cmd: "echo web", service: "web" },
+        ],
+      });
+      const invocations: ToolingInvocation[] = [];
+      // When
+      const warnings = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event);
+          return yield* events.query("message.warn");
+        }).pipe(
+          Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, { worker: "exited" }))),
+        ),
+      );
+      // Then
+      expect(warnings).toMatchObject([
+        {
+          code: "LANDO_EVENT_STEP_SKIPPED",
+          body: `Skipped events.${event}[0]: service worker is not running (exited).`,
+          remediation:
+            'Run `lando start -s worker` first when this step must run, or set service: ":host" on it.',
+          context: { app: String(plan.id), event, index: "0", service: "worker", status: "exited" },
+        },
+      ]);
+      expect(invocations.map((invocation) => invocation.service)).toEqual(["web"]);
+    },
+  );
+
+  test("pre-stop runs a container step whose service is running", async () => {
+    const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker" }] });
+    const invocations: ToolingInvocation[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "pre-stop").pipe(
+        Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, {}))),
+      ),
+    );
+    expect(invocations.map((invocation) => invocation.service)).toEqual(["worker"]);
+  });
+
+  test("post-start does not inspect or skip a step whose service is down", async () => {
+    const plan = appWith({ "post-start": [{ cmd: "warm", service: "worker" }] });
+    const invocations: ToolingInvocation[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provide(Layer.mergeAll(eventRuntime(invocations), registry(plan, { worker: "exited" }))),
+      ),
+    );
+    expect(invocations.map((invocation) => invocation.service)).toEqual(["worker"]);
+  });
+
+  test.each([
+    ["an explicit", { cmd: "composer install", service: "web" }],
+    ["a bare", "composer install"],
+  ] as const)(
+    "%s pre-start container step refused as not running names where the step belongs, not lando start",
+    async (_, step) => {
+      const plan = appWith({ "pre-start": [step] });
+      const result = await Effect.runPromise(
+        runAppEvent(plan, "pre-start").pipe(
+          Effect.provideService(
+            ToolingEngine,
+            ToolingEngine.of({ id: "test", run: (invocation) => Effect.fail(idleRefusal(invocation)) }),
+          ),
+          Effect.provide(eventRuntime([])),
+          Effect.flip,
+        ),
+      );
+      expect(result).toBeInstanceOf(LandofileEventStepFailedError);
+      expect(result.remediation).toBe(
+        'Fix pre-start step 1, then rerun the lifecycle command. Set ephemeral: true to run it in a one-off container of web before the service starts, move it to services.web.build.app to run it once in each new container or to post-start to run it on every start, or set service: ":host" to run it on the host.',
+      );
+    },
+  );
+
+  test.each([
+    ["an explicit", { cmd: "cleanup", service: "web" }],
+    ["a bare", "cleanup"],
+  ] as const)("%s post-stop container step warns with where the step belongs", async (_, step) => {
+    const plan = appWith({ "post-stop": [step] });
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runPostAppEvent(plan, "post-stop");
+        return yield* events.query("message.warn");
+      }).pipe(
+        Effect.provideService(
+          ToolingEngine,
+          ToolingEngine.of({ id: "test", run: (invocation) => Effect.fail(idleRefusal(invocation)) }),
+        ),
+        Effect.provide(eventRuntime([])),
+      ),
+    );
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_EVENT_STEP_FAILED",
+        remediation:
+          'Fix post-stop step 1, then rerun the lifecycle command. Set ephemeral: true to run it in a one-off container of web, move it to pre-stop, or set service: ":host" to run it on the host.',
+      },
+    ]);
+  });
+});
+
+describe("ephemeral event steps", () => {
+  const metadata = eventPlan().metadata;
+  const web = {
+    name: ServiceName.make("web"),
+    type: "test",
+    provider: ProviderId.make("test"),
+    image: "alpine:3",
+    mounts: [
+      {
+        type: "bind" as const,
+        source: "/tmp/ephemeral-app",
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        realization: "accelerated" as const,
+        mountKey: "app-mount",
+      },
+    ],
+    environment: {},
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  };
+  const appWith = (
+    landofileEvents: NonNullable<Parameters<typeof compileEffectiveEvents>[0]["landofile"]["events"]>,
+  ) =>
+    withEventsPlan(
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("web"),
+        services: { web, worker: { ...web, name: ServiceName.make("worker"), mounts: [] } },
+      },
+      compileEffectiveEvents({
+        landofile: { events: landofileEvents },
+        hostEvents: {},
+        services: { web: {}, worker: {} },
+        primary: "web",
+      }),
+    );
+  interface OneOff {
+    readonly target: EphemeralServiceTarget;
+    readonly command: CommandSpec;
+  }
+  const harness = (
+    options: {
+      readonly exitCode?: number;
+      readonly capable?: boolean;
+      /** Services the runtime reports as exited. */
+      readonly down?: ReadonlyArray<string>;
+    } = {},
+  ) => {
+    const oneOffs: OneOff[] = [];
+    const built: string[][] = [];
+    const execs: ToolingInvocation[] = [];
+    /** Physical-volume locks held while each one-off ran. */
+    const heldLocks: string[][] = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, ephemeralServiceRun: options.capable ?? true },
+      inspect: (target) =>
+        Effect.succeed({
+          app: target.app,
+          service: target.service,
+          providerId: ProviderId.make("test"),
+          publications: { status: "unknown" as const },
+          status: options.down?.includes(String(target.service)) === true ? "exited" : "running",
+        }),
+      runEphemeralService: (target, command) =>
+        Stream.unwrap(
+          Effect.map(heldVolumeLocks, (held) => {
+            oneOffs.push({ target, command });
+            heldLocks.push([...held.keys()]);
+            return Stream.make<ReadonlyArray<ExecChunk>>(
+              { kind: "stdout", chunk: new TextEncoder().encode("ran") },
+              { exitCode: options.exitCode ?? 0 },
+            );
+          }),
+        ),
+    };
+    const layer = Layer.mergeAll(
+      eventRuntime(execs),
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+          select: () => Effect.succeed(provider),
+        }),
+      ),
+      Layer.succeed(
+        BuildOrchestrator,
+        BuildOrchestrator.of({
+          build: (plan) =>
+            Effect.sync(() => {
+              built.push(Object.keys(plan.services));
+              return {
+                ...plan,
+                services: Object.fromEntries(
+                  Object.values(plan.services).map((service) => [
+                    service.name,
+                    { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
+                  ]),
+                ),
+              };
+            }),
+          buildApp: () => Effect.void,
+        }),
+      ),
+      Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
+      makeTestStateStore().layer,
+    );
+    return { oneOffs, built, execs, heldLocks, layer };
+  };
+
+  test("a pre-start step runs in a one-off copy of its built service, with the host files, and never execs", async () => {
+    // Given: the app is not running, and its file-synced app mount is empty until the first sync.
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", service: "web", ephemeral: true }] });
+    const run = harness();
+    // When
+    await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer)));
+    // Then
+    expect(run.execs).toEqual([]);
+    expect(run.built).toEqual([["web"]]);
+    expect(run.oneOffs).toHaveLength(1);
+    const [oneOff] = run.oneOffs;
+    expect(oneOff?.target.service).toBe(ServiceName.make("web"));
+    expect(oneOff?.target.plan.services[ServiceName.make("web")]).toMatchObject({
+      artifact: { kind: "ref", ref: "built/web" },
+      mounts: [{ type: "bind", source: "/tmp/ephemeral-app", target: "/app", realization: "passthrough" }],
+    });
+    expect(oneOff?.command.command).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+  });
+
+  test("a pre-start one-off holds the physical lock of each volume its service mounts", async () => {
+    // Given: web mounts the app's data volume, which the first start has not created yet.
+    const store = { name: "event-reentry_data", scope: "app" as const, kind: "data" as const };
+    const mounted = appWith({ "pre-start": [{ cmd: "composer install", service: "web", ephemeral: true }] });
+    const plan = {
+      ...mounted,
+      stores: [store],
+      services: {
+        ...mounted.services,
+        web: {
+          ...web,
+          mounts: [
+            ...web.mounts,
+            {
+              type: "volume" as const,
+              store: store.name,
+              target: PortablePath.make("/data"),
+              readOnly: false,
+            },
+          ],
+        },
+      },
+    };
+    const run = harness();
+    // When
+    await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer)));
+    // Then
+    expect(run.heldLocks).toHaveLength(1);
+    expect(run.heldLocks[0]).toHaveLength(1);
+    expect(run.heldLocks[0]?.[0]).toContain(store.name);
+  });
+
+  test("a bare ephemeral step copies the primary service", async () => {
+    const plan = appWith({ "post-stop": [{ cmd: "cleanup", ephemeral: true }] });
+    const run = harness();
+    await Effect.runPromise(runPostAppEvent(plan, "post-stop").pipe(Effect.provide(run.layer)));
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("web")]);
+    expect(run.execs).toEqual([]);
+  });
+
+  test("a non-zero exit fails the step like an exec step does", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "false", service: "worker", ephemeral: true }] });
+    const run = harness({ exitCode: 4 });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer), Effect.flip),
+    );
+    expect(error).toBeInstanceOf(LandofileEventStepFailedError);
+    expect(error).toMatchObject({ event: "pre-start", index: 0, exitCode: 4, service: "worker" });
+  });
+
+  test("a provider without one-off service containers fails the step with a capability error", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", ephemeral: true }] });
+    const run = harness({ capable: false });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(run.layer), Effect.flip),
+    );
+    expect(error).toBeInstanceOf(LandofileEventStepFailedError);
+    expect(run.oneOffs).toEqual([]);
+    expect(error.remediation).toContain("Choose a provider that runs one-off service containers");
+  });
+
+  test("an ephemeral pre-stop step runs although its service is down, and is not skipped", async () => {
+    const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker", ephemeral: true }] });
+    const run = harness();
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runAppEvent(plan, "pre-stop");
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(run.layer)),
+    );
+    expect(warnings).toEqual([]);
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+  });
+
+  test.each(["pre-start", "post-start", "pre-restart", "post-restart"] as const)(
+    "a selected %s runs an ephemeral step whose service is down and not selected",
+    async (event) => {
+      const plan = appWith({ [event]: [{ cmd: "composer install", service: "worker", ephemeral: true }] });
+      const run = harness({ down: ["worker"] });
+      const notices = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event, { services: ["web"] });
+          return yield* events.query("message.info");
+        }).pipe(Effect.provide(run.layer)),
+      );
+      expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+      expect(notices.filter(({ body }) => body.startsWith("Skipped"))).toEqual([]);
+    },
+  );
+
+  test("an ephemeral step skips the idle-target start task brackets pass, so its down service stays stopped", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "check", service: "worker", ephemeral: true }] });
+    const run = harness({ down: ["worker"] });
+    const prepared: string[] = [];
+    await Effect.runPromise(
+      runAppEvent(plan, "pre-start", undefined, {
+        prepareContainerStep: (_provider, step) =>
+          Effect.sync(() => {
+            prepared.push(String(step.service));
+            return { refreshed: false, started: [], parked: [], inconclusive: false };
+          }),
+      }).pipe(Effect.provide(run.layer)),
+    );
+    expect(prepared).toEqual([]);
+    expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+  });
+
+  test("destroy skips an ephemeral post-stop step with a coded warning, since it removed the service", async () => {
+    const plan = appWith({
+      "post-stop": [
+        { cmd: "cleanup", service: "web", ephemeral: true },
+        { cmd: "echo done", service: ":host" },
+      ],
+    });
+    const run = harness();
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop"), "post-stop");
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(run.layer), Effect.provide(hostShellRunnerLayer)),
+    );
+    expect(run.oneOffs).toEqual([]);
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_EVENT_STEP_SKIPPED",
+        context: { app: String(plan.id), event: "post-stop", index: "0", service: "web", status: "removed" },
+      },
+    ]);
+  });
+});
+
+describe("ephemeral event steps with the app runtime", () => {
+  interface AgentRun {
+    readonly event: "pre-start" | "post-stop" | "pre-deploy";
+    /** Every service's observed state; `exited` means the app is stopped. */
+    readonly status?: "running" | "exited";
+    /** Run a `pre-start` step inside a launch that then fails before or after adopting relays. */
+    readonly launch?: "fails-before-adopting" | "fails-after-adopting";
+    readonly hostProxy?: true;
+    readonly gpg?: true;
+  }
+  // Runs one ephemeral step for a web service that forwards the SSH agent (and optionally more).
+  const runWithAgent = async (input: AgentRun) => {
+    const root = await mkdtemp(join(tmpdir(), "ephemeral-agent-"));
+    const socketPath = join(root, "upstream.sock");
+    const server = createServer((socket) =>
+      socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
+    );
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const planExtensions = {
+      [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" as const },
+      ...(input.gpg === undefined ? {} : { [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true } }),
+    };
+    const web = {
+      name: ServiceName.make("web"),
+      type: "test",
+      provider: ProviderId.make("test"),
+      image: "alpine:3",
+      mounts: [],
+      environment: {},
+      endpoints: [],
+      routes: [],
+      dependsOn: [],
+      hostAliases: [],
+      metadata: eventPlan().metadata,
+      extensions: {
+        ...planExtensions,
+        ...(input.hostProxy === undefined
+          ? {}
+          : { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } }),
+      },
+    };
+    const plan = withEventsPlan(
+      {
+        ...eventPlan(),
+        root: AbsolutePath.make(root),
+        primaryService: ServiceName.make("web"),
+        extensions: planExtensions,
+        services: { web },
+      },
+      compileEffectiveEvents({
+        landofile: { events: { [input.event]: [{ cmd: "composer install", ephemeral: true }] } },
+        hostEvents: {},
+        services: { web: {} },
+        primary: "web",
+      }),
+    );
+    const targets: EphemeralServiceTarget[] = [];
+    const commands: CommandSpec[] = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      capabilities: {
+        ...TestRuntimeProvider.capabilities,
+        agentSocket: { delivery: "bind-directory" },
+        ...(input.hostProxy === undefined
+          ? {}
+          : { hostProxy: { containerTargets: [{ os: "linux", arch: "x64" }] } }),
+      },
+      inspect: (target) =>
+        Effect.succeed({
+          app: plan.id,
+          service: target.service,
+          providerId: ProviderId.make("test"),
+          publications: { status: "unknown" as const },
+          status: input.status ?? ("exited" as const),
+        }),
+      runEphemeralService: (target, command) => {
+        targets.push(target);
+        commands.push(command);
+        return Stream.make<ReadonlyArray<ExecChunk>>({ exitCode: 0 });
+      },
+    };
+    const relaySession = (kind: "ssh" | "gpg"): AgentRelaySession => ({
+      appId: plan.id,
+      sessionId: `one-off-${kind}`,
+      kind,
+      socketName: kind === "ssh" ? "agent.sock" : "S.gpg-agent",
+      mount: { _tag: "bind-directory", directory: AbsolutePath.make(join(root, `relay-${kind}`)) },
+      closed: Promise.resolve(),
+      close: () => Promise.resolve(),
+    });
+    const spies = [
+      spyOn(relayWorker, "startDetachedAgentRelayWorker").mockImplementation((options) =>
+        (options.publish?.(relaySession("ssh")) ?? Effect.void).pipe(Effect.as(relaySession("ssh"))),
+      ),
+      spyOn(gpgAgentModule, "startGpgAgentSession").mockImplementation(() =>
+        Effect.succeed({ session: relaySession("gpg"), keyringDir: join(root, "keyring") }),
+      ),
+      spyOn(composition, "resolveContainerHelper").mockReturnValue(
+        Effect.succeed(stubContainerHelper("/shim")),
+      ),
+      spyOn(hostProxyWorker, "startDetachedHostProxyWorker").mockImplementation((options) => {
+        const session = {
+          appId: plan.id,
+          sessionId: "proxy-session",
+          token: "token",
+          controlToken: "control-token",
+          socketPath: "/relay/container/sock",
+          shimPath: "/relay/shim",
+          transport: "unix-socket" as const,
+          closed: Promise.resolve(),
+          close: () => Promise.resolve(),
+        };
+        return (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session));
+      }),
+    ];
+    const cleanups: string[] = [];
+    const cleanup = spyOn(workerCleanup, "cleanupAppWorkers").mockImplementation((_app, intent) =>
+      Effect.sync(() => {
+        cleanups.push(intent);
+      }),
+    );
+    const step =
+      input.event === "post-stop" ? runPostAppEvent(plan, input.event) : runAppEvent(plan, input.event);
+    const launched =
+      input.launch === undefined
+        ? step
+        : withStepRelayHandoff(
+            userAppRef(plan),
+            step.pipe(
+              Effect.andThen(input.launch === "fails-after-adopting" ? adoptStepRelays : Effect.void),
+              Effect.andThen(Effect.fail("launch failed")),
+            ),
+          ).pipe(Effect.ignore);
+    try {
+      await Effect.runPromise(
+        launched.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              eventRuntime([]),
+              Layer.succeed(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  list: Effect.succeed([ProviderId.make("test")]),
+                  select: () => Effect.succeed(provider),
+                }),
+              ),
+              Layer.succeed(
+                BuildOrchestrator,
+                BuildOrchestrator.of({
+                  build: (built) => Effect.succeed(built),
+                  buildApp: () => Effect.void,
+                }),
+              ),
+              Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
+              Layer.succeed(SshService, {
+                id: "sidecar",
+                setup: () => Effect.void,
+                getAgentSocket: (appId) => Effect.succeed({ appId, socketPath }),
+              }),
+              pathsServiceLayer(),
+              hostShellRunnerLayer,
+            ),
+          ),
+        ),
+      );
+      return {
+        root,
+        oneOff: targets[0]?.plan.services[ServiceName.make("web")],
+        command: commands[0]?.command,
+        cleanups,
+      };
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      cleanup.mockRestore();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  test.each(["pre-start", "post-stop"] as const)(
+    "a %s one-off gets the SSH agent socket a started service would",
+    async (event) => {
+      const { root, oneOff } = await runWithAgent({ event });
+      expect(oneOff?.environment.SSH_AUTH_SOCK).toBe("/run/lando/ssh-agent/agent.sock");
+      expect(oneOff?.mounts).toContainEqual(
+        expect.objectContaining({
+          type: "bind",
+          source: join(root, "relay-ssh"),
+          target: "/run/lando/ssh-agent",
+        }),
+      );
+    },
+  );
+
+  test("a one-off gets the host-proxy socket a started service would", async () => {
+    const { oneOff } = await runWithAgent({ event: "pre-start", hostProxy: true });
+    expect(oneOff?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy/sock");
+  });
+
+  test("a one-off gets the GPG agent and seeds its GNUPGHOME before the step's command", async () => {
+    const { oneOff, command } = await runWithAgent({ event: "pre-start", gpg: true });
+    expect(oneOff?.environment.GNUPGHOME).toBe("/tmp/lando-gnupg");
+    expect(command?.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(command?.[2]).toContain('ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent"');
+    expect(command?.[2]).toEndWith('exec "$@"');
+    expect(command?.slice(4)).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+  });
+
+  test("relays a step started for a stopped app are stopped after it, unless its launch adopts them", async () => {
+    // A pre-start step hands its relays to the launch; a launch that fails first stops them.
+    expect((await runWithAgent({ event: "pre-start", launch: "fails-after-adopting" })).cleanups).toEqual([]);
+    expect((await runWithAgent({ event: "pre-start", launch: "fails-before-adopting" })).cleanups).toEqual([
+      "stop",
+    ]);
+    // Without a launch to adopt them, every event stops them again.
+    expect((await runWithAgent({ event: "pre-start" })).cleanups).toEqual(["stop"]);
+    expect((await runWithAgent({ event: "post-stop" })).cleanups).toEqual(["stop"]);
+    expect((await runWithAgent({ event: "pre-deploy" })).cleanups).toEqual(["stop"]);
+    // Relays of a running app belong to its services and stay.
+    expect((await runWithAgent({ event: "pre-deploy", status: "running" })).cleanups).toEqual([]);
   });
 });

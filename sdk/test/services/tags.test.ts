@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -18,7 +18,8 @@ import {
   RuntimeProviderRegistry,
   ShellRunner,
 } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Stream } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Context, Effect, Stream } from "effect";
 
 const EXPECTED_TAGS = [
   { tag: Logger, key: "@lando/core/Logger", methods: ["debug", "info", "warn", "error"] },
@@ -250,23 +251,7 @@ describe("Effect service tags", () => {
       buildApp: () => Effect.void,
     };
 
-    const appPlan: AppPlan = {
-      id: AppId.make("myapp"),
-      name: "My App",
-      slug: "myapp",
-      root: AbsolutePath.make("/srv/apps/myapp"),
-      provider: ProviderId.make("test"),
-      services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-        source: "tags.test",
-        runtime: 4,
-      },
-      extensions: {},
-    };
+    const appPlan: AppPlan = makeAppPlanFixture({ root: AbsolutePath.make("/srv/apps/myapp"), services: {} });
 
     expect(Effect.isEffect(logger.info("ready"))).toBe(true);
     expect(Effect.isEffect(eventService.publish({ _tag: "test-event" }))).toBe(true);

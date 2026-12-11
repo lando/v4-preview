@@ -367,7 +367,6 @@ test("source-store acceptance jobs compile the platform binary and run the suite
     expect(compileRun).toContain(`--target ${want.bunTarget}`);
     expect(compileRun).toContain(`--outfile ./dist/${want.binary}`);
     expect(compileRun).toContain("build-compiled-binary.ts");
-    expect(compileRun).toContain("sanitize-compiled-binary.ts");
     expect(compileRun).toContain("bun install --frozen-lockfile --os='*' --cpu='*'");
 
     const suiteStep = steps[suite];

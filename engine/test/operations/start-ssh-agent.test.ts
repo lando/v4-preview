@@ -8,46 +8,28 @@ import { SshAgentTransportError } from "@lando/sdk/errors";
 import type { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService, SshService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import * as operation from "../../src/operations/start-ssh-agent.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/app/demo") };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make(app.id),
   name: app.id,
   slug: app.id,
   root: app.root,
   provider: ProviderId.make("lando"),
   services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "lando",
       provider: ProviderId.make("lando"),
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: { "@lando/core/ssh-agent": { mode: "sidecar" } },
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const capabilities = {
   ...TestRuntimeProvider.capabilities,
   agentSocket: { delivery: "bind-directory" as const },

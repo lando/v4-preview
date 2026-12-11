@@ -36,8 +36,9 @@ The default provider is `lando` (managed Podman).
 | Another app, Traefik's backend, or anywhere a bare key could be ambiguous | `<service>.<app>.internal` | `database.service-dns-demo.internal` |
 | A network you joined with `networks:` | `<service>.<app>.internal` or an authored alias | `api.service-dns-demo.internal` |
 | Host browser | `*.lndo.site` | `https://app.service-dns-demo.lndo.site` |
+| Any running app's public URL, when the request must go through the router | That app's route hostname, without a host port | `https://app.service-dns-demo.lndo.site` |
 
-Use the service key inside the app. Use `<service>.<app>.internal` across apps and for Traefik backends. Use `LANDO_MAIL_HOST` for Mailpit. Use `*.lndo.site` only in the host browser.
+Use the service key inside the app. Use `<service>.<app>.internal` across apps and for Traefik backends. Use `LANDO_MAIL_HOST` for Mailpit. Use `*.lndo.site` in the host browser, and from a service only when a request has to pass through the router, as the next section explains.
 
 Service keys use dot-separated DNS labels of at most 63 letters, digits, hyphens, or underscores. A label cannot start or end with a hyphen, and a key cannot exceed 253 characters. The [editor schema](../landofile/editor-validation.mdx) checks the key. Lando also checks that the full `<service>.<app>.internal` name fits within 253 characters once it knows the app slug.
 
@@ -85,11 +86,34 @@ Global Mailpit is `mailpit.global.internal`. Non-global `type: lando` services g
 
 Issued leaf certs list the service name and `<service>.<app>.internal` as SANs.
 
+## Call a service over HTTPS
+
+When an app has an HTTPS route or a service with `certs: true`, and `lando setup` has created the local Lando CA, every service in it gets the CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `certs: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. In a `type: lando` service, Node.js trusts it through `NODE_EXTRA_CA_CERTS` and clients that read the system trust store trust it with no flag. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+
 ## Join another network
 
 To reach the containers of another Compose project on the same engine, or to give a few services a private network, declare it under top-level `networks:` and list it on the service. The service stays on its app network. On the extra network it answers to `<service>.<app>.internal` and any `aliases` you set, not to its bare service key, because other projects share that network. `<service>.<app>.internal` also resolves inside the app, so it's the safe name when a joined network has a service with the same bare name as one of yours. If the other stack is only used by this app, fold it in with `include:` instead and reach its services by key. See [Reach another project's services](../config/networks.mdx).
 
 Routes need shared cross-app networking and the same provider as the host router. The default `lando` provider advertises shared networking on Linux, macOS, and Windows. A routed app pinned to a different provider fails planning with `RouteProviderMismatchError`. See [Routing needs one provider](../setup/provider-selection.mdx#routing-needs-one-provider).
+
+## Call a public URL from a service
+
+Some apps call a public URL from inside a container: a CMS loopback check, an OAuth redirect, a webhook one app sends to another. From any service of an app Lando has started, the exact route hostnames of every started app resolve to the router, so `https://app.service-dns-demo.lndo.site` gets the same routing, path rules, and TLS your browser gets, whether the URL belongs to this app or another one. You don't configure anything, and an app without routes still gets the other apps' names.
+
+Inside the app network the router listens on ports 80 and 443. If `lando info` shows a URL with a fallback port such as `:8443`, drop the port when you call it from a service. The router's certificate is signed by Lando's local certificate authority, so an HTTPS client in the container verifies it only if it trusts that authority.
+
+Names stay with the router until the app is destroyed. A stopped app's name still reaches the router, which answers with its "route not found" page or an error, rather than with your own container. `lando destroy` removes the app's names everywhere and takes the router off its network.
+
+A few names don't resolve this way:
+
+- A wildcard route, such as `*.service-dns-demo.lndo.site`, names no single host. Add the exact hostname as its own route if a service needs to call it.
+- If you remove every route from a Landofile, those names go away on that app's next `lando start`.
+- Only apps on the same provider as the router take part. An app on a different provider has no routes and gets no public names. See [Routing needs one provider](../setup/provider-selection.mdx#routing-needs-one-provider).
+- On Windows with the default `lando` provider, public URLs don't resolve from services yet. Call another service by `<service>.<app>.internal` instead.
+
+Starting and stopping apps doesn't change the names. They change when an app's routes change or an app is destroyed. Then the router updates the names it carries on each app network. Container engines can't change those names in place, so the router leaves and rejoins each app network, one at a time. For that moment, which is usually well under a second, public names don't resolve on that network: a lookup falls through to public DNS, which answers `*.lndo.site` with `127.0.0.1`, so the request reaches the calling container itself and is usually refused. Connections from that app to the router may stall or be reset. The router usually gets a new address on each network it rejoins, so a caller that cached the router's address, such as a connection pool or a server that resolved the name once at startup, may need to resolve the name again after another app's routes change or another app is destroyed. Retry such a call, or restart that service. On rootless Podman, which the default `lando` provider uses on Linux, a long-lived browser connection such as a live-reload socket may also drop for that moment.
+
+If `lando setup`, `lando doctor --fix`, or removing the port helper recreates the router container, the router stays off app networks, so public names don't resolve from services until the next app start, stop, or destroy. Running `lando restart` on any routed app, or `lando global:restart`, brings them back.
 
 ## Open `*.lndo.site` on this machine
 

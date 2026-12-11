@@ -10,6 +10,7 @@ import {
   GlobalConfig,
   PluginManifest,
   ProviderId,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -22,8 +23,8 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
@@ -33,19 +34,14 @@ import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const requested = ProviderId.make("requested");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("selection"),
   name: "selection",
   slug: "selection",
   root: AbsolutePath.make("/tmp/selection"),
   provider: requested,
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 
 test.each([
   { target: requested, expected: "requested", kind: "explicit ID", invalidConfig: false },
@@ -134,7 +130,10 @@ test.each([
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/selection" })),
     Layer.succeed(StateStore, makeTestStateStore().service),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
   );
   // When
   const selected = await Effect.runPromise(

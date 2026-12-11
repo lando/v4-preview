@@ -4,7 +4,7 @@ import {
   type LandofileLoadExpressionError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, HostTerminal, LoadScopedLandofile, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, HostTerminal, LoadScopedLandofile, ServicePlan } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type CommandSpec,
@@ -22,10 +22,10 @@ import { Effect, type Option, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
-import { type ResolvedAppTarget, loadUserLandofileAt, planDesiredApp } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
-import { HostExecutionDefaults } from "../services/host-execution-context.ts";
+import { HostExecutionDefaults, resolveScopedInvocationCwd } from "../services/host-execution-context.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { execExitUnobserved } from "./exec-stream-drain.ts";
@@ -66,7 +66,7 @@ export type ExecAppServices =
   | RuntimeProviderRegistry
   | EnvironmentValueResolver;
 
-const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError => {
+const noPrimaryServiceError = (services: AppPlanBase["services"]): ToolingExecError => {
   const list = availableServiceList(services);
   const first = list.split(", ")[0];
   return new ToolingExecError({
@@ -83,7 +83,7 @@ const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError 
 };
 
 export const splitExecServiceCommand = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: Pick<ExecAppRuntimeOptions, "service" | "command" | "cliSeparatorAt">,
 ): { readonly service: string | undefined; readonly command: ReadonlyArray<string> } => {
   const { service: explicitService, command, cliSeparatorAt } = options;
@@ -101,7 +101,7 @@ export const splitExecServiceCommand = (
 
 const resolveService = (
   requested: string | undefined,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ToolingExecError> => {
   if (requested !== undefined && requested.length > 0) {
     const match = Object.values(plan.services).find((service) => String(service.name) === requested);
@@ -148,7 +148,7 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
     ...(options.env === undefined ? {} : { env: options.env }),
   });
   const mergedEnv = typedEnv === undefined ? undefined : yield* session.resolveEnvironment(typedEnv);
-  const cwd = resolveContainerCwd(service, options.cwd, host?.cwd ?? process.cwd());
+  const cwd = resolveContainerCwd(service, options.cwd, yield* resolveScopedInvocationCwd());
   const spec: CommandSpec = {
     command: options.command,
     ...(cwd === undefined ? {} : { cwd }),
@@ -178,13 +178,13 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
 
-  let plan: AppPlan;
+  let plan: AppPlanBase;
   let landofile: LoadScopedLandofile;
   if (appTarget?.plan !== undefined) {
     plan = appTarget.plan;
     landofile = appTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, appTarget.root));
   } else {
-    ({ plan, landofile } = yield* planDesiredApp);
+    ({ plan, landofile } = yield* planExistingApp);
   }
 
   const split =

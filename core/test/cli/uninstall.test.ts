@@ -1581,4 +1581,105 @@ describe("meta:uninstall", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("Linux purge removes a helper-only partial runtime directory without spawning Podman", async () => {
+    const { root, userDataRoot, userCacheRoot } = makeRoots();
+    const runtimeDir = join(userDataRoot, "runtime");
+    mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+    mkdirSync(join(runtimeDir, "config"), { recursive: true });
+    mkdirSync(join(runtimeDir, "run"), { recursive: true });
+    writeFileSync(join(runtimeDir, "bin", "nft"), "#!/bin/sh\n");
+    writeFileSync(join(runtimeDir, "config", "containers.conf"), "[containers]\n");
+    writeFileSync(join(runtimeDir, "run", "service.log"), "partial setup log\n");
+
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const preparation = makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        execCalls.push([...args]);
+        throw new Error("must not spawn podman");
+      },
+      "linux",
+      {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.fail(new Error("must not prepare private runtime dir"));
+        },
+      },
+    );
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          uninstallOptionsFromInput(
+            {
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: userCacheRoot,
+              ...sandboxCliExtras(root),
+              _reportFallbackDir: join(root, "fallback"),
+              _terminateRuntimeBinProcesses: async () => {},
+            },
+            preparation,
+          ),
+        ),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(existsSync(runtimeDir)).toBe(false);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Linux purge fails closed when runtime/storage is non-empty and Podman is missing", async () => {
+    const { root, userDataRoot, userCacheRoot } = makeRoots();
+    const storageLock = join(userDataRoot, "runtime", "storage", "storage.lock");
+    mkdirSync(dirname(storageLock), { recursive: true });
+    writeFileSync(storageLock, "lock\n");
+
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const preparation = makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        execCalls.push([...args]);
+        throw new Error("must not spawn podman");
+      },
+      "linux",
+      {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.fail(new Error("must not prepare private runtime dir"));
+        },
+      },
+    );
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          uninstallOptionsFromInput(
+            {
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: userCacheRoot,
+              ...sandboxCliExtras(root),
+              _reportFallbackDir: join(root, "fallback"),
+              _terminateRuntimeBinProcesses: async () => {},
+            },
+            preparation,
+          ),
+        ),
+      );
+
+      expect(result.failed).toBe(true);
+      expect(formatUninstallResult(result)).toContain("Podman binary is missing");
+      expect(existsSync(storageLock)).toBe(true);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

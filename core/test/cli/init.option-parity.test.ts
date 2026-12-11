@@ -541,7 +541,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: backdrop");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("allowOverride: true");
       expect(yaml).toContain("bee:");
       expect(yaml).toContain("BACKDROP_SETTINGS");
@@ -576,7 +576,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: joomla");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("joomla:");
       expect(Bun.YAML.parse(yaml)).toMatchObject({
         tooling: { joomla: { cmd: [":php-local", "cli/joomla.php"] } },
@@ -606,7 +606,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain("webroot: web");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: craft");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("CRAFT_DB_DRIVER: mysql");
       expect(yaml).toContain("CRAFT_DB_PASSWORD:");
       expect(yaml).toContain("PRIMARY_SITE_URL:");

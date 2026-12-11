@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
 import { type LandoPaths, makeLandoPaths } from "@lando/paths";
 import { runWithCleanup } from "./runtime-bundle-cleanup.ts";
 
@@ -88,7 +89,7 @@ export const landoRuntimeBuildEngine = (
   paths: Pick<LandoPaths, "runtimeBinDir" | "providerSocketPath"> = makeLandoPaths(),
 ): LinuxBundleBuildEngine => {
   const client = join(paths.runtimeBinDir, "podman");
-  const podman = [client, "--remote", "--url", `unix://${paths.providerSocketPath}`];
+  const podman = [client, "--remote", "--url", managedPodmanSocketUrl(paths.providerSocketPath)];
   return {
     id: "lando",
     probe: async () => {

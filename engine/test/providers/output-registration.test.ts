@@ -5,13 +5,16 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { PluginLoadError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
+  AbsolutePath,
   AppId,
-  AppPlan,
+  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   PortablePath,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -26,7 +29,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, type Scope, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -35,32 +38,14 @@ import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "output-boundary",
+const plan = makeAppPlanFixture({
+  id: AppId.make("output-boundary"),
   name: "output-boundary",
   slug: "output-boundary",
-  root: "/tmp/output-boundary",
-  provider: "test",
+  root: AbsolutePath.make("/tmp/output-boundary"),
   services: {
-    web: {
-      name: "web",
-      type: "node",
-      provider: "test",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-      extensions: {},
-    },
+    [ServiceName.make("web")]: makeServicePlanFixture({ type: "node" }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
 });
 const target = { app: plan.id, service: ServiceName.make("web") };
 const command = { command: ["printenv"] };
@@ -69,7 +54,7 @@ const canary = "registry-environment-private";
 const registryLayer = (
   provider: RuntimeProviderShape,
   redaction = makeRedactionService(),
-  appliedPlans: ReadonlyArray<AppPlan> = [plan],
+  appliedPlans: ReadonlyArray<AppliedAppPlan> = [appliedPlanRecord(plan)],
 ) => {
   const id = ProviderId.make(provider.id);
   const manifest = Schema.decodeUnknownSync(PluginManifest)({
@@ -137,7 +122,7 @@ const registryLayer = (
           makeLandoPaths({ userDataRoot: `/tmp/output-boundary-${crypto.randomUUID()}` }),
         ),
         Layer.succeed(StateStore, makeTestStateStore().service),
-        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => value }),
+        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -257,7 +242,7 @@ test("output registration retains readable plan secrets beside unrelated protect
             readAppEnvironment: () => Effect.succeed([]),
           },
           redaction,
-          [recorded],
+          [appliedPlanRecord(recorded)],
         ),
       ),
     ),
@@ -270,14 +255,15 @@ test("buildArtifact registers the spec's app and plan before building", async ()
   const canary = "build-registration-canary";
   const baseService = Object.values(plan.services)[0];
   if (baseService === undefined) throw new TypeError("the test plan has no service");
-  const specPlan: AppPlan = {
+  const specPlan: AppPlan = makeAppPlanFixture({
     ...plan,
     id: AppId.make("output-boundary-spec"),
     slug: "output-boundary-spec",
     services: {
-      [baseService.name]: { ...baseService, environment: { DB_PASSWORD: canary } },
+      [baseService.name]: makeServicePlanFixture({ ...baseService, environment: { DB_PASSWORD: canary } }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   const redaction = makeRedactionService();
   const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
   const order: string[] = [];

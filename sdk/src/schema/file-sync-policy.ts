@@ -9,6 +9,7 @@ export const FileSyncPolicyReason = Schema.Literals([
   "no-compatible-engine",
   "absent-app-mount",
   "service-opt-out",
+  "generated-job",
   "unknown",
 ]);
 export type FileSyncPolicyReason = typeof FileSyncPolicyReason.Type;

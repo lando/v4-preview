@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { DateTime, Effect, Redacted } from "effect";
+import { AbsolutePath, AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Redacted } from "effect";
 import { readAppEnvironment } from "../src/app-environment.ts";
 import type { EngineHttpApi } from "../src/engine-api.ts";
 import { APP_LABEL, SERVICE_LABEL } from "../src/labels.ts";
@@ -229,20 +230,14 @@ test("transport failures discard their cause and response data", async () => {
 test("a planned read matches containers by the owner root their labels were written with", async () => {
   // Given a plan whose location differs from its canonical owner root, and its labelled container.
   const appRoot = AbsolutePath.make("/private/apps/secret-readback");
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: app,
     name: app,
     slug: app,
     root: AbsolutePath.make("/apps/secret-readback"),
     identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-    provider: ProviderId.make("test"),
     services: {},
-    stores: [],
-    routes: [],
-    fileSync: [],
-    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-    extensions: {},
-  };
+  });
   const api: EngineHttpApi = {
     request: (request) =>
       Effect.succeed({

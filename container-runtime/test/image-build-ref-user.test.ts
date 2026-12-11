@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("ref-user-build-app");
@@ -16,26 +17,14 @@ const serviceName = ServiceName.make("web");
 const tag = "lando-build-docker-web-user-key";
 const baseTag = "sha256:base-image";
 const runtimeUser = "runtime-only";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00Z"),
-  source: "image-build-ref-user.test.ts",
-  runtime: 4 as const,
-};
 
 const plan = (withRootStep: boolean): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "debian:12", digest: "sha256:resolved-parent" },
     user: runtimeUser,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: withRootStep
@@ -51,20 +40,15 @@ const plan = (withRootStep: boolean): AppPlan => {
           : [{ id: "later", phase: "build", command: "compile-as-app" }],
       },
     },
-  };
-  return {
+  });
+  return makeAppPlanFixture({
     id: appId,
     name: "Ref User Build App",
     slug: "ref-user-build-app",
     root: AbsolutePath.make("/tmp/ref-user-build-app"),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 const collect = async (stdin: AsyncIterable<Uint8Array> | undefined): Promise<Uint8Array> => {

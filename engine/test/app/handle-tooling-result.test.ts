@@ -1,23 +1,18 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { Context, DateTime, Effect } from "effect";
+import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Context, Effect } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { type AppOperations, appOperations } from "../../src/app/operations.ts";
 
-const plan: AppPlan = {
+const plan = makeAppPlanFixture({
   id: AppId.make("handle-tooling-result"),
   name: "handle-tooling-result",
   slug: "handle-tooling-result",
   root: AbsolutePath.make("/handle-tooling-result"),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 
 test("App.tooling keeps the services an implicit start brought up", async () => {
   const ops: AppOperations = {

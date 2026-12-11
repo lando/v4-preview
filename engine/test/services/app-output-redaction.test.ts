@@ -5,42 +5,27 @@ import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AbsolutePath, AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Redacted, Schema } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Redacted } from "effect";
 import { registerProviderOutput } from "../../src/providers/output-redaction.ts";
 import { sshAgentSessionPaths } from "../../src/subsystems/ssh-agent/session.ts";
 
 test.each([false, true])(
   "preserves authored plan tiers unless container read-back registers substring: %s",
   async (readBack) => {
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "tier-output",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("tier-output"),
       name: "tier-output",
       slug: "tier-output",
-      root: "/tmp/tier-output",
-      provider: "test",
+      root: AbsolutePath.make("/tmp/tier-output"),
       services: {
-        web: {
-          name: "web",
+        [ServiceName.make("web")]: makeServicePlanFixture({
           type: "test",
-          provider: "test",
           environment: { DB_PASSWORD: "wordpress" },
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-          extensions: {},
-        },
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-      extensions: {},
       committedLiteralDigests: [sha256Hex("wordpress")],
     });
     const redaction = makeRedactionService();
@@ -71,18 +56,12 @@ test.each([
   async (kind, synthetic) => {
     const root = await mkdtemp(join(tmpdir(), "lando-output-relay-"));
     const paths = makeLandoPaths({ userDataRoot: root });
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "relay-output",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("relay-output"),
       name: "relay-output",
       slug: "relay-output",
-      root,
-      provider: "test",
+      root: AbsolutePath.make(root),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-      extensions: {},
     });
     const recordPath = sshAgentSessionPaths(plan, paths.roots, kind).recordPath;
     const token = `${kind}-relay-private-control`;

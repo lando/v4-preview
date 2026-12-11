@@ -18,9 +18,9 @@ import {
 } from "@lando/sdk/schema";
 import type { RouterServiceShape, ScratchInfo, ScratchSummary } from "@lando/sdk/services";
 import { RouterService, ScratchAppService } from "@lando/sdk/services";
-import { makeTestRouterService } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import {
   ScratchInfoResultSchema,
   ScratchListResultSchema,
@@ -181,20 +181,13 @@ const seedEntry = (dataRoot: string, overrides: Partial<ScratchRegistryEntry>): 
   };
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-31T18:00:00Z"),
-  source: "scratch-list-info.test",
-  runtime: 4 as const,
-};
-
 const planWithDetails = (dataRoot: string, id: string): AppPlan => {
   const appserverName = ServiceName.make("appserver");
   const databaseName = ServiceName.make("database");
-  const appserver: ServicePlan = {
+  const appserver: ServicePlan = makeServicePlanFixture({
     name: appserverName,
     type: "php",
     provider: ProviderId.make("lando"),
-    environment: {},
     mounts: [
       {
         type: "bind",
@@ -214,35 +207,20 @@ const planWithDetails = (dataRoot: string, id: string): AppPlan => {
       },
     ],
     endpoints: [{ kind: "internal", protocol: "http", port: 80, name: "web" }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  const database: ServicePlan = {
+  });
+  const database: ServicePlan = makeServicePlanFixture({
     name: databaseName,
     type: "mariadb",
     provider: ProviderId.make("lando"),
-    environment: {},
-    mounts: [],
     endpoints: [{ kind: "internal", protocol: "tcp", port: 3306 }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+  });
+  return makeAppPlanFixture({
     id: AppId.make(id),
     name: id,
     slug: id,
     root: AbsolutePath.make(join(dataRoot, "scratch", id, "root")),
     provider: ProviderId.make("lando"),
     services: { [appserverName]: appserver, [databaseName]: database },
-    routes: [],
-    stores: [],
-    fileSync: [],
     networking: {
       perAppBridge: { name: `lando-${id}`, driver: "bridge" },
       sharedNetworkMembership: {
@@ -253,9 +231,7 @@ const planWithDetails = (dataRoot: string, id: string): AppPlan => {
         },
       },
     },
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 describe("ScratchAppService list/info backed by the registry", () => {

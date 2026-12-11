@@ -89,6 +89,7 @@ describe("resource-limit smoke probe", () => {
     const create = resourceCreate(requests);
     expect(create?.body).toMatchObject({
       HostConfig: {
+        LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
         Memory: 134_217_728,
         MemoryReservation: 67_108_864,
         PidsLimit: 100,
@@ -147,13 +148,14 @@ describe("runSmokeReadinessProbe", () => {
     );
     expect(creates).toHaveLength(2);
     expect(creates[0]?.body).toEqual({
-      HostConfig: { Init: true },
+      HostConfig: { Init: true, LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
       Image: "docker.io/library/alpine:3.20.3",
       Cmd: ["sh", "-c", "exit 0"],
     });
     expect(creates[1]?.body).toEqual({
       Image: "docker.io/library/alpine:3.20.3",
       Cmd: ["sh", "-c", "sleep 60"],
+      HostConfig: { LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
       Healthcheck: {
         Test: ["CMD-SHELL", "exit 0"],
         Interval: 100_000_000,

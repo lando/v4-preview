@@ -11,9 +11,10 @@ import {
   SqlDatabasePathError,
   SqlRecoveryUnavailableError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { EphemeralRunSpec } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Option } from "effect";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Option } from "effect";
 import {
   prepareSqliteHelper,
   removeSqliteHelperScratch,
@@ -111,24 +112,11 @@ test("borrows the inspected accelerated app mounts and binds only private scratc
 test("creates a new database inside the service container's user namespace", async () => {
   const f = setup();
   const projectUser = { name: "www-data", uid: 33, gid: 33 };
-  const appliedService: ServicePlan = {
+  const appliedService: ServicePlan = makeServicePlanFixture({
     name: ServiceName.make("appserver"),
     type: "php:8.3",
-    provider: ProviderId.make("test"),
-    environment: {},
     projectUser,
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-11-16T00:00:00Z"),
-      source: "test",
-      runtime: 4,
-    },
-    extensions: {},
-  };
+  });
   const helper = await Effect.runPromise(
     prepareSqliteHelper(
       {

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, type StateStoreError } from "@lando/sdk/errors";
@@ -65,13 +66,6 @@ const parseTrustYaml = (path: string, text: string): PluginTrustState => {
   return state;
 };
 
-const containsPath = (root: string, candidate: string): boolean => {
-  const resolvedRoot = resolve(root);
-  const resolvedCandidate = resolve(candidate);
-  const rel = relative(resolvedRoot, resolvedCandidate);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
-
 export const makePluginTrustStore = (path: string): typeof PluginTrustStore.Service => {
   const readState = Effect.tryPromise({
     try: async () => {
@@ -115,7 +109,7 @@ export const makePluginTrustStore = (path: string): typeof PluginTrustStore.Serv
       })),
     isAuthoringRootTrusted: (pathToCheck) =>
       readState.pipe(
-        Effect.map((state) => state.trustedAuthoringRoots.some((root) => containsPath(root, pathToCheck))),
+        Effect.map((state) => state.trustedAuthoringRoots.some((root) => isPathWithin(root, pathToCheck))),
       ),
     trustAuthoringRoot: (root) =>
       changeState((state) => ({

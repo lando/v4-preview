@@ -1,13 +1,13 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { ProjectFileFingerprint } from "../cache/project-file-fingerprint.ts";
 import type { ResolvedService } from "./service-types.ts";
 
 // A receipt for this planning call, not applied state. Even a plan-cache hit
 // carries the inputs just observed while resolving its service types.
 const snapshot = Symbol("projectFileSnapshot");
-type ObservedPlan = AppPlan & { readonly [snapshot]?: readonly ProjectFileFingerprint[] };
+type ObservedPlan = AppPlanBase & { readonly [snapshot]?: readonly ProjectFileFingerprint[] };
 
-export const attachProjectFileSnapshot = <Plan extends AppPlan>(
+export const attachProjectFileSnapshot = <Plan extends AppPlanBase>(
   plan: Plan,
   services: readonly ResolvedService[],
 ): Plan & ObservedPlan => {

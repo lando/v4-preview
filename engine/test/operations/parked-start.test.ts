@@ -7,6 +7,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { recordedStartCommand } from "../../src/operations/accelerated-start-record.ts";
 import { parkServices, selectParkedStartPlan } from "../../src/operations/parked-start.ts";
@@ -34,12 +35,7 @@ const service = (
     Partial<ServicePlan>,
     "dependsOn" | "healthcheck" | "readiness" | "readinessSource" | "provenance" | "extensions"
   > = {},
-): ServicePlan => ({
-  ...web,
-  name: ServiceName.make(name),
-  endpoints: [],
-  ...extras,
-});
+): ServicePlan => makeServicePlanFixture({ ...web, name: ServiceName.make(name), endpoints: [], ...extras });
 const appStep = (id: string, dependsOn: ReadonlyArray<string> = []) => ({
   id,
   phase: "app",
@@ -49,28 +45,23 @@ const appStep = (id: string, dependsOn: ReadonlyArray<string> = []) => ({
 const withSteps = (steps: ReadonlyArray<ReturnType<typeof appStep>>): Pick<ServicePlan, "extensions"> => ({
   extensions: { "@lando/core/service-features": { buildSteps: steps } },
 });
-const database: ServicePlan = {
+const database: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("db"),
   type: "postgres",
   provider: web.provider,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: web.metadata,
-  extensions: {},
   connection: {
     family: "postgres",
     port: PortNumber.make(5432),
     creds: { user: "lando", database: "app", password: "fixture-password" },
   },
-};
-const appWith = (...services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  ...plan,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
 });
+const appWith = (...services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: plan.primaryService,
+  });
 const select = (app: AppPlan, ...names: ReadonlyArray<string>) =>
   Effect.runPromise(
     selectParkedStartPlan(

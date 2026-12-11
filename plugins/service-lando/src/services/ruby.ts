@@ -10,7 +10,7 @@ const RUBY_ARTIFACTS = Object.fromEntries(
   SUPPORTED_RUBY_VERSIONS.map((version) => [version, `ruby:${version}-slim`]),
 );
 
-export const SUPPORTED_RUBY_FRAMEWORKS = ["rails", "none"] as const;
+export const SUPPORTED_RUBY_FRAMEWORKS = ["rails", "sinatra", "none"] as const;
 export type SupportedRubyFramework = (typeof SUPPORTED_RUBY_FRAMEWORKS)[number];
 
 export const RUBY_FEATURE_ID = "service-lando.ruby" as const;
@@ -25,6 +25,13 @@ export const FRAMEWORK_PRESETS: Readonly<Record<SupportedRubyFramework, Language
     when: "framework: rails",
     webroot: "public",
     env: new Map([["RAILS_LOG_TO_STDOUT", "true"]]),
+  },
+  sinatra: {
+    port: 4567,
+    daemon: "Sinatra",
+    variables: ["PORT"],
+    when: "framework: sinatra",
+    webroot: ".",
   },
   none: {
     port: 3000,

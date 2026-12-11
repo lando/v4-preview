@@ -7,52 +7,35 @@ import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podma
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("podman-wait-app");
 const serviceName = ServiceName.make("job");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00Z"),
-  source: "provider-podman/wait-for-exit.test.ts",
-  runtime: 4 as const,
-};
 
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "compose",
   provider: providerId,
   artifact: { kind: "ref", ref: "busybox:1.37" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Podman Wait App",
   slug: "podman-wait-app",
   root: AbsolutePath.make("/tmp/podman-wait-app"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test("waitForExit does not send a Podman wait request after the caller aborts", async () => {
   // Given

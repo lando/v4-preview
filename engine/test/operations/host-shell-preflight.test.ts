@@ -3,29 +3,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { ToolingEngine } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine.ts";
 import * as ProcessRunner from "../../src/services/process-runner.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { admitAndCompileTooling as compileToolingInvocations } from "./compile-tooling-fixture.ts";
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("preflight"),
   name: "preflight",
   slug: "preflight",
   root: AbsolutePath.make("/tmp/preflight"),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 const layer = HostToolingEngine.layer.pipe(
   Layer.provide(
     Layer.mergeAll(

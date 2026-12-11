@@ -1,12 +1,17 @@
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
+import {
+  LandofileEventStepFailedError,
+  ToolingCompileError,
+  type ToolingInputError,
+} from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
 import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
 import type { TieredRedactionValues } from "@lando/sdk/secrets";
 // allow: SIZE_OK - leaf adapters share one private request-scoped redaction, output-tail, and failure context.
 import {
+  type BuildOrchestrator,
   EnvironmentValueResolver,
   type EventService,
   ProcessRunner,
@@ -15,7 +20,7 @@ import {
   ToolingEngine,
   type ToolingEngineResult,
 } from "@lando/sdk/services";
-import { Clock, type Context, Effect, Option } from "effect";
+import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
@@ -28,6 +33,7 @@ import type {
   ResolvedToolingTaskStepLeaf,
   ToolingStepRunners,
 } from "../tooling/step-runner.ts";
+import { runEphemeralEventInvocations } from "./event-ephemeral-step.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
 import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
@@ -38,7 +44,11 @@ import {
   withStreamedTail,
 } from "./event-step-output.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
-import { compileToolingInvocations, executeToolingInvocations } from "./tooling-compile.ts";
+import {
+  type PrepareContainerStep,
+  compileToolingInvocations,
+  executeToolingInvocations,
+} from "./tooling-compile.ts";
 import { admitToolingTask } from "./tooling-input-admission.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { beginLiveToolingTree } from "./tooling-progress.ts";
@@ -66,6 +76,12 @@ export interface EventRedactionSources {
 interface EventRuntimeOptions {
   readonly plan: AppPlan;
   readonly event: LandofileEventName;
+  /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
+  readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+  /** Prepares an idle container target before each container step, as a task body does. */
+  readonly prepareContainerStep?: PrepareContainerStep<unknown>;
+  /** Builds the service image an ephemeral `cmd` step's one-off container is created from. */
+  readonly builds: Option.Option<BuildOrchestrator["Service"]>;
   readonly signal?: AbortSignal;
   readonly events: Context.Service.Shape<typeof EventService>;
   readonly environmentResolver: Option.Option<Context.Service.Shape<typeof EnvironmentValueResolver>>;
@@ -114,6 +130,9 @@ const stepFailure = (
       kind: leaf.kind,
       source: leaf.source,
       ...(leaf.kind === "cmd" && leaf.service !== undefined ? { service: leaf.service } : {}),
+      ...(leaf.kind === "cmd" && options.plan.primaryService !== undefined
+        ? { defaultService: options.plan.primaryService }
+        : {}),
       hostShell: leafTargetsHost(leaf),
     },
     error,
@@ -179,6 +198,8 @@ const runInvocation = Effect.fnUntraced(function* (
     readonly user?: string;
     readonly redactionTokens?: ReadonlyArray<string>;
     readonly env?: import("@lando/sdk/schema").Environment;
+    /** Runs each invocation in a one-off container of its service instead of exec. */
+    readonly ephemeral?: true;
   } = {},
 ) {
   const runtime = yield* toolingRuntime(tool);
@@ -212,6 +233,14 @@ const runInvocation = Effect.fnUntraced(function* (
       }),
     );
   }
+  if (invocationOptions.ephemeral === true)
+    return yield* runEphemeralEventInvocations({
+      plan: options.plan,
+      tool,
+      invocations: compiled.invocations,
+      builds: options.builds,
+      event: options.event,
+    }).pipe(Effect.provideService(RuntimeProviderRegistry, runtime.registry));
   // An event step is an inline invocation of an already-running lifecycle, so it executes
   // the compiled steps directly and never re-fires the task's own pre/post brackets.
   const execution = executeToolingInvocations({
@@ -219,6 +248,9 @@ const runInvocation = Effect.fnUntraced(function* (
     tool,
     invocations: compiled.invocations,
     requiresProvider: requiresProvider(compiled.normalized),
+    ...(options.prepareContainerStep === undefined
+      ? {}
+      : { prepareContainerStep: options.prepareContainerStep }),
     ...(invocationOptions.redactionTokens === undefined
       ? {}
       : { redactionTokens: invocationOptions.redactionTokens }),
@@ -242,6 +274,7 @@ const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: 
   };
   const result = yield* runInvocation(options, `${options.event}`, task, {
     ...(leaf.user === undefined ? {} : { user: leaf.user }),
+    ...(leaf.ephemeral === true ? { ephemeral: true } : {}),
     redactionTokens,
     ...(env === undefined ? {} : { env }),
   }).pipe(mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)));
@@ -386,7 +419,14 @@ export const makeEventStepRunners = (
           ),
     );
   return {
-    runCmd: (leaf) => checked(leaf, runCmd(options, leaf)),
+    runCmd: (leaf) => {
+      const inherited =
+        leaf.service === undefined && leaf.source === "project" ? options.defaultService : undefined;
+      if (inherited === undefined) return checked(leaf, runCmd(options, leaf));
+      if (Result.isFailure(inherited)) return checked(leaf, Effect.fail(inherited.failure));
+      const resolved = inherited.success === undefined ? leaf : { ...leaf, service: inherited.success };
+      return checked(resolved, runCmd(options, resolved));
+    },
     runTask: (leaf, context) =>
       checked(
         leaf,

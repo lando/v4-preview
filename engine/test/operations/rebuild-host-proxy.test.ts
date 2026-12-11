@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlan, AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Exit, Layer, Schema } from "effect";
 import * as composition from "../../src/composition.ts";
@@ -24,16 +24,17 @@ const ensureWorker = (options: Parameters<typeof startDetachedHostProxyWorker>[0
 
 test("selected rebuild overlays the running host-proxy session and requests adoption with the full plan", async () => {
   // Given an eligible selected service and a separate unselected service.
-  const selected: AppPlan = {
+  const selected: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-      },
-      [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
+      }),
+      [ServiceName.make("other")]: makeServicePlanFixture({ ...web, name: ServiceName.make("other") }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   const applied: AppPlan[] = [];
   const harness = makeHarness({
     plannedApp: selected,
@@ -101,16 +102,17 @@ test("selected rebuild overlays the running host-proxy session and requests adop
 test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rejected"] as const)(
   "selected rebuild uses authenticated ensure for %s worker",
   async (state) => {
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-        },
-        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
+        }),
+        [ServiceName.make("other")]: makeServicePlanFixture({ ...web, name: ServiceName.make("other") }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const applied: AppPlan[] = [];
     const harness = makeHarness({
       plannedApp: selected,
@@ -261,7 +263,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
       expect(terminations).toBe(0);
       expect(shutdowns).toBe(state === "configure-rejected" ? 1 : 0);
       if (before !== undefined)
-        expect(configuredPlans).toContainEqual(Schema.encodeUnknownSync(AppPlan)(selected));
+        expect(configuredPlans).toContainEqual(Schema.encodeUnknownSync(AppPlanBase)(selected));
       const record = await Effect.runPromise(readWorkerRecord(app, paths.roots));
       expect(record?.sessionId).toBe(
         state === "configure-rejected" ? "session-2" : (before?.sessionId ?? "session-1"),
@@ -312,6 +314,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
   },
 );
 
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as WorkerConfig from "../../src/services/config.ts";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../src/subsystems/host-proxy/worker-records.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";

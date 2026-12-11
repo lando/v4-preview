@@ -6,7 +6,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -32,12 +32,13 @@ for (const failFirst of [false, true]) {
       await new Promise<void>((resolve) => server.listen(socketPath, resolve));
       const extension = kind === "ssh" ? SSH_AGENT_PLAN_EXTENSION_KEY : GPG_AGENT_PLAN_EXTENSION_KEY;
       const intent = kind === "ssh" ? { mode: "host" } : { forward: true };
-      const selected: AppPlan = {
+      const selected: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(relay.root),
         extensions: { [extension]: intent },
-        services: { [web.name]: { ...web, extensions: { [extension]: intent } } },
-      };
+        services: { [web.name]: makeServicePlanFixture({ ...web, extensions: { [extension]: intent } }) },
+        primaryService: plan.primaryService,
+      });
       const calls: string[] = [];
       const applied: AppPlan[] = [];
       let generation = 0;

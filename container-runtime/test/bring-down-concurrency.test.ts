@@ -9,46 +9,27 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { EventService, LandoEvent } from "@lando/sdk/services";
-import { Cause, type Context, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, type Context, Deferred, Effect, Exit, Fiber } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { bringDown, stopAppContainers } from "../src/podman/bring-down.ts";
 import { SERVICE_STOP_CONCURRENCY } from "../src/service-stop-schedule.ts";
 
 const provider = ProviderId.make("lando");
 const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "bring-down-concurrency.test",
-  runtime: 4 as const,
-};
 
-const service = (name: string, dependsOn: readonly DependencyPlan[] = []): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn,
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: string, dependsOn: readonly DependencyPlan[] = []): ServicePlan =>
+  makeServicePlanFixture({ name: ServiceName.make(name), type: "test", provider, dependsOn });
 
-const planOf = (services: readonly ServicePlan[]): AppPlan => ({
-  id: AppId.make("concurrency"),
-  name: "Concurrency",
-  slug: "concurrency",
-  root: AbsolutePath.make("/concurrency"),
-  provider,
-  services: Object.fromEntries(services.map((entry) => [String(entry.name), entry])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planOf = (services: readonly ServicePlan[]): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("concurrency"),
+    name: "Concurrency",
+    slug: "concurrency",
+    root: AbsolutePath.make("/concurrency"),
+    provider,
+    services: Object.fromEntries(services.map((entry) => [String(entry.name), entry])),
+  });
 
 const dependsOn = (name: string): DependencyPlan => ({
   service: ServiceName.make(name),

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlCommandFailedError, SqlDatabasePathError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult } from "@lando/sdk/services";
 import { Effect, Exit, Result } from "effect";
 import type { SqlRuntimeObservationDeps } from "./runtime-observation.ts";
@@ -29,7 +29,7 @@ export type SqliteHelperPull = (spec: {
   readonly policy?: "always" | "missing" | "never";
 }) => Effect.Effect<{ readonly digest?: string }, unknown>;
 export type SqliteHelperDeps = {
-  readonly applied: Pick<AppPlan, "root" | "identity"> & Partial<Pick<AppPlan, "services">>;
+  readonly applied: Pick<AppPlanBase, "root" | "identity"> & Partial<Pick<AppPlanBase, "services">>;
   readonly run: SqliteHelperRun;
   readonly pullArtifact: SqliteHelperPull;
   readonly inspect: SqlRuntimeObservationDeps["inspect"];

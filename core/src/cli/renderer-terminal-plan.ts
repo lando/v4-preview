@@ -15,7 +15,11 @@ import { CommandInputValidationError, JqExpressionError } from "@lando/sdk/error
 import { streamStyle } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Exit, type Schema } from "effect";
-import { commandFailureOutcome, commandInterruptionExitCode } from "./command-interruption";
+import {
+  commandFailureOutcome,
+  commandInterruptionExitCode,
+  isHostSigintInterruption,
+} from "./command-interruption";
 import type { RenderedOutput, SettledCommand } from "./command-settlement";
 import { commandStdioExitCode } from "./command-stdio";
 import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
@@ -24,7 +28,13 @@ import { failureEvidenceLine } from "./failure-evidence";
 import { type RenderContext, isDecoratedContext } from "./render-context";
 import type { MachineResultEmitters, MachineTerminal } from "./renderer-machine-output";
 import type { RendererMode } from "./renderer-selection";
-import { type TerminalDocument, diagnosticLine, resultLine, warningMessage } from "./terminal-document";
+import {
+  type TerminalDocument,
+  diagnosticLine,
+  interruptionFreshLine,
+  resultLine,
+  warningMessage,
+} from "./terminal-document";
 import { recordCliDefect } from "./terminal-failure";
 
 type FailedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "failed" }>;
@@ -54,6 +64,8 @@ export interface TerminalPlanDeps<A> {
   readonly extraTokens: ReadonlyArray<string>;
   readonly rendererMode: RendererMode;
   readonly signal: AbortSignal | undefined;
+  /** This command runs the user's own process, so a host SIGINT prints nothing (see `quietInterruption`). */
+  readonly quietInterruption: boolean;
   readonly documentOutput: boolean | undefined;
   readonly render: ((value: A, ctx: RenderContext) => RenderedResult) | undefined;
   readonly formatError: (failure: ProjectedFailure, redactor: Redactor) => string;
@@ -163,6 +175,19 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
     const notices = (yield* deps.commandWarnings.failureNotices).map((notice) =>
       warningMessage(redactor.redactString(notice)),
     );
+    // A command that runs the user's own process ends on the user's own Ctrl+C, so nothing
+    // but an explicitly requested diagnostic is said beyond the terminal's echo. Anything a
+    // cleanup left behind keeps the report.
+    if (
+      deps.quietInterruption &&
+      isHostSigintInterruption(cause, signal) &&
+      notices.length === 0 &&
+      retained === undefined
+    )
+      return {
+        writes: [...diagnostics, ...interruptionFreshLine(deps.io)],
+        exitCode,
+      };
     return {
       writes: [
         ...humanResult(retained?.rendered, text),

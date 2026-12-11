@@ -18,7 +18,7 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runAppEvent } from "../../src/operations/events.ts";
@@ -37,10 +37,14 @@ const route: RoutePlan = {
   hostname: "applied.test",
   scheme: "https",
   service: web.name,
-  priority: 1,
+  priority: 2,
   backend: { service: web.name, port: 3000, protocol: "http" },
 };
-const applied: AppPlan = { ...plan, routes: [route] };
+const applied: AppPlan = makeAppPlanFixture({
+  ...plan,
+  routes: [route],
+  primaryService: plan.primaryService,
+});
 const URL = "https://applied.test:8443";
 const siteTask: ToolingTaskShape = { service: "web", cmd: ["echo", "{{ services.web.url }}"] };
 

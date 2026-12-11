@@ -5,7 +5,7 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { mapFailures } from "@lando/sdk/command-result";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { HostProxyTransportUnavailableError, causeMessage } from "@lando/sdk/errors";
-import { AppPlan, type AppRef } from "@lando/sdk/schema";
+import { AppPlanBase, type AppRef } from "@lando/sdk/schema";
 import { DateTime, Effect, Schema } from "effect";
 import { hostProxyWorkerEntry } from "../../composition.ts";
 import { acquireWorker, terminateWorker, workerSessionLifetime } from "../detached-worker/lifecycle.ts";
@@ -39,7 +39,7 @@ import { publishWorkerRecord } from "./worker-state-file.ts";
 
 export interface DetachedHostProxyWorkerOptions {
   readonly app: AppRef;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly paths?: RootOverrides;
   readonly shimArtifactPath: string;
   /** Content digest of the helper, so a rebuilt helper at the same path replaces the worker. */
@@ -85,7 +85,7 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
       const publish = options.publish ?? (() => Effect.void);
       const input = {
         app: { kind: options.app.kind, id: options.app.id, root: options.app.root },
-        plan: Schema.encodeUnknownSync(AppPlan)(options.plan),
+        plan: Schema.encodeUnknownSync(AppPlanBase)(options.plan),
         paths: workerPaths,
         shimArtifactPath: options.shimArtifactPath,
         ...(options.shimTarget === undefined ? {} : { shimTarget: options.shimTarget }),

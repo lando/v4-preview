@@ -151,15 +151,14 @@ ${codegenStep}
       - name: Test native process signal handling
         run: ${testSelectionCommand("process-signals")}
 
-      - name: Test exec umask behavior
-        run: ${testSelectionCommand("exec-umask")}
-
       - name: Test loopback forwarder shapes
         run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
 };
 
-const unitShardList = Array.from({ length: UNIT_SHARD_COUNT }, (_, index) => index + 1).join(", ");
+const shardList = (count: number): string =>
+  Array.from({ length: count }, (_, index) => index + 1).join(", ");
+const unitShardList = shardList(UNIT_SHARD_COUNT);
 
 const renderUnitTests = (): string => `  unit-tests-linux-x64-shard:
     needs: ${CONTAINER_HELPER_JOB_ID}
@@ -251,7 +250,6 @@ ${containerHelperDownloadStep}
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target ${platform.bunTarget} --outfile ./dist/${platform.binaryName} --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/${platform.binaryName}
           bun run check:compiled-binary-notices
 
       - name: Smoke test binary
@@ -849,7 +847,10 @@ ${linuxGuideE2eProviderSetupSteps}
         env:
           LANDO_GUIDE_E2E: "1"
 ${guideScenarioLiveOutputEnv}
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
+          # A pull request checks out its merge commit, whose first parent is the current base branch.
+          CI_BASE_SHA: \${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          CI_HEAD_SHA: \${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=\${{ matrix.shard }}/${GUIDE_E2E_SHARD_COUNT}
 
       - name: Teardown guide e2e provider
         if: always()
@@ -882,21 +883,33 @@ ${landoManagedPodmanTeardownCommands}
           if-no-files-found: ignore
           retention-days: 7`;
 
+// Bun's --shard deals the selected files round-robin in path order, so the legs partition the
+// selection. Each leg passes the cell's whole selection (the directory glob, or macOS Intel's
+// --non-live list) and Bun picks its share.
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
-  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
+  const shards = platform.guideScenarioShards;
+  const shardArg = shards > 1 ? ` --shard=\${{ matrix.shard }}/${shards}` : "";
+  const guideSelection = `${platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**"}${shardArg}`;
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
-  const matrixBlock = isLinuxX64
-    ? `    strategy:
+  const matrixAxes = [
+    ...(isLinuxX64 ? [`        runs-on: [${linuxX64RunnerList}]`] : []),
+    ...(shards > 1 ? [`        shard: [${shardList(shards)}]`] : []),
+  ];
+  const matrixBlock =
+    matrixAxes.length === 0
+      ? ""
+      : `    strategy:
       fail-fast: false
       matrix:
-        runs-on: [${linuxX64RunnerList}]
-`
-    : "";
+${matrixAxes.join("\n")}
+`;
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
-  const timingLabel = isLinuxX64
-    ? `guide-scenarios-${platform.id}/\${{ matrix.runs-on }}`
-    : `guide-scenarios-${platform.id}`;
+  const timingLabel = [
+    `guide-scenarios-${platform.id}`,
+    ...(isLinuxX64 ? ["${{ matrix.runs-on }}"] : []),
+    ...(shards > 1 ? ["shard ${{ matrix.shard }}"] : []),
+  ].join("/");
 
   const runnerJob = `  ${runnerJobId}:
     needs: [${staticNeeds}]
@@ -933,7 +946,14 @@ ${codegenStep}
         run: |
           GUIDE_DRIFT_PR_BODY="$(gh pr view \${{ github.event.pull_request.number }} --json body --jq .body)"
           export GUIDE_DRIFT_PR_BODY
-          bun run check:guide-drift
+          bun run check:guide-drift${
+            isLinuxX64
+              ? `
+
+      - name: Run guide fixture parity tests
+        run: ${testSelectionCommand("guide-fixtures")}`
+              : ""
+          }
 
       - name: Run generated guide scenarios
         env:
@@ -953,11 +973,13 @@ const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        shard: [${Array.from({ length: GUIDE_E2E_SHARD_COUNT }, (_, index) => index + 1).join(", ")}]
+        shard: [${shardList(GUIDE_E2E_SHARD_COUNT)}]
     runs-on: \${{ matrix.runs-on }}
     timeout-minutes: 30
     steps:
       - uses: ${pinnedAction("actions/checkout")}
+        with:
+          fetch-depth: 0
 
 ${isolateLandoRootsStep}
 

@@ -40,7 +40,12 @@ import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import * as ProviderExecToolingEngine from "@lando/engine/services/tooling-engine";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { currentTestPlan, environmentResolverLayer } from "../_support/value-contracts.ts";
@@ -89,37 +94,25 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const makeService = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeService = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): AppPlan => ({
-  id: AppId.make("scenario"),
-  name: "scenario",
-  slug: "scenario",
-  root: AbsolutePath.make("/tmp/scenario"),
-  provider: providerId,
-  ...(primaryName === undefined ? {} : { primaryService: ServiceName.make(primaryName) }),
-  services: Object.fromEntries(
-    services.map((service) => [String(service.name), service]),
-  ) as AppPlan["services"],
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("scenario"),
+    name: "scenario",
+    slug: "scenario",
+    root: AbsolutePath.make("/tmp/scenario"),
+    provider: providerId,
+    primaryService: primaryName === undefined ? undefined : ServiceName.make(primaryName),
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+    metadata,
+  });
 
 interface ExecRecord {
   readonly service: string;
@@ -494,7 +487,7 @@ describe("runTooling — CLI rendering", () => {
           appName: "scenario",
           appRoot: root,
           key: await cachedPlanKey(landofile, root, provider),
-          plan: cachedPlan,
+          plan: currentTestPlan(cachedPlan),
           now: () => 1,
         }).pipe(Effect.provide(AppCacheService.layer)),
       );
@@ -583,7 +576,7 @@ describe("runTooling — CLI rendering", () => {
           appName: "scenario",
           appRoot: root,
           key: staleKey,
-          plan: stalePlan,
+          plan: currentTestPlan(stalePlan),
           now: () => 1,
         }).pipe(Effect.provide(AppCacheService.layer)),
       );

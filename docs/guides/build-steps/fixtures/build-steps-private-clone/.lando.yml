@@ -1,0 +1,9 @@
+name: build-steps-private-clone
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      app:
+        - test -d vendor/acme || git clone git@github.com:acme/private.git vendor/acme
+        - npm ci

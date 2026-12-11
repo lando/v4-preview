@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { AbsolutePath, AppId, type AppPlan, LogSource, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
 import { scopedDockerLogFileAccess } from "../src/log-file-access.ts";
 import { serviceContainerName } from "../src/plan.ts";
@@ -10,46 +11,28 @@ import { logs } from "../src/podman/logs.ts";
 const app = AppId.make("database-logs");
 const service = ServiceName.make("db");
 const provider = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 const source = Schema.decodeUnknownSync(LogSource)({
   id: "slow-query",
   strategy: "follow",
   path: "/var/lib/mysql/slow-query.log",
   stream: "stderr",
 });
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: app,
   slug: app,
   root: AbsolutePath.make("/tmp/database-logs"),
   provider,
-  metadata,
-  extensions: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "mariadb",
       provider,
       artifact: { kind: "ref", ref: "mariadb:10.6" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
       logSources: [source],
-    },
+    }),
   },
-};
+});
 
 const execFailures = {
   podman: {

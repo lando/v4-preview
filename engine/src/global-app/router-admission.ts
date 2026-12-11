@@ -1,11 +1,11 @@
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
-export type GlobalRouterStartupPlan = Pick<AppPlan, "services" | "router" | "requires">;
+export type GlobalRouterStartupPlan = Pick<AppPlanBase, "services" | "router" | "requires">;
 
 export const appliedGlobalRouterStartupPlan = (
-  plan: Pick<AppPlan, "router" | "requires">,
+  plan: Pick<AppPlanBase, "router" | "requires">,
   services: ReadonlyArray<ServicePlan>,
 ): GlobalRouterStartupPlan => ({
   services: Object.fromEntries(services.map((service) => [service.name, service])),
@@ -18,7 +18,7 @@ export const appliedGlobalRouterStartupPlan = (
  * router's declared services in `requires`; an older plan only knew the router by its id.
  */
 export const routerBackingServices = (
-  plan: Pick<AppPlan, "router" | "requires">,
+  plan: Pick<AppPlanBase, "router" | "requires">,
   routerId: string,
 ): ReadonlyArray<string> =>
   plan.router?.id === undefined ? [routerId] : (plan.requires?.globalServices ?? []);

@@ -10,7 +10,7 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
@@ -146,14 +146,19 @@ for (const exitCode of [0, 1]) {
     // Given
     const web = plan.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("missing web fixture");
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [web.name]: { ...web, user: "1001:1001" },
-        [ServiceName.make("worker")]: { ...web, name: ServiceName.make("worker"), user: "app" },
+        [web.name]: makeServicePlanFixture({ ...web, user: "1001:1001" }),
+        [ServiceName.make("worker")]: makeServicePlanFixture({
+          ...web,
+          name: ServiceName.make("worker"),
+          user: "app",
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let closed = 0;
     const session: AgentRelaySession = {
@@ -336,16 +341,17 @@ test("startGpgAgentSession retains the recorded worker when the keyring export f
 for (const prepareExit of [0, 1]) {
   test(`full start prepares GNUPGHOME inside the apply transaction (exit ${prepareExit})`, async () => {
     // Given
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...topology.plan,
       extensions: { [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true } },
       services: {
-        [topology.web.name]: {
+        [topology.web.name]: makeServicePlanFixture({
           ...topology.web,
           extensions: { [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true } },
-        },
+        }),
       },
-    };
+      primaryService: topology.plan.primaryService,
+    });
     const calls: string[] = [];
     const harness = makeHarness({
       plannedApp: selected,

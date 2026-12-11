@@ -13,6 +13,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -44,8 +45,14 @@ import type {
   RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { ContainerHelperAssets } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Stream } from "effect";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -93,47 +100,31 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "restart.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [
-    { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+    endpoints: [
+      { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
+    ],
+  });
 
 const web = servicePlan("web");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-restart-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-restart"),
   name: "test-restart",
   slug: "test-restart",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-restart-scenario-")));
@@ -176,13 +167,13 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
 
 const makeRestartLayer = (
   options: {
-    readonly buildEffect?: Effect.Effect<AppPlan, ProviderUnavailableError>;
+    readonly buildEffect?: Effect.Effect<never, ProviderUnavailableError>;
     readonly plannedApp?: AppPlan;
   } = {},
 ) => {
   const plannedApp = options.plannedApp ?? plan;
   // A started app as a provider reports it: every lookup answers the same record, without Landofile events.
-  const { events: _events, ...appliedRecord } = currentTestPlan(plannedApp);
+  const appliedRecord = appliedPlanRecord(currentTestPlan(plannedApp));
   const events: string[] = [];
   const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const applyCalls: Array<{
@@ -441,13 +432,17 @@ describe("lando restart", () => {
   });
 
   test("restarts one named service without destroying others and publishes its composed route set", async () => {
-    const redis: ServicePlan = {
+    const redis: ServicePlan = makeServicePlanFixture({
       ...web,
       name: ServiceName.make("redis"),
       type: "redis",
       endpoints: [{ kind: "published", port: 6379, protocol: "tcp", name: "redis", publication: {} }],
-    };
-    const plannedApp: AppPlan = { ...plan, services: { [web.name]: web, [redis.name]: redis } };
+    });
+    const plannedApp: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: web, [redis.name]: redis },
+      primaryService: plan.primaryService,
+    });
     const harness = makeRestartLayer({ plannedApp });
 
     const result = await Effect.runPromise(

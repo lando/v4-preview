@@ -12,14 +12,16 @@ import {
   PortNumber,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
-import { appliedPlanRecord, web } from "./start-progress-topology-support.ts";
+import { web } from "./start-progress-topology-support.ts";
 import {
   db,
   dbStore,
@@ -96,7 +98,7 @@ test("reset eligibility is per mount even when a store is mounted whole and by s
   const dependencyMount = volumeMount(dependencies.name, "/app/.venv");
   const preparedBy = [{ service: job, condition: "service_completed_successfully", required: true }] as const;
   const { sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, connection: _connection, ...database } = web;
-  const wanted: AppPlan = {
+  const wanted: AppPlan = makeAppPlanFixture({
     ...desired,
     stores: [
       home,
@@ -108,7 +110,7 @@ test("reset eligibility is per mount even when a store is mounted whole and by s
       { name: "unmounted", scope: "service", kind: "data" },
     ],
     services: {
-      [db]: {
+      [db]: makeServicePlanFixture({
         ...database,
         name: db,
         connection: {
@@ -123,8 +125,8 @@ test("reset eligibility is per mount even when a store is mounted whole and by s
           volumeMount(cache.name, "/cache"),
           dependencyMount,
         ],
-      },
-      [queue]: {
+      }),
+      [queue]: makeServicePlanFixture({
         ...web,
         name: queue,
         dependsOn: preparedBy,
@@ -135,15 +137,16 @@ test("reset eligibility is per mount even when a store is mounted whole and by s
           volumeMount(global.name, "/global"),
           dependencyMount,
         ],
-      },
-      [job]: {
+      }),
+      [job]: makeServicePlanFixture({
         ...web,
         name: job,
         mounts: [dependencyMount],
         extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers: [db, queue] } },
-      },
+      }),
     },
-  };
+    primaryService: desired.primaryService,
+  });
   const result = await Effect.runPromise(runList(fixture({ wanted, prior: null })));
   expect(
     result.stores.map(({ store, role, mounts }) => [

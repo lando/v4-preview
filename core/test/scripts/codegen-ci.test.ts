@@ -571,18 +571,11 @@ describe("ci workflow codegen", () => {
       const commands = job.steps.flatMap((step) => (step.run === undefined ? [] : [step.run]));
       expect(commands.filter((command) => command.startsWith("bun run test:selection"))).toEqual([
         "bun run test:selection process-signals",
-        "bun run test:selection exec-umask",
         "bun run test:selection loopback-forwarder-darwin",
       ]);
       expect(commands).toContain("bun install --frozen-lockfile");
       expect(commands.indexOf("bun run codegen")).toBeLessThan(
         commands.indexOf("bun run test:selection process-signals"),
-      );
-      expect(commands.indexOf("bun run test:selection process-signals")).toBeLessThan(
-        commands.indexOf("bun run test:selection exec-umask"),
-      );
-      expect(job.steps.find((step) => step.name === "Test exec umask behavior")?.run).toBe(
-        "bun run test:selection exec-umask",
       );
       expect(job.steps.find((step) => step.name === "Isolate Lando roots")?.run).toContain(
         "LANDO_USER_CONF_ROOT=$RUNNER_TEMP/lando-conf",
@@ -701,10 +694,11 @@ describe("ci workflow codegen", () => {
           "        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**",
         ].join("\n"),
       );
+      expect(workflow).toContain("run: bun run test:selection guide-fixtures");
       expect(workflow).toContain("name: lando-linux-x64");
       expect(workflow).toContain('LANDO_GUIDE_E2E: "1"');
       expect(workflow).toContain(
-        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       );
       expect(workflow).toContain(
         "name: guide-scenario-transcripts-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip",

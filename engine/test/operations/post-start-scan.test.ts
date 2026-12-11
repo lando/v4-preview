@@ -9,8 +9,8 @@ import {
   type ScanEndpoint,
   type UrlScannerShape,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
-
 import { runPostStartScan } from "../../src/operations/post-start-scan.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
@@ -78,11 +78,11 @@ const routedTarget = {
   url: "http://app.example.test/",
   via: "route" as const,
 };
-const scannedService: ServicePlan = {
+const scannedService: ServicePlan = makeServicePlanFixture({
   ...web,
   endpoints: [{ kind: "internal", protocol: "http", port: 3000, primary: true }],
   listenerAuthority: { owner: "application", daemon: "node", port: 3000, variables: ["PORT"] },
-};
+});
 const scannedPlan = { ...plan, services: { [web.name]: scannedService } };
 const routedListenerTarget = {
   ...routedTarget,

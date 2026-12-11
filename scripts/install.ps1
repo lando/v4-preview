@@ -152,6 +152,49 @@ function Assert-OwnedDestination([string] $Destination, [string] $RecordPath) {
   catch { Fail $message }
 }
 
+# The entries of a record's shellProfiles value, or empty unless every entry is exactly a path
+# and a lowercase block digest. Windows PowerShell 5.1's ConvertFrom-Json unwraps a one-element
+# array into its only object, so a lone object is a one-entry list.
+function ConvertTo-RecordedShellProfiles($Profiles) {
+  if ($Profiles -is [System.Management.Automation.PSCustomObject]) { $Profiles = @($Profiles) }
+  if ($Profiles -isnot [array]) { return ,@() }
+  $kept = @()
+  foreach ($entry in $Profiles) {
+    if ($entry -isnot [System.Management.Automation.PSCustomObject]) { return ,@() }
+    $names = @($entry.PSObject.Properties.Name)
+    if ($names.Count -ne 2 -or $names -cnotcontains "path" -or $names -cnotcontains "blockSha256") { return ,@() }
+    if ($entry.path -isnot [string] -or $entry.blockSha256 -isnot [string] -or $entry.blockSha256 -cnotmatch '^[0-9a-f]{64}$') { return ,@() }
+    $kept += [ordered]@{ path = $entry.path; blockSha256 = $entry.blockSha256 }
+  }
+  return ,$kept
+}
+
+# The shell profiles the current record lists, so a reinstall keeps them for uninstall.
+function Get-RecordedShellProfiles([string] $RecordPath) {
+  try {
+    $item = Get-InstallItem $RecordPath
+    if ($null -eq $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return ,@() }
+    $record = Get-Content -Raw -LiteralPath $RecordPath | ConvertFrom-Json
+    if (($record.version -isnot [long] -and $record.version -isnot [int]) -or $record.version -ne 1) { return ,@() }
+    return ,(ConvertTo-RecordedShellProfiles $record.data.shellProfiles)
+  }
+  catch { return ,@() }
+}
+
+# The install record as compact JSON. Assembled here because Windows PowerShell 5.1's ConvertTo-Json
+# does not write a one-element array as an array, and the record's shellProfiles must be one.
+function ConvertTo-InstallRecordJson([string] $Path, [string] $Sha256, [long] $Size, [string] $Channel, [string] $Platform, $ShellProfiles) {
+  # @() makes a lone profile (hashtable or object) a one-entry list and leaves a list as it is.
+  $entries = @()
+  foreach ($entry in @($ShellProfiles)) {
+    if ($null -eq $entry) { continue }
+    $entries += "{""path"":$(ConvertTo-Json -InputObject $entry.path -Compress),""blockSha256"":$(ConvertTo-Json -InputObject $entry.blockSha256 -Compress)}"
+  }
+  $profiles = $entries -join ","
+  $executable = "{""path"":$(ConvertTo-Json -InputObject $Path -Compress),""sha256"":$(ConvertTo-Json -InputObject $Sha256 -Compress),""size"":$Size,""channel"":$(ConvertTo-Json -InputObject $Channel -Compress),""platform"":$(ConvertTo-Json -InputObject $Platform -Compress)}"
+  return "{""version"":1,""data"":{""executable"":$executable,""shellProfiles"":[$profiles]}}"
+}
+
 function Basename-FromUrl([string] $Url) {
   $path = $Url.Split("?")[0]
   if ($path.StartsWith("file://", [StringComparison]::OrdinalIgnoreCase)) { $path = ([Uri] $path).LocalPath }
@@ -272,22 +315,16 @@ try {
 
   New-Item -ItemType Directory -Path $installDir -Force | Out-Null
   Copy-Item -LiteralPath $binary -Destination $binaryStage
-  $record = [ordered]@{
-    version = 1
-    data = [ordered]@{
-      executable = [ordered]@{
-        path = $installedPath
-        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $binaryStage).Hash.ToLowerInvariant()
-        size = (Get-Item -LiteralPath $binaryStage -Force).Length
-        channel = $channel
-        platform = $platform
-      }
-      shellProfiles = @()
-    }
-  }
+  $record = ConvertTo-InstallRecordJson `
+    -Path $installedPath `
+    -Sha256 (Get-FileHash -Algorithm SHA256 -LiteralPath $binaryStage).Hash.ToLowerInvariant() `
+    -Size (Get-Item -LiteralPath $binaryStage -Force).Length `
+    -Channel $channel `
+    -Platform $platform `
+    -ShellProfiles (Get-RecordedShellProfiles $recordPath)
   Move-Item -LiteralPath $binaryStage -Destination $installedPath -Force
   New-Item -ItemType Directory -Path (Split-Path -Parent $recordPath) -Force | Out-Null
-  [IO.File]::WriteAllText($recordStage, ($record | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
+  [IO.File]::WriteAllText($recordStage, $record, (New-Object Text.UTF8Encoding $false))
   Move-Item -LiteralPath $recordStage -Destination $recordPath -Force
 
   Write-Output "channel: $channel"

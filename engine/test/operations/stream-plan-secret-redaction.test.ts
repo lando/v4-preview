@@ -26,7 +26,11 @@ import {
   type RuntimeProviderShape,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
 
 import { execApp } from "../../src/operations/exec.ts";
@@ -47,8 +51,7 @@ const metadata = {
   source: "stream-plan-secret-redaction.test",
   runtime: 4 as const,
 };
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("stream-plan-secret-redaction"),
   name: "stream-plan-secret-redaction",
   slug: "stream-plan-secret-redaction",
@@ -73,12 +76,7 @@ const plan: CurrentExecutableAppPlan = {
       },
     ],
   ]),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const provider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
   readAppEnvironment: () => Effect.succeed([Redacted.make(password), Redacted.make(slashPassword)]),

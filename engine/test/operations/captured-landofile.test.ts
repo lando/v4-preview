@@ -18,7 +18,12 @@ import {
   LandofileService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { execApp } from "../../src/operations/exec.ts";
@@ -39,8 +44,7 @@ const fixture = (
   };
   const name = ServiceName.make("web");
   const providerId = ProviderId.make("test");
-  const plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("captured"),
     name: "captured",
     slug: "captured",
@@ -48,7 +52,7 @@ const fixture = (
     provider: providerId,
     primaryService: name,
     services: {
-      [name]: {
+      [name]: makeServicePlanFixture({
         name,
         type: "node",
         provider: providerId,
@@ -61,14 +65,9 @@ const fixture = (
         hostAliases: [],
         metadata,
         extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   let loads = 0;
   let live: LandofileShape = {
     name: "captured",

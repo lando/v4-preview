@@ -4,7 +4,7 @@ import { makeTestDownloader } from "@lando/engine/testing/downloader";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { type LandoPluginContext, definePlugin } from "@lando/sdk/plugins";
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, appliedPlanRecord } from "@lando/sdk/schema";
 import { AppPlanSanitizer, ContainerHelperAssets, Downloader, PathsService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -88,7 +88,10 @@ describe("provider-lando plugin descriptor", () => {
         ContainerHelperAssets,
         ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
       ),
-      Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+      Layer.succeed(
+        AppPlanSanitizer,
+        AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+      ),
     );
     const runtimeProvider = plugin.runtimeProviders?.values().next().value;
     if (runtimeProvider === undefined) throw new Error("expected provider-lando runtime contribution");

@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 import { ServiceExecError, ServiceNotFoundError, ServiceStartError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppliedAppPlan,
   type LandofileEvents,
   PortNumber,
   ServiceName,
   type ServiceRunStatus,
   type ToolingTaskShape,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type ServiceRuntimeInfo, ShellRunner } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
@@ -25,15 +28,15 @@ const appserver = ServiceName.make("appserver");
 const cache = ServiceName.make("cache");
 const worker = ServiceName.make("worker");
 const dependency = { service: cache, condition: "service_started", required: true } as const;
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   primaryService: appserver,
   services: {
-    [appserver]: { ...web, name: appserver, dependsOn: [dependency] },
-    [cache]: { ...web, name: cache },
-    [worker]: { ...web, name: worker, dependsOn: [dependency] },
+    [appserver]: makeServicePlanFixture({ ...web, name: appserver, dependsOn: [dependency] }),
+    [cache]: makeServicePlanFixture({ ...web, name: cache }),
+    [worker]: makeServicePlanFixture({ ...web, name: worker, dependsOn: [dependency] }),
   },
-};
+});
 const app = { kind: "user", id: appPlan.id, root: appPlan.root } as const;
 const providerFailure = {
   providerId: appPlan.provider,
@@ -51,11 +54,11 @@ const fixture = (
 ) => {
   const observed = new Map<ServiceName, ServiceRunStatus>();
   const parked = new Set<ServiceName>(initiallyParked);
-  const appliedPlans: AppPlan[] = [];
+  const appliedPlans: AppliedAppPlan[] = [];
   if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
   const applied: string[][] = [];
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
-  let record: AppPlan | undefined;
+  let record: AppliedAppPlan | undefined;
   const fixture = makeHarness({
     plannedApp: appPlan,
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => (id === appPlan.id ? record : undefined)),
@@ -97,7 +100,7 @@ const fixture = (
     onApply: (selected, options) =>
       Effect.sync(() => {
         applied.push(Object.keys(selected.services).sort());
-        appliedPlans.push(selected);
+        appliedPlans.push(appliedPlanRecord(selected));
       }).pipe(
         Effect.andThen(
           startFailure === undefined || startFailure === "command-exits"
@@ -112,7 +115,7 @@ const fixture = (
                   if (held === true) parked.add(name);
                   else parked.delete(name);
                 }
-                record = options?.recordedPlan ?? selected;
+                record = options?.recordedPlan ?? appliedPlanRecord(selected);
               })
             : Effect.fail(startFailure),
         ),
@@ -142,11 +145,17 @@ const fixture = (
   return { applied, appliedPlans, executed, observed, layer, events: fixture.events };
 };
 
-const run = (f: ReturnType<typeof fixture>, task: ToolingTaskShape = body, events?: LandofileEvents) =>
+const run = (
+  f: ReturnType<typeof fixture>,
+  task: ToolingTaskShape = body,
+  events?: LandofileEvents,
+  tooling: Readonly<Record<string, ToolingTaskShape>> = {},
+) =>
   Effect.runPromise(
-    compileTestLandofile({ name: appPlan.name, tooling: { install: task } }, appPlan.root).pipe(
+    compileTestLandofile({ name: appPlan.name, tooling: { ...tooling, install: task } }, appPlan.root).pipe(
       Effect.flatMap((landofile) => {
-        const plan = events === undefined ? appPlan : withProjectEvents(appPlan, events);
+        const withEvents = events === undefined ? appPlan : withProjectEvents(appPlan, events);
+        const plan = attachEffectiveTooling(withEvents, { ...tooling, install: task });
         return runTooling({ name: "install" }, { plan, root: plan.root, app, landofile });
       }),
       Effect.updateService(ShellRunner, (shell) => ({
@@ -227,16 +236,78 @@ test("host tooling runs without starting an app service", async () => {
   expect(f.executed).toEqual([]);
 });
 
-test("a tooling pre-event runs without starting the idle body target", async () => {
+test("a pre-task step starts its idle target, and the body reuses it", async () => {
   const f = fixture("exited");
   const result = await run(f, body, { "pre-install": [{ service: appserver, cmd: "check" }] });
   expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "LandofileEventStepFailedError", event: "pre-install" },
+    _tag: "Success",
+    success: { exitCode: 0, service: "appserver", started: ["cache", "appserver"] },
   });
-  expect(f.applied).toEqual([]);
-  expect(f.executed).toEqual([{ service: "appserver" }]);
+  expect(f.applied).toEqual([["appserver", "cache"]]);
+  expect(f.executed.map(({ service }) => service)).toEqual(["appserver", "appserver"]);
 });
+
+test("a post-task step starts its idle target after a host body and reports it as started", async () => {
+  const f = fixture("exited");
+  const result = await run(
+    f,
+    { service: ":host", cmd: "printf host" },
+    {
+      "post-install": [{ service: worker, cmd: "warm" }],
+    },
+  );
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { exitCode: 0, service: ":host", started: ["cache", "worker"] },
+  });
+  expect(f.applied).toEqual([["cache", "worker"]]);
+  expect(f.observed.get(appserver)).toBe("exited");
+  expect(f.executed).toEqual([{ service: "worker" }]);
+});
+
+test("a post-task task step starts the idle target of the task it reuses", async () => {
+  const f = fixture("running");
+  const result = await run(
+    f,
+    body,
+    { "post-install": [{ task: "warm" }] },
+    { warm: { service: worker, cmd: "warm" } },
+  );
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0, started: ["cache", "worker"] } });
+  expect(f.applied).toEqual([["cache", "worker"]]);
+  expect(f.executed.map(({ service }) => service)).toEqual(["appserver", "worker"]);
+});
+
+test("a bare pre-task step starts the task's service, and a failed start fails the step before the body", async () => {
+  const f = fixture(
+    "exited",
+    new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
+  );
+  const result = await run(f, body, { "pre-install": ["check"] });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "LandofileEventStepFailedError", event: "pre-install", service: "appserver" },
+  });
+  expect(f.applied).toEqual([["appserver", "cache"]]);
+  expect(f.executed).toEqual([]);
+});
+
+test.each([
+  ["a fixed", { service: worker, cmd: "install" }],
+  ["a flag-selected", { service: ":target", flags: { target: { default: worker } }, cmd: "install" }],
+] as const)(
+  "a bare pre-task step starts %s task service that is down while the primary runs",
+  async (_, task) => {
+    const f = fixture("running");
+    const result = await run(f, task, { "pre-install": ["check"] });
+    expect(result).toMatchObject({
+      _tag: "Success",
+      success: { exitCode: 0, service: "worker", started: ["cache", "worker"] },
+    });
+    expect(f.applied).toEqual([["cache", "worker"]]);
+    expect(f.executed.map(({ service }) => service)).toEqual(["worker", "worker"]);
+  },
+);
 
 test("tooling prepares subsequent targets without starting the first target again", async () => {
   const f = fixture("exited");
@@ -469,8 +540,17 @@ test("a service that cannot be parked keeps the provider's advice", async () => 
 });
 
 /** Runs the Landofile task with a person who answers `answer` to every parked-start question. */
-const runAsking = async (f: ReturnType<typeof fixture>, task: ToolingTaskShape, answer: boolean) => {
+const runAsking = async (
+  f: ReturnType<typeof fixture>,
+  task: ToolingTaskShape,
+  answer: boolean,
+  events?: LandofileEvents,
+) => {
   const questions: string[] = [];
+  const plan =
+    events === undefined
+      ? appPlan
+      : attachEffectiveTooling(withProjectEvents(appPlan, events), { install: task });
   const result = await Effect.runPromise(
     compileTestLandofile({ name: appPlan.name, tooling: { install: task } }, appPlan.root).pipe(
       Effect.flatMap((landofile) =>
@@ -483,7 +563,7 @@ const runAsking = async (f: ReturnType<typeof fixture>, task: ToolingTaskShape, 
                 return answer;
               }),
           },
-          { plan: appPlan, root: appPlan.root, app, landofile },
+          { plan, root: plan.root, app, landofile },
         ),
       ),
       Effect.provide(f.layer),
@@ -539,4 +619,40 @@ test.each([
   expect(questions).toEqual([]);
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceStartError" } });
   expect(f.appliedPlans).toHaveLength(1);
+});
+
+test("a bracket step whose service stops on its own command says to park the service by hand, and nobody is asked", async () => {
+  // Given: no key of the install task decides the pre-install step's mode
+  const f = fixture("exited", exitedOnStart);
+  // When
+  const { result, questions } = await runAsking(f, body, true, {
+    "pre-install": [{ service: appserver, cmd: "check" }],
+  });
+  // Then
+  expect(questions).toEqual([]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileEventStepFailedError",
+      event: "pre-install",
+      remediation: `Fix pre-install step 1, then rerun the lifecycle command. ${parkAdvice("run `lando start -s appserver --park`")}`,
+    },
+  });
+  expect(f.appliedPlans).toHaveLength(1);
+  expect(f.executed).toEqual([]);
+});
+
+test("a bracket task step whose task parks its target reports that service as parked", async () => {
+  const f = fixture("exited");
+  const result = await run(
+    f,
+    { service: ":host", cmd: "printf host" },
+    { "post-install": [{ task: "warm" }] },
+    { warm: { service: worker, cmd: "warm", whenStopped: "park" } },
+  );
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { exitCode: 0, started: ["cache", "worker"], parked: ["worker"] },
+  });
+  expect(f.appliedPlans[0]?.services[worker]?.parked).toBe(true);
 });

@@ -1,4 +1,4 @@
-import type { AppPlan, ProviderCapabilities } from "@lando/sdk/schema";
+import type { AppPlanBase, ProviderCapabilities } from "@lando/sdk/schema";
 
 export const HOST_PROXY_PLAN_EXTENSION_KEY = "@lando/core/host-proxy";
 
@@ -15,7 +15,7 @@ export const hostProxyUnavailableReason =
 export const hostProxyNoTargetReason =
   "Provider declares no host-proxy Linux container target; host-proxy runLando is disabled.";
 
-export const hostProxyPlanExtension = (plan: AppPlan): HostProxyPlanExtension | undefined => {
+export const hostProxyPlanExtension = (plan: AppPlanBase): HostProxyPlanExtension | undefined => {
   const extension = plan.extensions[HOST_PROXY_PLAN_EXTENSION_KEY];
   if (typeof extension !== "object" || extension === null || Array.isArray(extension)) return undefined;
   const runLando = (extension as { readonly runLando?: unknown }).runLando;

@@ -12,19 +12,28 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { BuildOrchestrator } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const lowPortWeb: ServicePlan = {
+const lowPortWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   user: "www-data",
   endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
-};
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
-const lowPortPlan: AppPlan = { ...plan, services: { [web.name]: lowPortWeb, [worker.name]: worker } };
+});
+const worker: ServicePlan = makeServicePlanFixture({
+  ...web,
+  name: ServiceName.make("worker"),
+  endpoints: [],
+});
+const lowPortPlan: AppPlan = makeAppPlanFixture({
+  ...plan,
+  services: { [web.name]: lowPortWeb, [worker.name]: worker },
+  primaryService: plan.primaryService,
+});
 
 const buildFailure = new ArtifactBuildError({
   providerId: "lando",
@@ -115,7 +124,7 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
       join(root, "phpunit.xml"),
       '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
     );
-    const phpPlan: AppPlan = {
+    const phpPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("phpunit-restart"),
       name: "phpunit-restart",
@@ -127,15 +136,16 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
         dataName: "phpunit-restart",
       },
       services: {
-        [ServiceName.make("appserver")]: {
+        [ServiceName.make("appserver")]: makeServicePlanFixture({
           ...web,
           name: ServiceName.make("appserver"),
           type: "php:8.3",
           environment: { DB_CONNECTION: "mysql" },
           endpoints: [],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const warnings = makeCommandWarnings();
     const harness = makeHarness({ plannedApp: phpPlan });
     // When the whole app restarts.

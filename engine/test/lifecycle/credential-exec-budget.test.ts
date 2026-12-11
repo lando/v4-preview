@@ -61,6 +61,8 @@ test("a cold SQL Server start adopts the administrator and creates the database 
     "ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]",
     "CREATE DATABASE [appdb]",
   ]);
+  // One exec per client session: the two refused `lando_admin` proofs read this boot's log inside
+  // their own session instead of adding a following log exec.
   expect(phases()).toEqual({ prepare: 6, lock: 2, writes: 3, verify: 2 });
   // Verification proves the Lando-owned administrator, then logs in fresh as the desired sa.
   expect(verifySessions(state.sessions)).toEqual(["lando_admin@master", "sa@appdb"]);
@@ -94,7 +96,8 @@ test("a login timeout on the read right after a write is retried without repeati
     "ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]",
     "CREATE DATABASE [appdb]",
   ]);
-  // The adoption proof is read twice; the writes run once each.
+  // The adoption proof is read twice and the read after the write once more; each is one session,
+  // so each is one exec, and the writes run once each.
   expect(phases()).toEqual({ prepare: 6, lock: 2, writes: 4, verify: 2 });
   expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
 });

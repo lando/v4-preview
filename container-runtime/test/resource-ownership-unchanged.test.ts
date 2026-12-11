@@ -7,19 +7,15 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { RESOURCE_OWNERSHIP_VERSION, makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 
 const root = AbsolutePath.make("/apps/unchanged");
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("app"),
   name: "app",
   slug: "app",
@@ -27,27 +23,14 @@ const plan: AppPlan = {
   identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
   provider: providerId,
   services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "compose",
       provider: providerId,
       artifact: { kind: "ref", ref: "alpine:3.20" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
   stores: [{ name: "data", kind: "data", scope: "app" }],
-  routes: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 interface Envelope {
   readonly version: number;
@@ -86,10 +69,11 @@ test("preparing an unchanged inventory leaves the stored record untouched", asyn
 
 test("preparing a plan that adds a resource rewrites the inventory", async () => {
   const { store, read } = await prepared();
-  const wider: AppPlan = {
+  const wider: AppPlan = makeAppPlanFixture({
     ...plan,
     stores: [...plan.stores, { name: "cache", kind: "cache", scope: "app" }],
-  };
+    primaryService: plan.primaryService,
+  });
 
   await Effect.runPromise(store.prepare(wider));
 

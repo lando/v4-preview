@@ -4,10 +4,14 @@ import {
   type AppPlan,
   ProviderId,
   type ServicePlan,
-  ServicePlan as ServicePlanSchema,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
-import { Effect, Schema, Stream } from "effect";
+import {
+  type ServicePlanFixtureOverrides,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
+import { DateTime, Effect, Stream } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
@@ -16,43 +20,31 @@ import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 
 export const ctx = { providerId: "podman", remediation: "Retry.", env: {} } as const;
 const providerId = ProviderId.make("podman");
-const metadata = {
-  resolvedAt: "2026-11-01T00:00:00Z",
-  source: "container-runtime/command-supervision-create.test.ts",
-  runtime: 4 as const,
-};
-
-export const servicePlan = (overrides: Readonly<Record<string, unknown>> = {}): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlanSchema)({
-    name: "web",
+export const servicePlan = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan =>
+  makeServicePlanFixture({
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "node:22-alpine" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
+    metadata: {
+      resolvedAt: DateTime.makeUnsafe("2026-11-01T00:00:00Z"),
+      source: "container-runtime/command-supervision-create.test.ts",
+      runtime: 4,
+    },
     extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
     ...overrides,
   });
 
-export const planFor = (service: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("supervision-create"),
-  name: "Supervision Create",
-  slug: "supervision-create",
-  root: AbsolutePath.make("/tmp/supervision-create"),
-  provider: providerId,
-  services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: service.metadata,
-  extensions: {},
-});
+export const planFor = (service: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("supervision-create"),
+    name: "Supervision Create",
+    slug: "supervision-create",
+    root: AbsolutePath.make("/tmp/supervision-create"),
+    provider: providerId,
+    services: { [service.name]: service },
+    metadata: service.metadata,
+    primaryService: undefined,
+  });
 
 export const containerName = (service: ServicePlan) =>
   landoServiceContainerName("supervision-create", service.name);

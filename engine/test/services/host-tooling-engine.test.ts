@@ -18,8 +18,8 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, type Context, DateTime, Effect, Exit, Layer } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, type Context, Effect, Exit, Layer } from "effect";
 
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
 import {
@@ -44,12 +44,6 @@ const runHostScript = (...args: Parameters<typeof runHostScriptEffect>) =>
   runHostScriptEffect(...args).pipe(Effect.provide(hostShellLayer));
 
 const providerId = ProviderId.make("lando");
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-  source: "host-tooling-engine.test",
-  runtime: 4 as const,
-};
 
 const stubCapabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -86,34 +80,19 @@ const stubCapabilities: ProviderCapabilities = {
 };
 
 const web = ServiceName.make("web");
-const baseServicePlan = (): ServicePlan => ({
-  name: web,
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseServicePlan = (): ServicePlan =>
+  makeServicePlanFixture({ name: web, type: "node", provider: providerId });
 
-const makePlan = (): AppPlan => ({
-  id: AppId.make("host-engine-test"),
-  name: "host-engine-test",
-  slug: "host-engine-test",
-  root: AbsolutePath.make("/tmp/host-engine-test"),
-  provider: providerId,
-  services: { [web]: baseServicePlan() },
-  primaryService: web,
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("host-engine-test"),
+    name: "host-engine-test",
+    slug: "host-engine-test",
+    root: AbsolutePath.make("/tmp/host-engine-test"),
+    provider: providerId,
+    services: { [web]: baseServicePlan() },
+    primaryService: web,
+  });
 
 const stubProvider: RuntimeProviderShape = {
   ...TestRuntimeProvider,

@@ -7,6 +7,7 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   GPG_AGENT_SOCKET_NAME,
   type ProviderCapabilities,
@@ -66,7 +67,7 @@ export const validateGpgAgentSocketCapability = (capabilities: Capabilities) =>
       )
     : Effect.succeed(capabilities.agentSocket.delivery);
 
-const gpgAgentWorkerNeeded = (plan: AppPlan, intent: Pick<GpgAgentIntent, "forward">): boolean =>
+const gpgAgentWorkerNeeded = (plan: AppPlanBase, intent: Pick<GpgAgentIntent, "forward">): boolean =>
   intent.forward !== false && gpgAgentEligibleServices(plan).length > 0;
 
 export const startGpgAgentSession = Effect.fnUntraced(function* (
@@ -112,8 +113,12 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
   );
 });
 
+/** Seeds GNUPGHOME from the forwarded keyring and links the agent socket; needs gpg in the image. */
+export const GPG_HOME_SEED_SCRIPT =
+  'set -e; command -v gpg >/dev/null 2>&1 || { echo "lando.gpg-agent needs gpg in the service image" >&2; exit 1; }; mkdir -p -m 700 "$GNUPGHOME"; cp "$LANDO_GPG_KEYRING/pubring.gpg" "$GNUPGHOME/pubring.gpg"; gpg --batch --import-ownertrust "$LANDO_GPG_KEYRING/otrust.txt"; ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent"';
+
 /** Seeds each opted-in service's GNUPGHOME from the mounted public keyring and links the relayed agent socket. */
-const prepareGpgHome = (plan: AppPlan, exec: RuntimeProviderShape["exec"]) =>
+const prepareGpgHome = (plan: AppPlanBase, exec: RuntimeProviderShape["exec"]) =>
   Effect.forEach(
     gpgAgentEligibleServices(plan),
     (service) => {
@@ -131,11 +136,7 @@ const prepareGpgHome = (plan: AppPlan, exec: RuntimeProviderShape["exec"]) =>
           ...(service.user === undefined ? {} : { user: service.user }),
         },
         {
-          command: [
-            "sh",
-            "-c",
-            'set -e; command -v gpg >/dev/null 2>&1 || { echo "lando.gpg-agent needs gpg in the service image" >&2; exit 1; }; mkdir -p -m 700 "$GNUPGHOME"; cp "$LANDO_GPG_KEYRING/pubring.gpg" "$GNUPGHOME/pubring.gpg"; gpg --batch --import-ownertrust "$LANDO_GPG_KEYRING/otrust.txt"; ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent"',
-          ],
+          command: ["sh", "-c", GPG_HOME_SEED_SCRIPT],
           raw: true,
         },
       ).pipe(
@@ -189,7 +190,7 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
 
 /** Retires the recorded GPG agent relay when the whole desired plan no longer needs one. */
 export const retireUnusedGpgAgentWorker = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   app: AppRef,
   intent: Pick<GpgAgentIntent, "forward">,
 ) {
