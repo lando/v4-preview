@@ -76,6 +76,7 @@ const listeners = [
   },
   { serviceType: ruby33ServiceType, framework: "none", port: 3000, variables: ["PORT"] },
   { serviceType: ruby33ServiceType, framework: "rails", port: 3000, variables: ["PORT"] },
+  { serviceType: ruby33ServiceType, framework: "sinatra", port: 4567, variables: ["PORT"] },
   { serviceType: go122ServiceType, framework: "none", port: 8080, variables: ["PORT"] },
   { serviceType: dotnetServiceType, framework: "none", port: 5000, variables: ["ASPNETCORE_HTTP_PORTS"] },
 ] as const;

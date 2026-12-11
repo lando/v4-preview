@@ -122,6 +122,7 @@ describe("stock PHP prerequisite plan", () => {
       },
     ]);
     expect(plan.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app");
   });
 
   test("leaves WordPress PHP settings to the stock baseline instead of a framework ini", async () => {
@@ -138,6 +139,7 @@ describe("stock PHP prerequisite plan", () => {
     {},
     { framework: "joomla" },
     { framework: "wordpress", image: "custom/php:8.2" },
+    { framework: "wordpress", build: { context: "." } },
   ]) {
     test(`omits WP-CLI provisioning when config is ${JSON.stringify(overrides)}`, async () => {
       // Given / When: PHP without stock WordPress provisioning.

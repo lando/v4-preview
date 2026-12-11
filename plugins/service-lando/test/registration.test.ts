@@ -859,6 +859,7 @@ describe("@lando/service-lando registration", () => {
     const forbiddenSelectorEnv = [
       "NODE_ENV",
       "RAILS_ENV",
+      "RACK_ENV",
       "DJANGO_SETTINGS_MODULE",
       "FLASK_APP",
       "APP_ENV",
