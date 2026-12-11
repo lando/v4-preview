@@ -740,7 +740,6 @@ describe("platform build path selection", () => {
     "scripts/build-sdk-declarations.ts",
     "scripts/build-command-registry-manifest.ts",
     "scripts/build-compiled-binary.ts",
-    "scripts/sanitize-compiled-binary.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {

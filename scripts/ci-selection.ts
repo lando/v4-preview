@@ -160,7 +160,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   NATIVE_LOCK_SOURCE.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-command-registry-manifest|build-compiled-binary|sanitize-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-command-registry-manifest|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
 
