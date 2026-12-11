@@ -23,15 +23,15 @@ const desired: AppPlan = makeAppPlanFixture({
   primaryService: plan.primaryService,
 });
 // The applied plan still has the service and store the desired plan dropped.
-const applied: AppPlan = makeAppPlanFixture({
-  ...plan,
+const { events: _events, ...recordedBase } = plan;
+const applied: AppPlan = {
+  ...recordedBase,
   services: { [web.name]: web, [adminer.name]: adminer },
   stores: [
     { name: "alpha-web", scope: "app", kind: "data" },
     { name: "zeta-adminer", scope: "app", kind: "data" },
   ],
-  primaryService: plan.primaryService,
-});
+};
 const target: ResolvedAppTarget = {
   plan: desired,
   root: desired.root,

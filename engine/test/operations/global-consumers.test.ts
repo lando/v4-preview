@@ -5,7 +5,11 @@ import {
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   readGlobalConsumerImpact,
@@ -29,7 +33,7 @@ const app = (
     provider?: string;
   } = {},
 ): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     ...base,
     id: AppId.make(id),
     name: id,

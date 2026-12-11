@@ -12,7 +12,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
@@ -29,7 +29,7 @@ const servicePlan: ServicePlan = makeServicePlanFixture({
   artifact: { kind: "ref", ref: "busybox:1.37" },
 });
 
-const plan: AppPlan = makeAppPlanFixture({
+const plan: AppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Podman Wait App",
   slug: "podman-wait-app",

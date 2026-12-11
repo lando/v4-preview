@@ -13,7 +13,7 @@ import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } f
 import {
   TestRuntimeProvider,
   assertDestroyCommandsPairProviders,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
   printedDestroyCommands,
 } from "@lando/sdk/test";
@@ -29,8 +29,9 @@ const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoi
 
 const at = (name: string, provider: ProviderId = dockerId): AppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-multi-${name}`);
-  return makeAppPlanFixture({
-    ...plan,
+  const { events: _events, ...recordedBase } = plan;
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
     id: AppId.make(name),
     name,
     root,

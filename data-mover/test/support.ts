@@ -8,7 +8,7 @@ import { AbsolutePath, AppId, ProviderId, type VolumeRef, appIdentityKey } from 
 import { RuntimeProvider, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeExecutableAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
@@ -84,7 +84,8 @@ export const layer = dataMoverLayer.pipe(
     Layer.effect(
       RuntimeProviderRegistry,
       Effect.map(RuntimeProvider, (provider) => {
-        const plan = makeExecutableAppPlanFixture({
+        const plan = makeAppliedAppPlanFixture({
+          valueModel: 1,
           id: AppId.make("data-app"),
           name: "Data app",
           slug: "data-app",

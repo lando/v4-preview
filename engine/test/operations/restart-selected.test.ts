@@ -382,11 +382,11 @@ describe("selected service restart", () => {
     };
     const plannedApp = withAcceleratedBind(twoServicePlan(), redis.name, mount);
     const previous = withAcceleratedBind(twoServicePlan(), redis.name, mount);
-    const applied: AppPlan = makeAppPlanFixture({
-      ...previous,
+    const { events: _events, ...recordedPrevious } = previous;
+    const applied: AppPlan = {
+      ...recordedPrevious,
       fileSync: previous.fileSync.map((entry) => ({ ...entry, engineId: "other-engine" })),
-      primaryService: previous.primaryService,
-    });
+    };
     const selected = runSelected(plannedApp, {
       services: [redis.name],
       resolveAppliedPlan: () => Effect.succeed(applied),

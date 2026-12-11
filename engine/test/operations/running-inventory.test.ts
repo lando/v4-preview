@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -120,7 +120,7 @@ const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo 
 
 const appliedApp = (provider: string): AppPlan => {
   const appRoot = AbsolutePath.make("/running/app");
-  return makeAppPlanFixture({
+  return makeAppliedAppPlanFixture({
     id: AppId.make("app"),
     name: "app",
     slug: "app",

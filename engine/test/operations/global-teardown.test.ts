@@ -24,7 +24,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -39,7 +39,7 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("global");
 const planAt = (root: AbsolutePath): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: appId,
     name: "global",
     slug: "global",

@@ -17,6 +17,7 @@ import {
   TestRouterService,
   TestRuntimeProvider,
   makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
 } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -209,9 +210,10 @@ describe("selected service start route URLs", () => {
   const publicUrl = {
     PUBLIC_URL: { _tag: "RouteText" as const, parts: [{ service: web.name, encoding: "raw" as const }] },
   };
+  const { events: _events, ...recordedBase } = plan;
   const appliedApp = (consumer: ServicePlan = redis): AppPlan =>
-    makeAppPlanFixture({
-      ...plan,
+    makeAppliedAppPlanFixture({
+      ...recordedBase,
       routes: [route],
       services: {
         [web.name]: makeServicePlanFixture({ ...web, routes: [{ index: 0 }] }),

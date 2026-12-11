@@ -41,7 +41,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -174,8 +174,8 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string): AppPlan =>
-  makeAppPlanFixture({
+const planAt = (root: string) =>
+  makeAppliedAppPlanFixture({
     id: AppId.make("applied-teardown"),
     name: "applied-teardown",
     slug: "applied-teardown",
@@ -590,7 +590,7 @@ describe("applied-state teardown", () => {
     await withTempRoot(async (root) => {
       // Given stop removes nothing, so another provider's ownership records cannot matter
       const base = planAt(root);
-      const appliedPlan = makeAppPlanFixture({
+      const appliedPlan = makeAppliedAppPlanFixture({
         ...base,
         services: { [web.name]: web },
         primaryService: base.primaryService,
@@ -703,30 +703,24 @@ describe("applied-state teardown", () => {
     ],
     [
       "canonical-root",
-      (plan: AppPlan): AppPlan =>
-        makeAppPlanFixture({
-          ...plan,
-          identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
-          primaryService: plan.primaryService,
-        }),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
+      }),
     ],
     [
       "provider",
-      (plan: AppPlan): AppPlan =>
-        makeAppPlanFixture({
-          ...plan,
-          provider: ProviderId.make("docker"),
-          primaryService: plan.primaryService,
-        }),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        provider: ProviderId.make("docker"),
+      }),
     ],
     [
       "owner-key",
-      (plan: AppPlan): AppPlan =>
-        makeAppPlanFixture({
-          ...plan,
-          identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
-          primaryService: plan.primaryService,
-        }),
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        identity: { appRoot: plan.root, ownerKey: ownerKey("/somewhere/else") },
+      }),
     ],
   ] as const)("destroy at a missing root rejects mismatched %s before mutation", async (detail, mutate) => {
     await withTempRoot(async (parent) => {
@@ -1476,8 +1470,8 @@ describe("Landofile events on applied-state teardown", () => {
     Effect.Error<ReturnType<typeof stopApp>> | Effect.Error<ReturnType<typeof destroyApp>>,
     Effect.Services<ReturnType<typeof stopApp>> | Effect.Services<ReturnType<typeof destroyApp>>
   > => (operation === "stop" ? stopApp() : destroyApp());
-  const withWeb = (plan: AppPlan): AppPlan =>
-    makeAppPlanFixture({
+  const withWeb = (plan: ReturnType<typeof planAt>): AppPlan =>
+    makeAppliedAppPlanFixture({
       ...plan,
       services: { [web.name]: makeServicePlanFixture({ ...web }) },
       primaryService: plan.primaryService,
@@ -1488,8 +1482,7 @@ describe("Landofile events on applied-state teardown", () => {
     async (operation) => {
       const executed: string[] = [];
       await withTempRoot(async (root) => {
-        const { events: _events, ...record } = withWeb(planAt(root));
-        const appliedPlan: AppPlan = record;
+        const appliedPlan = withWeb(planAt(root));
         const desiredPlan = await compileAuthoredEventPlan(
           attachEffectiveTooling(appliedPlan, { cleanup: { cmd: "echo {{ vars.value }}" } }),
           {
@@ -1566,8 +1559,8 @@ describe("Landofile events on applied-state teardown", () => {
           target: PortablePath.make(`/${store}`),
           readOnly: false,
         });
-        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan =>
-          makeAppPlanFixture({
+        const withVolumes = (plan: ReturnType<typeof planAt>, stores: ReadonlyArray<string>): AppPlan =>
+          makeAppliedAppPlanFixture({
             ...plan,
             stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
             services: { [web.name]: makeServicePlanFixture({ ...web, mounts: stores.map(volume) }) },

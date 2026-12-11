@@ -7,7 +7,7 @@ import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
@@ -21,10 +21,10 @@ test("selected global stop retries failed route cleanup after its container was 
   // Given applied routes and containers, with the first route publication failing after removal.
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-stop-route-retry-"));
   try {
-    const base = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
+    const { events: _events, ...base } = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
-    const plan: AppPlan = makeAppPlanFixture({
+    const plan: AppPlan = makeAppliedAppPlanFixture({
       ...base,
       services: {
         ...base.services,
@@ -131,11 +131,11 @@ test("selected global stop without a selectable router stops the service and war
   // Given: a routed global app and a router that cannot be selected.
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-stop-unavailable-router-"));
   try {
-    const base = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
+    const { events: _events, ...base } = globalPlanAt(AbsolutePath.make(join(dataRoot, "global")));
     const [service] = Object.values(base.services);
     if (service === undefined) throw new Error("fixture requires an applied service");
     const names = ["ssh-agent", "sibling"];
-    const plan: AppPlan = makeAppPlanFixture({
+    const plan: AppPlan = makeAppliedAppPlanFixture({
       ...base,
       services: {
         ...base.services,

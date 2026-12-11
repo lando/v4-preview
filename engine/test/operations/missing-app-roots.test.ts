@@ -17,7 +17,7 @@ import {
   type ProviderRuntimeSnapshot,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { type Context, Effect } from "effect";
 import { findMissingAppRoots, scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -27,7 +27,7 @@ const dataRoot = "/missing/test-data-root";
 const labelsHere = { [LANDO_DATA_ROOT_LABEL]: dataRoot };
 const app = AppId.make("app");
 const providerId = ProviderId.make("lando");
-const plan: AppPlan = makeAppPlanFixture({
+const plan = makeAppliedAppPlanFixture({
   id: app,
   name: "app",
   slug: "app",
@@ -38,7 +38,7 @@ const plan: AppPlan = makeAppPlanFixture({
 });
 /** A plan recorded at `at`, the way every current build records it. */
 const planAt = (at: string): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     ...plan,
     root: AbsolutePath.make(at),
     identity: { appRoot: AbsolutePath.make(at), ownerKey: "owner" },

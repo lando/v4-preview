@@ -20,7 +20,11 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
@@ -36,8 +40,9 @@ import { makeHarness, plan } from "./start-progress-topology-support.ts";
 const providerId = ProviderId.make("lando");
 const at = (name: string): AppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-${name}`);
-  return makeAppPlanFixture({
-    ...plan,
+  const { events: _events, ...recordedBase } = plan;
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
     id: AppId.make(name),
     name,
     root,

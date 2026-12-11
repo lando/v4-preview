@@ -8,7 +8,11 @@ import { AbsolutePath, AppId, type AppPlan, type BringDownOutcome, ProviderId } 
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import type { BringDownOptions } from "@lando/sdk/services";
-import { TestRouterService, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
 const providerId = ProviderId.make(TestRuntimeProvider.id);
@@ -16,7 +20,7 @@ const providerId = ProviderId.make(TestRuntimeProvider.id);
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
 const appliedPlanAt = (root: string): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make("library-applied-teardown"),
     name: "library-applied-teardown",
     slug: "library-applied-teardown",

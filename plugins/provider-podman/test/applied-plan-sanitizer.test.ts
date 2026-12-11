@@ -27,7 +27,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { loadAppliedPlanStrict } from "../src/applied-state.ts";
@@ -71,7 +71,8 @@ const toolingSite = {
   expression: "{{ vars.value }}",
   captures: {},
 };
-const { events: _events, ...basePlan }: AppPlan = makeExecutableAppPlanFixture({
+const basePlan: AppPlan = makeAppliedAppPlanFixture({
+  valueModel: 1,
   id: appId,
   name: "Overlay App",
   slug: "overlay-app",

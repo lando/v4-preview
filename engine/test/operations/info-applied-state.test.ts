@@ -12,6 +12,7 @@ import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/s
 import {
   TestRuntimeProvider,
   makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -96,7 +97,8 @@ describe("info applied-state observation", () => {
   });
 
   test("omits the issue when the targeted strict read returns the applied plan", async () => {
-    const applied = demoPlan();
+    const { events: _events, ...recorded } = demoPlan();
+    const applied = makeAppliedAppPlanFixture(recorded);
     const result = await runInfo(baseRegistry({ readAppliedPlanStrict: () => Effect.succeed(applied) }));
     expect(result).not.toHaveProperty("appliedStateIssue");
   });

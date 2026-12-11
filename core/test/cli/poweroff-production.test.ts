@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { AppliedOrphanGroup, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeAppPlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { poweroffSpec } from "../../src/cli/command-specs/apps/poweroff";
 import {
@@ -27,7 +27,7 @@ import { makePoweroffFixture } from "./poweroff-support";
 const providerId = ProviderId.make("lando");
 
 const planAt = (root: string): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make("poweroff-app"),
     name: "poweroff-app",
     slug: "poweroff-app",

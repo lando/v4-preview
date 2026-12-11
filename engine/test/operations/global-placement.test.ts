@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import {
   globalCreateProviderId,
@@ -19,7 +19,7 @@ import { globalPolicyFixture } from "./global-policy-fixture.ts";
 
 const root = AbsolutePath.make("/tmp/global-placement/global");
 const plan = (provider: string): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make("global"),
     name: "global",
     slug: "global",

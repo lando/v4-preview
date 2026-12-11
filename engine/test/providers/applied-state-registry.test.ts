@@ -28,7 +28,7 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -44,7 +44,7 @@ import { identityPlan, identityPlanner, identityTarget } from "../operations/dat
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
 
 const root = AbsolutePath.make("/tmp/applied-state-registry/app");
-const plan: AppPlan = makeAppPlanFixture({
+const plan: AppPlan = makeAppliedAppPlanFixture({
   id: AppId.make("applied-owner"),
   name: "applied-owner",
   slug: "applied-owner",

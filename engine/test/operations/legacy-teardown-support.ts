@@ -1,5 +1,5 @@
 import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   resolveAppliedPlanEvidence,
@@ -7,8 +7,9 @@ import {
 } from "../../src/providers/applied-state-resolution.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-export const current: AppPlan = makeAppPlanFixture({
-  ...plan,
+const { events: _events, ...recordedBase } = plan;
+export const current: AppPlan = makeAppliedAppPlanFixture({
+  ...recordedBase,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
   primaryService: plan.primaryService,
 });

@@ -244,12 +244,12 @@ test("selected rebuild refuses a new accelerated session before stopping", async
     mountKey: "app-mount",
     excludes: [],
   });
-  const applied: AppPlan = makeAppPlanFixture({
-    ...accelerated,
+  const { events: _events, ...recordedAccelerated } = accelerated;
+  const applied: AppPlan = {
+    ...recordedAccelerated,
     fileSync: [],
     services: plannedApp.services,
-    primaryService: accelerated.primaryService,
-  });
+  };
   const stopped: string[] = [];
   const harness = makeHarness({
     plannedApp: accelerated,

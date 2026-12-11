@@ -16,12 +16,16 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, type Result } from "effect";
 import { switchGlobalProviderForSetup } from "../../src/operations/setup-provider-switch.ts";
 
-const planAt = (root: AbsolutePath, id: string): AppPlan =>
-  makeAppPlanFixture({
+const planAt = (root: AbsolutePath, id: string) =>
+  makeAppliedAppPlanFixture({
     id: AppId.make(id),
     root,
     name: id,
@@ -58,7 +62,7 @@ const withSwitch = async (
     await writeFile(routeFile, "retained dynamic configuration");
     const global = planAt(root, "global");
     const baseUser = planAt(AbsolutePath.make(join(dataRoot, "user")), "user-app");
-    const user: AppPlan = makeAppPlanFixture({
+    const user: AppPlan = makeAppliedAppPlanFixture({
       ...baseUser,
       ...(input.scratch ? { extensions: { "@lando/core/scratch": { id: baseUser.id } } } : {}),
       routes:

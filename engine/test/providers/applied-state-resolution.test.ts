@@ -14,7 +14,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { ListFilter, RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Result } from "effect";
 
 import {
@@ -616,7 +616,7 @@ const unavailable = (providerId: string, operation: string) =>
   });
 
 const planFor = (providerId: string): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: AppId.make("supplier-mismatch"),
     name: "supplier-mismatch",
     slug: "supplier-mismatch",

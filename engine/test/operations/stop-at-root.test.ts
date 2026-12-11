@@ -41,7 +41,7 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -69,8 +69,8 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
-const planAt = (root: string, provider = providerId): AppPlan =>
-  makeAppPlanFixture({
+const planAt = (root: string, provider = providerId) =>
+  makeAppliedAppPlanFixture({
     id: AppId.make("stop-at-root"),
     name: "stop-at-root",
     slug: "stop-at-root",
@@ -334,7 +334,7 @@ describe("stopAppAtRoot", () => {
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
       const base = planAt(root);
-      const applied = makeAppPlanFixture({
+      const applied = makeAppliedAppPlanFixture({
         ...base,
         services: { [web.name]: web },
         primaryService: base.primaryService,

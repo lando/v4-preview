@@ -38,11 +38,11 @@ const realized = serviceWithArtifact(declared, {
   digest: "sha256:built-fixture",
   origin: "build",
 });
-const applied: AppPlan = makeAppPlanFixture({
-  ...desired,
+const { events: _events, ...recordedDesired } = desired;
+const applied: AppPlan = {
+  ...recordedDesired,
   services: { ...desired.services, [web.name]: realized },
-  primaryService: desired.primaryService,
-});
+};
 
 const runRestart = (
   options: {

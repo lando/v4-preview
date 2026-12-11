@@ -63,7 +63,8 @@ const recording = (base: RuntimeProviderShape) => {
 };
 
 const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) => {
-  const recorded = { ...plan, engineIdentity: identity("first") };
+  const { events: _events, ...recordedPlan } = plan;
+  const recorded = { ...recordedPlan, engineIdentity: identity("first") };
   const { provider, calls } = recording(selected ?? testProvider(current));
   const harness = makeHarness({
     plannedApp: plan,

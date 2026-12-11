@@ -16,7 +16,11 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { ConfigService, PathsService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Exit, Layer, Schema } from "effect";
 import { listServices } from "../../src/cli/commands/list.ts";
@@ -33,7 +37,7 @@ const web: ServicePlan = makeServicePlanFixture({
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "http" }],
 });
 
-const plan: AppPlan = makeAppPlanFixture({
+const plan: AppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "us586-verify-lando",
   slug: "us586-verify-lando",

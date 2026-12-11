@@ -9,7 +9,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ProviderRuntimeSnapshot } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
 
 const dataRoot = AbsolutePath.make("/data/local");
@@ -28,7 +28,7 @@ const webPlan: ServicePlan = makeServicePlanFixture({
 });
 
 const basePlan = (): AppPlan =>
-  makeAppPlanFixture({
+  makeAppliedAppPlanFixture({
     id: app,
     name: "demo",
     slug: "demo",

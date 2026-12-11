@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import * as AppPlanSanitizerLayer from "../../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
 import {
@@ -99,7 +99,7 @@ test("sanitizer strips ssh-agent overlay", async () => {
     provider: ProviderId.make("lando"),
     extensions: { "@lando/core/ssh-agent": { mode: "host" } },
   });
-  const { events: _events, ...plan } = makeAppPlanFixture({
+  const plan = makeAppliedAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
@@ -137,7 +137,7 @@ test("sanitizer strips gpg-agent overlay", async () => {
     environment: { KEEP_ME: "yes" },
     extensions: { "@lando/core/gpg-agent": { forward: true } },
   });
-  const { events: _events, ...plan } = makeAppPlanFixture({
+  const plan = makeAppliedAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
@@ -180,7 +180,7 @@ test("sanitizer strips resolved debugger host back to the gateway sentinel", asy
       { hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET },
     ],
   });
-  const { events: _events, ...plan } = makeAppPlanFixture({
+  const plan = makeAppliedAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
