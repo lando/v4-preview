@@ -8,6 +8,7 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Exit } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
@@ -18,38 +19,26 @@ const providerId = ProviderId.make("docker");
 const appId = AppId.make("lifecycle-dialect-app");
 const serviceName = ServiceName.make("web");
 const ctx = { providerId: "docker", remediation: "Repair Docker and retry.", env: {} } as const;
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "generic",
   provider: providerId,
   artifact: { kind: "ref", ref: "example/web:latest" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-09-20T00:00:00Z"),
     source: "container-runtime/lifecycle-dialect.test.ts",
     runtime: 4,
   },
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Lifecycle Dialect App",
   slug: "lifecycle-dialect-app",
   root: AbsolutePath.make("/tmp/lifecycle-dialect-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: service.metadata,
-  extensions: {},
-};
+});
 
 const makeBringUpApi = (
   createResponses: ReadonlyArray<EngineHttpResponse> = [{ status: 201, body: "{}" }],
@@ -255,7 +244,7 @@ describe("lifecycle dialect", () => {
   for (const dialect of [dockerLifecycleDialect, libpodLifecycleDialect]) {
     test(`${dialect.engine} uses explicit shared-only membership without a later connect`, async () => {
       // Given
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("not-a-magic-id"),
         name: "global",
@@ -266,7 +255,8 @@ describe("lifecycle dialect", () => {
           sharedCrossAppNetwork: true,
           perAppBridge: false,
         }),
-      };
+        primaryService: plan.primaryService,
+      });
       const fake = makeBringUpApi();
 
       // When
@@ -344,7 +334,7 @@ describe("lifecycle dialect", () => {
   });
 
   test("reattaches a global container on later Docker bring-ups without connecting redundantly on creation", async () => {
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       slug: "global",
@@ -354,7 +344,8 @@ describe("lifecycle dialect", () => {
         sharedCrossAppNetwork: true,
         perAppBridge: false,
       }),
-    };
+      primaryService: plan.primaryService,
+    });
     const fake = makeBringUpApi(undefined, { plan: globalPlan });
     const options = { api: fake.api, ctx, dialect: dockerLifecycleDialect };
 
@@ -405,12 +396,16 @@ describe("lifecycle dialect", () => {
     // Given Docker reports the built image missing at create time.
     const fake = makeBringUpApi([{ status: 404, body: '{"message":"No such image: lando-build-web"}' }]);
     const forces: boolean[] = [];
-    const builtPlan: AppPlan = {
+    const builtPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [serviceName]: { ...service, artifact: { kind: "ref", ref: "lando-build-web", origin: "build" } },
+        [serviceName]: makeServicePlanFixture({
+          ...service,
+          artifact: { kind: "ref", ref: "lando-build-web", origin: "build" },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     // When
     const error = await Effect.runPromise(
@@ -437,10 +432,10 @@ describe("lifecycle dialect", () => {
   test("does not ensure or pull-pin a build-only service", async () => {
     const fake = makeBringUpApi();
     const calls: string[] = [];
-    const buildPlan: AppPlan = {
+    const buildPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           artifact: {
             kind: "build",
@@ -448,9 +443,10 @@ describe("lifecycle dialect", () => {
             specInline: "FROM scratch",
           },
           extensions: { compose: { build: { platforms: ["linux/amd64"] } } },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     const exit = await Effect.runPromiseExit(
       bringUp(buildPlan, {

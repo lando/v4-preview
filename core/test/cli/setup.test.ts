@@ -58,6 +58,7 @@ import {
 import { type CaSetupOptions, FileSystem, type HostChangeProposal, PathsService } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,
+  makeAppPlanFixture,
   makeTestCertificateAuthority,
   makeTestPrivilegeService,
   makeTestRouterService,
@@ -66,7 +67,7 @@ import {
   testCaPem,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -1503,7 +1504,7 @@ describe("meta:setup command", () => {
     async (source) => {
       const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-command-"));
       const root = AbsolutePath.make(join(userDataRoot, "global"));
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         id: AppId.make("global"),
         name: "global",
         slug: "global",
@@ -1511,18 +1512,14 @@ describe("meta:setup command", () => {
         identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
         provider: ProviderId.make("podman"),
         services: {},
-        routes: [],
-        stores: [],
-        fileSync: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-      };
-      const userPlan: AppPlan = {
+      });
+      const userPlan: AppPlan = makeAppPlanFixture({
         ...globalPlan,
         id: AppId.make("left-behind"),
         root: AbsolutePath.make(join(userDataRoot, "user")),
         identity: { appRoot: AbsolutePath.make(join(userDataRoot, "user")), ownerKey: "user" },
-      };
+        primaryService: globalPlan.primaryService,
+      });
       const calls: string[] = [];
       let globalApplied = true;
       const oldProvider = {

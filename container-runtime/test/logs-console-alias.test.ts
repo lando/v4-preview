@@ -9,7 +9,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { logs } from "../src/podman/logs.ts";
 
@@ -17,40 +18,23 @@ const ctx = { providerId: "podman", remediation: "Run lando setup.", env: {} } a
 const app = AppId.make("console-alias");
 const service = ServiceName.make("web");
 const provider = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const planFor = (logSources: readonly LogSource[]): AppPlan => ({
-  id: app,
-  name: "console-alias",
-  slug: "console-alias",
-  root: AbsolutePath.make("/tmp/console-alias"),
-  provider,
-  metadata,
-  extensions: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  services: {
-    [service]: {
-      name: service,
-      type: "php",
-      provider,
-      artifact: { kind: "ref", ref: "php:8.3" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-      logSources,
+const planFor = (logSources: readonly LogSource[]): AppPlan =>
+  makeAppPlanFixture({
+    id: app,
+    name: "console-alias",
+    slug: "console-alias",
+    root: AbsolutePath.make("/tmp/console-alias"),
+    provider,
+    services: {
+      [service]: makeServicePlanFixture({
+        name: service,
+        type: "php",
+        provider,
+        artifact: { kind: "ref", ref: "php:8.3" },
+        logSources,
+      }),
     },
-  },
-});
+  });
 const alias = (id: string, stream: "stdout" | "stderr", strategy: "console" | "redirect" = "console") =>
   Schema.decodeUnknownSync(LogSource)({
     id,

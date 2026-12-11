@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Fiber, Stream } from "effect";
 
 import { makeGlobalAppService } from "../../src/global-app/service.ts";
@@ -32,10 +32,10 @@ import {
   web,
 } from "./start-progress-topology-support.ts";
 
-const planWithFileSync: AppPlan = {
+const planWithFileSync: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -50,7 +50,7 @@ const planWithFileSync: AppPlan = {
           mountKey: "app-mount",
         },
       ],
-    },
+    }),
   },
   fileSync: [
     {
@@ -66,20 +66,22 @@ const planWithFileSync: AppPlan = {
       },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 describe("start progress topology", () => {
   test("passes resolved service secrets only through transient provider options", async () => {
     // Given
-    const secretPlan: AppPlan = {
+    const secretPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           environment: { PLAIN: "visible", TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" } },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     let applied: { readonly plan: AppPlan; readonly environment: unknown } | undefined;
     const harness = makeHarness({
       plannedApp: secretPlan,
@@ -126,7 +128,7 @@ describe("start progress topology", () => {
   });
 
   test("emits a routes tree only when routes exist and settles it after apply", async () => {
-    const routedPlan: AppPlan = {
+    const routedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       routes: [
         {
@@ -138,7 +140,8 @@ describe("start progress topology", () => {
           backend: { service: web.name, protocol: "http", port: 3000 },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const owned: import("@lando/sdk/services").ServiceRuntimeInfo[] = [];
     const harness = makeHarness({
       plannedApp: routedPlan,
@@ -180,14 +183,17 @@ describe("start progress topology", () => {
       get: (key) => config.load.pipe(Effect.map((value) => value[key])),
     };
     const global = makeGlobalAppService(config, dependencies.fileSystem);
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       name: "global",
       root: globalRoot,
-      services: { [ServiceName.make("test")]: { ...web, name: ServiceName.make("test") } },
+      services: {
+        [ServiceName.make("test")]: makeServicePlanFixture({ ...web, name: ServiceName.make("test") }),
+      },
       routes: [],
-    };
+      primaryService: plan.primaryService,
+    });
     await Effect.runPromise(
       startApp(
         {},

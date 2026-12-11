@@ -29,8 +29,12 @@ import {
   ScratchAppService,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Result } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Result } from "effect";
 import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-record.ts";
 import { PoweroffStopError, poweroff } from "../../src/operations/poweroff.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
@@ -45,24 +49,16 @@ afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
 
-const planAt = (root: string, id = "twin", provider = providerId): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string, id = "twin", provider = providerId): AppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider,
+    services: {},
+  });
 
 const serviceAt = (root: string, app: string, status: ServiceRuntimeInfo["status"]): ServiceRuntimeInfo => ({
   app: AppId.make(app),

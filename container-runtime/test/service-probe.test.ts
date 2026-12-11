@@ -4,21 +4,16 @@ import {
   AppId,
   type AppPlan,
   ContainerUser,
-  ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/service-create-request.ts";
 import { compileServiceProbe } from "../src/service-probe.ts";
 import { type ScheduledStart, runServiceStartSchedule } from "../src/service-start-schedule.ts";
 import { loweringFailure } from "./support/lowering.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "probe",
-  runtime: 4 as const,
-};
 const cheap = {
   kind: "command" as const,
   command: ["bash", "-c", "exit 0"],
@@ -27,36 +22,23 @@ const cheap = {
   retries: 1,
 };
 const target = { port: 27017, transport: "tcp" as const, names: [], primary: false };
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("db"),
   type: "mongodb",
-  provider: ProviderId.make("test"),
   artifact: { kind: "ref", ref: "mongo:7" },
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
   endpoints: [{ kind: "internal", protocol: "tcp", port: 27017, primary: true, name: "mongo" }],
-  metadata,
   healthcheck: { ...cheap, target },
   readiness: { ...cheap, command: ["strong"], target },
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("probe"),
   name: "probe",
   slug: "demo",
   root: AbsolutePath.make("/tmp/probe"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test.each([{ executionTarget: "host" as const }, { user: ContainerUser.make("1001") }])(
   "rejects lifecycle-only execution on native health rather than silently disabling it",
@@ -117,11 +99,11 @@ test("preserves untargeted custom commands without injecting a target", async ()
 
 test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap health", async (exitCode) => {
   const db = { ...service, readiness: { ...cheap, command: ["strong", String(exitCode)], target } };
-  const api: ServicePlan = {
+  const api: ServicePlan = makeServicePlanFixture({
     ...service,
     name: ServiceName.make("api"),
     dependsOn: [{ service: db.name, condition: "service_healthy", required: true }],
-  };
+  });
   const started: string[] = [];
   const observed: string[][] = [];
   const result = await Effect.runPromise(

@@ -11,7 +11,11 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
 import { observeHostInventory } from "../../src/operations/host-inventory.ts";
@@ -116,7 +120,7 @@ const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo 
 
 const appliedApp = (provider: string): AppPlan => {
   const appRoot = AbsolutePath.make("/running/app");
-  return {
+  return makeAppliedAppPlanFixture({
     id: AppId.make("app"),
     name: "app",
     slug: "app",
@@ -124,12 +128,7 @@ const appliedApp = (provider: string): AppPlan => {
     identity: { appRoot, ownerKey: "owner", dataRoot: AbsolutePath.make("/running/data") },
     provider: ProviderId.make(provider),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  };
+  });
 };
 
 test("an app two providers see on one engine has one target, for the provider that holds its plan", () => {

@@ -27,10 +27,10 @@ import {
   PluginRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { globalCreateProviderId, globalObserveProviderId } from "../../src/global-app/placement.ts";
@@ -53,20 +53,16 @@ export const discardScratchRoots = async () => {
   await Promise.all(scratchRoots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 };
 
-const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: ProviderId.make(provider),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"), source: "test", runtime: 4 },
-});
+const appPlan = (id: string, root: AbsolutePath, provider: TestProvider): AppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: ProviderId.make(provider),
+    services: {},
+  });
 
 type GlobalRecord = { readonly provider: TestProvider; readonly kind: "plan" | "damaged" | "newer" };
 

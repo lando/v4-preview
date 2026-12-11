@@ -2,47 +2,39 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { type TestManagedFileStore, makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { FileNotFoundError, ManagedFileError } from "@lando/sdk/errors";
-import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import { EventService, FileSystem, type LandoEvent, ManagedFileService } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
 import { DOTENV_BLOCK_NOTICE, reconcileDotenvFiles } from "../../src/lifecycle/dotenv-files.ts";
 import { withIncompleteStartNotice } from "../../src/operations/start-incomplete-notice.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 
 const base = "/lando-memfs/app";
-const metadata = { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 } as const;
+const service = (name: string, dotenv?: ServicePlan["dotenv"]): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "php:8.3",
+    provider: ProviderId.make("lando"),
+    ...(dotenv === undefined ? {} : { dotenv }),
+  });
 
-type EncodedServicePlan = Schema.Codec.Encoded<typeof ServicePlan>;
-
-const service = (name: string, dotenv?: ServicePlan["dotenv"]): EncodedServicePlan => ({
-  name: name as ServicePlan["name"],
-  type: "php:8.3",
-  provider: "lando" as ServicePlan["provider"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...(dotenv === undefined ? {} : { dotenv }),
-});
-
-const planWith = (services: Record<string, EncodedServicePlan>): AppPlan =>
-  Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id: "dotenv-demo",
+const planWith = (services: Record<string, ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("dotenv-demo"),
     name: "dotenv-demo",
     slug: "dotenv-demo",
-    root: base,
-    provider: "lando",
+    root: AbsolutePath.make(base),
+    provider: ProviderId.make("lando"),
     services,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
+    primaryService: undefined,
   });
 
 const eventService = (events: Array<LandoEvent>) =>

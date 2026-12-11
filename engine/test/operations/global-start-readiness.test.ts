@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ArtifactBuildError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan } from "@lando/sdk/schema";
 import {
   AbsolutePath,
   PortNumber,
@@ -11,7 +11,11 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { type ApplyOptions, BuildOrchestrator, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Result, Stream } from "effect";
 import { installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
 import { globalRebuild } from "../../src/operations/global-rebuild.ts";
@@ -32,7 +36,7 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
         if (base === undefined || siblingPlan === undefined) throw new TypeError("Missing fixture services");
         const store = "fixture-global-pg";
         const { sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...plain } = base;
-        const dbPlan = {
+        const dbPlan = makeServicePlanFixture({
           ...plain,
           type: "postgres",
           serviceTypeId: "postgres",
@@ -51,12 +55,14 @@ test.each(["unrecorded", "recorded", "retained sharing"] as const)(
               readOnly: false,
             },
           ],
-        } satisfies ServicePlan;
-        const target = {
+        });
+        if (dbPlan.connection === undefined) throw new TypeError("Missing fixture connection");
+        const target = makeExecutableAppPlanFixture({
           ...loaded.plan,
           services: { [db]: dbPlan },
           stores: [{ name: store, kind: "data", scope: "service" }],
-        } satisfies AppPlan;
+          primaryService: loaded.plan.primaryService,
+        });
         const prior =
           placement === "unrecorded"
             ? undefined

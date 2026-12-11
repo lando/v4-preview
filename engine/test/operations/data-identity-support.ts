@@ -1,18 +1,20 @@
 import { AppId, type AppPlan, LoadScopedLandofile, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { AppPlanner, type ProviderRuntimeSnapshot } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { plan } from "./start-progress-topology-support.ts";
 
 export const root = plan.root;
 export const identity = { appRoot: root, ownerKey: appIdentityKey("owner", root) };
-export const identityPlan = (name: string, dataName?: string): AppPlan => ({
-  ...plan,
-  name,
-  id: AppId.make(name),
-  slug: name,
-  identity: { ...identity, ...(dataName === undefined ? {} : { dataName }) },
-});
+export const identityPlan = (name: string, dataName?: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    name,
+    id: AppId.make(name),
+    slug: name,
+    identity: { ...identity, ...(dataName === undefined ? {} : { dataName }) },
+    primaryService: plan.primaryService,
+  });
 export const identityTarget = (plan: AppPlan, withLandofile = true) => ({
   plan,
   root,

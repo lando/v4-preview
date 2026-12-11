@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AppPlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import { startApp } from "../../src/operations/start.ts";
@@ -11,7 +11,7 @@ test("a whole start brings the router's app-network membership up to date", asyn
   // Given an app with an exact route hostname
   const service = Object.values(plan.services)[0];
   if (service === undefined) throw new TypeError("fixture plan has no service");
-  const routed: AppPlan = {
+  const routed: AppPlan = makeAppPlanFixture({
     ...plan,
     routes: [
       {
@@ -22,7 +22,8 @@ test("a whole start brings the router's app-network membership up to date", asyn
         backend: { service: service.name, protocol: "http", port: 80 },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   const calls: string[] = [];
   const harness = makeHarness({ plannedApp: routed });
 

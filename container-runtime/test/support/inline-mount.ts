@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Result, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result, Schema } from "effect";
 import { libpodWaitDialect } from "../../src/dialect.ts";
 import { containerHostConfigFragment } from "../../src/plan.ts";
 import { preparePrivateFileMounts } from "../../src/private-file-mounts.ts";
@@ -33,40 +34,22 @@ export const runInlineMount = async (input: {
     const provider = ProviderId.make("lando");
     const content = "inline fixture: café\nsecond line\n\n";
     const target = PortablePath.make("/inline-config");
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-10-25T00:00:00Z"),
-      source: fixture.name,
-      runtime: 4 as const,
-    };
-    const plan: AppPlan = {
-      valueModel: 1,
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make(fixture.name),
       name: fixture.name,
       slug: fixture.name,
       root: AbsolutePath.make(root),
       provider,
       services: {
-        [name]: {
+        [name]: makeServicePlanFixture({
           name,
           type: "busybox",
           provider,
           artifact: { kind: "ref", ref: NATIVE_INIT_IMAGE },
-          environment: {},
           mounts: [{ type: "inline", target, content, mode: 0o444, readOnly: true }],
-          endpoints: [],
-          routes: [],
-          hostAliases: [],
-          dependsOn: [],
-          extensions: {},
-          metadata,
-        },
+        }),
       },
-      stores: [],
-      routes: [],
-      fileSync: [],
-      extensions: {},
-      metadata,
-    };
+    });
     const prepared = await Effect.runPromise(preparePrivateFileMounts(plan, ctx, root));
     const service = prepared.services[name];
     assert.ok(service);

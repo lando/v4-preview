@@ -361,11 +361,13 @@ The app plan defaults to one primary `web` service, empty events and collections
 
 Every maker checks its result against the plan schema and throws an error that names the invalid field. By default the fixtures carry no image or command, so they don't describe a service a provider can start. `makeAppPlanFixture` also leaves out the executable-plan marker; use `makeExecutableAppPlanFixture` when the code under test requires a plan that is eligible for creation. Keep a hand-written plan when its exact shape is what the test asserts, such as a stored historical plan or a serialization case.
 
+Use `makeAppliedAppPlanFixture` for a provider's recorded plan, which has no `events` field and can carry an `engineIdentity`.
+
 <Scenario id="plan-fixtures">
   <Step name="build-a-two-service-plan">
     <Run
       runtime="library"
-      code={`const { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } = yield* Effect.promise(() => import("@lando/sdk/test"));
+      code={`const { makeAppPlanFixture, makeAppliedAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } = yield* Effect.promise(() => import("@lando/sdk/test"));
 const { ServiceName } = yield* Effect.promise(() => import("@lando/sdk/schema"));
 const web = makeServicePlanFixture();
 const db = makeServicePlanFixture({ name: ServiceName.make("db"), type: "mariadb" });
@@ -377,6 +379,7 @@ expect(plan.valueModel).toBeUndefined();
 expect(makeAppPlanFixture({ services: { [db.name]: db } }).primaryService).toBeUndefined();
 expect(makeAppPlanFixture({ primaryService: undefined }).primaryService).toBeUndefined();
 expect(makeExecutableAppPlanFixture().valueModel).toBe(1);
+expect("events" in makeAppliedAppPlanFixture()).toBe(false);
 expect(() => makeAppPlanFixture({ services: { [web.name]: db } })).toThrow('services key "web" holds service "db"');
 expect(() => makeServicePlanFixture({ type: 42 as unknown as string })).toThrow(/Invalid service plan fixture: .*type/s);`}
       displayCode={`import { ServiceName } from "@lando/sdk/schema";

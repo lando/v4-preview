@@ -25,16 +25,17 @@ const ensureWorker = (options: Parameters<typeof startDetachedHostProxyWorker>[0
 
 test("selected rebuild overlays the running host-proxy session and requests adoption with the full plan", async () => {
   // Given an eligible selected service and a separate unselected service.
-  const selected: AppPlan = {
+  const selected: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-      },
-      [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
+      }),
+      [ServiceName.make("other")]: makeServicePlanFixture({ ...web, name: ServiceName.make("other") }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   const applied: AppPlan[] = [];
   const harness = makeHarness({
     plannedApp: selected,
@@ -102,16 +103,17 @@ test("selected rebuild overlays the running host-proxy session and requests adop
 test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rejected"] as const)(
   "selected rebuild uses authenticated ensure for %s worker",
   async (state) => {
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-        },
-        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
+        }),
+        [ServiceName.make("other")]: makeServicePlanFixture({ ...web, name: ServiceName.make("other") }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const applied: AppPlan[] = [];
     const harness = makeHarness({
       plannedApp: selected,
@@ -319,6 +321,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
   },
 );
 
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as WorkerConfig from "../../src/services/config.ts";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../src/subsystems/host-proxy/worker-records.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";

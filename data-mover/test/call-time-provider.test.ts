@@ -27,7 +27,12 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -68,8 +73,7 @@ describe("BunDataMover.layer call-time provider", () => {
   ])("$scenario", async ({ newer, bound }) => {
     const dir = await mkdtemp(resolve(process.cwd(), ".tmp-volume-owner-"));
     const target = resolve(dir, "output");
-    const plan: AppPlan = {
-      valueModel: 1,
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("new"),
       name: "Renamed app",
       slug: "new",
@@ -77,12 +81,7 @@ describe("BunDataMover.layer call-time provider", () => {
       identity: { appRoot: absolute(dir), ownerKey: "owner", dataName: "old" },
       provider: ProviderId.make("docker"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-      extensions: {},
-    };
+    });
     const receipt = appliedPlanPath(dir, plan.id);
     const provider = RuntimeProvider.of({
       ...TestRuntimeProvider,
@@ -237,7 +236,7 @@ describe("BunDataMover.layer call-time provider", () => {
     async (broken) => {
       const dir = await mkdtemp(resolve(process.cwd(), ".tmp-data-selected-"));
       const target = resolve(dir, "selected.txt");
-      const plan: AppPlan = {
+      const plan: AppPlan = makeAppliedAppPlanFixture({
         valueModel: 1,
         id: broken === "data-id" || broken === "stale-service-id" ? AppId.make("renamed") : app,
         name: "Data app",
@@ -248,12 +247,7 @@ describe("BunDataMover.layer call-time provider", () => {
           : {}),
         provider: ProviderId.make("selected"),
         services: {},
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-        extensions: {},
-      };
+      });
       const selected = RuntimeProvider.of({
         ...TestRuntimeProvider,
         id: "selected",

@@ -9,6 +9,7 @@ import {
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { type ServiceRuntimeInfo, ShellRunner } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
@@ -25,15 +26,15 @@ const appserver = ServiceName.make("appserver");
 const cache = ServiceName.make("cache");
 const worker = ServiceName.make("worker");
 const dependency = { service: cache, condition: "service_started", required: true } as const;
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   primaryService: appserver,
   services: {
-    [appserver]: { ...web, name: appserver, dependsOn: [dependency] },
-    [cache]: { ...web, name: cache },
-    [worker]: { ...web, name: worker, dependsOn: [dependency] },
+    [appserver]: makeServicePlanFixture({ ...web, name: appserver, dependsOn: [dependency] }),
+    [cache]: makeServicePlanFixture({ ...web, name: cache }),
+    [worker]: makeServicePlanFixture({ ...web, name: worker, dependsOn: [dependency] }),
   },
-};
+});
 const app = { kind: "user", id: appPlan.id, root: appPlan.root } as const;
 const providerFailure = {
   providerId: appPlan.provider,

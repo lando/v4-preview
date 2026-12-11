@@ -8,8 +8,9 @@ import { standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, planAppIdentity } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import * as DiskStateStore from "@lando/state-store/service";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import type { SqlCommandDeps } from "../src/command-types.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
@@ -98,7 +99,7 @@ test.skipIf(socket === undefined)(
         redactor,
       });
       const identity = planAppIdentity({ root: AbsolutePath.make(root) });
-      const applied: AppPlan = {
+      const applied: AppPlan = makeAppPlanFixture({
         id: AppId.make("sqlite-borrowed"),
         name: "sqlite-borrowed",
         slug: "sqlite-borrowed",
@@ -106,12 +107,7 @@ test.skipIf(socket === undefined)(
         identity,
         provider: ProviderId.make("docker"),
         services: {},
-        routes: [],
-        stores: [],
-        fileSync: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "fixture", runtime: 4 },
-      };
+      });
       const paths = makeLandoPaths({
         userConfRoot: join(root, "conf"),
         userDataRoot: join(root, "data"),

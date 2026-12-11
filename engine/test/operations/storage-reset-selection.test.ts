@@ -16,6 +16,7 @@ import {
   type VolumeMountPlan,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Result } from "effect";
 import {
   type StorageResetScope,
@@ -28,21 +29,22 @@ import { plan, web } from "./start-progress-topology-support.ts";
 const service = (
   name: string,
   extras: Pick<Partial<ServicePlan>, "dependsOn" | "provenance" | "mounts" | "extensions" | "home"> = {},
-): ServicePlan => ({
-  ...web,
-  name: ServiceName.make(name),
-  endpoints: [],
-  mounts: extras.mounts ?? [],
-  dependsOn: extras.dependsOn ?? [],
-  extensions: extras.extensions ?? {},
-  ...(extras.provenance === undefined ? {} : { provenance: extras.provenance }),
-  ...(extras.home === undefined ? {} : { home: extras.home }),
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    ...web,
+    name: ServiceName.make(name),
+    endpoints: [],
+    mounts: extras.mounts ?? [],
+    dependsOn: extras.dependsOn ?? [],
+    extensions: extras.extensions ?? {},
+    ...(extras.provenance === undefined ? {} : { provenance: extras.provenance }),
+    ...(extras.home === undefined ? {} : { home: extras.home }),
+  });
 
 /** The concrete service plan branch that carries a database connection instead of credentials. */
 const withConnection = (entry: ServicePlan, connection: DatabaseConnection): ServicePlan => {
   const { sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, connection: _connection, ...plain } = entry;
-  return { ...plain, connection };
+  return makeServicePlanFixture({ ...plain, connection });
 };
 const placedAt = (
   store: string,
@@ -92,11 +94,13 @@ const companionOf = (parent: string): Required<Pick<ServicePlan, "provenance" | 
   provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "schedule", from: parent } },
   dependsOn: startedAfter(parent),
 });
-const appPlan = (services: ReadonlyArray<ServicePlan>, stores: ReadonlyArray<DataStorePlan>): AppPlan => ({
-  ...plan,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  stores,
-});
+const appPlan = (services: ReadonlyArray<ServicePlan>, stores: ReadonlyArray<DataStorePlan>): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    stores,
+    primaryService: plan.primaryService,
+  });
 
 // db owns a catalog data volume with a scheduled companion; the cache service owns an unrelated
 // store; web owns a data volume, a persisted home, an exclude shadow, and a subpath mount, and

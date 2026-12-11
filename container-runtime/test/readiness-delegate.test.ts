@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { ServiceExecError } from "@lando/sdk/errors";
-import { AppPlan, type HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Result, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, type AppPlan, type HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -15,38 +16,26 @@ const probe = {
 } as const;
 const ctx = { providerId: "test", remediation: "retry", env: {} };
 const planWith = (readiness: HealthcheckPlan) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "readiness-delegate",
+  makeExecutableAppPlanFixture({
+    id: AppId.make("readiness-delegate"),
     name: "readiness-delegate",
     slug: "readiness-delegate",
-    provider: "test",
-    root: "/tmp/readiness-delegate",
-    valueModel: 1,
+    root: AbsolutePath.make("/tmp/readiness-delegate"),
     services: Object.fromEntries(
       ["db", "web"].map((name) => [
         name,
-        {
-          name,
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
           type: "test",
-          provider: "test",
           artifact: { kind: "ref", ref: "test" },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          hostAliases: [],
-          extensions: {},
-          dependsOn: name === "web" ? [{ service: "db", condition: "service_healthy", required: true }] : [],
+          dependsOn:
+            name === "web"
+              ? [{ service: ServiceName.make("db"), condition: "service_healthy", required: true }]
+              : [],
           ...(name === "db" ? { healthcheck: probe, readiness } : {}),
-          metadata: { source: "test", runtime: 4, resolvedAt: "2026-10-01T00:00:00Z" },
-        },
+        }),
       ]),
     ),
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { source: "test", runtime: 4, resolvedAt: "2026-10-01T00:00:00Z" },
   });
 
 /** db runs and web is stopped, so apply starts web behind its healthy gate. */

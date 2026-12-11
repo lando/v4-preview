@@ -33,9 +33,9 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, DateTime, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
 import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
@@ -156,19 +156,14 @@ const testSpec = (run: LandoCommandSpec["run"]): LandoCommandSpec => ({
   run,
 });
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("nested-event-command"),
-  name: "nested-event-command",
-  slug: "nested-event-command",
-  root: AbsolutePath.make("/workspace/demo"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("nested-event-command"),
+    name: "nested-event-command",
+    slug: "nested-event-command",
+    root: AbsolutePath.make("/workspace/demo"),
+    services: {},
+  });
 
 describe("EventCommandExecutorLayer.layer", () => {
   test.each(["pre-start", "post-start", "post-rebuild"] as const)(

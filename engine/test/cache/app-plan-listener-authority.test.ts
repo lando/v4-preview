@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 
@@ -19,36 +20,14 @@ test("preserves service listener authority through the persisted plan cache code
     keepAlive: true as const,
     variables: ["PORT"] as const,
   };
-  const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "listener-authority", runtime: 4 as const };
-  const plan: AppPlan = {
-    valueModel: 1,
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("listener-authority"),
     name: "Listener Authority",
     slug: "listener-authority",
     root: AbsolutePath.make("/workspace/listener-authority"),
     provider,
-    services: {
-      [name]: {
-        name,
-        type: "mongodb",
-        provider,
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-        listenerAuthority,
-      },
-    },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    services: { [name]: makeServicePlanFixture({ name, type: "mongodb", provider, listenerAuthority }) },
+  });
   const input = { cacheRoot, appName: plan.slug, appRoot: plan.root, key: "listener-authority" };
   try {
     // When the real cache writer and reader serialize the plan to disk and back.

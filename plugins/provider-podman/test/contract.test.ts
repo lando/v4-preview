@@ -21,7 +21,6 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type PlanMetadata,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -31,6 +30,9 @@ import {
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import {
+  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
   runProviderContract,
   runProviderContractMatrix,
   runProviderDataPlaneContract,
@@ -38,7 +40,7 @@ import {
   runProviderVolumeCreationContract,
 } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, DateTime, Effect, Exit, Option, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
@@ -60,42 +62,22 @@ const attachBytesFrame = (stream: 1 | 2, payload: Uint8Array) => {
 };
 const attachFrame = (stream: 1 | 2, text: string) => attachBytesFrame(stream, textEncoder.encode(text));
 
-const metadata: PlanMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-27T00:00:00Z"),
-  source: "provider-podman contract test",
-  runtime: 4,
-};
-
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Persisted Podman",
   slug: "persisted-podman",
   root: AbsolutePath.make("/tmp/lando-provider-podman-persisted"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const tarBlockSize = 512;
 
@@ -948,36 +930,22 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
 
 const dbServiceName = ServiceName.make("db");
 
-const dbServicePlan: ServicePlan = {
+const dbServicePlan: ServicePlan = makeServicePlanFixture({
   name: dbServiceName,
   type: "postgres",
   provider: providerId,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const multiServicePlan: AppPlan = {
-  valueModel: 1,
+const multiServicePlan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Persisted Podman",
   slug: "persisted-podman",
   root: AbsolutePath.make("/tmp/lando-provider-podman-persisted"),
   provider: providerId,
   services: { [dbServiceName]: dbServicePlan, [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 describe("provider-podman RuntimeProvider contract", () => {
   test("passes the SDK provider contract suite", async () => {
@@ -1092,12 +1060,13 @@ describe("provider-podman RuntimeProvider contract", () => {
         Effect.provide(makeProviderLayer({ podmanApi: fake.api, platform: "linux", env: {} })),
       ),
     );
-    const invalidKnobPlan: AppPlan = {
+    const invalidKnobPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [serviceName]: { ...servicePlan, extensions: { compose: { cap_add: 42 } } },
+        [serviceName]: makeServicePlanFixture({ ...servicePlan, extensions: { compose: { cap_add: 42 } } }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     // When
     const exit = await Effect.runPromiseExit(

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, StateStoreError, appliedStateVersionError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AppId, type AppPlan, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
 import { plan as valuePlan, service as valueService } from "./fixtures/environment-values.ts";
 
@@ -71,11 +71,12 @@ describe("applied plan cache", () => {
   test.each([false, true])(
     "projects hooks before memory caching with persistent state=%s",
     async (persistent) => {
-      const desired: AppPlan = {
+      const desired: AppPlan = makeAppPlanFixture({
         ...valuePlan,
         events: { "pre-stop": [{ step: "stale", source: "project", sourceIndex: 0, status: "active" }] },
         extensions: { eventSites: ["stale"], retainedTooling: { task: "cleanup" } },
-      };
+        primaryService: valuePlan.primaryService,
+      });
       const written: AppPlan[] = [];
       let stored: AppliedAppPlan | undefined;
       const cache = makeAppliedPlanCache({

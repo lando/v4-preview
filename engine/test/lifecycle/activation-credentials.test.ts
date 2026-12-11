@@ -16,6 +16,7 @@ import {
   type StateStoreShape,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
@@ -51,17 +52,18 @@ test.each(["continuation", "exec", "volume-binding", "paths", "redaction"] as co
   async (missing) => {
     const fixture = activation("postgres");
     const client = ServiceName.make("client");
-    const target: AppPlan = {
+    const target: AppPlan = makeAppPlanFixture({
       ...fixture.target,
       services: {
         ...fixture.target.services,
-        [client]: {
+        [client]: makeServicePlanFixture({
           ...web,
           name: client,
           dependsOn: [{ service: fixture.db.name, condition: "service_healthy", required: true }],
-        },
+        }),
       },
-    };
+      primaryService: fixture.target.primaryService,
+    });
     const { observeBoundVolume, healthyDependencyContinuation, ...unbound } = fixture.provider;
     let applied = false;
     const provider = await Effect.runPromise(
@@ -1220,20 +1222,21 @@ test("rewrites a corrupt retry record with a system database refused on the kept
 /** The fixture app plus a second catalog database, `db2`, with storage of its own. */
 const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => {
   const db2 = ServiceName.make("db2");
-  return {
+  return makeAppPlanFixture({
     ...fixture.target,
     stores: [...fixture.target.stores, { name: "db2-data", kind: "data", scope: "service" }],
     services: {
       ...fixture.target.services,
-      [db2]: {
+      [db2]: makeServicePlanFixture({
         ...fixture.db,
         name: db2,
         mounts: fixture.db.mounts.map((mount) =>
           mount.type === "volume" ? { ...mount, store: "db2-data" } : mount,
         ),
-      },
+      }),
     },
-  };
+    primaryService: fixture.target.primaryService,
+  });
 };
 
 const resolvingSession = {
@@ -1443,17 +1446,18 @@ test.each([
 test("retries a kept database after a credential gate refused its consumer", async () => {
   const fixture = activation("mssql");
   const client = ServiceName.make("client");
-  const target: AppPlan = {
+  const target: AppPlan = makeAppPlanFixture({
     ...fixture.target,
     services: {
       ...fixture.target.services,
-      [client]: {
+      [client]: makeServicePlanFixture({
         ...web,
         name: client,
         dependsOn: [{ service: fixture.db.name, condition: "service_healthy", required: true }],
-      },
+      }),
     },
-  };
+    primaryService: fixture.target.primaryService,
+  });
   const provider = await Effect.runPromise(
     prepareProvider({
       ...fixture.provider,

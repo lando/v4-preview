@@ -9,6 +9,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { validateConnectionValues } from "../../src/planner/connection-values.ts";
 import { attachEffectiveTooling, effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
@@ -99,10 +100,10 @@ test("carries typed connection through service and app feature views and finaliz
 test("rejects a feature overwrite that disagrees with canonical database facts without displaying values", async () => {
   // Given
   const service = await Effect.runPromise(compose());
-  const changed: ServicePlan = {
+  const changed: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: { ...service.environment, POSTGRES_PASSWORD: "private-override" },
-  };
+  });
   // When
   const error = await Effect.runPromise(
     validateConnectionValues("/tmp/connection", { db: changed }).pipe(Effect.flip),
@@ -116,20 +117,16 @@ test("rejects a feature overwrite that disagrees with canonical database facts w
 test("retains generated bound client environments through plan serialization and spreads", async () => {
   // Given
   const service = await Effect.runPromise(compose());
-  const plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("connection"),
     name: "connection",
     slug: "connection",
     root: AbsolutePath.make("/tmp/connection"),
     provider: service.provider,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
     metadata: service.metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
   const attached = attachEffectiveTooling(plan, {
     psql: { service: "db", cmd: "psql", env: { PGPASSWORD: connection.creds.password } },
   });

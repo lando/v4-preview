@@ -5,16 +5,10 @@ import { withScenarioContext } from "@lando/core/testing";
 import { resolveDesiredAppTarget } from "@lando/engine/landofile/app-resolution";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
@@ -22,51 +16,34 @@ import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 // Scenario commands run the real CLI, including real starts that wait out service readiness.
 setDefaultTimeout(30_000);
 
-const planAt = (id: string, appRoot: AbsolutePath): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: appRoot,
-  identity: { appRoot, ownerKey: `${id}-owner` },
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "scenario-provider-dispatch.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (id: string, appRoot: AbsolutePath): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: appRoot,
+    identity: { appRoot, ownerKey: `${id}-owner` },
+    services: {},
+  });
 
 type ScenarioProvider = ReturnType<typeof makeScenarioProvider>;
 
-const serviceAt = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: ProviderId.make("test"),
-  artifact: { kind: "ref", ref: `${name}:test` },
-  command: [],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "scenario-provider-dispatch.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const serviceAt = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    artifact: { kind: "ref", ref: `${name}:test` },
+    command: [],
+  });
 
-const planWith = (id: string, appRoot: AbsolutePath, services: ReadonlyArray<string>): AppPlan => ({
-  ...planAt(id, appRoot),
-  services: Object.fromEntries(services.map((service) => [service, serviceAt(service)])),
-});
+const planWith = (id: string, appRoot: AbsolutePath, services: ReadonlyArray<string>): AppPlan => {
+  const base = planAt(id, appRoot);
+  return makeAppPlanFixture({
+    ...base,
+    services: Object.fromEntries(services.map((service) => [service, serviceAt(service)])),
+    primaryService: base.primaryService,
+  });
+};
 
 const appliedServices = async (provider: ScenarioProvider, app: string): Promise<ReadonlyArray<string>> => {
   const records = await Effect.runPromise(provider.appliedPlans);

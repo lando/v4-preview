@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { buildLandoVolumeFilters, volumeMatchesFilters } from "../src/podman/volume-prune.ts";
 import { planVolumeFilters } from "../src/volume-ownership.ts";
@@ -11,7 +10,7 @@ const dataStore = { name: "ownership_database_data", scope: "app", kind: "data" 
 const cacheStore = { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" } as const;
 
 /** A plan as the planner stamps it: `root` is the canonical root and `identity` is derived from it. */
-const plannedPlan: AppPlan = {
+const plannedPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("ownership"),
   name: "ownership",
   slug: "ownership",
@@ -19,12 +18,8 @@ const plannedPlan: AppPlan = {
   provider: ProviderId.make("lando"),
   identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
   services: {},
-  routes: [],
   stores: [dataStore, cacheStore],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 
 /** The same app carried on a plan that lost `identity` (hand-built, or decoded from older state). */
 const { identity: _identity, ...identitylessPlan } = plannedPlan;
@@ -38,11 +33,12 @@ const readerFilters = (plan: AppPlan, volumeClass: "cache" | "data") =>
 
 describe("volume ownership selector", () => {
   test("a renamed app selects volumes labeled with its original data id", () => {
-    const renamed: AppPlan = {
+    const renamed: AppPlan = makeAppPlanFixture({
       ...plannedPlan,
       id: AppId.make("renamed"),
       identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot), dataName: "ownership" },
-    };
+      primaryService: plannedPlan.primaryService,
+    });
     const original = podmanVolumeCreationLabels(plannedPlan, dataStore);
     const written = podmanVolumeCreationLabels(renamed, dataStore);
 
@@ -52,11 +48,12 @@ describe("volume ownership selector", () => {
   });
   test("app volume teardown excludes the global-owned SSH agent volume", () => {
     // Given
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...identitylessPlan,
       id: AppId.make("global"),
       root: AbsolutePath.make("/lando/global"),
-    };
+      primaryService: identitylessPlan.primaryService,
+    });
     const labels = podmanVolumeCreationLabels(globalPlan, {
       name: "lando-ssh-agent",
       scope: "app",
@@ -100,11 +97,12 @@ describe("volume ownership selector", () => {
   });
 
   test("creation ownership binds to the canonical identity, not the plan root", () => {
-    const adopted: AppPlan = {
+    const adopted: AppPlan = makeAppPlanFixture({
       ...plannedPlan,
       root: AbsolutePath.make("/srv/apps/symlinked"),
       identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-    };
+      primaryService: plannedPlan.primaryService,
+    });
     const written = podmanVolumeCreationLabels(adopted, dataStore);
 
     expect(written["dev.lando.volume-owner"]).toBe(appRoot);

@@ -8,7 +8,8 @@ import {
   type ServicePlan,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { DATA_HELPER_ROLE, ROLE_LABEL } from "../src/labels.ts";
@@ -22,44 +23,27 @@ import { bringUp, commonContainerLabels, serviceContainerName } from "./support/
 
 const providerId = ProviderId.make("docker");
 const ctx = { providerId: "docker", remediation: "retry", env: {} } as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-03T00:00:00Z"),
-  source: "container-runtime/stale-service-containers.test.ts",
-  runtime: 4 as const,
-};
 
-const service = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "generic",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "example/web:latest" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "generic",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "example/web:latest" },
+  });
 
 const planOf = (slug = "stale-app"): AppPlan => {
   const web = service("web");
   const db = service("db");
-  return {
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: AppId.make("stale-app"),
     name: "Stale App",
     slug,
     root: AbsolutePath.make("/tmp/stale-app"),
     provider: providerId,
     services: { [web.name]: web, [db.name]: db },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const ownedLabels = (
@@ -81,20 +65,15 @@ const labeled = (
 
 const singleServicePlan = (): AppPlan => {
   const web = service("web");
-  return {
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: AppId.make("stale-app"),
     name: "Stale App",
     slug: "stale-app",
     root: AbsolutePath.make("/tmp/stale-app"),
     provider: providerId,
     services: { [web.name]: web },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const runningInspect = (plan: AppPlan, serviceName: string, id: string): EngineHttpResponse => {

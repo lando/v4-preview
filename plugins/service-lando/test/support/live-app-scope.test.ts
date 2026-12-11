@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
-import { type AppId, AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
-import { Effect, Exit, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Stream } from "effect";
 
 import {
   type LiveAppLifecycle,
@@ -270,23 +271,19 @@ describe("live-app-scope: daemon polling", () => {
         return Stream.make(new TextEncoder().encode("boom\nlast line\n"));
       },
     };
-    const withService = Schema.decodeUnknownSync(AppPlan)({
-      ...plan,
+    const withService = makeAppPlanFixture({
+      id: plan.id,
+      name: plan.name,
+      slug: plan.slug,
+      root: plan.root,
+      provider: plan.provider,
       services: {
-        db: {
-          name: "db",
+        [ServiceName.make("db")]: makeServicePlanFixture({
+          name: ServiceName.make("db"),
           type: "mongodb",
-          provider: "lando",
+          provider: ProviderId.make("lando"),
           artifact: { kind: "ref", ref: "mongo:7" },
-          environment: {},
-          endpoints: [],
-          mounts: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata: plan.metadata,
-          extensions: {},
-        },
+        }),
       },
     });
     const diagnose = defaultLiveAppLifecycle.diagnose;

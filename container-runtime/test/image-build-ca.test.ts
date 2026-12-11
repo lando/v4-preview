@@ -14,17 +14,13 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { copyInstructions, prepareDerivedBuild } from "../src/image-build-ca.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("ca-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-30T00:00:00Z"),
-  source: "image-build-ca.test.ts",
-  runtime: 4 as const,
-};
 // A stand-in: this package renders a feature's trust-store command verbatim and never reads it.
 const trustStoreCommand = "install-lando-cas";
 
@@ -59,38 +55,30 @@ const tarEntries = (archive: Uint8Array): ReadonlyArray<TarEntry> => {
 const service = (
   artifact: ServicePlan["artifact"],
   caFiles: ReadonlyArray<Readonly<Record<string, unknown>>>,
-): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  ...(artifact === undefined ? {} : { artifact }),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [{ id: "lando.security:trust-store", phase: "build", command: trustStoreCommand, caFiles }],
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    ...(artifact === undefined ? {} : { artifact }),
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          { id: "lando.security:trust-store", phase: "build", command: trustStoreCommand, caFiles },
+        ],
+      },
     },
-  },
-});
+  });
 
-const plan = (servicePlan: ServicePlan): AppPlan => ({
-  id: appId,
-  name: "CA Build App",
-  slug: "ca-build-app",
-  root: AbsolutePath.make("/tmp/ca-build-app"),
-  provider: providerId,
-  services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (servicePlan: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "CA Build App",
+    slug: "ca-build-app",
+    root: AbsolutePath.make("/tmp/ca-build-app"),
+    provider: providerId,
+    services: { [serviceName]: servicePlan },
+  });
 
 const descriptor = (path: string, content: Uint8Array) => {
   const digest = createHash("sha256").update(content).digest("hex");
@@ -173,7 +161,7 @@ test.each([
 test("ignores malformed CA descriptors outside the build phase", async () => {
   // Given
   const servicePlan = service({ kind: "ref", ref: "debian:12" }, []);
-  const withMalformedAppStep: ServicePlan = {
+  const withMalformedAppStep: ServicePlan = makeServicePlanFixture({
     ...servicePlan,
     extensions: {
       "@lando/core/service-features": {
@@ -188,7 +176,7 @@ test("ignores malformed CA descriptors outside the build phase", async () => {
         ],
       },
     },
-  };
+  });
 
   // When
   const prepared = await Effect.runPromise(prepareDerivedBuild(withMalformedAppStep, providerId));
@@ -361,14 +349,15 @@ const fileAcquisition = (executable: boolean) => ({
   path: "/usr/local/bin/tool",
   executable,
 });
-const fileStepService = (acquisitions: ReadonlyArray<Readonly<Record<string, unknown>>>): ServicePlan => ({
-  ...service({ kind: "ref", ref: "debian:12" }, []),
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [{ phase: "build", command: "tool --version", acquisitions }],
+const fileStepService = (acquisitions: ReadonlyArray<Readonly<Record<string, unknown>>>): ServicePlan =>
+  makeServicePlanFixture({
+    ...service({ kind: "ref", ref: "debian:12" }, []),
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [{ phase: "build", command: "tool --version", acquisitions }],
+      },
     },
-  },
-});
+  });
 
 test.each([
   [true, 0o755],

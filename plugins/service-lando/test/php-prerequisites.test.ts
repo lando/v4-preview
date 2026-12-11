@@ -3,7 +3,7 @@ import { buildKeyForService } from "@lando/engine/services/build-key";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
   PHP_APT_PACKAGE_PINS,
@@ -312,7 +312,7 @@ describe("PHP build downloads and the build key", () => {
     const features = plan.extensions["@lando/core/service-features"] as {
       readonly buildSteps: ReadonlyArray<unknown>;
     };
-    const mirrored: ServicePlan = {
+    const mirrored: ServicePlan = makeServicePlanFixture({
       ...plan,
       extensions: {
         ...plan.extensions,
@@ -328,7 +328,7 @@ describe("PHP build downloads and the build key", () => {
           ),
         },
       },
-    };
+    });
 
     // When both plans are keyed,
     const [original, moved] = await Promise.all(

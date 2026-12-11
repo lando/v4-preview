@@ -15,6 +15,7 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { previewAppStorageReset } from "../../src/operations/storage-reset-app.ts";
@@ -36,17 +37,13 @@ const placedAt = (store: string, target: string): ServicePlan["mounts"][number] 
   origin: "service",
 });
 
-const service = (name: ServiceName, mounts: ServicePlan["mounts"]): ServicePlan => ({
-  ...web,
-  name,
-  endpoints: [],
-  mounts,
-});
+const service = (name: ServiceName, mounts: ServicePlan["mounts"]): ServicePlan =>
+  makeServicePlanFixture({ ...web, name, endpoints: [], mounts });
 
-const db: ServicePlan = {
+const db: ServicePlan = makeServicePlanFixture({
   ...service(dbName, [placedAt(dbStore, "/var/lib/db")]),
   dependsOn: [{ service: workerName, condition: "service_started", required: true }],
-};
+});
 const worker = service(workerName, []);
 const store = { name: dbStore, scope: "service", kind: "data" } as const;
 
@@ -83,7 +80,12 @@ const setup = (
 ) => {
   const observed = options.observed ?? "provable";
   const sibling = options.sibling ?? "clear";
-  const desired: AppPlan = { ...plan, services: { [dbName]: db, [workerName]: worker }, stores: [store] };
+  const desired: AppPlan = makeAppPlanFixture({
+    ...plan,
+    services: { [dbName]: db, [workerName]: worker },
+    stores: [store],
+    primaryService: plan.primaryService,
+  });
   let appliedWorker = worker;
   if (sibling === "applied-mount" || sibling === "possible-applied-mount")
     appliedWorker = { ...worker, mounts: [placedAt(dbStore, "/data")] };
@@ -95,14 +97,15 @@ const setup = (
         ? { [dbName]: db }
         : { [dbName]: db, [workerName]: appliedWorker },
   });
-  const foreign: AppPlan = {
+  const foreign: AppPlan = makeAppPlanFixture({
     ...desired,
     id: AppId.make("foreign-app"),
     identity: {
       appRoot: AbsolutePath.make("/foreign-app"),
       ownerKey: appIdentityKey("owner", "/foreign-app"),
     },
-  };
+    primaryService: desired.primaryService,
+  });
   const calls: string[] = [];
   const mutations: string[] = [];
   const resolveStore = (name: string) =>

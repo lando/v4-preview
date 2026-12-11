@@ -12,7 +12,7 @@ import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/err
 import {
   AbsolutePath,
   AppId,
-  CurrentExecutableAppPlan,
+  type CurrentExecutableAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
@@ -21,7 +21,7 @@ import {
   type PlanMetadata,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  type ServicePlan,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -77,7 +77,12 @@ import {
   planScratchRegistryWrite,
 } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 type TestBootstrapLevel = "minimal" | "provider" | "global" | "scratch" | "app";
@@ -259,18 +264,11 @@ const serviceNotRegistered = (id: string): PluginLoadError =>
   });
 
 const makeServicePlan = (providerId: ProviderId): ServicePlan =>
-  ServicePlan.make({
+  makeServicePlanFixture({
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 
 const makeAppPlan = (input: {
@@ -279,8 +277,7 @@ const makeAppPlan = (input: {
   readonly providerId: ProviderId;
 }): CurrentExecutableAppPlan => {
   const service = makeServicePlan(input.providerId);
-  return CurrentExecutableAppPlan.make({
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: AppId.make(slugFromName(input.name)),
     name: input.name,
     slug: slugFromName(input.name),
@@ -288,11 +285,7 @@ const makeAppPlan = (input: {
     provider: input.providerId,
     primaryService: service.name,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 };
 

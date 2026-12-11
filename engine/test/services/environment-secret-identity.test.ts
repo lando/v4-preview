@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Schema } from "effect";
+import { AbsolutePath, AppId, AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
   APP_PLAN_CACHE_MAGIC,
@@ -22,38 +22,19 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { CORE_VERSION } from "../../src/version.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
-  provider: ProviderId.make("test"),
   environment: { TOKEN: { _tag: "SecretRef", reference: "TEST" } },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("identity"),
   name: "identity",
   slug: "identity",
   root: AbsolutePath.make("/tmp/identity"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test("separates active and literal environment bytes in app-step identities only", async () => {
   // Given

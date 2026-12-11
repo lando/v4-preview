@@ -5,7 +5,11 @@ import {
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   readGlobalConsumerImpact,
@@ -28,18 +32,20 @@ const app = (
     routing?: boolean;
     provider?: string;
   } = {},
-): AppPlan => ({
-  ...base,
-  id: AppId.make(id),
-  name: id,
-  provider: ProviderId.make(options.provider ?? "lando"),
-  root: AbsolutePath.make("/tmp/consumer/source"),
-  identity: { appRoot: AbsolutePath.make("/tmp/consumer/source"), ownerKey: id },
-  routes: options.routed ? base.routes : [],
-  router: { enabled: options.routing ?? true },
-  requires: { globalServices: options.requires ?? ["mail"] },
-  extensions: options.scratch ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
-});
+): AppPlan =>
+  makeAppliedAppPlanFixture({
+    ...base,
+    id: AppId.make(id),
+    name: id,
+    provider: ProviderId.make(options.provider ?? "lando"),
+    root: AbsolutePath.make("/tmp/consumer/source"),
+    identity: { appRoot: AbsolutePath.make("/tmp/consumer/source"), ownerKey: id },
+    routes: options.routed ? base.routes : [],
+    router: { enabled: options.routing ?? true },
+    requires: { globalServices: options.requires ?? ["mail"] },
+    extensions: options.scratch ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    primaryService: base.primaryService,
+  });
 const row = (
   plan: AppPlan,
   extra: Partial<ServiceRuntimeFields> | ServiceRunObservation = {},

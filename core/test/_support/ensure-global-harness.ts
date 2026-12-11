@@ -7,7 +7,6 @@ import {
   PortablePath,
   ProviderId,
   ServiceName,
-  ServicePlan,
 } from "@lando/core/schema";
 import {
   type AppPlanner,
@@ -35,7 +34,7 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { RedactionService } from "@lando/redaction/service";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { PathsService } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
@@ -74,19 +73,11 @@ export interface Harness {
 const providerId = ProviderId.make("docker");
 const fakeServiceType = makeLegacyServiceTypeFake({
   id: "lando",
-  toServicePlan: ({
-    name,
-    service,
-    appRoot,
-    provider = ProviderId.make("lando"),
-    primary = false,
-    metadata,
-  }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+  toServicePlan: ({ name, service, appRoot, provider = ProviderId.make("lando"), metadata }) =>
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "lando",
       provider,
-      primary,
       artifact: { kind: "ref", ref: "lando-global-service:test" },
       environment: service.environment ?? {},
       workingDirectory: PortablePath.make("/app"),
@@ -105,11 +96,7 @@ const fakeServiceType = makeLegacyServiceTypeFake({
       endpoints: [
         { kind: "published", protocol: "http", port: 8080, name: "http", publication: { hostPort: 8080 } },
       ],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
     }),
 });
 

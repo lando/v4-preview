@@ -15,6 +15,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -32,36 +33,27 @@ const makeService = (
   ref: string,
   compose?: Record<string, unknown>,
   artifact: ServicePlan["artifact"] = { kind: "ref", ref },
-): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  artifact,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact,
+    extensions: compose === undefined ? {} : { compose },
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "Mailpit App",
-  slug: "mailpit-app",
-  root: AbsolutePath.make("/tmp/mailpit-app"),
-  provider: providerId,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    name: "Mailpit App",
+    slug: "mailpit-app",
+    root: AbsolutePath.make("/tmp/mailpit-app"),
+    provider: providerId,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: undefined,
+    networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
+    metadata,
+  });
 
 interface FakeApiOptions {
   readonly inspectStatus?: number;

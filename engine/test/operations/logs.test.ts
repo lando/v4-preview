@@ -8,7 +8,7 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Layer, Option, Stream } from "effect";
 
 import { logsForPlan } from "../../src/operations/logs.ts";
@@ -40,22 +40,14 @@ const makeService = (name: ServiceName) => ({
   extensions: {},
 });
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Logs Plan App",
   slug: "logs-plan-app",
   root: AbsolutePath.make("/tmp/lando-logs-plan-app"),
   provider: providerId,
-  services: {
-    [web]: makeService(web),
-    [database]: makeService(database),
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  services: { [web]: makeService(web), [database]: makeService(database) },
+});
 
 const recordingProvider = (): {
   readonly calls: Array<{
@@ -123,7 +115,11 @@ describe("logsForPlan", () => {
   test("reads only the requested services, once each and in plan order", async () => {
     // Given a plan with a third service.
     const cache = ServiceName.make("cache");
-    const wider: AppPlan = { ...plan, services: { ...plan.services, [cache]: makeService(cache) } };
+    const wider: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { ...plan.services, [cache]: makeService(cache) },
+      primaryService: plan.primaryService,
+    });
     const { calls, provider } = recordingProvider();
 
     // When two are requested out of plan order, one of them twice.

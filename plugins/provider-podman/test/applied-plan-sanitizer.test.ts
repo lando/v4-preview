@@ -27,8 +27,9 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { loadAppliedPlanStrict } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
@@ -36,14 +37,9 @@ import { makeRuntimeProvider } from "./provider-fixture.ts";
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("overlay-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-25T00:00:00Z"),
-  source: "provider-podman applied-plan sanitizer",
-  runtime: 4 as const,
-};
 const temporaryDirectories: string[] = [];
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "lando",
   provider: providerId,
@@ -54,14 +50,8 @@ const service: ServicePlan = {
     port: PortNumber.make(3306),
     creds: { user: "user", database: "app", password: { _tag: "SecretRef", reference: "DB_PASSWORD" } },
   },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "host" } },
-};
+});
 
 const toolingSite = {
   id: "tooling-site",
@@ -81,7 +71,7 @@ const toolingSite = {
   expression: "{{ vars.value }}",
   captures: {},
 };
-const basePlan: AppPlan = {
+const basePlan: AppPlan = makeAppliedAppPlanFixture({
   valueModel: 1,
   id: appId,
   name: "Overlay App",
@@ -93,10 +83,6 @@ const basePlan: AppPlan = {
   },
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
   extensions: {
     "@lando/core/effective-tooling": {
       tasks: {
@@ -106,7 +92,7 @@ const basePlan: AppPlan = {
     },
     "@lando/core/invocation-authority": { sites: [toolingSite] },
   },
-};
+});
 
 const overlaidPlan = (): AppPlan => {
   const ssh = Effect.runSync(
@@ -116,7 +102,7 @@ const overlaidPlan = (): AppPlan => {
       mount: { _tag: "volume", volume: "ssh-agent" },
     }),
   );
-  return {
+  return makeAppPlanFixture({
     ...ssh,
     events: { "pre-stop": [{ step: "stale-hook", source: "project", sourceIndex: 0, status: "active" }] },
     extensions: {
@@ -164,7 +150,8 @@ const overlaidPlan = (): AppPlan => {
         return [planned.name, { ...planned, environment, mounts, extensions }];
       }),
     ),
-  };
+    primaryService: ssh.primaryService,
+  });
 };
 
 const makePodmanApi = (): PodmanApiClient => {

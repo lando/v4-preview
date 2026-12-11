@@ -14,34 +14,21 @@ import {
   type RuntimeProviderShape,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect } from "effect";
 import {
   type CompiledToolingInvocation,
   executeToolingInvocations,
 } from "../../src/operations/tooling-compile.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
-  source: "tooling-engine-identity.test",
-  runtime: 4 as const,
-};
 const root = AbsolutePath.make("/tmp/tooling-engine-identity");
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
-  type: "php:8.3",
-  provider: ProviderId.make("podman"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+const service: ServicePlan = makeServicePlanFixture({ type: "php:8.3", provider: ProviderId.make("podman") });
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("tooling-engine-identity"),
   name: "tooling-engine-identity",
   slug: "tooling-engine-identity",
@@ -50,12 +37,7 @@ const plan: AppPlan = {
   provider: ProviderId.make("podman"),
   primaryService: service.name,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const engine = (host: string): EngineIdentity => ({
   fingerprint: host,
   endpoint: `unix:///${host}/podman.sock`,

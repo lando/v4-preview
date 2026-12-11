@@ -14,28 +14,30 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import { acceleratedPlan, app } from "./accelerated-start-recovery-support.ts";
 import { disposalPhaseTracker } from "./file-sync-disposal-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
-export const syncPlan = (plan: AppPlan): AppPlan => ({
-  ...plan,
-  fileSync: (plannedFileSyncSessions(plan) ?? []).map((entry) => ({
-    engineId: "mutagen",
-    session: {
-      app,
-      service: ServiceName.make(entry.service),
-      mountKey: entry.mountKey,
-      source: AbsolutePath.make(entry.source),
-      target: { _tag: "volume", name: entry.volumeName, path: entry.targetPath },
-      mode: "two-way-safe",
-      excludes: entry.excludes,
-    },
-  })),
-});
+export const syncPlan = (plan: AppPlan): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    fileSync: (plannedFileSyncSessions(plan) ?? []).map((entry) => ({
+      engineId: "mutagen",
+      session: {
+        app,
+        service: ServiceName.make(entry.service),
+        mountKey: entry.mountKey,
+        source: AbsolutePath.make(entry.source),
+        target: { _tag: "volume", name: entry.volumeName, path: entry.targetPath },
+        mode: "two-way-safe",
+        excludes: entry.excludes,
+      },
+    })),
+    primaryService: plan.primaryService,
+  });
 
 const web = acceleratedPlan.services[ServiceName.make("web")];
 if (web === undefined) throw new TypeError("Missing fixture service");
@@ -79,12 +81,14 @@ export type FailurePoint =
   | "prepare"
   | "flush";
 
-export const withEngineId = (plan: AppPlan, engineId: string): AppPlan => ({
-  ...plan,
-  fileSync: plan.fileSync.map((entry) => ({ ...entry, engineId })),
-});
+export const withEngineId = (plan: AppPlan, engineId: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    fileSync: plan.fileSync.map((entry) => ({ ...entry, engineId })),
+    primaryService: plan.primaryService,
+  });
 
-export const ordinaryPlan: AppPlan = {
+export const ordinaryPlan: AppPlan = makeAppPlanFixture({
   ...oldPlan,
   services: Object.fromEntries(
     Object.entries(oldPlan.services).map(([name, service]) => [
@@ -100,7 +104,8 @@ export const ordinaryPlan: AppPlan = {
     ]),
   ),
   fileSync: [],
-};
+  primaryService: oldPlan.primaryService,
+});
 
 export const rotationHarness = Effect.fnUntraced(function* (
   options: {

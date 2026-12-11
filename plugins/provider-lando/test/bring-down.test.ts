@@ -4,6 +4,7 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown as runtimeBringDown } from "@lando/provider-lando";
 import { AppId, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { bringUp } from "./provider-fixture.ts";
 import { appRoot, makeFakeApi, plan, servicePlan, volumeSelector } from "./support/bring-down-fixture.ts";
@@ -50,13 +51,14 @@ describe("provider-lando bringDown", () => {
   });
 
   test("global stop failures suggest global cleanup without claiming app volume flags", async () => {
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       slug: "global",
       services: { [ServiceName.make("node")]: servicePlan("node") },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
     const failedStopApi: PodmanApiClient = {
       info: Effect.succeed({}),
       ping: Effect.succeed(undefined),
@@ -114,11 +116,12 @@ describe("provider-lando bringDown", () => {
   });
 
   test("does not directly delete a planned volume owned by another app", async () => {
-    const foreignPlan: AppPlan = {
+    const foreignPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {},
       stores: [{ name: "foreign-data", scope: "app", kind: "data" }],
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: EngineHttpRequest[] = [];
     const api: PodmanApiClient = {
       info: Effect.succeed({}),
