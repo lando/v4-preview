@@ -40,13 +40,15 @@ plugin. The template is built into the CLI, not read from files on disk.
 | `src/service.ts` | `Greeter` service with a static Effect layer and a traced method |
 | `src/index.ts` | Decoded `PluginManifest`, config, and `definePlugin` wired to the service layer |
 | `test/plugin.test.ts` | Manifest assertions and a greeting executed through Effect |
-| `tsconfig.json`, `README.md` | Strict TypeScript and a one-page README |
+| `tsconfig.json`, `README.md` | Strict TypeScript for source and tests, plus a one-page README |
 
 The default destination, if you omit it, is the package basename with a leading `lando-plugin-` stripped to `plugin-`.
 
 ## Adapt the service
 
-You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods. When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` to the module, so the installed copy shares Lando's service tags and schemas; a local install of those two packages is for editor types only, while every other dependency must ship in the plugin's `node_modules`.
+You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods.
+
+When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` so your plugin shares Lando's service tags and schemas. Other runtime dependencies must ship in the plugin's `node_modules`. The scaffold declares but does not install dependencies. To typecheck your source and tests or emit declarations, your development project needs compatible SDK, Effect, and Bun declarations. See [Test and build a plugin](./test-and-build-plugin.mdx).
 
 ```ts
 import { Context, Effect, Layer } from "effect";
@@ -742,6 +744,7 @@ Check your generated service and package before you start replacing the example.
       <Run command="lando meta:plugin:new @acme/lando-plugin-demo ./demo --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
       <Verify file="demo/src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
       <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"[\\s\\S]*\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"[\\s\\S]*\"typescript\":\\s*\"\\^7\\.0\\.2\"" }} />
+      <Verify file="demo/tsconfig.json" expect={{ regex: "\"types\":\\s*\\[\\s*\"bun\"\\s*\\][\\s\\S]*\"include\":\\s*\\[\\s*\"\\./src/\\*\\*/\\*\\.ts\",\\s*\"\\./test/\\*\\*/\\*\\.ts\"\\s*\\]" }} />
     </Step>
   </Scenario>
   <Scenario id="command-stop" render={false} reason="A plugin command that runs until stopped returns its result when an MCP client closes stdin">

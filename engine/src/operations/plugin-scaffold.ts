@@ -184,7 +184,7 @@ import { Greeter } from "../src/service.ts";
 
 describe(${JSON.stringify(name)}, () => {
   test("exports a Lando v4 plugin manifest", () => {
-    expect(manifest.name).toBe(${JSON.stringify(name)});
+    expect(String(manifest.name)).toBe(${JSON.stringify(name)});
     expect(manifest.api).toBe(4);
     expect(manifest.requires?.["@lando/core"]).toBe("^4.0.0");
   });
@@ -218,13 +218,13 @@ const renderTsconfig = (): string =>
         skipLibCheck: true,
         noEmit: true,
         declaration: true,
-        rootDir: "./src",
+        rootDir: ".",
         outDir: "./dist",
         tsBuildInfoFile: "./.tsbuildinfo",
         composite: true,
         types: ["bun"],
       },
-      include: ["./src/**/*.ts"],
+      include: ["./src/**/*.ts", "./test/**/*.ts"],
       exclude: ["./dist", "./node_modules"],
     },
     null,
