@@ -13,6 +13,7 @@ import {
   type ToolingInputError,
 } from "@lando/sdk/errors";
 import type {
+  AppPlan,
   Environment,
   HostTerminal,
   ToolingInputRevision,
@@ -38,6 +39,7 @@ import {
   type ResolvedAppTarget,
   loadUserLandofile,
   loadUserLandofileAt,
+  reloadAppliedTargetAsDesired,
   userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
@@ -49,6 +51,7 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
@@ -59,6 +62,8 @@ export interface RunToolingOptions {
   readonly name: string;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
+  /** Asks for declared inputs this invocation left out; only an interactive terminal caller sets it. */
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
@@ -75,7 +80,7 @@ export interface RunToolingOptions {
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
-export { protectSuppliedValues } from "./tooling-input-admission.ts";
+export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 
 export const runToolingRedactionTokens = (result: RunToolingResult): ReadonlyArray<string> =>
@@ -104,37 +109,59 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 ): Effect.fn.Return<RunToolingResult, RunToolingError, RunToolingServices> {
   const landofileService = yield* LandofileService;
 
-  const loadedLandofile =
+  // One authored snapshot per invocation: an applied-only handle replaces this with the
+  // Landofile its replanned target carries, and every later step compiles from that snapshot.
+  let loadedLandofile =
     target === undefined
       ? yield* loadUserLandofile(landofileService)
       : (target.landofile ?? (yield* loadUserLandofileAt(landofileService, target.root)));
   const appRoot = yield* findAppRoot(options.cwd ?? target?.root);
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
-  const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
-  const servicesCanContributeTooling = Object.keys(loadedLandofile.document.services ?? {}).length > 0;
 
-  if (
-    target === undefined &&
-    !servicesCanContributeTooling &&
-    !authoredTaskNames.has(toolingLookupKey) &&
-    appRoot !== undefined
-  ) {
-    const scriptResult = yield* runBunShellTooling(options, appRoot);
-    if (scriptResult !== undefined) return scriptResult;
-  }
-
-  const planResult =
-    target === undefined
-      ? yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }))
-      : Result.succeed(target.plan);
-  if (Result.isFailure(planResult)) {
-    if (appRoot !== undefined) {
+  if (target === undefined) {
+    const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
+    const servicesCanContributeTooling = Object.keys(loadedLandofile.document.services ?? {}).length > 0;
+    if (!servicesCanContributeTooling && !authoredTaskNames.has(toolingLookupKey) && appRoot !== undefined) {
       const scriptResult = yield* runBunShellTooling(options, appRoot);
       if (scriptResult !== undefined) return scriptResult;
     }
-    return yield* Effect.fail(planResult.failure);
   }
-  const plan = planResult.success;
+
+  // Tooling is authored configuration. An applied-only handle replans the Landofile at its
+  // recorded root in the mode ordinary tooling planning uses, so a host-only task needs no
+  // reachable provider; a file that now describes another app or root is refused before any
+  // task or script runs.
+  let plan: AppPlan;
+  if (target === undefined) {
+    const resolved = yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }));
+    if (Result.isFailure(resolved)) {
+      if (appRoot !== undefined) {
+        const scriptResult = yield* runBunShellTooling(options, appRoot);
+        if (scriptResult !== undefined) return scriptResult;
+      }
+      return yield* Effect.fail(resolved.failure);
+    }
+    plan = resolved.success;
+  } else if (target.phase === "applied") {
+    const desired = yield* reloadAppliedTargetAsDesired(target, {
+      capabilities: "available",
+      purpose: "existing",
+    }).pipe(Effect.result);
+    if (Result.isFailure(desired)) {
+      if (desired.failure._tag === "AppResolveError") return yield* Effect.fail(desired.failure);
+      if (appRoot !== undefined) {
+        const scriptResult = yield* runBunShellTooling(options, appRoot);
+        if (scriptResult !== undefined) return scriptResult;
+      }
+      return yield* Effect.fail(desired.failure);
+    }
+    plan = desired.success.plan;
+    loadedLandofile = desired.success.landofile ?? loadedLandofile;
+  } else {
+    plan = target.plan;
+  }
+  const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
+
   // Captured or freshly loaded declarations stay authoritative over the plan, so they
   // need the same deferred-scope resolution the planner applied, or an authored
   // `{{ app.name }}` would reach the container as literal text. This runs only
@@ -233,29 +260,27 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 
   const events = yield* Effect.serviceOption(EventService);
   const usesContainer = requiresProvider(compiled.normalized);
-  const prepareContainerStep = usesContainer
-    ? yield* prepareToolingContainerStep(
-        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
-        {
-          tool: options.name,
-          key: toolingLookupKey,
-          authored: authoredTaskNames.has(toolingLookupKey),
-          shape: client.task,
-        },
-        {
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-          ...(options.confirmParkedStart === undefined
-            ? {}
-            : { confirmParkedStart: options.confirmParkedStart }),
-        },
-      )
-    : undefined;
+  // Bracket steps can target a container even when the body runs on the host.
+  const prepareContainerStep = yield* prepareToolingContainerStep(
+    { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+    {
+      tool: options.name,
+      key: toolingLookupKey,
+      authored: authoredTaskNames.has(toolingLookupKey),
+      shape: client.task,
+    },
+    {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.confirmParkedStart === undefined ? {} : { confirmParkedStart: options.confirmParkedStart }),
+    },
+  );
   const result = yield* withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
         plan,
         tool: options.name,
         lookupKey: toolingLookupKey,
+        bracketService: compiled.bracketService,
         invocations,
         requiresProvider: usesContainer,
         ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),

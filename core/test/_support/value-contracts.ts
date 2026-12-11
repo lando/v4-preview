@@ -3,16 +3,19 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  CurrentExecutableAppPlan,
+  type AppPlan,
+  type CurrentExecutableAppPlan,
   type LandofileShape,
   LoadScopedLandofile,
 } from "@lando/sdk/schema";
 import { SecretStore } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
 export const currentTestPlan = (
-  input: Omit<CurrentExecutableAppPlan, "valueModel">,
-): CurrentExecutableAppPlan => CurrentExecutableAppPlan.make({ ...input, valueModel: 1 });
+  input: Omit<AppPlan, "events"> & Partial<Pick<AppPlan, "events">>,
+): CurrentExecutableAppPlan =>
+  makeExecutableAppPlanFixture({ ...input, primaryService: input.primaryService });
 
 /** Already-loaded literal data only; authored expressions must use the real compiler. */
 export const literalLandofile = (

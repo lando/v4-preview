@@ -1,8 +1,9 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppliedAppPlan,
   type PublishedEndpoint,
+  appliedPlanRecord,
   canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -22,8 +23,6 @@ export interface MergeAppliedPlanOptions {
   readonly complete?: boolean;
 }
 
-const appliedWithoutEvents = (plan: AppPlan): plan is AppliedAppPlan => !("events" in plan);
-
 const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
   const { primaryService } = plan;
   if (primaryService === undefined || Object.hasOwn(plan.services, primaryService)) return plan;
@@ -31,14 +30,15 @@ const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
   return record;
 };
 
+export { appliedPlanRecord };
+
 /** Retain earlier service metadata when a provider applies only a subset of the app. */
 export const mergeAppliedPlan = (
-  previous: AppPlan | undefined,
-  desired: AppPlan,
+  previous: AppPlanBase | undefined,
+  desired: AppPlanBase,
   options: MergeAppliedPlanOptions = {},
 ): AppliedAppPlan => {
-  const { events: _events, ...projected } = desired;
-  const incoming = appliedWithoutEvents(desired) ? desired : projected;
+  const incoming = appliedPlanRecord(desired);
   if (options.complete === true || previous === undefined || previous.id !== incoming.id)
     return retainRecordedPrimary(incoming);
   const carried = Object.entries(previous.services).filter(
@@ -49,7 +49,7 @@ export const mergeAppliedPlan = (
   // with even beside new per-scheme routes for the selected services.
   const routes = [...incoming.routes];
   const routeKeys = routes.map(canonicalJson);
-  const resolveCarriedRouteIndex = (route: AppPlan["routes"][number]): number => {
+  const resolveCarriedRouteIndex = (route: AppPlanBase["routes"][number]): number => {
     const key = canonicalJson(route);
     const existing = routeKeys.indexOf(key);
     if (existing >= 0) return existing;
@@ -79,7 +79,7 @@ export const mergeAppliedPlan = (
   ];
   // A carried service keeps its sync session and policy, so an accelerated record stays complete.
   const carriedNames = new Set(carried.map(([name]) => name));
-  const sessionKey = (entry: AppPlan["fileSync"][number]) =>
+  const sessionKey = (entry: AppPlanBase["fileSync"][number]) =>
     `${entry.session.service}/${entry.session.mountKey}`;
   const incomingSessions = new Set(incoming.fileSync.map(sessionKey));
   const fileSync = [

@@ -7,13 +7,14 @@ import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   LANDO_DATA_ROOT_LABEL,
   PluginManifest,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
@@ -28,8 +29,8 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { TestRuntimeProvider, makeAppliedAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { pendingStartAtRoot } from "../../src/operations/accelerated-start-record.ts";
@@ -44,7 +45,7 @@ import { identityPlan, identityPlanner, identityTarget } from "../operations/dat
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
 
 const root = AbsolutePath.make("/tmp/applied-state-registry/app");
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: AppId.make("applied-owner"),
   name: "applied-owner",
   slug: "applied-owner",
@@ -52,12 +53,7 @@ const plan: AppPlan = {
   identity: { appRoot: root, ownerKey: "applied-owner-key" },
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 const unavailable = (providerId: string, operation: string) =>
   new ProviderUnavailableError({
     providerId,
@@ -68,7 +64,7 @@ const unavailable = (providerId: string, operation: string) =>
 
 const moduleFor = (
   id: string,
-  inventory: Effect.Effect<ReadonlyArray<AppPlan>, ProviderUnavailableError>,
+  inventory: Effect.Effect<ReadonlyArray<AppliedAppPlan>, ProviderUnavailableError>,
   initialize: Effect.Effect<RuntimeProviderShape, ProviderUnavailableError>,
 ): LandoPluginModule => {
   const providerId = ProviderId.make(id);
@@ -465,12 +461,14 @@ test.each(["destroy --root", "first start", "same-root reconciliation"] as const
       operation: "applied-state.read",
       scope: "app",
     });
-    const plans =
+    const plans: ReadonlyArray<AppliedAppPlan> =
       operation === "first start"
         ? []
         : operation === "destroy --root"
-          ? [desired]
-          : [identityPlan("old-a", "original-data"), identityPlan("renamed-a", "original-data")];
+          ? [appliedPlanRecord(desired)]
+          : [identityPlan("old-a", "original-data"), identityPlan("renamed-a", "original-data")].map(
+              appliedPlanRecord,
+            );
     for (const matchingRoot of [false, true]) {
       const store = makeTestStateStore();
       const harness = makeHarness({ plannedApp: desired, stateStore: store });

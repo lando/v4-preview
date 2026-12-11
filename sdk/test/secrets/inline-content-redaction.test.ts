@@ -47,6 +47,7 @@ const preStart = Schema.decodeUnknownSync(PreStartEvent)({
     routes: [],
     stores: [],
     fileSync: [],
+    events: {},
     extensions: {},
     metadata: { resolvedAt: "2026-12-07T00:00:00.000Z", source: ".lando.yml", runtime: 4 },
   },

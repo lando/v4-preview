@@ -1,4 +1,9 @@
-import type { AppPlan, LandoCommandWarning, PluginManifest, ValidationIssueSource } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  LandoCommandWarning,
+  PluginManifest,
+  ValidationIssueSource,
+} from "@lando/sdk/schema";
 import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
 import { type CommandNamespace, type CommandOwner, resolveCommandNamespace } from "../commands/ownership.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
@@ -180,7 +185,7 @@ export const toolingNameShadowIssues = (
 
 /** Cache refresh warnings for shadowed tasks in a plan, under the effective alias policy. */
 export const toolingNameShadowWarnings = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   policy: CommandAliasPolicy | undefined,
   manifests: ReadonlyArray<PluginManifest>,
 ): ReadonlyArray<LandoCommandWarning> =>

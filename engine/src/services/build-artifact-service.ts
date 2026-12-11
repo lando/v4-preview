@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type EventService,
   PathsService,
@@ -44,7 +44,7 @@ import { resolveSourceArtifact } from "./source-artifact.ts";
 const timestamp = DateTime.now;
 const encoder = new TextEncoder();
 
-const transcriptPathFor = (userDataRoot: string, plan: AppPlan, step: ArtifactBuildStep) =>
+const transcriptPathFor = (userDataRoot: string, plan: AppPlanBase, step: ArtifactBuildStep) =>
   makeBuildTranscriptPath({
     userDataRoot,
     owner: BuildOwner.fromPlan(plan),
@@ -59,7 +59,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   readonly provider: RuntimeProviderShape;
   readonly refresh: boolean;
   readonly progress: BuildTaskProgress;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly redaction: BuildRedaction;
   readonly service: ServicePlan;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;

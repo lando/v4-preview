@@ -91,7 +91,6 @@ export const referenceVariants = [
   "cli:lando info --filter",
   "cli:lando info -s",
   "cli:lando rebuild -s",
-  "cli:lando logs -t",
   "cli:lando version --all",
   "cli:lando version --component",
   "cli:lando list",
@@ -529,7 +528,11 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       disposition: "target",
       owner: "build-hooks",
       golden: [
-        diagnostic(service(`type: node:22, ${key}: [echo ok]`), "rewritten", ["services", "s", "build"]),
+        diagnostic(
+          service(`type: node:22, ${key}: [echo ok]`),
+          key.startsWith("build") ? "needs-review" : "rewritten",
+          ["services", "s", "build"],
+        ),
       ],
     }),
   ),
@@ -1234,10 +1237,15 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   },
   {
     pattern: ["tooling", "*", "options", "*", "interactive"],
-    disposition: "drop",
-    owner: "lower-tooling-input",
+    disposition: "target",
+    owner: "lower-tooling-prompt",
     golden: [
-      diagnostic(tooling("options: {word: {interactive: {type: input}}}"), "dropped", [
+      output(
+        tooling("options: {word: {interactive: {type: input, message: What is the word?, default: bird}}}"),
+        ["tooling", "task", "flags", "word"],
+        { default: "bird", prompt: { message: "What is the word?" } },
+      ),
+      diagnostic(tooling("options: {word: {default: bird, interactive: {type: input}}}"), "dropped", [
         "tooling",
         "task",
         "options",

@@ -1,7 +1,7 @@
 import { ownsAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type GlobalAppError, ProxyApplyError } from "@lando/sdk/errors";
-import { type AppPlan, type RoutePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type RoutePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import type { ProviderError, RouterServiceShape, RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
@@ -27,7 +27,7 @@ export const GlobalRoutePublicationRecorder = Context.Reference<
  */
 export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function* (
   router: RouterServiceShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<GlobalRouteWithdrawal, ProxyApplyError> {
   const reason = unavailableRouterReason(router);
   return yield* router.removeRoutes(routeOwnerFromPlan(plan)).pipe(
@@ -55,7 +55,7 @@ export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function*
 export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
   router: RouterServiceShape,
   provider: Pick<RuntimeProviderShape, "list">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   outcome: {
     readonly started: ReadonlySet<string>;
     readonly failed: ReadonlySet<string>;

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import type { AppPlan, ServiceHomePlan } from "@lando/sdk/schema";
 import { PortablePath } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -19,28 +19,30 @@ export const previousHome = {
   store: "lando-test-web-home-node-old",
   user: "node",
 } as const;
-export const withHome = (home?: ServiceHomePlan): AppPlan => ({
-  ...plan,
-  services: {
-    [web.name]: {
-      ...web,
-      serviceTypeId: "node",
-      ...(home === undefined ? {} : { home }),
-      mounts:
-        home?.state === "persisted"
-          ? [
-              {
-                type: "volume",
-                origin: "derived",
-                target: PortablePath.make(home.target),
-                store: home.store,
-                readOnly: false,
-              },
-            ]
-          : [],
+export const withHome = (home?: ServiceHomePlan): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        serviceTypeId: "node",
+        ...(home === undefined ? {} : { home }),
+        mounts:
+          home?.state === "persisted"
+            ? [
+                {
+                  type: "volume",
+                  origin: "derived",
+                  target: PortablePath.make(home.target),
+                  store: home.store,
+                  readOnly: false,
+                },
+              ]
+            : [],
+      }),
     },
-  },
-});
+    primaryService: plan.primaryService,
+  });
 export const paths = ["start", "rebuild", "selected rebuild", "restart", "selected restart"] as const;
 type CommandPath = (typeof paths)[number];
 

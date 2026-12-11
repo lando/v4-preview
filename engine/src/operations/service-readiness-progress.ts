@@ -1,5 +1,5 @@
 import { ServiceNotReadyError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import {
   publishTaskComplete,
@@ -14,7 +14,7 @@ import { type ServiceAddressObservation, serviceStateSummary } from "./connectio
 import { startReadinessTreeId } from "./start-progress.ts";
 
 export const makeReadinessProgress = Effect.fnUntraced(function* (
-  plan: Pick<AppPlan, "id" | "name">,
+  plan: Pick<AppPlanBase, "id" | "name">,
   services: ReadonlyArray<ServiceName>,
 ) {
   const selected = yield* Effect.serviceOption(EventService);

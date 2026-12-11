@@ -18,7 +18,7 @@ const contribAppMount = {
 };
 
 const contribAppserver = {
-  ...phpAppserver("drupal"),
+  ...phpAppserver(),
   webroot: contribWebroot,
   working_dir: contribDir,
   ...testing.services.appserver,

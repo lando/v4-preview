@@ -36,6 +36,7 @@ describe("CI selection", () => {
     ["docs/test/sidebar.test.ts", "docs"],
     ["docs/guides/start.mdx", "guides"],
     ["docs/guides/start/fixtures/input.json", "guides"],
+    ["landofile/test/fixtures/golden-corpus-digests.json", "guides"],
     ["docs/guides/tooling/db-creds-apply.mdx", "providers"],
     ["docs/guides/db-creds-apply/fixtures/mssql/.lando.yml", "providers"],
     ["recipes/drupal/README.mdx", "runtime"],
@@ -154,6 +155,17 @@ describe("CI selection", () => {
     expect(selectPaths(["docs/guides/start.mdx", "docs/intro.md"]).profile).toBe("guides");
     expect(selectPaths(["docs/intro.md", "scripts/tool.ts"]).profile).toBe("runtime");
     expect(selectPaths([])).toMatchObject({ profile: "runtime", reason: "empty diff" });
+  });
+
+  test("selects guides without unit shards when updating a guide fixture and its golden digest", () => {
+    const selection = pullRequest([
+      "docs/guides/start.mdx",
+      "docs/guides/start/fixtures/demo/.lando.yml",
+      "landofile/test/fixtures/golden-corpus-digests.json",
+    ]);
+    expect(selection).toMatchObject({ profile: "guides", broad: false });
+    expect(jobSelected("guides", selection)).toBe(true);
+    expect(jobSelected("runtime", selection)).toBe(false);
   });
 
   test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
@@ -719,10 +731,20 @@ describe("platform build path selection", () => {
     "core/test/build/opentui-compiled-acceptance.integration.test.ts",
     "core/test/build/renderer-output-compiled.integration.test.ts",
     "core/test/build/fixtures/opentui-loader-probe-preload.ts",
+    "core/test/build/fixtures/plugin-authoring-project.ts",
+    "core/src/plugins/authoring-kit/install.ts",
+    "engine/src/operations/plugin-scaffold.ts",
+    "core/src/cli/commands/plugin-new.ts",
+    "core/src/cli/commands/plugin-new-scaffold.ts",
+    "core/src/cli/commands/plugin-new-publish.ts",
+    "core/src/cli/commands/plugin-test.ts",
+    "core/src/cli/commands/plugin-build.ts",
+    "core/src/cli/commands/plugin-publish.ts",
     "scripts/codegen.ts",
+    "scripts/codegen-catalog.ts",
+    "scripts/build-sdk-declarations.ts",
     "scripts/build-command-registry-manifest.ts",
     "scripts/build-compiled-binary.ts",
-    "scripts/sanitize-compiled-binary.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {

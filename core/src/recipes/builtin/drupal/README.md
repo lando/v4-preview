@@ -24,7 +24,7 @@ A later start with an intact site skips Composer. An existing checkout with
 
 ## Generated services
 
-- `appserver`: `php:8.4` by default, `framework: drupal` (app-relative webroot `web`), with a first-start scaffold step.
+- `appserver`: `php:8.4` by default (app-relative webroot `web`), with a first-start scaffold step.
 - `database`: `mariadb` or `postgres` (prompt: `database`).
 
 The PHP prompt accepts `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. These

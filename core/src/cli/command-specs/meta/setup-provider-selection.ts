@@ -14,7 +14,7 @@
 import type { ProviderSelectionResolution } from "@lando/engine/providers/precedence";
 import type { InteractionUnavailableError } from "@lando/sdk/errors";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase, ProviderId } from "@lando/sdk/schema";
 import type { InteractionError, InteractionServiceShape } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 
@@ -33,7 +33,7 @@ export const systemRuntimeUnavailableError = (providerId: string): ProviderUnava
   });
 };
 
-export const setupProviderPlan = (provider: ProviderId): AppPlan => ({
+export const setupProviderPlan = (provider: ProviderId): AppPlanBase => ({
   id: AppId.make("setup"),
   name: "setup",
   slug: "setup",

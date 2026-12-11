@@ -3,26 +3,39 @@ import { rmSync } from "node:fs";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { type InfoAppOptions, infoApp } from "../../src/operations/info.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const removed = ServiceName.make("removed");
-const applied: AppPlan = {
-  ...plan,
+const recordedBase = appliedPlanRecord(plan);
+const applied: AppliedAppPlan = makeAppliedAppPlanFixture({
+  ...recordedBase,
   services: {
-    [web.name]: { ...web, command: ["node", "applied.js"] },
-    [removed]: { ...web, name: removed },
+    [web.name]: makeServicePlanFixture({ ...web, command: ["node", "applied.js"] }),
+    [removed]: makeServicePlanFixture({ ...web, name: removed }),
   },
-};
-const desired = {
+  primaryService: plan.primaryService,
+});
+const desired = makeExecutableAppPlanFixture({
   ...plan,
-  valueModel: 1 as const,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       command: ["node", "desired.js"],
       environment: { PLAIN: "plain-literal-value", API_TOKEN: { _tag: "SecretRef", reference: "CC_TOKEN" } },
@@ -45,9 +58,10 @@ const desired = {
           origin: "service",
         },
       ],
-    },
+    }),
   },
-} satisfies AppPlan;
+  primaryService: plan.primaryService,
+});
 
 const roots: string[] = [];
 afterEach(() => {

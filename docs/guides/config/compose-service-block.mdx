@@ -77,6 +77,52 @@ Lando reads these settings only from `deploy.resources`. The flat Compose keys `
 
 `lando app:config:lint` checks these values before anything starts. `limits.cpus` takes a number or a decimal string such as `"0.5"`, from `0` up to `9007199`. `limits.memory` and `reservations.memory` take a byte size such as `512m` or a whole number of bytes. `limits.pids` takes a whole number. Anything else fails lint and `lando start` at the value's own path, such as `services.worker.deploy.resources.limits.cpus`, so you can fix the Landofile before Lando creates a network or a container.
 
+## Change how much console output a service keeps
+
+By default, newly created service containers keep about 30 MB of console output each. To choose a different limit, set `logging:`, the Compose key, on the service. Save this as `.lando.yml`:
+
+```yaml fixture="compose-log-size/.lando.yml"
+name: compose-log-size
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    command: sleep infinity
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+```
+
+`max-size` takes a number with a `k`, `m`, or `g` suffix. Your `logging:` block replaces Lando's default as a whole. A block that names only a `driver` has no size limit unless the driver sets one.
+
+Run `lando app:config:lint` to check the Landofile. Lando applies the limit when it creates the service's container, so after you change `logging:`, the next `lando start` replaces that container. If you upgrade Lando without changing the Landofile, existing containers keep their old logging settings. Run `lando rebuild` to recreate your app services with the default; this discards the old containers’ console history.
+
+What a service gets by default, and what happens at the limit, depends on the provider:
+
+| Provider | Default | At the limit |
+| --- | --- | --- |
+| `lando` | One `k8s-file` log of 30 MB (`max-size: 30m`). | Podman starts the log over, and the earlier output is gone. |
+| `podman` | One `k8s-file` log of 30 MB (`max-size: 30m`). | Depends on the installed Podman version; the default requests one bounded file. |
+| `docker` | Three `json-file` logs of 10 MB each (`max-size: 10m`, `max-file: "3"`). | Docker starts a new file and deletes the oldest. |
+
+On `docker`, add `max-file` to keep more than one file. The managed `lando` provider currently uses Podman 6.0.1, which truncates at `max-size` instead of rotating files. Newer external Podman versions can support rotation, depending on the installed Podman and conmon versions. For Docker, for example:
+
+```yaml
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+```
+
+The limit covers what a service writes to stdout and stderr. To read that output, see [Read service logs](../cli/service-logs.mdx).
+
 ## Give a service a GPU
 
 GPU requests work on the `docker` provider, which hands them to Docker Engine the way Docker Compose does. Docker needs the GPU vendor's container runtime, such as the NVIDIA Container Toolkit, before a container can see the device.
@@ -196,6 +242,17 @@ the Lando feature stack entirely.
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"worker\",\\s*\"deploy\",\\s*\"resources\",\\s*\"limits\",\\s*\"cpus\"\\s*\\]" } }} />
     </Step>
     <Step name="cleanup-resource-limits">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="log-size-lint" render>
+    <Step name="lint-log-size">
+      <UseFixture name="compose-log-size" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-log-size">
       <Cleanup />
     </Step>
   </Scenario>

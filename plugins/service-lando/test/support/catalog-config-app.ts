@@ -47,6 +47,7 @@ export const composeCatalogConfigPlan = (args: {
     });
 
     return {
+      events: {},
       valueModel: 1 as const,
       id: AppId.make(args.slug),
       name: args.slug,

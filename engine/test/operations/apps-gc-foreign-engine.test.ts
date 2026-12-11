@@ -4,14 +4,19 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { EngineRecords, type RootRecordEvidence } from "../../src/providers/engine-records.ts";
@@ -21,10 +26,11 @@ import { makeHarness, plan } from "./start-progress-topology-support.ts";
 const providerId = ProviderId.make("lando");
 const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoint });
 
-const at = (name: string): AppPlan => {
+const at = (name: string): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-foreign-${name}`);
-  return {
-    ...plan,
+  const recordedBase = appliedPlanRecord(plan);
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
     id: AppId.make(name),
     name,
     root,
@@ -32,7 +38,8 @@ const at = (name: string): AppPlan => {
     services: {},
     routes: [],
     fileSync: [],
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const fixture = (

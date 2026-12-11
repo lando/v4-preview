@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { LandoEvent, PostScratchDestroyEvent, PreScratchDestroyEvent } from "@lando/sdk/events";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppliedAppPlan } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 test.each(["explicit", "scope-close", "poweroff", "gc", "acquire-failure"] as const)(
@@ -57,7 +57,7 @@ test.each(["pre-scratch-destroy", "post-scratch-destroy"] as const)(
       fileSync: [],
       metadata: { resolvedAt: "2026-10-21T00:00:00.000Z", source: "test", runtime: 4 },
       extensions: {},
-    } satisfies typeof AppPlan.Encoded;
+    } satisfies typeof AppliedAppPlan.Encoded;
     const wire = {
       _tag,
       scope: "scratch",

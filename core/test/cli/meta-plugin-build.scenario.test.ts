@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Layer, Queue, Stream } from "effect";
 import { pluginBuild, renderPluginBuildResult } from "../../src/cli/commands/plugin-build.ts";
+import { authoringManifestPins } from "../../src/plugins/authoring-kit";
+import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { withProcess } from "../_support/process-runner.ts";
 import { listTree } from "./_util/fs-tree.ts";
 
@@ -184,6 +187,68 @@ describe("meta:plugin:build command", () => {
     ]);
     expect(await declarationConfigs()).toEqual([]);
   });
+
+  test("builds declarations with the compiler Lando installed when no host toolchain is on PATH", async () => {
+    // Given: a Lando-managed project, and a PATH that carries no Bun, Node, or tsc.
+    const kit = await loadWorkspaceAuthoringKit();
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(
+      join(root, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "@acme/lando-plugin-managed",
+          version: "0.0.0",
+          type: "module",
+          exports: { ".": "./src/index.ts" },
+          landoPlugin: {
+            name: "@acme/lando-plugin-managed",
+            version: "0.0.0",
+            api: 4,
+            entry: "src/index.ts",
+          },
+          ...authoringManifestPins(kit.descriptor),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await writeFile(join(root, "src", "index.ts"), "export const ok = true;\n");
+    // A private HOME and an unreachable proxy make a registry or cache lookup fail loudly.
+    const isolatedCache = await mkdtemp(join(tmpdir(), "lando-plugin-build-cache-"));
+    const previous = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CACHE: process.env.BUN_INSTALL_CACHE_DIR,
+      HTTPS: process.env.HTTPS_PROXY,
+    };
+    Object.assign(process.env, {
+      PATH: "",
+      HOME: isolatedCache,
+      BUN_INSTALL_CACHE_DIR: join(isolatedCache, "cache"),
+      HTTPS_PROXY: "http://127.0.0.1:9",
+    });
+    try {
+      // When
+      const result = await Effect.runPromise(
+        pluginBuild({ cwd: root }).pipe(Effect.provide(processRunnerLayer)),
+      );
+
+      // Then: the declaration step ran the project's own compiler and produced declarations.
+      expect(result.exitCode, renderPluginBuildResult(result)).toBe(0);
+      expect(result.outputs).toContain("dist/index.d.ts");
+    } finally {
+      for (const [key, value] of Object.entries({
+        PATH: previous.PATH,
+        HOME: previous.HOME,
+        BUN_INSTALL_CACHE_DIR: previous.CACHE,
+        HTTPS_PROXY: previous.HTTPS,
+      })) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+      await rm(isolatedCache, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   test.each([false, true])(
     "removes the declaration config when the declaration build is interrupted (cleanup fails: %p)",

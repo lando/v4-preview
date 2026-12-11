@@ -65,7 +65,6 @@ const landofile = (parts: LandofileParts = {}): string => {
     '    composer: "{{ recipe.composer }}"',
     "    depends_on:",
     "      - database",
-    "    framework: none",
     "    port: 80",
     `    type: "${parts.appserverType ?? "php:{{ recipe.php }}"}"`,
     '    webroot: "{{ recipe.webroot }}"',

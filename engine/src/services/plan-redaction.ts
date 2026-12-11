@@ -1,10 +1,10 @@
 import { classifyLoweredEnvRedaction, planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 
 export const registerPlanRedaction = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   environments: ReadonlyArray<Readonly<Record<string, string | undefined>> | undefined> = [],
 ) {
   const planValues = planRedactionValues(plan);

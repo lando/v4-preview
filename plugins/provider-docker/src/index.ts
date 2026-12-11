@@ -66,7 +66,7 @@ import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   type ProviderCapabilities,
@@ -91,6 +91,7 @@ import {
   removeAppliedPlan,
 } from "./applied-state.ts";
 import {
+  type DockerEndpoint,
   type UnsupportedDockerEndpointError,
   endpointLabel,
   resolveDockerHost,
@@ -105,6 +106,7 @@ export type {
   DockerHttpRequest,
   DockerHttpResponse,
 } from "@lando/container-runtime/docker/api-client";
+export type { DockerTlsMaterial } from "@lando/container-runtime/docker/tls";
 export { scratchLabelsForPlan } from "@lando/container-runtime/podman/bring-up";
 export {
   appliedPlanPath,
@@ -115,7 +117,12 @@ export {
   pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-export { resolveDockerHost } from "./docker-endpoint.ts";
+export {
+  type DockerEndpoint,
+  type DockerTransport,
+  PLAIN_DOCKER_TRANSPORT,
+  resolveDockerHost,
+} from "./docker-endpoint.ts";
 
 export const PLUGIN_NAME = "@lando/provider-docker" as const;
 
@@ -138,7 +145,8 @@ const IMAGE_MISSING_REMEDIATION =
 
 export interface ProviderLayerOptions {
   readonly dockerApi?: DockerApiClient;
-  readonly dockerApiFactory?: (dockerHost: string) => DockerApiClient;
+  /** Test seam: receives the resolved endpoint, including whether and how it uses TLS. */
+  readonly dockerApiFactory?: (endpoint: DockerEndpoint) => DockerApiClient;
   readonly dockerHost?: string;
   readonly platform?: HostPlatform;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -147,7 +155,7 @@ export interface ProviderLayerOptions {
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly appliedPlanState?: PluginStateStore;
   readonly appliedPlanStateDir?: string;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
   /** Lando user-data root; file-mode bind copies live beneath it. */
   readonly userDataRoot?: string;
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
@@ -327,6 +335,7 @@ export const dockerCapabilitiesForHost = (
     composeKnobs: { supported: composeKnobsForDialect("docker") },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    appNetworkAttach: true,
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(platform, containerTargets, "host.docker.internal"),
@@ -385,8 +394,21 @@ export const introspectProviderCapabilities = (
   dockerHost?: string,
 ) => inspectEngine(api, platform, dockerHost).pipe(Effect.map(({ capabilities }) => capabilities));
 
-export const makeDockerApiClient = (dockerHost: string): DockerApiClient =>
-  makeRuntimeDockerApiClient(dockerHost, dockerContextForEnv({ ...process.env }));
+type ClientEndpoint = Pick<DockerEndpoint, "host" | "transport">;
+
+const dockerApiFor = (
+  endpoint: ClientEndpoint,
+  ctx: ProviderErrorContext,
+  env?: ProviderErrorContext["env"],
+): DockerApiClient =>
+  makeRuntimeDockerApiClient(endpoint.host, ctx, {
+    ...(env === undefined ? {} : { env }),
+    ...(endpoint.transport.kind === "tls" ? { tls: endpoint.transport.material } : {}),
+  });
+
+/** A client for a resolved endpoint: a TLS endpoint cannot be reached without its material. */
+export const makeDockerApiClient = (endpoint: ClientEndpoint): DockerApiClient =>
+  dockerApiFor(endpoint, dockerContextForEnv({ ...process.env }));
 
 const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =>
   new ProviderUnavailableError({
@@ -538,8 +560,8 @@ const makeRuntimeProviderWithContext = (
   const dockerApi =
     options.dockerApi ??
     (options.dockerApiFactory === undefined
-      ? makeRuntimeDockerApiClient(resolvedDockerHost, DOCKER_CTX, { env: effectiveEnv })
-      : options.dockerApiFactory(resolvedDockerHost));
+      ? dockerApiFor(endpoint.success, DOCKER_CTX, effectiveEnv)
+      : options.dockerApiFactory(endpoint.success));
   const defaultFactoryConstruction =
     options.dockerApi === undefined && options.dockerApiFactory === undefined;
   const capabilities = inspectEngine(dockerApi, platform, resolvedDockerHost).pipe(
@@ -782,7 +804,7 @@ export const plugin = definePlugin({
             scope,
             { list: listAppliedPlans, remove: removeAppliedPlan },
             {
-              api: makeRuntimeDockerApiClient(endpoint, ctx, { env: input.env }),
+              api: dockerApiFor(resolved.success, ctx, input.env),
               endpoint,
               identify: dockerEngineIdentity,
             },

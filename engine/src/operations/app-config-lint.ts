@@ -34,6 +34,7 @@ import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
+import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
@@ -217,6 +218,7 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
     ...toolingAndEventIssues(resolution),
+    ...eventContainerAvailabilityIssues(resolution),
     ...toolingNameShadowIssues(resolution, aliasPolicy),
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),

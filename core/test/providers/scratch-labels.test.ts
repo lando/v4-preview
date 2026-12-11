@@ -2,25 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { scratchLabelsForPlan as dockerScratchLabelsForPlan } from "@lando/provider-docker";
 import { scratchLabelsForPlan as landoScratchLabelsForPlan } from "@lando/provider-lando";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 
-const plan = (id: string, extensionId: string | undefined): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: AbsolutePath.make(`/tmp/${id}`),
-  provider: ProviderId.make("lando"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-    source: "scratch-labels.test",
-    runtime: 4,
-  },
-  extensions: extensionId === undefined ? {} : { "@lando/core/scratch": { id: extensionId } },
-});
+const plan = (id: string, extensionId: string | undefined): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: AbsolutePath.make(`/tmp/${id}`),
+    provider: ProviderId.make("lando"),
+    services: {},
+    extensions: extensionId === undefined ? {} : { "@lando/core/scratch": { id: extensionId } },
+  });
 
 describe("provider scratch labels", () => {
   test("docker and lando providers emit scratch labels only when the marker matches the plan id", () => {

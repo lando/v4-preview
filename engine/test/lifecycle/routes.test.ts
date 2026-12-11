@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { type LandoEvent, RouterService, type RouterServiceShape } from "@lando/sdk/services";
-import { makeTestRouterService } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { applyAppRoutes } from "../../src/lifecycle/routes.ts";
@@ -12,14 +12,18 @@ import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 
 const service = ServiceName.make("web");
-const cachedPlan: AppPlan = {
+const cachedPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
   root: AbsolutePath.make("/srv/apps/demo"),
   provider: ProviderId.make("lando"),
   services: {
-    [service]: { ...web, name: service, endpoints: [{ kind: "internal", protocol: "http", port: 8080 }] },
+    [service]: makeServicePlanFixture({
+      ...web,
+      name: service,
+      endpoints: [{ kind: "internal", protocol: "http", port: 8080 }],
+    }),
   },
   routes: [
     {
@@ -30,15 +34,7 @@ const cachedPlan: AppPlan = {
       backend: { service, protocol: "http", port: 8080 },
     },
   ],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00.000Z"),
-    source: "routes.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const recordingEvents = () => {
   const events: LandoEvent[] = [];
@@ -53,7 +49,12 @@ describe("applyAppRoutes", () => {
     "withdraws routes without setup when the plan has no routes (cleanup fails: %s)",
     async (fails) => {
       // Given
-      const plan: AppPlan = { ...cachedPlan, routes: [], router: { enabled: true } };
+      const plan: AppPlan = makeAppPlanFixture({
+        ...cachedPlan,
+        routes: [],
+        router: { enabled: true },
+        primaryService: cachedPlan.primaryService,
+      });
       const calls: ReturnType<typeof routeOwnerFromPlan>[] = [];
       const proxy: RouterServiceShape = {
         ...makeTestRouterService(),
@@ -102,7 +103,12 @@ describe("applyAppRoutes", () => {
 
   test("stays quiet for a route-free plan when no router is available", async () => {
     // Given a host with no selectable router, which published nothing to withdraw.
-    const plan: AppPlan = { ...cachedPlan, routes: [], router: { enabled: true } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      routes: [],
+      router: { enabled: true },
+      primaryService: cachedPlan.primaryService,
+    });
     const proxy = makeUnavailableRouter(
       new ProxyError({
         message: "No router is installed.",
@@ -122,7 +128,11 @@ describe("applyAppRoutes", () => {
 
   test("skips setup and route publication when the plan disables the router", async () => {
     // Given: declared routes and a conflicting Landofile must not override the plan.
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: false } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: false },
+      primaryService: cachedPlan.primaryService,
+    });
     const calls: string[] = [];
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
@@ -184,7 +194,11 @@ describe("applyAppRoutes", () => {
 describe("route connection collection", () => {
   test("retains inactive configured routes without reading status when the plan disables the router", async () => {
     // Given
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: false } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: false },
+      primaryService: cachedPlan.primaryService,
+    });
     const calls: string[] = [];
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
@@ -227,7 +241,11 @@ describe("route connection collection", () => {
 
   test("returns active routes only with matching live evidence", async () => {
     // Given
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: true } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: true },
+      primaryService: cachedPlan.primaryService,
+    });
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
       observeRoutes: () =>

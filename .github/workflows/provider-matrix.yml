@@ -227,7 +227,6 @@ jobs:
           container-helper: 'true'
           compile-target: ${{ matrix.cell == 'lando-podman6-linux' && 'bun-linux-x64' || '' }}
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
 
       - name: Notice unsupported hosted runner cell
         if: ${{ matrix['advisory-skip'] == true }}

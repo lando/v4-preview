@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type CheckResult,
   type ListenerObservation,
   ServiceName,
@@ -30,7 +30,7 @@ export type { ScanTargetUrl } from "./post-start-scan-outcome.ts";
 
 export interface PostStartScanInput {
   readonly scanner: UrlScannerShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly events: Pick<EventServiceShape, "publish">;
   readonly observeListener?: (service: ServicePlan) => Effect.Effect<ListenerObservation | undefined>;
   readonly urls: ReadonlyArray<ScanTargetUrl>;
@@ -38,7 +38,7 @@ export interface PostStartScanInput {
   readonly treeId?: string;
 }
 export const startupScanUrls = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: readonly StartedService[],
 ): PostStartScanInput["urls"] => {
   const targets = services.flatMap((service) => {

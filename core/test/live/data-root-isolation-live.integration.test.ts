@@ -36,7 +36,7 @@ const UninstallEnvelope = Schema.fromJsonString(
   Schema.Struct({
     ok: Schema.Literal(true),
     result: Schema.Struct({
-      steps: Schema.Array(Schema.Struct({ id: Schema.String, target: Schema.String })),
+      steps: Schema.Array(Schema.Struct({ id: Schema.String, target: Schema.String, status: Schema.String })),
     }),
   }),
 );
@@ -259,6 +259,7 @@ describe.serial("two Lando data roots on one host", () => {
           await lando(second, scratch, ["uninstall", "--dry-run", "--purge"]),
         );
         expect(plan.result.steps.find((step) => step.id === "user-data-root")?.target).toBe(second.data);
+        expect(plan.result.steps.find((step) => step.id === "running-apps")?.status).toBe("owned");
         await lando(second, scratch, ["uninstall", "--yes", "--purge"], { timeout: 300_000 });
         expect(existsSync(secondRuntimeDir)).toBe(false);
         expect(existsSync(second.data)).toBe(false);

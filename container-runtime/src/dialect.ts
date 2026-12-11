@@ -26,9 +26,20 @@ export interface PullDialect {
 
 export type EngineDialect = "libpod" | "docker";
 
+/** The `HostConfig.LogConfig` of a container create request. */
+export interface ContainerLogConfig {
+  readonly Type?: string;
+  readonly Config: Readonly<Record<string, string>>;
+}
+
 export interface LifecycleDialect {
   readonly engine: EngineDialect;
   readonly wait: WaitDialect;
+  /**
+   * Log storage for a service container whose plan authors no `logging`: about 30 MB, so a
+   * service that logs heavily cannot fill the disk. Authored `logging` replaces it whole.
+   */
+  readonly defaultLogConfig: ContainerLogConfig;
   /**
    * How service containers join the shared Lando network.
    *
@@ -187,6 +198,9 @@ export const libpodWaitDialect: WaitDialect = {
 export const libpodLifecycleDialect: LifecycleDialect = {
   engine: "libpod",
   wait: libpodWaitDialect,
+  // The pinned Podman 6.0.1 starts the log file over at `max-size`, so one file holds the
+  // whole budget. Name the file driver because journald's limits are journal-wide.
+  defaultLogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
   sharedNetworkAttachment: "create-body",
   volumePrune: { enabled: true },
 };
@@ -194,6 +208,9 @@ export const libpodLifecycleDialect: LifecycleDialect = {
 export const dockerLifecycleDialect: LifecycleDialect = {
   engine: "docker",
   wait: dockerWaitDialect,
+  // Docker checks log options against the driver, so the driver is named. `json-file` rotates
+  // only when a create request asks: three files of 10 MB.
+  defaultLogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
   sharedNetworkAttachment: "connect-after-create",
 };
 

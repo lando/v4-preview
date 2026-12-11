@@ -37,6 +37,34 @@ describe("displaySource", () => {
     expect(displaySource("http://user:pass@[::1]")).toBe("http://[::1]");
     expect(displaySource("[see http://user:pass@[::1]?token=s]")).toBe("[see http://[::1]]");
   });
+
+  test.each([
+    ["//deploy:s3cr3t@github.com/acme/tool.git", "//github.com/acme/tool.git"],
+    ["//s3cr3t@github.com/acme/tool.git?token=s3cr3t#s3cr3t", "//github.com/acme/tool.git"],
+    ["//deploy:ab/s3cr3t@github.com/acme/tool.git", "//github.com/acme/tool.git"],
+    ["clone '//deploy:s3cr3t@github.com/tool.git' failed", "clone '//github.com/tool.git' failed"],
+    ["\\\\deploy:s3cr3t@host\\share\\repo", "\\\\host\\share\\repo"],
+    ["deploy:s3cr3t@github.com:acme/tool.git", "github.com:acme/tool.git"],
+    ["deploy:ab/s3cr3t+x=@github.com:acme/tool.git", "github.com:acme/tool.git"],
+    ["deploy:s3cr3t@x@[::1]:acme/tool.git", "[::1]:acme/tool.git"],
+    [
+      "fatal: 'deploy:s3cr3t@github.com:acme/tool.git' does not appear",
+      "fatal: 'github.com:acme/tool.git' does not appear",
+    ],
+  ])("strips credentials from the locator form in %s", (input, expected) => {
+    expect(displaySource(input)).toBe(expected);
+  });
+
+  test.each([
+    "git@github.com:acme/tool.git",
+    "git@github.com:acme/tool@v1.git",
+    "\\\\server\\share\\repo#1",
+    "/home/me/repo@v1",
+    "node:22@sha256:0123456789abcdef",
+    "Error: fetch failed at 12:30",
+  ])("leaves %s unchanged", (input) => {
+    expect(displaySource(input)).toBe(input);
+  });
 });
 
 describe("acquisitionError", () => {

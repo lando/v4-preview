@@ -3,6 +3,7 @@ import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PortablePath, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Result } from "effect";
 import { containerHostConfigFragment } from "../src/plan.ts";
 import { service, withService } from "./fixtures/environment-values.ts";
@@ -24,12 +25,13 @@ const bindCases = [
   { label: "comma in source", source: "/host/my,site", target: "/app", short: "/host/my,site:/app:ro" },
 ];
 
-const bindService = (source: string, target: string): ServicePlan => ({
-  ...service,
-  mounts: [
-    { type: "bind", source, target: PortablePath.make(target), readOnly: true, realization: "passthrough" },
-  ],
-});
+const bindService = (source: string, target: string): ServicePlan =>
+  makeServicePlanFixture({
+    ...service,
+    mounts: [
+      { type: "bind", source, target: PortablePath.make(target), readOnly: true, realization: "passthrough" },
+    ],
+  });
 
 describe("bind path encoding (#2959)", () => {
   test.each(bindCases)("container create preserves $label", (entry) => {

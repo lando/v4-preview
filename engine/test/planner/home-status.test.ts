@@ -1,24 +1,13 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { ServiceConfig, ServicePlan, landoServiceHomeStoreName as homeStoreName } from "@lando/sdk/schema";
+import { PortablePath, ServiceConfig, landoServiceHomeStoreName as homeStoreName } from "@lando/sdk/schema";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { applyServiceHome, hasCustomImage, serviceHomeIntent } from "../../src/planner/home.ts";
 
 const identity: ServiceImageIdentity = { defaultUser: "root", homes: { root: "/root", node: "/home/node" } };
-const basePlan = Schema.decodeUnknownSync(ServicePlan)({
-  name: "web",
-  type: "node:22",
-  provider: "test",
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 },
-  extensions: {},
-});
+const basePlan = makeServicePlanFixture({ type: "node:22" });
 
 test.each([
   [
@@ -100,7 +89,11 @@ test.each([undefined, "10001:10001"])(
 test.each([
   [
     "storage",
-    { mounts: [{ type: "volume", store: "mine", target: "/home/./node/", readOnly: false }] },
+    {
+      mounts: [
+        { type: "volume", store: "mine", target: PortablePath.make("/home/./node/"), readOnly: false },
+      ],
+    },
     "volume",
   ],
   [
@@ -110,7 +103,7 @@ test.each([
         {
           type: "bind",
           source: "/tmp/home",
-          target: "/home//node/",
+          target: PortablePath.make("/home//node/"),
           readOnly: false,
           realization: "passthrough",
         },
@@ -121,13 +114,22 @@ test.each([
   [
     "volume",
     {
-      mounts: [{ type: "volume", store: "mine", target: "/home/node", readOnly: false }],
+      mounts: [{ type: "volume", store: "mine", target: PortablePath.make("/home/node"), readOnly: false }],
     },
     "volume",
   ],
   [
     "tmpfs mount",
-    { mounts: [{ type: "tmpfs", target: "/home/node", readOnly: false, realization: "passthrough" }] },
+    {
+      mounts: [
+        {
+          type: "tmpfs",
+          target: PortablePath.make("/home/node"),
+          readOnly: false,
+          realization: "passthrough",
+        },
+      ],
+    },
     "tmpfs",
   ],
   [
@@ -138,7 +140,7 @@ test.each([
           type: "bind",
           role: "app",
           source: "/tmp/app",
-          target: "/home/other/../node",
+          target: PortablePath.make("/home/other/../node"),
           readOnly: false,
           excludes: [],
           includes: [],
@@ -150,12 +152,16 @@ test.each([
   ],
   [
     "tmpfs option",
-    { mounts: [{ type: "tmpfs", target: "/home/node/", readOnly: false, options: "size=1m" }] },
+    {
+      mounts: [
+        { type: "tmpfs", target: PortablePath.make("/home/node/"), readOnly: false, options: "size=1m" },
+      ],
+    },
     "tmpfs",
   ],
 ] as const)("keeps authored %s at the canonical home target", (_name, overrides, mount) => {
-  const servicePlan = Schema.decodeUnknownSync(ServicePlan)({
-    ...Schema.encodeSync(ServicePlan)(basePlan),
+  const servicePlan = makeServicePlanFixture({
+    ...basePlan,
     user: "node",
     ...overrides,
   });
@@ -171,12 +177,16 @@ test.each([
 });
 
 test("does not treat parent or child mounts as the exact home target", () => {
-  const servicePlan = Schema.decodeUnknownSync(ServicePlan)({
-    ...Schema.encodeSync(ServicePlan)(basePlan),
+  const servicePlan = makeServicePlanFixture({
+    ...basePlan,
     user: "node",
     mounts: [
-      { type: "tmpfs", target: "/home", readOnly: false, realization: "passthrough" },
-      { type: "tmpfs", target: "/home/node/cache", readOnly: false, realization: "passthrough" },
+      { type: "tmpfs", target: PortablePath.make("/home"), readOnly: false },
+      {
+        type: "tmpfs",
+        target: PortablePath.make("/home/node/cache"),
+        readOnly: false,
+      },
     ],
   });
   const result = applyServiceHome({

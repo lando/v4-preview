@@ -1,7 +1,7 @@
 import { SshAgentTransportError } from "@lando/sdk/errors";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   type MountPlan,
   PortablePath,
   SSH_AGENT_SOCKET_NAME,
@@ -26,10 +26,10 @@ export const serviceHasSshAgentFeature = (service: ServicePlan): boolean => {
   const features = service.extensions["@lando/core/service-features"];
   return Schema.is(Features)(features) && features.featureIds.includes("lando.ssh-agent");
 };
-export const sshAgentEligibleServices = (plan: AppPlan) =>
+export const sshAgentEligibleServices = (plan: AppPlanBase) =>
   Object.values(plan.services).filter(serviceHasSshAgentFeature);
 
-export const validateSshAgentOverlay = (plan: AppPlan) =>
+export const validateSshAgentOverlay = (plan: AppPlanBase) =>
   Effect.forEach(
     sshAgentEligibleServices(plan),
     (service) => {
@@ -72,18 +72,18 @@ const stripService = (service: ServicePlan): ServicePlan => ({
   ),
 });
 
-export const stripSshAgentOverlay = (plan: AppPlan): AppPlan => ({
+export const stripSshAgentOverlay = <P extends AppPlanBase>(plan: P): P => ({
   ...plan,
   services: Object.fromEntries(
     Object.values(plan.services).map((service) => [service.name, stripService(service)]),
   ),
 });
 
-export const withSshAgentOverlay = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const withSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   session: OverlaySession,
   options?: { readonly knownHostsFile?: string; readonly knownHostsSourceIdentity?: string },
-): Effect.fn.Return<AppPlan, SshAgentTransportError> {
+): Effect.fn.Return<P, SshAgentTransportError> {
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {
     if (!serviceHasSshAgentFeature(service)) continue;

@@ -182,7 +182,6 @@ jobs:
           container-helper: 'true'
           compile-target: bun-linux-x64
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
       - uses: ./.github/actions/setup-linux-provider
         with:
           bundle-mode: artifact
@@ -268,7 +267,6 @@ jobs:
           container-helper: 'true'
           compile-target: bun-linux-x64
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
       - name: Export listener binary path
         run: |
           ./dist/lando --version
@@ -340,7 +338,6 @@ jobs:
           container-helper: 'true'
           compile-target: bun-linux-x64
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
       - name: Export matrix binary path
         run: |
           ./dist/lando --version
@@ -403,7 +400,6 @@ jobs:
           container-helper: 'true'
           compile-target: bun-linux-x64
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
       - uses: ./.github/actions/setup-linux-provider
         with:
           bundle-mode: published
@@ -437,7 +433,6 @@ jobs:
           container-helper: 'true'
           compile-target: bun-linux-arm64
           compile-outfile: dist/lando
-          compile-sanitize: 'true'
       - name: Verify native aarch64 runner
         run: |
           ./dist/lando --version
@@ -512,7 +507,6 @@ jobs:
           compile-target: bun-linux-x64
           compile-outfile: dist/lando
           compile-all-os: 'true'
-          compile-sanitize: 'true'
       - name: Verify git
         run: git --version
       - name: Run source-store acceptance
@@ -534,7 +528,6 @@ jobs:
           compile-target: bun-darwin-arm64
           compile-outfile: dist/lando
           compile-all-os: 'true'
-          compile-sanitize: 'true'
       - name: Verify git
         run: git --version
       - name: Run source-store acceptance
@@ -556,7 +549,6 @@ jobs:
           compile-target: bun-windows-x64
           compile-outfile: dist/lando-windows-x64.exe
           compile-all-os: 'true'
-          compile-sanitize: 'true'
       - name: Verify git and git-http-backend
         shell: bash
         run: |
@@ -616,7 +608,6 @@ jobs:
             bun-windows-arm64:./dist/bundle/lando-windows-arm64.exe; do
             IFS=: read -r target outfile <<< "$entry"
             bun run scripts/build-compiled-binary.ts --target "$target" --outfile "$outfile" --version "$VERSION" --minify --sourcemap=external
-            bun run scripts/sanitize-compiled-binary.ts "$outfile"
           done
           ./dist/bundle/lando-linux-x64 --version
       - name: Package distribution bundle

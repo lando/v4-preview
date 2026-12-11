@@ -4,7 +4,11 @@ import {
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
+import {
+  LandofileEventStepFailedError,
+  ToolingCompileError,
+  type ToolingInputError,
+} from "@lando/sdk/errors";
 import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type {
@@ -18,6 +22,7 @@ import type {
 import { LANDO_HOST_EVENT_ENV, ServiceName, isDownRunStatus } from "@lando/sdk/schema";
 // allow: SIZE_OK - the lifecycle bracket owns admission, execution, and failure compensation as one scoped coordinator.
 import {
+  BuildOrchestrator,
   EnvironmentValueResolver,
   EventService,
   type LandoEvent,
@@ -27,7 +32,7 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, type Result } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -43,10 +48,12 @@ import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
+import { containerCmdStepService, isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
+import type { PrepareContainerStep } from "./tooling-compile.ts";
 
 interface EventRedactor {
   readonly redactString: (value: string) => string;
@@ -116,6 +123,14 @@ const inspectHostContainer = Effect.fnUntraced(function* (
   );
 });
 
+/** A project step Lando skips because it runs before teardown and its service is already down. */
+export interface UnavailableTeardownStep {
+  readonly event: LandofileEventName;
+  readonly index: number;
+  readonly service: string;
+  readonly status: string;
+}
+
 const resolveCompiledSteps = Effect.fnUntraced(function* (
   plan: AppPlan,
   event: LandofileEventName,
@@ -134,8 +149,10 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     }),
   );
   const resolved: EventStepPlan[] = [];
+  const unavailable: UnavailableTeardownStep[] = [];
   for (const entry of compiled) {
-    if (entry.status !== "active") {
+    // A one-off container needs neither a running service nor one in the selection.
+    if (entry.status !== "active" || isEphemeralStep(entry.step)) {
       resolved.push(entry);
       continue;
     }
@@ -144,7 +161,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       context.services !== undefined &&
       authoredStepKind(entry.step) === "cmd" &&
       !context.services.includes(service);
-    const inspect = entry.source === "host" || scopedGuard;
+    const teardownGuard =
+      entry.source !== "host" &&
+      isTeardownPreEvent(event) &&
+      containerCmdStepService(entry.step, primary) !== undefined;
+    const inspect = entry.source === "host" || scopedGuard || teardownGuard;
     if (service === undefined || service === ":host" || !inspect) {
       resolved.push(entry);
       continue;
@@ -165,6 +186,10 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
         );
         continue;
       }
+      if (teardownGuard) {
+        unavailable.push({ event, index: entry.sourceIndex, service, status });
+        continue;
+      }
       const reason =
         status === "absent" ? `service ${service} is not running` : `service ${service} is ${status}`;
       resolved.push({ ...entry, status: "skipped", skipReason: reason });
@@ -172,29 +197,101 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     }
     resolved.push(entry);
   }
-  return resolved;
+  return { steps: resolved, unavailable };
+});
+
+const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
+  const redaction = yield* Effect.serviceOption(RedactionService);
+  const planValues = yield* registerPlanRedaction(plan);
+  return Option.isSome(redaction)
+    ? yield* redaction.value.forProfile("secrets", {
+        sourceEnv: process.env,
+        redactionTokens: planValues.substring,
+        wholeTokenValues: planValues.wholeToken,
+      })
+    : { redactString: () => "Provider inspection failed." };
+});
+
+/**
+ * The project steps of a teardown-side `pre-*` event that would be skipped because their
+ * service is down, so a data-removing caller can decide before anything runs.
+ */
+export const unavailableTeardownSteps = Effect.fn("AppOperation.unavailableTeardownSteps")(function* (
+  plan: AppPlan,
+  event: LandofileEventName,
+): Effect.fn.Return<ReadonlyArray<UnavailableTeardownStep>, EventRuntimeError> {
+  if (!isTeardownPreEvent(event)) return [];
+  const redactor = yield* inspectRedactorFor(plan);
+  return (yield* resolveCompiledSteps(plan, event, { redactor })).unavailable;
+});
+
+const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<UnavailableTeardownStep>) =>
+  publishCommandWarnings(
+    steps.map(({ event, index, service, status }) => ({
+      code: "LANDO_EVENT_STEP_SKIPPED" as const,
+      message: `Skipped events.${event}[${index}]: service ${service} is not running${status === "absent" ? "" : ` (${status})`}.`,
+      remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
+      context: { app: String(plan.id), event, index: String(index), service, status },
+    })),
+  );
+
+/**
+ * Destroy runs `post-stop` after it removed the app's containers and possibly its storage, so an
+ * ephemeral step there has no service to copy and would recreate volumes. Skip each with a warning.
+ */
+export const skipEphemeralSteps = Effect.fnUntraced(function* (plan: AppPlan, event: LandofileEventName) {
+  const steps = plan.events?.[event] ?? [];
+  const skipped = new Set(steps.filter((entry) => entry.status === "active" && isEphemeralStep(entry.step)));
+  if (skipped.size === 0) return plan;
+  const reason = "lando destroy removed its service";
+  yield* publishCommandWarnings(
+    [...skipped].map((entry) => {
+      const service = hostStepService(entry.step, plan.primaryService) ?? "";
+      return {
+        code: "LANDO_EVENT_STEP_SKIPPED" as const,
+        message: `Skipped events.${event}[${entry.sourceIndex}]: ${reason}, so no one-off container of ${service} can run it.`,
+        remediation: "Move the step to pre-stop or pre-destroy to run it before Lando removes the app.",
+        context: {
+          app: String(plan.id),
+          event,
+          index: String(entry.sourceIndex),
+          service,
+          status: "removed",
+        },
+      };
+    }),
+  );
+  return {
+    ...plan,
+    events: {
+      ...plan.events,
+      [event]: steps.map((entry) =>
+        skipped.has(entry) ? { ...entry, status: "skipped" as const, skipReason: reason } : entry,
+      ),
+    },
+  };
 });
 
 export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   plan: AppPlan,
   event: LandofileEventName,
   payload?: ExpressionContext["event"],
-  requestSignal?: AbortSignal,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+    /** Prepares an idle container target before a step execs; only task brackets pass one. */
+    readonly prepareContainerStep?: PrepareContainerStep<unknown>;
+  } = {},
 ): Effect.fn.Return<void, EventRuntimeError> {
-  const signal = requestSignal ?? (yield* EventInvocationSignal);
+  const signal = options.signal ?? (yield* EventInvocationSignal);
   const redactionOption = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
-  const inspectRedactor = Option.isSome(redactionOption)
-    ? yield* redactionOption.value.forProfile("secrets", {
-        sourceEnv: process.env,
-        redactionTokens: planValues.substring,
-        wholeTokenValues: planValues.wholeToken,
-      })
-    : { redactString: () => "Provider inspection failed." };
-  const compiled = yield* resolveCompiledSteps(plan, event, {
-    redactor: inspectRedactor,
+  const resolution = yield* resolveCompiledSteps(plan, event, {
+    redactor: yield* inspectRedactorFor(plan),
     ...(Array.isArray(payload?.services) ? { services: payload.services } : {}),
   });
+  yield* publishUnavailableTeardownSteps(plan, resolution.unavailable);
+  const compiled = resolution.steps;
   const skippedByHostGuard = compiled.some(
     (entry) => entry.source === "host" && entry.skipReason === `${LANDO_HOST_EVENT_ENV}=1`,
   );
@@ -313,14 +410,20 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const context: ExpressionContext = payload === undefined ? {} : { event: payload };
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
+      const builds = yield* Effect.serviceOption(BuildOrchestrator);
       yield* runToolingStepProgram(
         program,
         context,
         makeEventStepRunners({
           plan,
           event,
+          ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),
+          ...(options.prepareContainerStep === undefined
+            ? {}
+            : { prepareContainerStep: options.prepareContainerStep }),
           ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
+          builds,
           privateFileAccess: privateFileAccess.value,
           environmentResolver,
           ...(Option.isSome(processRunner) ? { processRunner: processRunner.value } : {}),

@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { isPathWithin } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   annotateFailureRole,
@@ -886,8 +887,7 @@ const makeScenarioContext = (
   const getWorkingDirectory = () => workingDirectory;
   // A scenario never leaves its own workspace, whatever path a command names.
   const setWorkingDirectory = (path: string) => {
-    const scoped = relative(testDir, path);
-    if (scoped.startsWith("..") || isAbsolute(scoped)) {
+    if (!isPathWithin(testDir, path)) {
       throw new Error(`Scenario working directory ${path} is outside the scenario workspace ${testDir}.`);
     }
     workingDirectory = path;

@@ -8,7 +8,6 @@ import {
   type Environment,
   GlobalConfig,
   type LandofileEvents,
-  ProviderId,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
@@ -23,9 +22,9 @@ import {
   type StreamFrameSinkFrame,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
@@ -40,20 +39,13 @@ const harness = (
   onFrame?: (frame: StreamFrameSinkFrame) => void,
 ) => {
   const frames: StreamFrameSinkFrame[] = [];
-  const basePlan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("host-output"),
     name: "host-output",
     slug: "host-output",
     root: AbsolutePath.make(process.cwd()),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    fileSync: [],
-    stores: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"), source: "test", runtime: 4 },
-  };
+  });
   let plan = events === undefined ? basePlan : withProjectEvents(basePlan, events);
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(

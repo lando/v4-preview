@@ -4,16 +4,12 @@ import {
   buildContainerArtifact,
 } from "@lando/container-runtime/image-build";
 import { AbsolutePath, AppId, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("user-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00Z"),
-  source: "image-build-user-switching.test.ts",
-  runtime: 4 as const,
-};
 
 export const runBuild = (input: {
   readonly artifact: NonNullable<ServicePlan["artifact"]>;
@@ -21,21 +17,14 @@ export const runBuild = (input: {
   readonly request: (request: ContainerBuildHttpRequest) => Effect.Effect<ContainerBuildHttpResponse>;
   readonly user?: string;
 }) => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
     artifact: input.artifact,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: { "@lando/core/service-features": { buildSteps: input.steps } },
     ...(input.user === undefined ? {} : { user: input.user }),
-  };
+  });
   return buildContainerArtifact(
     {
       app: appId,
@@ -43,19 +32,14 @@ export const runBuild = (input: {
       buildKey: "user-key",
       labels: { "dev.lando.test": "user-fixture" },
       ref: "lando-build-docker-web-user-key",
-      plan: {
+      plan: makeAppPlanFixture({
         id: appId,
         name: "User Build App",
         slug: "user-build-app",
         root: AbsolutePath.make("/tmp/user-build-app"),
         provider: providerId,
         services: { [serviceName]: service },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
     { providerId, api: { request: input.request }, sourceEnv: {} },
   );

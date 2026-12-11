@@ -87,6 +87,28 @@ export const generatedRecipe = (args: {
 });
 
 /**
+ * The layer planner writes a task's flags (or args) whole with `!override` when merging the lower
+ * files' order cannot give the order Lando 3 asked in; this says why, on the Lando 3 key.
+ */
+export const toolingOrderOverride = (args: {
+  readonly task: string;
+  readonly inputs: "flags" | "args";
+  readonly sourceId: ConfigTranslateSourceId;
+}): ConfigTranslateDiagnostic => {
+  const [legacyKey, subject] =
+    args.inputs === "flags"
+      ? (["options", "the order Lando 3 asked its questions in"] as const)
+      : (["positionals", "Lando 3's argument order"] as const);
+  return {
+    kind: "generated",
+    sourceId: args.sourceId,
+    keyPath: ["tooling", args.task, legacyKey],
+    message: `The ${args.inputs} are written whole with !override, because the order of the lower files' ${args.inputs} cannot give ${subject}. Later edits to these ${args.inputs} in a lower file no longer reach this task.`,
+    remediation: `Edit this task's ${args.inputs} in this file, or reorder them in the lower file and remove the override.`,
+  };
+};
+
+/**
  * Layer order, then source span, then key path segment by segment. Stable.
  * An unlocated diagnostic sorts as line 0, ahead of located ones, because core
  * rejects a result in any other order.

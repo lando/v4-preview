@@ -82,7 +82,6 @@ lando init --recipe craft --name=my-craft-mysql --yes \
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.0\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\\.7\\.7\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"web\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"craft\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"cpresources\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_DRIVER\":\\s*\"mysql\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DEV_MODE\":\\s*\"true\"" } }} />

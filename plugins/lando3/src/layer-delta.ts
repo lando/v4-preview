@@ -7,7 +7,7 @@ import {
   resolveLayerMergeRule,
 } from "@lando/sdk/landofile";
 import { type ConfigTranslateSourceId, type LandofileLayer, LandofileShape } from "@lando/sdk/schema";
-import { equal, record, sorted } from "./layer-delta-values.ts";
+import { equal, keepsKeyOrder, orderedKeys, record, sameKeyOrder, sorted } from "./layer-delta-values.ts";
 
 export interface DesiredPrefix {
   readonly layer: LandofileLayer;
@@ -50,9 +50,15 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
   if (!isPlainRecord(left) || !isPlainRecord(right)) return right;
   const fragment: Record<string, unknown> = {};
   for (const key of Object.keys(left).sort()) if (!Object.hasOwn(right, key)) fragment[key] = reset();
-  for (const key of Object.keys(right).sort()) {
+  for (const key of orderedKeys(right, path)) {
     const value = Object.hasOwn(left, key) ? delta(left[key], right[key], [...path, key]) : right[key];
     if (value !== unchanged) fragment[key] = value;
+  }
+  // A merge keeps the base's keys first, so when that would not give the wanted order the map is
+  // written whole.
+  if (keepsKeyOrder(path)) {
+    const merged = mergeValues(LandofileShape, left, fragment, path);
+    if (!isPlainRecord(merged) || !sameKeyOrder(merged, right)) return override(right);
   }
   return Object.keys(fragment).length === 0 ? unchanged : fragment;
 };

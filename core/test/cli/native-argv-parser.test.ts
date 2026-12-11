@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { bindToolingInput } from "@lando/landofile/tooling-input";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { ServiceName } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { infoOptionsFromInput } from "../../src/cli/command-specs/app/info.ts";
 import { logsFollowFromInput, logsOptionsFromInput } from "../../src/cli/command-specs/app/logs.ts";
@@ -12,8 +13,10 @@ import { initOptionsFromInput } from "../../src/cli/command-specs/apps/init.ts";
 import { appsListPathFromInput } from "../../src/cli/command-specs/apps/list.ts";
 import { keepVolumesFromInput } from "../../src/cli/command-specs/apps/scratch/destroy.ts";
 import { pruneFromInput } from "../../src/cli/command-specs/apps/scratch/gc.ts";
+import { scratchLogsOptionsFromInput } from "../../src/cli/command-specs/apps/scratch/logs.ts";
 import { globalConfigFormatFromInput } from "../../src/cli/command-specs/meta/global/config.ts";
 import { globalDestroyOptionsFromInput } from "../../src/cli/command-specs/meta/global/destroy.ts";
+import { globalLogsOptionsFromInput } from "../../src/cli/command-specs/meta/global/logs.ts";
 import { globalPolicyOptionsFromInput } from "../../src/cli/command-specs/meta/global/policy-input.ts";
 import { globalStartOptionsFromInput } from "../../src/cli/command-specs/meta/global/start.ts";
 import {
@@ -40,6 +43,8 @@ import { validateCommandCliFlags } from "../../src/cli/flag-value-validation";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
+
+const appserver = ServiceName.make("appserver");
 
 const compiledInput = (
   commandId: string,
@@ -240,7 +245,7 @@ describe("native argv parser seam", () => {
   test("app:logs resolves service, tail, and since through the shared input parser", () => {
     const input = compiledInput("app:logs", ["--service", "appserver", "--tail", "25", "--since", "1h"]);
 
-    expect(logsOptionsFromInput(input)).toEqual({ service: "appserver", tail: 25, since: "1h" });
+    expect(logsOptionsFromInput(input)).toEqual({ services: [appserver], tail: 25, since: "1h" });
     expect(logsFollowFromInput(input)).toBe(false);
     expect(logsFollowFromInput(compiledInput("app:logs", ["--follow"]))).toBe(true);
   });
@@ -248,7 +253,7 @@ describe("native argv parser seam", () => {
   test("native input parses bundled log flags at the shared argv helper seam", () => {
     const input = compiledInput("app:logs", ["-fsappserver"]);
 
-    expect(logsOptionsFromInput(input)).toEqual({ service: "appserver" });
+    expect(logsOptionsFromInput(input)).toEqual({ services: [appserver] });
     expect(logsFollowFromInput(input)).toBe(true);
   });
 
@@ -257,7 +262,7 @@ describe("native argv parser seam", () => {
     ["-s=--", "--"],
   ])("parses %s as one service option", (flag, service) => {
     const input = compiledCommandInputFromArgv("app:logs", [flag, "-j"], { rendererMode: "lando" });
-    expect(logsOptionsFromInput(input)).toMatchObject({ service });
+    expect(logsOptionsFromInput(input)).toMatchObject({ services: [service] });
     expect(input.resultFormat).toBe("json");
   });
 
@@ -265,7 +270,7 @@ describe("native argv parser seam", () => {
     const logs = compiledInput("app:logs", ["--service", "appserver", "--since=1h", "--tail", "25"]);
     const init = compiledInput("apps:init", ["--answer", "php=8.3", "--answer=database=mysql"]);
 
-    expect(logsOptionsFromInput(logs)).toEqual({ service: "appserver", since: "1h", tail: 25 });
+    expect(logsOptionsFromInput(logs)).toEqual({ services: [appserver], since: "1h", tail: 25 });
     expect(init.flags.answer).toEqual(["php=8.3", "database=mysql"]);
   });
 
@@ -277,16 +282,36 @@ describe("native argv parser seam", () => {
     expect(rebuild.services?.map(String)).toEqual(["api", "database"]);
   });
 
+  test.each([
+    ["app:logs", [], logsOptionsFromInput],
+    ["meta:global:logs", [], globalLogsOptionsFromInput],
+    ["apps:scratch:logs", ["scratch-id"], scratchLogsOptionsFromInput],
+  ] as const)("%s keeps every repeated service in the order given", (commandId, args, optionsFromInput) => {
+    const input = compiledInput(commandId, [...args, "-sapi", "--service=database", "-s", "cache"]);
+
+    expect(optionsFromInput(input)?.services?.map(String)).toEqual(["api", "database", "cache"]);
+  });
+
+  test.each(["app:logs", "meta:global:logs", "apps:scratch:logs"])(
+    "%s reads --timestamps and -t, alone or bundled with --follow",
+    (commandId) => {
+      expect(compiledInput(commandId, ["--timestamps"]).flags).toMatchObject({ timestamps: true });
+      expect(compiledInput(commandId, ["-t"]).flags).toMatchObject({ timestamps: true });
+      expect(compiledInput(commandId, ["-ft"]).flags).toMatchObject({ timestamps: true, follow: true });
+      expect(compiledInput(commandId, []).flags.timestamps).toBeUndefined();
+    },
+  );
+
   test("app:logs parses --source through the native input seam", () => {
     const input = compiledInput("app:logs", ["--service", "db", "--source", "slow-query", "--follow"]);
 
-    expect(logsOptionsFromInput(input)).toEqual({ service: "db", source: "slow-query" });
+    expect(logsOptionsFromInput(input)).toEqual({ services: [ServiceName.make("db")], source: "slow-query" });
     expect(logsFollowFromInput(input)).toBe(true);
   });
 
   test.each([
     ["invalid integer", ["--tail", "abc"]],
-    ["repeated option", ["--service", "appserver", "--service=database"]],
+    ["repeated single-value option", ["--since", "1h", "--since=2h"]],
     ["truncated short bundle", ["-fs"]],
   ])("app:logs rejects %s before producing native input", (_name, argv) => {
     expect(() => compiledInput("app:logs", argv)).toThrow(MalformedCliFlagValueError);
@@ -560,6 +585,8 @@ describe("native argv parser seam", () => {
       "skip-file-sync": true,
     });
     expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=pwsh"]))).toBe("powershell");
+    expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=fish"]))).toBe("fish");
+    expect(shellenvShellFromInput(compiledInput("meta:shellenv", ["--shell=tcsh"]))).toBe("csh");
     expect(
       uninstallOptionsFromInput(compiledInput("meta:uninstall", ["--dry-run", "--purge"])),
     ).toMatchObject({

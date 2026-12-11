@@ -10,7 +10,7 @@ import {
   type ServicePlan,
   type VolumeCreationFact,
 } from "@lando/sdk/schema";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
 import { testProviderPlan } from "./test-provider-plan.ts";
 
@@ -21,59 +21,64 @@ const password = "fixture-password";
 const web = testProviderPlan.services[service];
 if (web === undefined) throw new TypeError("The fixture requires a web service.");
 const { nonSqlCreds: _nonSqlCreds, sqlite: _sqlite, ...template } = web;
-const database = {
+const connection = {
+  family: "postgres",
+  port: PortNumber.make(5432),
+  creds: { user: "db_user", database: "app_db", password },
+} satisfies NonNullable<ServicePlan["connection"]>;
+const database = makeServicePlanFixture({
   ...template,
   mounts: [{ type: "volume", target: destination, store, readOnly: false }],
-  connection: {
-    family: "postgres",
-    port: PortNumber.make(5432),
-    creds: { user: "db_user", database: "app_db", password },
-  },
+  connection,
   environment: { LANDO_DB_USER: "db_user", LANDO_DB_NAME: "app_db", LANDO_DB_PASSWORD: password },
-} satisfies ServicePlan;
-const plan = {
+});
+const plan = makeAppPlanFixture({
   ...testProviderPlan,
   stores: [{ name: store, kind: "data", scope: "service" }],
   services: { [service]: database },
-} satisfies AppPlan;
+  primaryService: testProviderPlan.primaryService,
+});
 const target = { app: plan.id, service, plan };
 type TestProvider = ReturnType<typeof makeTestRuntimeProvider>;
 
 const worker = ServiceName.make("worker");
 const sharedDestination = PortablePath.make("/shared");
 const sharedStore = "shared-data";
-const sharedPlan = {
+const sharedPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       ...database,
       mounts: [
         { type: "volume", target: destination, store, readOnly: false },
         { type: "volume", target: sharedDestination, store: sharedStore, readOnly: false },
       ],
-    },
-    [worker]: {
+    }),
+    [worker]: makeServicePlanFixture({
       ...database,
       name: worker,
       mounts: [{ type: "volume", target: sharedDestination, store: sharedStore, readOnly: false }],
-    },
+    }),
   },
   stores: [
     { name: store, kind: "data", scope: "service" },
     { name: sharedStore, kind: "data", scope: "app" },
   ],
-} satisfies AppPlan;
-
-const withPassword = (base: AppPlan, password: string): AppPlan => ({
-  ...base,
-  services: {
-    [service]: {
-      ...database,
-      connection: { ...database.connection, creds: { ...database.connection.creds, password } },
-      environment: { ...database.environment, LANDO_DB_PASSWORD: password },
-    },
-  },
+  primaryService: plan.primaryService,
 });
+
+const withPassword = (base: AppPlan, password: string): AppPlan =>
+  makeAppPlanFixture({
+    ...base,
+    services: {
+      [service]: makeServicePlanFixture({
+        ...database,
+        connection: { ...connection, creds: { ...connection.creds, password } },
+        environment: { ...database.environment, LANDO_DB_PASSWORD: password },
+      }),
+    },
+    primaryService: base.primaryService,
+  });
 
 const boundTo = Effect.fnUntraced(function* (provider: TestProvider, plan: AppPlan) {
   const target = { app: plan.id, service, plan };
@@ -365,10 +370,10 @@ test("a container mounting the volume through a subpath still blocks its removal
     Effect.scoped(
       Effect.gen(function* () {
         const provider = makeTestRuntimeProvider();
-        const subpathPlan = {
+        const subpathPlan = makeAppPlanFixture({
           ...plan,
           services: {
-            [service]: {
+            [service]: makeServicePlanFixture({
               ...database,
               mounts: [
                 {
@@ -379,9 +384,10 @@ test("a container mounting the volume through a subpath still blocks its removal
                   subpath: PortablePath.make("nested"),
                 },
               ],
-            },
+            }),
           },
-        } satisfies AppPlan;
+          primaryService: plan.primaryService,
+        });
         yield* provider.apply(subpathPlan, { reconcile: false });
         const located = yield* provider.locateVolume({ app: subpathPlan.id, store, scope: "service" });
         const generation = located.identity?.generation;

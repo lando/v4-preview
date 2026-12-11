@@ -16,7 +16,7 @@ import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { CacheError, LandofileValidationError } from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -145,6 +145,7 @@ describe("lando app:cache:refresh", () => {
       try {
         const plan: AppPlan = attachEffectiveTooling(
           {
+            events: {},
             id: AppId.make("test-app-cache"),
             name: "test-app-cache",
             slug: "test-app-cache",
@@ -257,19 +258,14 @@ describe("lando app:cache:refresh", () => {
       const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
 
       try {
-        const plan: AppPlan = {
+        const plan: AppPlan = makeAppPlanFixture({
           id: AppId.make("strict-app-cache"),
           name: "strict-app-cache",
           slug: "strict-app-cache",
           root: AbsolutePath.make(dir),
           provider: providerId,
           services: {},
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata,
-          extensions: {},
-        };
+        });
         const layer = Layer.mergeAll(
           Layer.succeed(
             LandofileService,

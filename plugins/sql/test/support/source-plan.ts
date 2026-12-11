@@ -1,24 +1,11 @@
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
-import {
-  AbsolutePath,
-  AppId,
-  AppPlan,
-  PortNumber,
-  ProviderId,
-  ServiceName,
-  ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { AbsolutePath, AppId, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { familyFromServiceType } from "../../src/families.ts";
 
 export const sourcePlan = (root: string, type = "mysql:8.0", names: readonly string[] = ["database"]) => {
   const provider = ProviderId.make("test");
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "fixture",
-    runtime: 4 as const,
-  };
-  return AppPlan.make({
+  return makeAppPlanFixture({
     id: AppId.make("shop"),
     name: "shop",
     slug: "shop",
@@ -27,7 +14,7 @@ export const sourcePlan = (root: string, type = "mysql:8.0", names: readonly str
     services: Object.fromEntries(
       names.map((name) => [
         ServiceName.make(name),
-        ServicePlan.make({
+        makeServicePlanFixture({
           name: ServiceName.make(name),
           type,
           provider,
@@ -47,20 +34,9 @@ export const sourcePlan = (root: string, type = "mysql:8.0", names: readonly str
             MONGO_INITDB_ROOT_PASSWORD: "source-secret",
             MONGO_INITDB_DATABASE: "source-db",
           },
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
         }),
       ]),
     ),
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
+    primaryService: undefined,
   });
 };

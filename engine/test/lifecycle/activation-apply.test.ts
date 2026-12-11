@@ -4,6 +4,7 @@ import { CaError } from "@lando/sdk/errors";
 import {
   AppId,
   type AppPlan,
+  type AppPlanBase,
   ServiceName,
   type VolumeIdentity,
   landoServiceStoreName,
@@ -17,11 +18,15 @@ import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { prepareRouteUrlBindings } from "../../src/lifecycle/route-url-bindings.ts";
-import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
+import {
+  localCaCertificatePath,
+  serviceCertificatePaths,
+} from "../../src/lifecycle/service-certificate-paths.ts";
 import {
   prepareServiceCertificates,
   stampPreparedCertificates,
 } from "../../src/lifecycle/service-certificates.ts";
+import { withLocalCaTrust } from "../../src/planner/local-ca-trust.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
@@ -44,7 +49,7 @@ test("activation stamps both prepared binds without changing recorded or complet
     const applied: AppPlan[] = [];
     const recordedPlan = { ...plan, name: "recorded" };
     const completionPlan = { ...plan, name: "completion" };
-    const forwarded: (AppPlan | undefined)[] = [];
+    const forwarded: (AppPlanBase | undefined)[] = [];
     const provider = await Effect.runPromise(
       prepareProvider({
         ...TestRuntimeProvider,
@@ -82,6 +87,43 @@ test("activation stamps both prepared binds without changing recorded or complet
     expect(applied[0]?.services[ServiceName.make("custom")]).toBe(plan.services[ServiceName.make("custom")]);
     expect(forwarded[0]).toBe(recordedPlan);
     expect(forwarded[1]).toBe(completionPlan);
+  });
+});
+
+test("activation applies the local root copy's identity to every service that binds it", async () => {
+  await withHarness(async (harness) => {
+    const draft = basePlan([service("web"), service("db")]);
+    const source = localCaCertificatePath(harness.certsDir, routeOwnerFromPlan(draft).ownerKey);
+    const plan = basePlan(
+      Object.values(draft.services).map((entry) => withLocalCaTrust(entry, source, "lando")),
+    );
+    const { certificates } = await Effect.runPromise(harness.run(plan));
+    const applied: AppPlan[] = [];
+    const provider = await Effect.runPromise(
+      prepareProvider({
+        ...TestRuntimeProvider,
+        apply: (plan) =>
+          Effect.sync(() => {
+            applied.push(plan);
+            return { changed: true };
+          }),
+      }),
+    );
+
+    await Effect.runPromise(
+      applyActivation({ provider, plan, certificates, reconcile: false, environment: session }).pipe(
+        Effect.provideService(EnvironmentValueResolver, unusedResolver),
+        Effect.provideService(StateStore, makeTestStateStore().service),
+        Effect.provide(HostMountPoints.layer),
+      ),
+    );
+
+    const identity = sha256Hex(TEST_CERTIFICATES.rootA);
+    expect(
+      Object.values(applied[0]?.services ?? {}).map((entry) =>
+        entry.mounts.map((mount) => (mount.type === "bind" ? mount.sourceIdentity : undefined)),
+      ),
+    ).toEqual([[identity], [identity]]);
   });
 });
 

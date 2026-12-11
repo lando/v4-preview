@@ -22,6 +22,7 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
+import { isCi } from "../interaction/interactive-driver";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { selectionOwnershipHint } from "./cli-help";
@@ -47,12 +48,15 @@ import type { LandoFlagMatch } from "./lando-flags";
 import { confirmThroughInteraction } from "./require-confirmation";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { renderPreCommandFailure } from "./spec/command-boundary";
+import { withToolingInputPrompts } from "./tooling-input-prompts";
 import { type ToolingRoute, toolingRouteError } from "./tooling-router";
 
 const dynamicToolingOptions = {
   resultSchema: ToolingResult,
   redactionTokens: runToolingRedactionTokens,
   completion: (result: RunToolingResult) => commandCompletionFromExitCode(result.exitCode),
+  // A tool runs the user's own process, so the user's own Ctrl+C needs no report.
+  quietInterruption: true,
   failureExitCode: (error: unknown) => {
     if (!(error instanceof ToolingExecError)) return undefined;
     return error.variable === undefined ? error.exitCode : 1;
@@ -74,6 +78,12 @@ const withKeyboardHandoff = <A, E, R>(
 /** Live sinks only for human formats; envelope formats collect into the result document. */
 const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
   isMachineResultFormat(activeResultFormat()) ? {} : { streamingMode: "live" };
+
+const terminalCanPrompt = (context: CliInvocationContext | undefined): boolean =>
+  process.stdin.isTTY === true &&
+  process.stdout.isTTY === true &&
+  process.stderr.isTTY === true &&
+  !isCi(context?.env ?? process.env);
 
 const assertNever = (value: never): never => value;
 
@@ -117,14 +127,19 @@ export const runDynamicTooling = async (
       runCompiledCommand(
         withKeyboardHandoff(
           interactive,
-          runTooling({
-            name,
-            input: { _tag: "RawArgv", argv: commandArgv },
-            ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
-            ...hostIo,
-            signal,
-            ...(human ? { confirmParkedStart } : {}),
-          }),
+          withToolingInputPrompts(
+            { human: human && terminalCanPrompt(context), context },
+            (askMissingInput) =>
+              runTooling({
+                name,
+                input: { _tag: "RawArgv", argv: commandArgv },
+                ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
+                ...(askMissingInput === undefined ? {} : { askMissingInput }),
+                ...hostIo,
+                signal,
+                ...(human ? { confirmParkedStart } : {}),
+              }),
+          ),
         ),
         makeLandoRuntime(
           cliRuntimeOptions(
@@ -170,11 +185,8 @@ const runDynamicBunShellTooling = async (
   const commandArgv = argv[0] === "--" ? argv.slice(1) : argv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const mode = resolveCliToolingStdinMode(
-    context,
-    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
-    toolingHostStdin,
-  );
+  const human = !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json";
+  const mode = resolveCliToolingStdinMode(context, human, toolingHostStdin);
   // A script that reads a route fact needs the applied plan and router, so only it boots the app
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
@@ -182,18 +194,21 @@ const runDynamicBunShellTooling = async (
     (signal) => {
       const effect = withKeyboardHandoff(
         mode === "keyboard",
-        runBunShellTooling(
-          {
-            name,
-            input: { _tag: "RawArgv", argv: commandArgv },
-            ...(input === undefined ? {} : { expectedInputRevision: input.revision }),
-            ...(mode === "none"
-              ? {}
-              : { hostIo: mode === "keyboard" ? ("terminal" as const) : ("stdin" as const) }),
-            signal,
-            relativePath: relativePath ?? `${name.split(":").join("/")}.bun.sh`,
-          },
-          appRoot,
+        withToolingInputPrompts({ human: human && terminalCanPrompt(context), context }, (askMissingInput) =>
+          runBunShellTooling(
+            {
+              name,
+              input: { _tag: "RawArgv", argv: commandArgv },
+              ...(input === undefined ? {} : { expectedInputRevision: input.revision }),
+              ...(askMissingInput === undefined ? {} : { askMissingInput }),
+              ...(mode === "none"
+                ? {}
+                : { hostIo: mode === "keyboard" ? ("terminal" as const) : ("stdin" as const) }),
+              signal,
+              relativePath: relativePath ?? `${name.split(":").join("/")}.bun.sh`,
+            },
+            appRoot,
+          ),
         ).pipe(
           Effect.flatMap((result) =>
             result === undefined

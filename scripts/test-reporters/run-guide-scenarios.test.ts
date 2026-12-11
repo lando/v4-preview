@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
 import {
+  INCLUDE_CHANGED_FLAG,
   LIVE_OUTPUT_ENV,
   drainStream,
   expandGuideSelection,
@@ -172,6 +173,37 @@ test("--non-live keeps the full generated inventory except files with an explici
   }
 });
 
+test("--non-live hands Bun one validated --shard after the non-live files and refuses a leg with no files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-non-live-shard-"));
+  try {
+    const directory = "test/scenarios/generated/guides/example";
+    await mkdir(join(root, directory), { recursive: true });
+    for (const name of ["a", "b"])
+      await writeFile(join(root, directory, `${name}.test.ts`), header("docs", ""));
+    await writeFile(join(root, directory, "live.test.ts"), header("docs", "// @layer: e2e\n"));
+    const files = [`./${directory}/a.test.ts`, `./${directory}/b.test.ts`];
+
+    expect(await expandGuideSelection(["--non-live", "--shard=2/2"], root, {})).toEqual([
+      ...files,
+      "--shard=2/2",
+    ]);
+    await expect(expandGuideSelection(["--non-live", "--shard=1/3"], root, {})).rejects.toThrow(
+      "found 2 non-live scenarios for 3 shards",
+    );
+    await expect(expandGuideSelection(["--non-live", "--shard=3/2"], root, {})).rejects.toThrow(
+      "--shard=<i>/<n>",
+    );
+    await expect(
+      expandGuideSelection(["--non-live", "--shard=1/2", "--shard=2/2"], root, {}),
+    ).rejects.toThrow("Pass only one --shard");
+    await expect(expandGuideSelection(["--non-live", "--shard=1/2", "--bail"], root, {})).rejects.toThrow(
+      "used alone",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 const timingsFile = (files: Readonly<Record<string, number>>): string =>
   `${JSON.stringify({ version: 1, files }, null, 2)}\n`;
 
@@ -314,4 +346,302 @@ test("the committed timings split the current @smoke [e2e] inventory into balanc
   expect(Math.max(...minutes)).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
   // Keep a tenth of the cap free for runner variance.
   expect(Math.max(...minutes)).toBeLessThanOrEqual(job["timeout-minutes"] * 0.9 - setupMinutes);
+});
+
+const gitIn = (cwd: string, ...args: string[]): string => {
+  const result = Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=Guide test",
+      "-c",
+      "user.email=guide@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ],
+    { cwd, stdout: "pipe", stderr: "pipe" },
+  );
+  if (result.exitCode !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString()}`);
+  }
+  return result.stdout.toString().trim();
+};
+
+const writeFiles = async (root: string, files: Readonly<Record<string, string>>): Promise<void> => {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+};
+
+const sampleGuideMdx = (id: string, body: string): string => `---
+id: ${id}
+provider: test
+tags: [docs]
+---
+
+# ${id}
+
+<Guide>
+${body}
+</Guide>
+`;
+
+test("--include-changed validates flag pairing and SHA env vars and includes affected non-@smoke e2e scenarios", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-include-changed-"));
+  const guides = "test/scenarios/generated/guides/";
+  const smokeA = `${guides}alpha/smoke.test.ts`;
+  const smokeB = `${guides}beta/smoke.test.ts`;
+  const laravel = `${guides}laravel-testing/laravel-tests.test.ts`;
+  const statamic = `${guides}statamic-workflow/statamic-site.test.ts`;
+  const extraLive = `${guides}extra/live-check.test.ts`;
+  const extraHeavy = `${guides}extra/heavy-check.test.ts`;
+  const extraSkipped = `${guides}extra/win-only.test.ts`;
+  const extraNonE2e = `${guides}extra/plan-check.test.ts`;
+  const bunShellCurl = `${guides}bun-shell-scripts/smoke-published-url.test.ts`;
+  const entries = [
+    {
+      feature: "bun-shell-scripts",
+      guide: "docs/guides/bun-shell-scripts.mdx",
+      sources: ["src/bun-shell.ts"],
+    },
+    {
+      feature: "extra-feature",
+      guide: "docs/guides/extra.mdx",
+      sources: ["src/extra.ts"],
+    },
+  ] as const;
+  try {
+    gitIn(root, "init");
+    await writeFiles(root, {
+      "src/extra.ts": "export const extra = 1;\n",
+      "src/bun-shell.ts": "export const shell = 1;\n",
+      "docs/guides/extra.mdx": sampleGuideMdx(
+        "extra",
+        `  <Scenario id="plan-check">
+    <Step name="plan">
+      <Run command="lando version" />
+    </Step>
+  </Scenario>
+  <Scenario id="live-check" layer="e2e" timeout={300000}>
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="heavy-check" layer="e2e" timeout={900000}>
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="win-only" layer="e2e" platforms={["win32"]}>
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>`,
+      ),
+      "docs/guides/bun-shell-scripts.mdx": sampleGuideMdx(
+        "bun-shell-scripts",
+        `  <Scenario id="smoke-published-url" layer="e2e">
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>`,
+      ),
+      [smokeA]: header("docs,@smoke", "// @layer: e2e"),
+      [smokeB]: header("docs,@smoke", "// @layer: e2e"),
+      [laravel]: header("docs,@smoke", "// @layer: e2e"),
+      [statamic]: header("docs,@smoke", "// @layer: e2e"),
+      [extraLive]: header("docs", "// @layer: e2e"),
+      [extraHeavy]: header("docs", "// @layer: e2e"),
+      [extraSkipped]: header("docs", "// @layer: e2e\n// @platforms: win32"),
+      [extraNonE2e]: header("docs", ""),
+      [bunShellCurl]: header("docs", "// @layer: e2e"),
+      ".guide-e2e-timings.json": timingsFile({
+        [smokeA]: 200_000,
+        [smokeB]: 100_000,
+        [laravel]: 60_000,
+        [statamic]: 50_000,
+      }),
+    });
+    gitIn(root, "add", ".");
+    gitIn(root, "commit", "-m", "base");
+    const base = gitIn(root, "rev-parse", "HEAD");
+
+    await writeFile(join(root, "src/extra.ts"), "export const extra = 2;\n");
+    await writeFile(join(root, "src/bun-shell.ts"), "export const shell = 2;\n");
+    gitIn(root, "add", "src/extra.ts", "src/bun-shell.ts");
+    gitIn(root, "commit", "-m", "change covered sources");
+    const head = gitIn(root, "rev-parse", "HEAD");
+
+    await expect(expandGuideSelection([INCLUDE_CHANGED_FLAG], root, {})).rejects.toThrow(
+      "can only be used with --smoke-e2e",
+    );
+    await expect(expandGuideSelection(["--non-live", INCLUDE_CHANGED_FLAG], root, {})).rejects.toThrow(
+      "can only be used with --smoke-e2e",
+    );
+    await expect(
+      expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, { CI_BASE_SHA: base }),
+    ).rejects.toThrow("requires both CI_BASE_SHA and CI_HEAD_SHA");
+
+    // Without SHAs (e.g. push to main), --include-changed is a no-op running @smoke only.
+    expect(await expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, {}, { entries })).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${laravel}`,
+      `./${statamic}`,
+      "--test-name-pattern=@smoke.*\\[e2e\\]",
+    ]);
+
+    const notices: string[] = [];
+    const env = {
+      CI_BASE_SHA: base,
+      CI_HEAD_SHA: head,
+      LANDO_GUIDE_SCENARIO_PLATFORM: "linux",
+    };
+    const unsharded = await expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, env, {
+      entries,
+      onNotice: (line) => notices.push(line),
+    });
+    expect(unsharded).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${extraLive}`,
+      `./${laravel}`,
+      `./${statamic}`,
+      "--test-name-pattern=\\[e2e\\]",
+    ]);
+    expect(notices).toEqual([
+      `::notice title=guide-e2e-changed::Deferring 2 changed non-@smoke [e2e] scenario(s) to nightly: ${bunShellCurl} (requires nightly's CURL_CA_BUNDLE trust for host curl against local HTTPS), ${extraHeavy} (timeout 900000ms > 600000ms)`,
+      `::notice title=guide-e2e-changed::Including 1 changed non-@smoke [e2e] scenario(s): ${extraLive}`,
+    ]);
+
+    // Sharding places the extra file in exactly one shard, widening only that shard's pattern,
+    // and emits global deferral notices only on shard 1.
+    const shard1Notices: string[] = [];
+    const shard2Notices: string[] = [];
+    const shard1 = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"],
+      root,
+      env,
+      {
+        entries,
+        onNotice: (line) => shard1Notices.push(line),
+      },
+    );
+    const shard2 = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=2/2"],
+      root,
+      env,
+      {
+        entries,
+        onNotice: (line) => shard2Notices.push(line),
+      },
+    );
+    const shardFiles = (args: ReadonlyArray<string>) => args.filter((arg) => arg.startsWith("./"));
+    expect([...shardFiles(shard1), ...shardFiles(shard2)].sort()).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${extraLive}`,
+      `./${laravel}`,
+      `./${statamic}`,
+    ]);
+    const withExtra = shardFiles(shard1).includes(`./${extraLive}`) ? shard1 : shard2;
+    const smokeOnly = withExtra === shard1 ? shard2 : shard1;
+    expect(withExtra).toContain("--test-name-pattern=\\[e2e\\]");
+    expect(smokeOnly).toContain("--test-name-pattern=@smoke.*\\[e2e\\]");
+    expect(shard1Notices.filter((line) => line.includes("Deferring 2"))).toHaveLength(1);
+    expect(shard2Notices.filter((line) => line.includes("Deferring 2"))).toHaveLength(0);
+    expect([...shard1Notices, ...shard2Notices].filter((line) => line.includes("Including 1"))).toHaveLength(
+      1,
+    );
+
+    // Exceeding the cap falls back to @smoke only with a notice (emitted only on shard 1).
+    const capNoticesShard1: string[] = [];
+    const capNoticesShard2: string[] = [];
+    const capped = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"],
+      root,
+      env,
+      {
+        entries,
+        maxChangedE2e: 0,
+        onNotice: (line) => capNoticesShard1.push(line),
+      },
+    );
+    await expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=2/2"], root, env, {
+      entries,
+      maxChangedE2e: 0,
+      onNotice: (line) => capNoticesShard2.push(line),
+    });
+    expect(capped).not.toContain(`./${extraLive}`);
+    expect(capped).toContain("--test-name-pattern=@smoke.*\\[e2e\\]");
+    expect(capNoticesShard1).toContain(
+      "::notice title=guide-e2e-changed::Skipping 1 changed non-@smoke [e2e] scenarios (cap: 0); nightly covers the full [e2e] sweep.",
+    );
+    expect(capNoticesShard2).toEqual([]);
+
+    // Unavailable commit history warns and falls back to @smoke only instead of failing shards.
+    const missingHistoryNotices: string[] = [];
+    const fallback = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG],
+      root,
+      { CI_BASE_SHA: "f".repeat(40), CI_HEAD_SHA: head },
+      { entries, onNotice: (line) => missingHistoryNotices.push(line) },
+    );
+    expect(fallback).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${laravel}`,
+      `./${statamic}`,
+      "--test-name-pattern=@smoke.*\\[e2e\\]",
+    ]);
+    expect(missingHistoryNotices).toHaveLength(1);
+    expect(missingHistoryNotices[0]).toContain("::warning title=guide-e2e-changed::");
+
+    // Non-git directories still fail closed with CI_BASE_SHA/CI_HEAD_SHA remediation.
+    const nonGitRoot = await mkdtemp(join(tmpdir(), "guide-non-git-"));
+    try {
+      await writeFiles(nonGitRoot, { [smokeA]: header("docs,@smoke", "// @layer: e2e") });
+      await expect(
+        expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], nonGitRoot, env, { entries }),
+      ).rejects.toMatchObject({
+        _tag: "GitChangeError",
+        remediation: expect.stringContaining("CI_BASE_SHA and CI_HEAD_SHA"),
+      });
+    } finally {
+      await rm(nonGitRoot, { recursive: true, force: true });
+    }
+
+    // A missing generated file fails closed rather than silently skipping the changed scenario.
+    await rm(join(root, extraLive));
+    await expect(
+      expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, env, { entries }),
+    ).rejects.toThrow(`missing on disk: ${extraLive}`);
+
+    // Restoring extraLive and removing @smoke from a timed file still fails stale-timing validation.
+    await writeFile(join(root, extraLive), header("docs", "// @layer: e2e"));
+    await writeFile(join(root, smokeB), header("docs", "// @layer: e2e"));
+    await expect(
+      expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"], root, env, { entries }),
+    ).rejects.toThrow(`Timed scenarios missing from the @smoke [e2e] inventory: ${smokeB}.`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

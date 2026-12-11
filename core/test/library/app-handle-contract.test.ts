@@ -10,12 +10,13 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   PortablePath,
@@ -35,8 +36,15 @@ import { AppResolveError, ComposeKeyRejectedError, LandofileLoadOutsideRootError
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestRouterService, makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import {
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
@@ -54,71 +62,56 @@ const testProviderLayers = [
 const landofileYaml = (name = "embedded-app"): string =>
   `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-06-22T00:00:00Z"),
-  source: "app-handle-contract.test",
-  runtime: 4 as const,
-};
-
-const cacheService: ServicePlan = {
+const cacheService: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make(TestRuntimeProvider.id),
   artifact: { kind: "ref", ref: "redis:latest" },
   command: [],
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", port: 6379, protocol: "tcp", name: "redis" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-
-const planWithFileSync = (root: string): AppPlan => ({
-  id: AppId.make("embedded-app"),
-  name: "embedded-app",
-  slug: "embedded-app",
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make(TestRuntimeProvider.id),
-  services: {
-    [cacheService.name]: {
-      ...cacheService,
-      mounts: [
-        {
-          type: "bind",
-          source: AbsolutePath.make(root),
-          target: PortablePath.make("/app"),
-          readOnly: false,
-          realization: "accelerated",
-          role: "app",
-          excludes: [],
-          includes: [],
-          mountKey: "app-mount",
-        },
-      ],
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [
-    {
-      engineId: "test",
-      session: {
-        app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
-        service: ServiceName.make("cache"),
-        mountKey: "app-mount",
-        source: AbsolutePath.make(root),
-        target: { _tag: "volume", name: "embedded-app-cache-app-mount", path: PortablePath.make("/app") },
-        mode: "two-way-safe",
-        excludes: [".git"],
-      },
-    },
-  ],
-  metadata,
-  extensions: {},
 });
+
+const planWithFileSync = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("embedded-app"),
+    name: "embedded-app",
+    slug: "embedded-app",
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make(TestRuntimeProvider.id),
+    services: {
+      [cacheService.name]: makeServicePlanFixture({
+        ...cacheService,
+        mounts: [
+          {
+            type: "bind",
+            source: AbsolutePath.make(root),
+            target: PortablePath.make("/app"),
+            readOnly: false,
+            realization: "accelerated",
+            role: "app",
+            excludes: [],
+            includes: [],
+            mountKey: "app-mount",
+          },
+        ],
+      }),
+    },
+    fileSync: [
+      {
+        engineId: "test",
+        session: {
+          app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
+          service: ServiceName.make("cache"),
+          mountKey: "app-mount",
+          source: AbsolutePath.make(root),
+          target: { _tag: "volume", name: "embedded-app-cache-app-mount", path: PortablePath.make("/app") },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+    primaryService: undefined,
+  });
 
 const makeTrackingFileSyncEngine = (): {
   readonly engine: FileSyncEngineShape;
@@ -231,6 +224,23 @@ describe("@lando/core App-handle library contract", () => {
       expect(result.logsStream).toBe("function");
       expect(result.eventsStream).toBe("function");
       expect(result.logsIsStream).toBe(true);
+    });
+  });
+
+  test("a retained runtime resolves a relative cwd against the supplied invocation, not the process", async () => {
+    await withTwoTempApps(async (_left, right) => {
+      const id = await Effect.runPromise(
+        Effect.scoped(
+          openLandoRuntime({
+            cwd: basename(right),
+            plugins: { policy: "bundled-only", layers: testProviderLayers },
+          }).pipe(
+            Effect.flatMap((runtime) => runtime.app()),
+            Effect.map((app) => String(app.id)),
+          ),
+        ).pipe(Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: dirname(right) })),
+      );
+      expect(id).toBe("other-app");
     });
   });
 
@@ -418,7 +428,7 @@ describe("@lando/core App-handle library contract", () => {
         ...baseProvider,
         capabilities: { ...baseProvider.capabilities, fileSyncTargets: "prepared-volume" },
         inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-        prepareFileSyncTargets: (syncPlan: AppPlan) =>
+        prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
           Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       });
       const activeSessions = await Effect.runPromise(

@@ -13,6 +13,9 @@ import {
   REVIEWED_WHOLE_EXPRESSION_PATTERN,
   evolveHistoricalAuthoringProjection,
 } from "./x-extension-authoring-projection-proof.ts";
+import { evolveHistoricalBuildPrepare } from "./x-extension-build-prepare-proof.ts";
+import { evolveHistoricalBuildSources } from "./x-extension-build-sources-proof.ts";
+import { evolveHistoricalBuildSteps } from "./x-extension-build-steps-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
@@ -206,15 +209,21 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalWhenStopped(
-      evolveHistoricalIni(
-        evolveHistoricalEnvironmentName(
-          evolveHistoricalScheduleOverlap(
-            evolveHistoricalPrimary(
-              evolveHistoricalMountCreateHostPath(
-                evolveHistoricalPackageCache(
-                  evolveHistoricalDotenv(
-                    evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalBuildSources(
+      evolveHistoricalBuildPrepare(
+        evolveHistoricalBuildSteps(
+          evolveHistoricalWhenStopped(
+            evolveHistoricalIni(
+              evolveHistoricalEnvironmentName(
+                evolveHistoricalScheduleOverlap(
+                  evolveHistoricalPrimary(
+                    evolveHistoricalMountCreateHostPath(
+                      evolveHistoricalPackageCache(
+                        evolveHistoricalDotenv(
+                          evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

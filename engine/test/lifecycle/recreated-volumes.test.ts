@@ -2,14 +2,16 @@ import { expect, test } from "bun:test";
 import {
   AbsolutePath,
   AppId,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   type EngineIdentity,
   PortablePath,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime } from "effect";
 import {
   RECREATED_DATA_VOLUME_CODE,
@@ -29,20 +31,13 @@ const engine = (host: string): EngineIdentity => ({
   endpoint: `unix:///${host}/podman.sock`,
 });
 
-const database = (mounts: ServicePlan["mounts"] = [], connection = true) => {
-  const service = ServicePlan.make({
+const database = (mounts: ServicePlan["mounts"] = [], connection = true) =>
+  makeServicePlanFixture({
     name: ServiceName.make("db"),
     type: "mariadb",
     provider,
     artifact: { kind: "ref", ref: "mariadb:11.4" },
-    environment: {},
     mounts,
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
     ...(connection
       ? {
           connection: {
@@ -53,8 +48,6 @@ const database = (mounts: ServicePlan["mounts"] = [], connection = true) => {
         }
       : {}),
   });
-  return service;
-};
 
 const volumeMount = (store: string, target: string) => ({
   type: "volume" as const,
@@ -196,37 +189,64 @@ test("a dependency environment store never claims the user's data, including the
     consumers: ["web"],
     inputs: "package.json",
   };
-  const job = ServicePlan.make({
+  const job = makeServicePlanFixture({
     name: ServiceName.make("deps"),
     type: "compose",
     provider,
     artifact: { kind: "ref", ref: "node:22" },
-    environment: {},
     mounts: [mount],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: jobExtension },
   });
-  const consumer = ServicePlan.make({
-    name: ServiceName.make("web"),
+  const consumer = makeServicePlanFixture({
     type: "compose",
     provider,
     artifact: { kind: "ref", ref: "node:22" },
-    environment: {},
     mounts: [mount],
-    endpoints: [],
-    routes: [],
     dependsOn: [
       { service: ServiceName.make("deps"), condition: "service_completed_successfully", required: true },
     ],
-    hostAliases: [],
-    metadata,
-    extensions: {},
   });
   const baseline = baselineAt({ deps: job, web: consumer }, [{ name: store, scope: "app", kind: "data" }]);
 
+  expect(recreatedVolumeWarnings({ facts: [created(store)], baseline })).toEqual([]);
+});
+
+test("a build.prepare job never claims its service's dependency environment store", () => {
+  // Given an environment job, its consumer, and the consumer's prepare job mounting the same store
+  const store = "dep-store";
+  const mount = volumeMount(store, "/deps");
+  const completed = (name: string) => ({
+    service: ServiceName.make(name),
+    condition: "service_completed_successfully" as const,
+    required: true,
+  });
+  const plan = (
+    name: string,
+    dependsOn: ServicePlan["dependsOn"],
+    extensions: ServicePlan["extensions"],
+  ): ServicePlan =>
+    makeServicePlanFixture({
+      name: ServiceName.make(name),
+      type: "compose",
+      provider,
+      artifact: { kind: "ref", ref: "python:3.12" },
+      mounts: [mount],
+      dependsOn,
+      extensions,
+    });
+  const baseline = baselineAt(
+    {
+      deps: plan("deps", [], {
+        [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "python", consumers: ["web"] },
+      }),
+      web: plan("web", [completed("deps"), completed("web-prepare")], {}),
+      "web-prepare": plan("web-prepare", [completed("deps")], {
+        [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "web", digest: "abc" },
+      }),
+    },
+    [{ name: store, scope: "app", kind: "data" }],
+  );
+
+  // When / Then
   expect(recreatedVolumeWarnings({ facts: [created(store)], baseline })).toEqual([]);
 });

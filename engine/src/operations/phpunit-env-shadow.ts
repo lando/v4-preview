@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ConfigLintViolation,
   type EnvironmentValue,
   type LandoCommandWarning,
@@ -60,7 +60,7 @@ const isSpace = (char: string): boolean => char === " " || char === "\t" || char
 
 const isPhpServiceType = (type: string): boolean => type.startsWith("php:");
 
-export const planHasPhpService = (plan: Pick<AppPlan, "services">): boolean =>
+export const planHasPhpService = (plan: Pick<AppPlanBase, "services">): boolean =>
   Object.values(plan.services).some((service) => isPhpServiceType(service.type));
 
 /** The five entities XML defines for attribute values. */
@@ -255,7 +255,7 @@ const shadowRemediation = (
  * would only repeat the parent's finding under a key the author never wrote.
  */
 const selectPhpunitEnvShadows = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<PhpunitEnvShadow> => {
   const file = basename(declaration.file);
@@ -279,7 +279,7 @@ const selectPhpunitEnvShadows = (
 };
 
 export const selectPhpunitEnvWarnings = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<PhpunitEnvShadowWarning> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
@@ -290,7 +290,7 @@ export const selectPhpunitEnvWarnings = (
   }));
 
 export const selectPhpunitEnvLintViolations = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
