@@ -27,7 +27,7 @@ export const checkInventoryOwnership = async (input: {
         code: "UNOWNED",
         paths: [entry.path],
         remediation:
-          "Needs live prerequisites: add to a selection in scripts/test-selections.ts and run it from its workflow generator. Needs none: rename to *.test.ts. Intentional gap: add MANUAL_TESTS with prerequisites in scripts/test-ownership.ts.",
+          "Needs live prerequisites: add to a selection in scripts/test-selections.ts and run it from the declared job in .github/workflows/. Needs none: rename to *.test.ts. Intentional gap: add MANUAL_TESTS with prerequisites in scripts/test-ownership.ts.",
       });
     if (entry.path in input.manual && entry.owners.some((owner) => owner !== "manual"))
       issues.push({

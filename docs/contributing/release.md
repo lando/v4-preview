@@ -7,7 +7,7 @@ description: Run and verify the manual signed release pipeline.
 
 Use this runbook to build, publish, and verify a signed release from the repository root. The full signed release runs **manually**, not from CI. See the [release-automation decision](./decisions.md#release-automation-posture-decision) for the rationale.
 
-The generated `release` workflow (`.github/workflows/release.yml`) publishes unsigned `v4.0.0-dev.N` GitHub prerelease assets for all six platforms (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, `windows-arm64`). It does not publish npm, sign, notarize, or cut a stable release. Manual `scripts/release.ts` is the 14-stage signed release pipeline.
+The `release` workflow (`.github/workflows/release.yml`) publishes unsigned `v4.0.0-dev.N` GitHub prerelease assets for all six platforms (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, `windows-arm64`). It does not publish npm, sign, notarize, or cut a stable release. Manual `scripts/release.ts` is the 14-stage signed release pipeline.
 
 Before a full release, prepare the [required credentials](#required-credentials) and a working Lando provider for the container-helper build. The full invocation reaches `14-publish`, which publishes packages and creates a GitHub release. To test stage ordering without signing credentials, use [local rehearsal](#rehearsal-without-credentials) instead.
 
