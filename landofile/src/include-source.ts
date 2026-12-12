@@ -78,16 +78,12 @@ export const classify = (source: string): "local" | "user" | "git" | "npm" => {
   if (isGitSource(source)) return "git";
   return "local";
 };
-const gitHubPathFromSource = (source: string): string | undefined => {
-  if (!source.startsWith("github:")) return undefined;
-  const parts = source.slice("github:".length).split("/");
-  return parts.length > 2 ? parts.slice(2).join("/") : undefined;
+
+const splitInlineFragment = (source: string, nameParts: 1 | 2) => {
+  const parts = source.split("/");
+  return { name: parts.slice(0, nameParts).join("/"), subpath: parts.slice(nameParts).join("/") };
 };
-const gitRepoIdentity = (source: string): string => {
-  if (!source.startsWith("github:")) return source;
-  const [owner, repo] = source.slice("github:".length).split("/");
-  return owner === undefined || repo === undefined ? source : `github:${owner}/${repo}`;
-};
+
 export const parseGitInclude = (
   entry: NormalizedInclude,
 ): {
@@ -97,7 +93,10 @@ export const parseGitInclude = (
   readonly ref?: string;
 } => {
   const parsed = splitSourceRef(entry.source);
-  const path = safeRelativeSubpath(entry.path ?? gitHubPathFromSource(parsed.value), entry.source);
+  const repo = parsed.value.startsWith("github:")
+    ? splitInlineFragment(parsed.value, 2)
+    : { name: parsed.value, subpath: undefined };
+  const path = safeRelativeSubpath(entry.path ?? repo.subpath, entry.source);
   const ref = entry.version ?? parsed.ref;
   if (ref !== undefined && !isLiteralGitRef(ref))
     throw includeError({
@@ -107,8 +106,8 @@ export const parseGitInclude = (
       remediation: "Use a valid git tag, branch, or full commit SHA.",
     });
   return {
-    sourceId: `${gitRepoIdentity(parsed.value)}/${path}`,
-    cloneUrl: gitCloneUrl(parsed.value),
+    sourceId: `${repo.name}/${path}`,
+    cloneUrl: gitCloneUrl(repo.name),
     path,
     ...(ref === undefined ? {} : { ref }),
   };
@@ -124,12 +123,12 @@ export const parseNpmInclude = (
 } => {
   const parsed = splitSourceRef(entry.source.slice("npm:".length));
   const requestedVersion = entry.version ?? parsed.ref;
-  const parts = parsed.value.split("/");
-  const packageName = parsed.value.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
-  const subpath =
-    entry.path ?? (parsed.value.startsWith("@") ? parts.slice(2).join("/") : parts.slice(1).join("/"));
+  const { name: packageName, subpath } = splitInlineFragment(
+    parsed.value,
+    parsed.value.startsWith("@") ? 2 : 1,
+  );
   const packageSpec = requestedVersion === undefined ? packageName : `${packageName}@${requestedVersion}`;
-  const path = safeRelativeSubpath(subpath, entry.source);
+  const path = safeRelativeSubpath(entry.path ?? subpath, entry.source);
   return {
     sourceId: `npm:${packageName}/${path}`,
     packageSpec,
