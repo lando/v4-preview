@@ -93,19 +93,27 @@ const resourceFor = (node: JsonRecord, definitions: JsonRecord): JsonSchemaName 
   return matches.find((candidate) => candidate.fingerprint() === identity)?.name;
 };
 
+const ENVELOPE_WRAPPER_KEYS = new Set(["apiVersion", "command", "ok", "error", "warnings", "deprecations"]);
+
 /** A widening projection: retain first-level shape, never constrain summarized contents. */
 export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObject => {
   const definitions = definitionsOf(schema);
-  const project = (value: unknown, depth: number, seen: readonly string[] = []): unknown => {
+  const project = (
+    value: unknown,
+    depth: number,
+    seen: readonly string[] = [],
+    omitDescription = false,
+  ): unknown => {
     if (!Predicate.isObject(value)) return value;
     if (typeof value.$ref === "string") {
       const resolved = resolveRef(value, definitions, seen);
       // An unresolved/recursive reference must widen, not leave a dangling ref.
       if (resolved === undefined) return {};
-      return project(resolved.node, depth, [...seen, resolved.name]);
+      return project(resolved.node, depth, [...seen, resolved.name], omitDescription);
     }
     const projected: Record<string, unknown> = {};
     for (const key of ["type", "enum", "const", "description"] as const) {
+      if (key === "description" && omitDescription) continue;
       if (value[key] !== undefined) projected[key] = value[key];
     }
     // anyOf remains inclusive when its branches widen. oneOf cannot safely do so.
@@ -121,7 +129,10 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
         projected.properties = Object.fromEntries(
           Object.entries(value.properties)
             .filter(([key]) => depth !== 2 || key !== "trace")
-            .map(([key, property]) => [key, project(property, depth - 1, seen)]),
+            .map(([key, property]) => [
+              key,
+              project(property, depth - 1, seen, depth === 2 && ENVELOPE_WRAPPER_KEYS.has(key)),
+            ]),
         );
         if (Array.isArray(value.required))
           projected.required = value.required.filter((key) => depth !== 2 || key !== "trace");

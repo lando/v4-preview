@@ -1,7 +1,7 @@
 import { Context, Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { interruptOnAbort } from "../interrupt-on-abort";
 import type { DoctorOptions, DoctorSectionResult } from "./doctor";
-import { interruptOnAbort } from "./doctor-abort";
 import type {
   DoctorProvider,
   DoctorReport,

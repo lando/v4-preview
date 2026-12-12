@@ -7,7 +7,6 @@ import {
   repairLandofileExtensions,
   repairTemplateLiteralExtensionRecords,
 } from "./json-schema-extensions.ts";
-import { JSON_SCHEMA_FIELD_PROVENANCE_KEY } from "./json-schema-field-provenance.ts";
 import {
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentWire,
@@ -105,16 +104,12 @@ const LANDOFILE_YAML_TAGS = {
 
 type InputSchemaName = "LandofileShape" | "GlobalConfig";
 
-export const projectAuthoringInput = (
-  name: InputSchemaName,
-  includeProvenance: boolean,
-): JsonSchema.JsonSchema => {
+export const projectAuthoringInput = (name: InputSchemaName): JsonSchema.JsonSchema => {
   const schema = { LandofileShape: LandofileAuthoringShape, GlobalConfig }[name];
   const artifact = getJsonSchemaWithDeprecations(schema, {
     onExcessProperty: "error",
     // GlobalConfig has authored descriptions; generated check prose splits the router port bounds.
     generateDescriptions: name === "LandofileShape",
-    includeAnnotationKey: (key) => includeProvenance && key === JSON_SCHEMA_FIELD_PROVENANCE_KEY,
   });
   const definitions = artifact.$defs;
   if (name === "GlobalConfig") {
@@ -146,17 +141,16 @@ const authoringVariants: Readonly<Record<AuthoringVariantName, Schema.Top>> = {
   LandofileAuthoringShapeWire,
 };
 
-export const projectAuthoringVariant = (name: AuthoringVariantName, includeProvenance: boolean) => {
+export const projectAuthoringVariant = (name: AuthoringVariantName) => {
   const artifact = getJsonSchemaWithDeprecations(authoringVariants[name], {
     onExcessProperty: "error",
-    includeAnnotationKey: (key) => includeProvenance && key === JSON_SCHEMA_FIELD_PROVENANCE_KEY,
   });
   repairTemplateLiteralExtensionRecords(artifact);
   return artifact;
 };
 
 export const getAuthoringInputJsonSchema = (name: InputSchemaName): JsonSchema.JsonSchema =>
-  projectAuthoringInput(name, false);
+  projectAuthoringInput(name);
 
 export const authoringDraft07 = (artifact: JsonSchema.JsonSchema): JsonSchema.JsonSchema => {
   const document = JsonSchema.toDocumentDraft07(JsonSchema.fromSchemaDraft2020_12(artifact));

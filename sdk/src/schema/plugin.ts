@@ -356,22 +356,38 @@ export type PluginContribution = typeof PluginContribution.Type;
 
 export const PluginManifest = Schema.Struct({
   name: PluginName,
-  version: Schema.String,
-  api: Schema.Literal(4),
+  version: Schema.String.annotate({ description: "Plugin package semantic version." }),
+  api: Schema.Literal(4).annotate({ description: "Lando plugin API version." }),
   bootstrap: BootstrapLevel.pipe(
     withDefaultKey("app", { description: "Default bootstrap level for the plugin." }),
   ),
-  description: Schema.optionalKey(Schema.String),
-  enabled: Schema.optionalKey(Schema.Boolean),
-  bundled: Schema.optionalKey(Schema.Boolean),
+  description: Schema.optionalKey(Schema.String).annotate({
+    description: "Human-readable summary of the plugin.",
+  }),
+  enabled: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether the plugin is enabled by default.",
+  }),
+  bundled: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether the plugin is bundled inside the Lando binary.",
+  }),
   /** Whole-plugin deprecation notice registered by DeprecationService. */
-  deprecated: Schema.optionalKey(DeprecationNotice),
-  contributes: Schema.optionalKey(PluginContribution),
+  deprecated: Schema.optionalKey(DeprecationNotice).annotate({
+    description: "Optional whole-plugin deprecation notice registered by DeprecationService.",
+  }),
+  contributes: Schema.optionalKey(PluginContribution).annotate({
+    description: "Typed extensions, services, providers, commands, and hooks contributed by this plugin.",
+  }),
   subscribers: Schema.optionalKey(Schema.Array(SubscriberManifestEntry)).annotate({
     description: "Event subscribers (shape at manifest read; selector semantics after registration).",
   }),
   /** Entry module path relative to plugin package root. */
-  entry: Schema.optionalKey(Schema.String),
-  requires: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  entry: Schema.optionalKey(Schema.String).annotate({
+    description: "Entry module path relative to the plugin package root.",
+  }),
+  requires: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+    description: "Required Lando core or peer plugin version constraints.",
+  }),
+}).annotate({
+  description: "Declarative manifest describing a Lando v4 plugin and its contributions.",
 });
 export type PluginManifest = typeof PluginManifest.Type;

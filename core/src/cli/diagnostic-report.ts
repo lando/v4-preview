@@ -1,3 +1,10 @@
+import type { CommandLoadError } from "@lando/engine/cache/command-index";
+import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
+import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
+import { Schema } from "effect";
+import { isToolingDiagnostic } from "./tooling-unavailable";
+
 /**
  * Human text for structured diagnostics, redacted one component at a time.
  *
@@ -21,3 +28,58 @@ export interface DiagnosticReport {
 
 /** A human result render: free text the boundary rescans, or a diagnostic report. */
 export type RenderedResult = string | DiagnosticReport | undefined;
+
+export const formatDiagnosticPath = (value: unknown): string | undefined =>
+  Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;
+
+export const publishDiagnosticSummary = <
+  A extends {
+    readonly message: string;
+    readonly remediation?: string;
+  },
+>(
+  diagnostic: A,
+  redactor: Pick<Redactor, "redactString">,
+): A => ({
+  ...diagnostic,
+  message: boundedDiagnosticSummary(redactor.redactString(diagnostic.message), redactor),
+  ...(diagnostic.remediation === undefined
+    ? {}
+    : { remediation: boundedDiagnosticSummary(redactor.redactString(diagnostic.remediation), redactor) }),
+});
+
+export const publishCommandDiagnostic = (
+  diagnostic: CommandLoadError,
+  redactor: Pick<Redactor, "redactString">,
+): CommandLoadError =>
+  isToolingDiagnostic(diagnostic)
+    ? projectToolingDiagnostic(diagnostic, redactor)
+    : publishDiagnosticSummary(diagnostic, redactor);
+
+const ESC = String.fromCharCode(27);
+const dimLine = (line: string): string => `${ESC}[2m${line}${ESC}[22m`;
+
+/** Dim secondary diagnostic lines. Call only after redaction on a decorated lando surface. */
+export const dimBugReportDetails = (text: string): string => {
+  const lines = text.split("\n");
+  const detailsStart = lines.findIndex((line) => line.startsWith("code: "));
+  if (detailsStart === -1) return text;
+  let additional = false;
+  let additionalDetails = false;
+  return lines
+    .map((line, index) => {
+      if (index >= detailsStart) return dimLine(line);
+      if (/^(?:Rollback also failed|Cleanup also failed|Also failed) \(/u.test(line)) {
+        additional = true;
+        additionalDetails = false;
+        return line;
+      }
+      // Details follow the remediation; a block without remediation stays undimmed.
+      if (additional && line.startsWith("  ↳ ")) {
+        additionalDetails = true;
+        return line;
+      }
+      return additionalDetails ? dimLine(line) : line;
+    })
+    .join("\n");
+};

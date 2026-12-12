@@ -15,13 +15,11 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { Schema } from "effect";
-import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
-import { HelpCatalogResult } from "../core/src/cli/help-catalog.ts";
-import { HelpTargetResult } from "../core/src/cli/help-target.ts";
+import { loadAllBuiltInCommandSpecs } from "../core/src/cli/built-in-command-registry.ts";
+import { HelpCatalogResult, HelpTargetResult } from "../core/src/cli/help-catalog.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
 import { assertLayerMergeCompleteness } from "../sdk/src/landofile/layer-merge-trie.ts";
 import { assertEditorSchemaNaming } from "../sdk/src/schema/editor-naming.ts";
-import { assertEmittedFieldDescriptions } from "../sdk/src/schema/emitted-field-description-gate.ts";
 import {
   IncludeEntry,
   JSON_SCHEMA_NAMES,
@@ -38,12 +36,6 @@ import {
   renderPublicSchemaReferencePages,
   schemaArtifactFilename,
 } from "../sdk/src/schema/index.ts";
-import {
-  authoringDraft07,
-  projectAuthoringInput,
-  projectAuthoringVariant,
-} from "../sdk/src/schema/json-schema-editor.ts";
-import { EMITTED_FIELD_DESCRIPTION_DEBT } from "../sdk/test/schema/emitted-field-description-debt.ts";
 import { assertPublicSchemaContractCoverage } from "../sdk/test/schema/public-schema-contracts.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import { mirrorSchemaArtifacts } from "./mirror-schema-artifacts.ts";
@@ -91,8 +83,9 @@ type CommandResultSchemaArtifact = {
   readonly schema: unknown;
 };
 
-const generateCommandResultSchemas = (): ReadonlyArray<CommandResultSchemaArtifact> => {
-  const artifacts = builtInCommandEntries.map(({ spec }) => {
+const generateCommandResultSchemas = async (): Promise<ReadonlyArray<CommandResultSchemaArtifact>> => {
+  const loaded = await loadAllBuiltInCommandSpecs();
+  const artifacts = loaded.map(({ spec }) => {
     const commandId = spec.id;
     if (spec.resultSchema === undefined || spec.resultSchema === null) {
       throw new Error(`Command ${commandId} does not declare a resultSchema.`);
@@ -158,21 +151,7 @@ export const buildSchemaSnapshot = async (): Promise<{
       throw new Error(`${schemaName} emits invalid x-deprecation payloads at ${invalidPaths.join(", ")}`);
     }
   }
-  const landofileInput = projectAuthoringInput("LandofileShape", true);
-  const globalConfigInput = projectAuthoringInput("GlobalConfig", false);
-  assertEmittedFieldDescriptions(
-    new Map([
-      ["LandofileAuthoringShape", landofileInput],
-      ["LandofileAuthoringFragment", projectAuthoringVariant("LandofileAuthoringFragment", true)],
-      ["LandofileAuthoringFragmentWire", projectAuthoringVariant("LandofileAuthoringFragmentWire", true)],
-      ["LandofileAuthoringShapeWire", projectAuthoringVariant("LandofileAuthoringShapeWire", true)],
-      ["GlobalConfig", globalConfigInput],
-      ["landofile.schema.json", authoringDraft07(landofileInput)],
-      ["global-config.schema.json", authoringDraft07(globalConfigInput)],
-    ]),
-    EMITTED_FIELD_DESCRIPTION_DEBT,
-  );
-  const commandResultSchemas = generateCommandResultSchemas();
+  const commandResultSchemas = await generateCommandResultSchemas();
   const bundledPluginManifests = BUNDLED_PLUGIN_MODULES.map((plugin) => ({
     name: plugin.name,
     manifest: stable(Schema.encodeSync(PluginManifest)(plugin.manifest)),

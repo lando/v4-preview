@@ -4,7 +4,7 @@ import { boundDiagnostics, pluginDiagnostics } from "@lando/mcp/service";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import { publishDiagnosticSummary } from "../../diagnostic-publication";
+import { publishDiagnosticSummary } from "../../diagnostic-report";
 import { buildMcpListResult } from "./mcp-list";
 import {
   MCP_BUILT_IN_COMMAND_FACTS,

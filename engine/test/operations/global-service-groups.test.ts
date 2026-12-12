@@ -31,7 +31,7 @@ import {
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
-import { withGlobalMutation } from "../../src/global-app/mutation.ts";
+import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import {
   readGlobalConsumerReservations,
   withGlobalConsumerReservation,

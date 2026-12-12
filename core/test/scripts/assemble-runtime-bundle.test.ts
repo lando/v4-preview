@@ -2,14 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   RUNTIME_BUNDLE_SOURCES_PATH,
   assembleBundle,
   parseRuntimeBundleSources,
 } from "../../../scripts/assemble-runtime-bundle.ts";
-import { RUNTIME_BUNDLE_PUBLISH_TARGET_KEYS } from "../../../scripts/build-runtime-bundle-workflow.ts";
 import { RUNTIME_BUNDLE_FETCH_ATTEMPTS, fetchOverHttps } from "../../../scripts/runtime-bundle-fetch.ts";
 import { fixtureLicense, licenseBytes } from "./runtime-bundle-license-fixture.ts";
 
@@ -315,9 +314,18 @@ describe("committed runtime-bundle-sources.json", () => {
 
   test("pins every published host key plus win32-arm64 and never darwin-x64", async () => {
     const sources = await readCommitted();
+    const workflow = Bun.YAML.parse(
+      await readFile(resolve(import.meta.dirname, "../../../.github/workflows/runtime-bundle.yml"), "utf8"),
+    ) as {
+      jobs?: { assemble?: { strategy?: { matrix?: { include?: ReadonlyArray<{ hostKey: string }> } } } };
+    };
+    const publishTargetKeys = (workflow.jobs?.assemble?.strategy?.matrix?.include ?? []).map(
+      (entry) => entry.hostKey,
+    );
     const keys = Object.keys(sources.bundles).sort();
+    expect(publishTargetKeys.length).toBeGreaterThan(0);
     expect(keys).toEqual(["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
-    for (const key of RUNTIME_BUNDLE_PUBLISH_TARGET_KEYS) {
+    for (const key of publishTargetKeys) {
       expect(keys).toContain(key);
     }
     expect(sources.bundles).not.toHaveProperty("darwin-x64");

@@ -36,7 +36,7 @@
       "groupName": "GitHub Actions"
     },
     {
-      "description": "Generators own runner labels, job containers, and action inputs. Renovate may only move action pins, which come from .github/actions/pins.yml.",
+      "description": "Runner labels, job containers, and action inputs are maintained by hand. Renovate moves only SHA-pinned action refs in workflows and local composite actions.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["github-runner", "container", "service", "uses-with"],
       "enabled": false

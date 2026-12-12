@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result } from "effect";
-import { commandErrorMessage } from "../../src/cli/compiled-session.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";

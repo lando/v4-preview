@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-export type CodegenOwnership = "committed-pin" | "committed-workflow" | "derived";
+export type CodegenOwnership = "committed-pin" | "derived";
 export type CodegenWorkspace = "repo" | "core";
 
 export type CodegenCatalogEntry = {
@@ -149,13 +149,6 @@ export const CODEGEN_CATALOG = [
     dependsOn: ["setup-plugin-flags", "bundled-command-descriptors"],
   },
   {
-    id: "host-proxy-allowlist",
-    ownership: "derived",
-    script: "build-host-proxy-allowlist.ts",
-    workspace: "repo",
-    dependsOn: ["setup-plugin-flags", "mcp-allowlist"],
-  },
-  {
     id: "core-service-env-catalog",
     ownership: "derived",
     script: "build-core-service-env-catalog.ts",
@@ -176,20 +169,6 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    id: "command-registry-manifest",
-    ownership: "derived",
-    script: "build-command-registry-manifest.ts",
-    workspace: "core",
-    // Imports the command graph, including doctor's host-proxy allowlist check, which reads the generated allowlist.
-    dependsOn: [
-      "setup-plugin-flags",
-      "mcp-allowlist",
-      "schema-deprecations",
-      "bundled-command-descriptors",
-      "host-proxy-allowlist",
-    ],
-  },
-  {
     id: "compiled-decoders",
     ownership: "derived",
     script: "build-compiled-decoders.ts",
@@ -206,24 +185,15 @@ export const CODEGEN_CATALOG = [
       "bundled-recipes",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
-      "command-registry-manifest",
+      "schema-deprecations",
     ],
-  },
-  {
-    id: "persisted-schema-snapshot",
-    ownership: "derived",
-    script: "build-persisted-schema-snapshot.ts",
-    workspace: "repo",
-    // Imports the container-runtime persisted stores, which reach the generated provider images.
-    dependsOn: ["provider-images"],
   },
   {
     id: "command-reference",
     ownership: "derived",
     script: "build-command-reference.ts",
     workspace: "repo",
-    dependsOn: ["command-registry-manifest", "bundled-plugins", "bundled-command-descriptors"],
+    dependsOn: ["setup-plugin-flags", "bundled-plugins", "bundled-command-descriptors"],
   },
   {
     id: "compose-key-matrix",
@@ -268,121 +238,6 @@ export const CODEGEN_CATALOG = [
     id: "php-base-images",
     ownership: "derived",
     script: "build-php-base-images.ts",
-    workspace: "repo",
-  },
-  {
-    id: "ci-workflow",
-    ownership: "committed-workflow",
-    script: "build-ci-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "ci-rerun-workflow",
-    ownership: "committed-workflow",
-    script: "build-ci-rerun-workflow.ts",
-    workspace: "repo",
-    dependsOn: ["ci-workflow"],
-  },
-  {
-    id: "nightly-workflow",
-    ownership: "committed-workflow",
-    script: "build-nightly-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "dependency-audit-workflow",
-    ownership: "committed-workflow",
-    script: "build-dependency-audit-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "ci-timing-report-workflow",
-    ownership: "committed-workflow",
-    script: "build-ci-timing-report-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "install-lifecycle-workflow",
-    ownership: "committed-workflow",
-    script: "build-install-lifecycle-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "release-workflow",
-    ownership: "committed-workflow",
-    script: "build-release-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "provider-matrix-workflow",
-    ownership: "committed-workflow",
-    script: "build-provider-matrix-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "runtime-bundle-workflow",
-    ownership: "committed-workflow",
-    script: "build-runtime-bundle-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "compose-vendor-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-compose-vendor-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "tomcat-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-tomcat-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "node-releases-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-node-releases-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "test-timings-refresh-workflow",
-    ownership: "committed-workflow",
-    script: "build-test-timings-refresh-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "xdebug-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-xdebug-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "platform-readiness-workflow",
-    ownership: "committed-workflow",
-    script: "build-platform-readiness-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "drupal-journey-workflow",
-    ownership: "committed-workflow",
-    script: "build-drupal-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "rails-journey-workflow",
-    ownership: "committed-workflow",
-    script: "build-rails-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "workflow-performance-workflow",
-    ownership: "committed-workflow",
-    script: "build-workflow-performance-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "stock-artifact-age-canary-workflow",
-    ownership: "committed-workflow",
-    script: "build-stock-artifact-age-canary-workflow.ts",
     workspace: "repo",
   },
 ] as const satisfies readonly CodegenCatalogEntry[];

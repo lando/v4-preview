@@ -8,13 +8,12 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { StreamFrame } from "@lando/sdk/schema";
 import { StreamFrameSink } from "@lando/sdk/services";
 import { Context, Effect, Option, Schema } from "effect";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
-import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { type ResultFormat, commandResultFormats } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
+import { tryPluginCommandHelp } from "../../src/cli/help-dispatch.ts";
+import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
-import { tryPluginCommandHelp } from "../../src/cli/plugin-command-help.ts";
 import {
   pluginFlagDefinitions,
   renderPluginOwnedCommandHelp,
@@ -65,8 +64,6 @@ const graphFor = (spec: ExecutableCommandSpec): PluginContributionGraphShape => 
 
 const roots: string[] = [];
 afterEach(async () => {
-  setActiveResultFormat("text");
-  setActiveRendererMode("lando");
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
@@ -85,14 +82,16 @@ const invocation = async () => {
 };
 
 const dispatch = async (spec: ExecutableCommandSpec, format: ResultFormat, context: CliInvocationContext) => {
-  setActiveResultFormat(format);
-  setActiveRendererMode("plain");
   const catalog = createPluginCommandCatalog({ acquireGraph: () => Effect.succeed(graphFor(spec)), context });
   const row = await catalog.resolve(spec.id);
   if (row === undefined || "unavailable" in row || row.spec === undefined)
     throw new Error(`No loaded plugin row for ${spec.id}.`);
   const tokens = splitCommandTokens([], specOwnerPolicy(spec, pluginFlagDefinitions(spec)), "all").command;
-  return tryPluginOwnedCommand(spec.id, row, tokens, undefined, catalog);
+  return tryPluginOwnedCommand(spec.id, row, tokens, undefined, catalog, {
+    ...DEFAULT_CLI_OUTPUT_SELECTION,
+    resultFormat: format,
+    rendererMode: "plain",
+  });
 };
 
 const framesOf = (stdout: string) =>
@@ -113,14 +112,18 @@ describe("plugin command live streaming", () => {
     // Given
     const { io, context } = await invocation();
     const spec = liveSpec();
-    setActiveResultFormat("json");
     const catalog = createPluginCommandCatalog({
       acquireGraph: () => Effect.succeed(graphFor(spec)),
       context,
     });
 
     // When
-    expect(await tryPluginCommandHelp(spec.id, catalog)).toBe(true);
+    expect(
+      await tryPluginCommandHelp(spec.id, catalog, undefined, {
+        ...DEFAULT_CLI_OUTPUT_SELECTION,
+        resultFormat: "json",
+      }),
+    ).toBe(true);
 
     // Then
     expect(JSON.parse(io.stdout())).toMatchObject({

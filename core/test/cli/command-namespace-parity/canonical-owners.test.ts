@@ -20,6 +20,7 @@ import { eventCommandOwner } from "../../../src/cli/event-command-owner.ts";
 import { acquirePluginCommandMetadata } from "../../../src/cli/plugin-command-discovery.ts";
 import { serviceLayer } from "../../../src/mcp-command-executor.ts";
 import { CliInvocation } from "../../../src/runtime/invocation-context.ts";
+import { loadedBuiltIns } from "../../_support/built-in-specs.ts";
 import {
   type ParityApp,
   type Verdict,
@@ -148,10 +149,7 @@ afterAll(async () => {
 });
 
 const mcpHolder = (id: string): Holder => {
-  const registry = mcpRegistryWithToolingEntries(
-    mcpRegistryFromBuiltIns(builtInCommandEntries),
-    index.entries,
-  );
+  const registry = mcpRegistryWithToolingEntries(mcpRegistryFromBuiltIns(loadedBuiltIns), index.entries);
   const plugins = graph.map((candidate) => ({
     kind: "command" as const,
     spec: { id: candidate.id },

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -67,6 +68,7 @@ test("carries typed connection through service and app feature views and finaliz
     featureIds: [],
     primary: true,
   });
+  if (draft instanceof ServiceFeatureError) throw draft;
   // When
   await Effect.runPromise(
     composeAppFeatures({

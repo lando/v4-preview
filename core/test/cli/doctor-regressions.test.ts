@@ -12,7 +12,7 @@ import { GlobalConfig, ProviderId, StreamFrame } from "@lando/sdk/schema";
 import { ConfigService, PathsService, PluginRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap.ts";
 import type { DoctorReport } from "../../src/cli/commands/doctor-contract.ts";
 import { DoctorReportSchema } from "../../src/cli/commands/doctor-contract.ts";

@@ -15,11 +15,16 @@ import { EventCommitObserver, EventPublicationObserver } from "@lando/engine/ser
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
-import { type CompletedCommandResult, resolveCommandCompletion } from "@lando/sdk/command-result";
+import {
+  type CompletedCommandResult,
+  mergeFailure,
+  resolveCommandCompletion,
+} from "@lando/sdk/command-result";
 import type { RendererContribution } from "@lando/sdk/renderer";
+import type { DeprecationUse } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { type LandoEvent, type Renderer, StreamFrameSink } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Layer, Option, Scope, Tracer } from "effect";
+import { Cause, Clock, Effect, Exit, Layer, Option, Scope, Tracer } from "effect";
 import { ChildOutput, type ChildOutputPolicy } from "./child-output.ts";
 import { commandInterruptionExitCode } from "./command-interruption";
 import {
@@ -28,15 +33,164 @@ import {
   withCommandEventService,
 } from "./command-lifecycle";
 import { finishCommandProgress } from "./command-progress";
-import { type CommandRun, type SettledCommand, settleCommandRun } from "./command-settlement";
-import { type CommandStage, withStageParent } from "./command-stage";
 import { DEFAULT_RESULT_FORMAT } from "./format-flags";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { OutputRouting } from "./output-routing";
-import { captureRender } from "./render-capture";
 import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
 import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./renderer-deprecations";
 import { withEventConsumer } from "./renderer-event-consumer";
+import type { RendererMode } from "./renderer-selection";
+import type { TerminalWrite } from "./terminal-document";
+
+/**
+ * Parents spans under a command stage without `Effect.withParentSpan`, which
+ * would add the stage to rendered failure stacks.
+ */
+export const withStageParent = <A, E, R>(effect: Effect.Effect<A, E, R>, span: Tracer.Span) =>
+  Effect.provideService(effect, Tracer.ParentSpan, span);
+
+/** One `CommandLifecycle.<name>` span, started on first use. */
+export interface CommandStage {
+  readonly start: Effect.Effect<Tracer.Span>;
+  readonly end: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>;
+}
+
+/** Ends a lifecycle stage span. Render may be revised after a formatter failure; other stages keep the first exit. */
+export const makeStage = (name: "init" | "run" | "render", revisable = false): CommandStage => {
+  let span: Tracer.Span | undefined;
+  let ended = false;
+  const start = Effect.suspend(() =>
+    span === undefined
+      ? Effect.map(Effect.makeSpan(`CommandLifecycle.${name}`), (made) => {
+          span = made;
+          return made;
+        })
+      : Effect.succeed(span),
+  );
+  const end = (exit: Exit.Exit<unknown, unknown>) =>
+    Effect.suspend(() => {
+      if (span === undefined || (ended && !revisable)) return Effect.void;
+      ended = true;
+      const current = span;
+      return Effect.map(Clock.currentTimeNanos, (now) => current.end(now, exit));
+    });
+  return { start, end };
+};
+
+/** What a command's own human render wrote, in order, captured in scope and written with the terminal document. */
+export type RenderedOutput = ReadonlyArray<TerminalWrite>;
+
+/** What the command run produced inside its runtime scope, before teardown. */
+export type CommandRun<A> =
+  | { readonly _tag: "silent"; readonly reason: "broken-pipe" | "interruption" }
+  | {
+      readonly _tag: "completed";
+      readonly completed: CompletedCommandResult<A>;
+      readonly deprecations: ReadonlyArray<DeprecationUse>;
+      readonly proxyDefaultDomain?: string;
+      readonly rendered?: RenderedOutput;
+    }
+  | {
+      readonly _tag: "failed";
+      readonly cause: Cause.Cause<unknown>;
+      readonly deprecations: ReadonlyArray<DeprecationUse>;
+    };
+
+/** A completed result a teardown failure turned into a failure, kept for the report. */
+export interface RetainedResult<A> {
+  readonly value: A;
+  readonly exitCode?: number;
+  readonly rendered?: RenderedOutput;
+}
+
+/** The single outcome the boundary reports. */
+export type SettledCommand<A> =
+  | { readonly _tag: "silent" }
+  | Extract<CommandRun<A>, { readonly _tag: "completed" }>
+  | {
+      readonly _tag: "failed";
+      readonly cause: Cause.Cause<unknown>;
+      readonly deprecations: ReadonlyArray<DeprecationUse>;
+      readonly retained?: RetainedResult<A>;
+    };
+
+const completedCause = <A>(completed: CompletedCommandResult<A>): Cause.Cause<unknown> | undefined => {
+  switch (completed._tag) {
+    case "success":
+      return undefined;
+    case "failure":
+      return Cause.fail(completed.error);
+    default:
+      return completed satisfies never;
+  }
+};
+
+/**
+ * A teardown failure is the primary error of a run that succeeded, and a
+ * `cleanup` additional error of a run that failed; it never changes the run's
+ * own exit status.
+ */
+export const settleCommandRun = <A>(
+  run: Exit.Exit<CommandRun<A>, unknown>,
+  teardown: Exit.Exit<void, unknown>,
+): SettledCommand<A> => {
+  const teardownCause = Exit.isFailure(teardown) ? teardown.cause : undefined;
+  if (Exit.isFailure(run)) {
+    return {
+      _tag: "failed",
+      cause: teardownCause === undefined ? run.cause : mergeFailure(run.cause, teardownCause, "cleanup"),
+      deprecations: [],
+    };
+  }
+  const outcome = run.value;
+  if (teardownCause === undefined) return outcome._tag === "silent" ? { _tag: "silent" } : outcome;
+  switch (outcome._tag) {
+    case "silent":
+      return outcome.reason === "broken-pipe"
+        ? { _tag: "silent" }
+        : { _tag: "failed", cause: teardownCause, deprecations: [] };
+    case "failed":
+      return { ...outcome, cause: mergeFailure(outcome.cause, teardownCause, "cleanup") };
+    case "completed": {
+      const { completed, rendered } = outcome;
+      const commandCause = completedCause(completed);
+      return {
+        _tag: "failed",
+        cause:
+          commandCause === undefined ? teardownCause : mergeFailure(commandCause, teardownCause, "cleanup"),
+        deprecations: outcome.deprecations,
+        retained: {
+          value: completed.value,
+          ...(commandCause === undefined ? {} : { exitCode: completed.exitCode }),
+          ...(rendered === undefined ? {} : { rendered }),
+        },
+      };
+    }
+    default:
+      return outcome satisfies never;
+  }
+};
+
+const capturedWrites = () => {
+  const writes: Array<Extract<TerminalWrite, { readonly channel: "stdout" | "stderr" }>> = [];
+  const writer = (channel: "stdout" | "stderr") => (chunk: string | Uint8Array) => {
+    if (chunk.length > 0)
+      writes.push({ channel, text: typeof chunk === "string" ? chunk : new Uint8Array(chunk) });
+  };
+  return { stdout: writer("stdout"), stderr: writer("stderr"), writes: (): RenderedOutput => writes };
+};
+
+const captureRender = Effect.fnUntraced(function* <E, R>(
+  render: Effect.Effect<void, E, R>,
+  rendererMode: RendererMode,
+  landoRenderer: RendererContribution,
+  io: RendererIO,
+) {
+  const captured = capturedWrites();
+  const capture: RendererIO = { ...io, writeStdout: captured.stdout, writeStderr: captured.stderr };
+  yield* Effect.provide(render, RendererOutput.layerServiceForMode(rendererMode, landoRenderer, capture));
+  return captured.writes();
+});
 
 /** Where one run's output goes, resolved once per run. */
 export interface RunOutput {

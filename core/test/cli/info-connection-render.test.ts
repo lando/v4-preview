@@ -3,7 +3,7 @@ import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PortNumber, type ServiceConnection } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
+import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";

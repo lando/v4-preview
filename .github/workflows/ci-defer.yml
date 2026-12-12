@@ -1,0 +1,238 @@
+name: Optional CI
+run-name: "Live guides · draft #${{ github.event.pull_request.number }} · ${{ github.event.pull_request.head.sha }}"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  request:
+    name: Check optional CI request
+    if: ${{ github.repository == 'lando/v4-preview' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.changes.body && contains(github.event.pull_request.body, '<!-- ci-defer:') && contains(github.event.pull_request.body, '- [x]') }}
+    concurrency:
+      queue: max
+      group: ci-defer-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      live-guides: ${{ steps.request.outputs.live-guides }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Verify the edit, contributor and current commit
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/request-ci.ts
+
+      - name: Record the Live guides request
+        if: steps.request.outputs.receipt != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.request.outputs.receipt }}
+          path: live-guides.txt
+          if-no-files-found: error
+
+  # Failed jobs can be rerun without the request job. Each runner checks access on the
+  # base before checking out the draft or loading any of its local actions.
+  prepare-guides:
+    name: Prepare optional Live guides
+    needs: request
+    if: needs.request.outputs.live-guides == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Recheck write access and current draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/request-ci.ts --verify
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          codegen: 'true'
+
+      - name: Build the Linux x64 guide binary
+        run: |
+          bun core/bin/lando.ts setup --yes --provider=docker --skip-proxy --skip-install-ca --skip-shell-integration --skip-file-sync
+          bun run scripts/build-container-helper.ts
+          mkdir -p dist
+          bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --minify --sourcemap=external
+
+      - uses: ./.github/actions/setup-linux-provider
+        with:
+          rootless-prereqs: 'false'
+          bundle-mode: cache-or-assemble
+          bundle-platform: linux-x64
+
+      - name: Upload guide binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lando-linux-x64
+          path: dist/lando
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Upload guide runtime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-bundle-linux-x64-current
+          path: dist/cache/runtime-bundle/lando-runtime-linux-x64.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  optional-live-guides:
+    needs: prepare-guides
+    strategy:
+      fail-fast: false
+      matrix:
+        runs-on: [ubuntu-26.04]
+        shard: [1, 2, 3]
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Recheck write access and current draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/request-ci.ts --verify
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The shared selector falls back to smoke for missing history. Require a valid diff here.
+      - name: Verify changed guide history
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ ! "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$CI_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git rev-parse HEAD)" != "$CI_HEAD_SHA" ]] ||
+             ! git merge-base "$CI_BASE_SHA" "$CI_HEAD_SHA" >/dev/null; then
+            echo "::error::Cannot compare the PR base and head for changed guides. Check the draft head and fetch full history."
+            exit 1
+          fi
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          timing: 'true'
+          codegen: 'true'
+          download-binary: linux-x64
+          download-binary-name: lando
+      - uses: ./.github/actions/setup-linux-provider
+        with:
+          bundle-mode: artifact
+          bundle-platform: linux-x64
+          setup-lando: 'true'
+          verify-socket: 'true'
+          run-doctor: 'true'
+          configure-docker-socket: 'true'
+          prepull-mode: standard
+
+      - name: Run smoke and eligible changed guides
+        env:
+          LANDO_GUIDE_E2E: "1"
+          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
+
+      - name: Teardown guide e2e provider
+        if: always()
+        run: |
+          dist/lando poweroff || true
+          LANDO_LAUNCH_STATE="$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json"
+          if test -f "$LANDO_LAUNCH_STATE"; then
+            LANDO_XDG_FROM_LAUNCH="$(jq -r '.env.XDG_RUNTIME_DIR // empty' "$LANDO_LAUNCH_STATE" 2>/dev/null || true)"
+            if test -n "$LANDO_XDG_FROM_LAUNCH"; then
+              export XDG_RUNTIME_DIR="$LANDO_XDG_FROM_LAUNCH"
+            fi
+          fi
+          LANDO_PODMAN="$LANDO_USER_DATA_ROOT/runtime/bin/podman"
+          LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
+          "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" ps -aq --filter "name=lando-" | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" rm -f || true
+          "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network ls --format '{{.Name}}' | grep '^lando-' | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network rm || true
+
+      - name: Collect guide e2e provider diagnostics
+        if: failure()
+        run: |
+          mkdir -p guide-e2e-provider-diagnostics
+          dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
+          journalctl --no-pager --since "-30 minutes" > guide-e2e-provider-diagnostics/journalctl.log 2>&1 || true
+
+      - name: Upload guide scenario transcripts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guide-scenario-transcripts-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip
+          path: dist/transcripts/guides/**/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload guide e2e provider diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guide-e2e-provider-diagnostics-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip
+          path: guide-e2e-provider-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report job timing
+        if: always()
+        run: |
+          echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"

@@ -25,8 +25,8 @@ import { Context, Effect } from "effect";
 
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
-import { withGlobalMutation } from "../global-app/mutation.ts";
-import { selectGlobalCreateProvider } from "../global-app/placement.ts";
+import { readGlobalLandofile } from "../global-app/catalog.ts";
+import { selectGlobalCreateProvider, withGlobalMutation } from "../global-app/placement.ts";
 import { withGlobalResolutionCapabilities } from "../global-app/resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
@@ -34,7 +34,6 @@ import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import type { EnsureGlobalServicesServices } from "./ensure-global-services.ts";
 import { ensureGlobalServicesRunning } from "./ensure-global-services.ts";
 import { withGlobalConsumerAdmissionCheck, withGlobalConsumerReservation } from "./global-consumer-lease.ts";
-import { readGlobalLandofile } from "./global-plan.ts";
 
 export type GlobalConsumerAdmissionServices = EnsureGlobalServicesServices | RouterService;
 

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 type CatalogEntry = {
   readonly id: string;
-  readonly ownership: "committed-pin" | "committed-workflow" | "derived";
+  readonly ownership: "committed-pin" | "derived";
 };
 
 type CodegenCatalogModule = {
@@ -43,14 +43,14 @@ const derivedTypeScriptPolicies = [
     trackingPath: "docs/reference/warning-codes.mdx",
   },
   {
-    ids: ["command-registry-manifest", "setup-plugin-flags"],
-    ignoreProbe: "core/src/cli/generated/command-ids.ts",
+    ids: ["setup-plugin-flags", "bundled-command-descriptors"],
+    ignoreProbe: "core/src/cli/generated/setup-plugin-flags.ts",
     trackingPath: "core/src/cli/generated",
   },
   {
-    ids: ["mcp-allowlist", "host-proxy-allowlist"],
+    ids: ["mcp-allowlist"],
     ignoreProbe: "mcp/src/generated/mcp-allowlist.ts",
-    trackingPath: "core/src/cli/generated",
+    trackingPath: "mcp/src/generated",
   },
   {
     ids: ["provider-images"],
@@ -74,22 +74,6 @@ const derivedTypeScriptPolicies = [
   },
 ] as const;
 
-const committedWorkflowPolicies = [
-  { id: "ci-workflow", path: ".github/workflows/ci.yml" },
-  { id: "nightly-workflow", path: ".github/workflows/nightly.yml" },
-  { id: "release-workflow", path: ".github/workflows/release.yml" },
-  { id: "provider-matrix-workflow", path: ".github/workflows/provider-matrix.yml" },
-  { id: "runtime-bundle-workflow", path: ".github/workflows/runtime-bundle.yml" },
-  { id: "compose-vendor-bump-workflow", path: ".github/workflows/compose-vendor-bump.yml" },
-  { id: "tomcat-bump-workflow", path: ".github/workflows/tomcat-bump.yml" },
-  { id: "node-releases-bump-workflow", path: ".github/workflows/node-releases-bump.yml" },
-  { id: "xdebug-bump-workflow", path: ".github/workflows/xdebug-bump.yml" },
-  { id: "platform-readiness-workflow", path: ".github/workflows/platform-readiness.yml" },
-  { id: "drupal-journey-workflow", path: ".github/workflows/drupal-journey.yml" },
-  { id: "rails-journey-workflow", path: ".github/workflows/rails-journey.yml" },
-  { id: "stock-artifact-age-canary-workflow", path: ".github/workflows/stock-artifact-age-canary.yml" },
-] as const;
-
 const isCodegenCatalogModule = (value: unknown): value is CodegenCatalogModule =>
   typeof value === "object" &&
   value !== null &&
@@ -102,9 +86,7 @@ const isCodegenCatalogModule = (value: unknown): value is CodegenCatalogModule =
       "id" in entry &&
       typeof entry.id === "string" &&
       "ownership" in entry &&
-      (entry.ownership === "committed-pin" ||
-        entry.ownership === "committed-workflow" ||
-        entry.ownership === "derived"),
+      (entry.ownership === "committed-pin" || entry.ownership === "derived"),
   );
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..");
@@ -144,25 +126,6 @@ describe("codegen tracking policy", () => {
       expect(policy.ids.map((id) => catalogById.get(id)?.ownership)).toEqual(policy.ids.map(() => "derived"));
       expect(policy.ignored.exitCode).toBe(0);
       expect(policy.tracked.stdout).toBe("");
-    }
-  });
-
-  test("keeps committed workflow outputs tracked and outside ignore policy", async () => {
-    // When
-    const policies = await Promise.all(
-      committedWorkflowPolicies.map(async ({ id, path }) => ({
-        id,
-        ignored: await runGit(["check-ignore", "--no-index", "--quiet", "--", path]),
-        path,
-        tracked: await runGit(["ls-files", "--", path]),
-      })),
-    );
-
-    // Then
-    for (const policy of policies) {
-      expect(catalogById.get(policy.id)?.ownership).toBe("committed-workflow");
-      expect(policy.ignored.exitCode).toBe(1);
-      expect(policy.tracked.stdout.trim()).toBe(policy.path);
     }
   });
 });

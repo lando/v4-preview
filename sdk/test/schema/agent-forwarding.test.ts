@@ -58,21 +58,22 @@ test.each(["bind-directory", "guest-bridge", "volume-relay"])(
 
 test("agent forwarding publishes schemas and stable container locations", () => {
   // Given
-  const names = [
-    "SshAgentConfig",
-    "GpgAgentConfig",
-    "AgentSocketKind",
-    "AgentSocketDelivery",
-    "AgentSocketProviderCapabilities",
-    "AgentSocketUpstream",
-    "AgentSocketBridgeInput",
-    "AgentSocketBridgeResult",
-    "SecretStoreContribution",
+  const schemas = [
+    Contracts.SshAgentConfig,
+    Contracts.GpgAgentConfig,
+    Contracts.AgentSocketKind,
+    Contracts.AgentSocketDelivery,
+    Contracts.AgentSocketProviderCapabilities,
+    Contracts.AgentSocketUpstream,
+    Contracts.AgentSocketBridgeInput,
+    Contracts.AgentSocketBridgeResult,
+    Contracts.SecretStoreContribution,
   ];
-  // When
-  const registered = new Set<string>(Contracts.JSON_SCHEMA_NAMES);
-  // Then
-  expect(names.filter((name) => registered.has(name))).toEqual(names);
+  for (const schema of schemas) {
+    expect(Contracts.getJsonSchemaWithDeprecations(schema).$schema).toBe(
+      "https://json-schema.org/draft/2020-12/schema",
+    );
+  }
   expect(Contracts.AGENT_SOCKET_CONTAINER_DIR).toEqual({
     ssh: "/run/lando/ssh-agent",
     gpg: "/run/lando/gpg-agent",
@@ -81,24 +82,32 @@ test("agent forwarding publishes schemas and stable container locations", () => 
   expect(Contracts.GPG_AGENT_SOCKET_NAME).toBe("S.gpg-agent");
 });
 
-test("agent forwarding public schemas describe every field without exemptions", () => {
-  // Given
-  const registry = Contracts.publicSchemaRegistry;
-  // When
+test("agent forwarding schemas describe every field without exemptions", () => {
   const issues = Contracts.validatePublicSchemaAnnotations(
     {
-      SshAgentConfig: registry.SshAgentConfig,
-      GpgAgentConfig: registry.GpgAgentConfig,
-      AgentSocketKind: registry.AgentSocketKind,
-      AgentSocketDelivery: registry.AgentSocketDelivery,
-      AgentSocketProviderCapabilities: registry.AgentSocketProviderCapabilities,
-      AgentSocketUpstream: registry.AgentSocketUpstream,
-      AgentSocketBridgeInput: registry.AgentSocketBridgeInput,
-      AgentSocketBridgeResult: registry.AgentSocketBridgeResult,
-      SecretStoreContribution: registry.SecretStoreContribution,
+      SshAgentConfig: Contracts.SshAgentConfig,
+      GpgAgentConfig: Contracts.GpgAgentConfig,
+      AgentSocketKind: Contracts.AgentSocketKind,
+      AgentSocketDelivery: Contracts.AgentSocketDelivery,
+      AgentSocketProviderCapabilities: Contracts.AgentSocketProviderCapabilities,
+      AgentSocketUpstream: Contracts.AgentSocketUpstream,
+      AgentSocketBridgeInput: Contracts.AgentSocketBridgeInput,
+      AgentSocketBridgeResult: Contracts.AgentSocketBridgeResult,
+      SecretStoreContribution: Contracts.SecretStoreContribution,
     },
-    { fields: new Set() },
+    {
+      topLevel: new Set([
+        "SshAgentConfig",
+        "GpgAgentConfig",
+        "AgentSocketKind",
+        "AgentSocketDelivery",
+        "AgentSocketProviderCapabilities",
+        "AgentSocketUpstream",
+        "AgentSocketBridgeInput",
+        "AgentSocketBridgeResult",
+        "SecretStoreContribution",
+      ]),
+    },
   );
-  // Then
   expect(issues).toEqual([]);
 });

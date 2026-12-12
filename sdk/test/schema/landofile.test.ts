@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  AgentEnvConfig,
   DatasetBinding,
   GlobalConfig,
   IncludeEntry,
@@ -15,6 +16,7 @@ import {
   ToolingVar,
   formatValidationIssuePath,
   getJsonSchema,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
 import * as AST from "effect/SchemaAST";
@@ -679,7 +681,7 @@ describe("GlobalConfig (MVP)", () => {
   });
 
   test("agentEnv.enabled is documented as default true in the public schema", () => {
-    const jsonSchema = getJsonSchema("AgentEnvConfig") as {
+    const jsonSchema = getJsonSchemaWithDeprecations(AgentEnvConfig) as {
       readonly properties?: { readonly enabled?: { readonly default?: unknown } };
     };
     expect(jsonSchema.properties?.enabled?.default).toBe(true);

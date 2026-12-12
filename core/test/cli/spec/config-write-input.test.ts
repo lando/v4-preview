@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { configWriteOptionsFromInput } from "../../../src/cli/command-specs/config-write-input";
+import { configWriteOptionsFromInput } from "../../../src/cli/command-specs/shared";
 
 test("leaves type omitted so the schema can select an interpretation", () => {
   // Given

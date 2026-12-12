@@ -1,37 +1,106 @@
 import { assertTopLevelAliasesClaimable } from "@lando/engine/operations/reserved-aliases";
+import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
+import type { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 import { assertMcpAllowlistSafe } from "@lando/mcp/allowlist";
 import type { ProjectedFailure } from "@lando/sdk/command-result";
-import type { CommandInputValidationError } from "@lando/sdk/errors";
+import type { CommandInputValidationError, ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import { NotImplementedError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { CommandCompletion, DeprecationNotice, StreamFrameSchema } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import type { Redactor } from "@lando/sdk/secrets";
+import { type Effect, type Layer, type Result, Schema } from "effect";
+import type { CliInvocationContext } from "../../runtime/invocation-context";
+import type { LandoGenerationRuntime } from "../../runtime/layer";
 import { assertHostProxyAllowlistSafe } from "../allowlists/host-proxy";
 import { type BugReportContext, type RendererMode, formatBugReport } from "../bug-report";
-import type { DeferredCommandPlan } from "../deferred-commands";
+import {
+  type BuiltInCommandMeta,
+  type BuiltInEmbeddingExemption,
+  type BuiltInUnavailablePlan,
+  type LandoAliasSpec,
+  type LandoCommandNamespace,
+  type LandoHelpGroup,
+  type LandoTopLevelAlias,
+  resolveTopLevelAliases,
+} from "../built-in-command-meta";
+import type { CliInvocationSnapshot } from "../command-lifecycle";
 import type { RenderedResult } from "../diagnostic-report";
+import type { HostProxyLandoCall } from "../host-proxy/call-context";
+import type { CommandTokens } from "../invocation-parse";
+import type { CliOutputSelection } from "../invocation-selections";
 import type { RenderContext, StreamOutputFrame } from "../renderer-boundary";
 import type { NdjsonReport } from "../renderer-machine-output";
+import type { ResultFormat } from "./format-capabilities";
 
-export type LandoCommandNamespace = "app" | "apps" | "meta";
-export type LandoHelpGroup = "common";
+export {
+  type BuiltInCommandMeta,
+  type BuiltInEmbeddingExemption,
+  type BuiltInUnavailablePlan,
+  type LandoAliasSpec,
+  type LandoCommandNamespace,
+  type LandoHelpGroup,
+  type LandoTopLevelAlias,
+  resolveTopLevelAliases,
+} from "../built-in-command-meta";
 
-/**
- * Top-level alias rules.
- *
- *   - `false` (default): no top-level alias is registered.
- *   - `true`: register the canonical id with its namespace prefix stripped.
- *     `app:start` → `lando start`. `meta:plugin:add` → `lando plugin:add`.
- *   - `"name"`: register the given name as the top-level alias instead of
- *     the auto-derived name. Multi-segment values like `"plugin:add"` are
- *     accepted.
- *   - `{ name, deprecated }`: register an alias with its own deprecation notice.
- *   - `["a", { name, deprecated }]`: register multiple top-level aliases.
- */
-export type LandoAliasSpec = string | { readonly name: string; readonly deprecated?: DeprecationNotice };
-export type LandoTopLevelAlias = boolean | LandoAliasSpec | ReadonlyArray<LandoAliasSpec>;
+export interface CompiledCommandInput {
+  readonly argv: ReadonlyArray<string>;
+  readonly parsedArgv?: ReadonlyArray<string>;
+  /** How many positionals precede the `--` the user typed before a command tail; absent when none was typed. */
+  readonly separatorAt?: number;
+  readonly flags: Record<string, unknown>;
+  readonly args: Record<string, unknown>;
+  readonly rendererMode?: RendererMode;
+  readonly resultFormat?: ResultFormat;
+  readonly signal?: AbortSignal;
+  readonly hostIo?: "cli";
+  readonly context?: CliInvocationContext;
+}
 
-const isAliasArray = (value: LandoTopLevelAlias): value is ReadonlyArray<LandoAliasSpec> =>
-  Array.isArray(value);
+export interface BuiltInExecutionContext {
+  readonly input: CompiledCommandInput;
+  readonly context: CliInvocationContext;
+  readonly selections: CliOutputSelection;
+  readonly signal?: AbortSignal;
+  readonly hostProxy?: HostProxyLandoCall;
+  readonly makeRuntime: (
+    options: LandoRuntimeOptions,
+  ) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+}
+
+export interface BuiltInPreparedExecution<A = unknown, E = unknown, R = unknown> {
+  readonly operation?: Effect.Effect<A, E, R>;
+  readonly layers?: ReadonlyArray<Layer.Any>;
+  readonly runtime?: Layer.Layer<never, unknown>;
+  readonly render?: {
+    bivarianceHack(result: A, ctx: RenderContext): RenderedResult;
+  }["bivarianceHack"];
+}
+
+export interface BuiltInDispatchContext extends BuiltInExecutionContext {
+  readonly spec: LandoCommandSpec;
+  readonly tokens: CommandTokens;
+  readonly snapshot: CliInvocationSnapshot;
+  readonly makeGenerationRuntime: (
+    options: LandoRuntimeOptions,
+    context?: CliInvocationContext,
+  ) => Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>;
+  readonly resolveRuntime: (
+    commandId: string,
+    declaredBootstrap: BootstrapLevel,
+    runtime: Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>,
+    context?: CliInvocationContext,
+    selections?: CliOutputSelection,
+  ) => Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
+  readonly formatCommandError: (
+    failure: ProjectedFailure,
+    commandId: string,
+    redactor?: Redactor,
+    invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
+    usage?: boolean,
+    rendererMode?: RendererMode,
+  ) => string;
+}
 
 export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   extends Omit<
@@ -55,14 +124,18 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   readonly usage?: string;
   readonly helpGroup?: LandoHelpGroup;
   readonly hidden?: boolean;
-  readonly deferred?: DeferredCommandPlan;
+  readonly unavailable?: BuiltInUnavailablePlan;
+  readonly embeddingExempt?: BuiltInEmbeddingExemption;
+  readonly tail?: "none" | "command" | "all";
+  readonly positionalService?: true;
+  readonly protocolStdout?: true;
+  readonly skipBootstrapPromotion?: true;
   /**
    * Set `rendersTable: true` when this command's own `render` produces a table.
-   * A command is only ever offered, and only ever accepts, a format it produces,
-   * so `--format` cannot name a value the command would silently drop.
-   * `ndjson` is never declared here: it is derived from `streaming`/`streamingMode` or `ndjsonReport`.
+   * A command is only ever offered, and only ever accepts, a format it produces.
    */
   readonly rendersTable?: true;
+  readonly rendersNdjson?: true;
   /**
    * Present only for commands that stream incremental output (logs/exec/build).
    * Declaring it also offers `--format=ndjson`, the same frames `json` emits.
@@ -76,9 +149,7 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   }["bivarianceHack"];
   /**
    * Core CLI render hook. Omitted from the SDK Effect union and redeclared
-   * here so built-in call sites keep `RenderContext` and a plain return (no
-   * Effect leakage): free text, or a `DiagnosticReport` for structured
-   * diagnostics, which the boundary composes with its redactor.
+   * here so built-in call sites keep `RenderContext` and a plain return.
    */
   readonly render?: {
     bivarianceHack(result: A, input?: unknown, ctx?: RenderContext): RenderedResult;
@@ -95,16 +166,27 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
    */
   readonly quietInterruption?: true | ((input: unknown) => boolean);
   readonly validateInput?: (input: unknown) => CommandInputValidationError | undefined;
+  /** Custom Effect runtime layer builder for commands whose runtime differs from standard bootstrap. */
+  readonly buildRuntime?: (ctx: BuiltInExecutionContext) => Layer.Layer<never, unknown> | undefined;
+  /** Native CLI pre-execution hook for commands needing host-scoped prep, layers, or per-run render state. */
+  readonly prepareExecution?: (
+    ctx: BuiltInExecutionContext,
+  ) =>
+    | Result.Result<BuiltInPreparedExecution<A, E, R>, unknown>
+    | Promise<Result.Result<BuiltInPreparedExecution<A, E, R>, unknown>>;
+  /** Optional post-formatter for human error reports (e.g. appending install dir on setup failure). */
+  readonly formatError?: (
+    message: string,
+    failure: ProjectedFailure,
+    redactor: Redactor,
+    rendererMode: RendererMode,
+  ) => string;
+  /** Custom native CLI dispatcher for long-running protocol commands (`meta:mcp`). */
+  readonly dispatch?: (ctx: BuiltInDispatchContext) => Promise<void>;
   /**
    * Declares that this command's own `render` produces a genuine product
    * document for one machine format, so the boundary must not replace it with
-   * the result envelope. Success only: a failure is always an envelope, and so
-   * is any run that passed `--jq` or `--json=<keys>`, because those controls
-   * select inside the envelope and would otherwise be silently dropped.
-   *
-   * `reason` is the recorded justification for the exception. This is not a
-   * capability list: it describes the representation of a format the command
-   * already supports.
+   * the result envelope.
    */
   readonly documentOutput?: {
     readonly format: "yaml";
@@ -131,6 +213,35 @@ export class CommandRegistrationError extends Schema.TaggedError<CommandRegistra
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}
+
+export const notImplementedErrorForMeta = (
+  meta: Pick<BuiltInCommandMeta, "id" | "unavailable">,
+): NotImplementedError => {
+  const plan = meta.unavailable;
+  if (plan !== undefined) {
+    return new NotImplementedError({
+      message: `Command ${meta.id} is not implemented. ${plan.summary}`,
+      commandId: meta.id,
+      remediation: plan.remediation,
+    });
+  }
+  return new NotImplementedError({
+    message: `Command ${meta.id} is not implemented.`,
+    commandId: meta.id,
+    remediation: "This command is not available. Run `lando --help` to see available commands.",
+  });
+};
+
+export const embeddingExemptErrorForMeta = (
+  meta: Pick<BuiltInCommandMeta, "id" | "embeddingExempt" | "unavailable">,
+): NotImplementedError => {
+  if (meta.embeddingExempt === undefined) return notImplementedErrorForMeta(meta);
+  return new NotImplementedError({
+    message: `Command ${meta.id} cannot run through an embedded command event. ${meta.embeddingExempt.reason}`,
+    commandId: meta.id,
+    remediation: meta.embeddingExempt.remediation,
+  });
+};
 
 export const validateCommandSpec = (spec: {
   readonly id: string;
@@ -188,31 +299,3 @@ export const extractSpecAbortSignal = (input: unknown): AbortSignal | undefined 
   typeof input === "object" && input !== null && "signal" in input && input.signal instanceof AbortSignal
     ? input.signal
     : undefined;
-
-export const resolveTopLevelAliases = (
-  spec: Pick<LandoCommandSpec, "id" | "topLevelAlias" | "aliases">,
-): ReadonlyArray<string> => {
-  const explicit = (spec.aliases ?? []).map((alias) => (typeof alias === "string" ? alias : alias.name));
-  const top = spec.topLevelAlias;
-
-  if (top === false || top === undefined) {
-    return explicit;
-  }
-
-  if (top === true) {
-    const stripped = spec.id.replace(/^[^:]+:/, "");
-    return Array.from(new Set([...explicit, stripped]));
-  }
-
-  if (typeof top === "string") {
-    return Array.from(new Set([...explicit, top]));
-  }
-
-  if (!isAliasArray(top)) {
-    return Array.from(new Set([...explicit, top.name]));
-  }
-
-  return Array.from(
-    new Set([...explicit, ...top.map((alias) => (typeof alias === "string" ? alias : alias.name))]),
-  );
-};

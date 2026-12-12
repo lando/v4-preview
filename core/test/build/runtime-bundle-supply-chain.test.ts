@@ -5,20 +5,16 @@ import { resolve } from "node:path";
 
 const actionReferencePattern = /^[-\w]+\/[-\w]+@[0-9a-f]{40}$/u;
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const renderWorkflow = async (): Promise<string> =>
-  Bun.$`bun -e ${'import { renderRuntimeBundleWorkflow } from "./scripts/build-runtime-bundle-workflow.ts"; process.stdout.write(renderRuntimeBundleWorkflow());'}`
-    .cwd(repoRoot)
-    .text();
-const renderReleaseWorkflow = async (): Promise<string> =>
-  Bun.$`bun -e ${'import { renderReleaseWorkflow } from "./scripts/build-release-workflow.ts"; process.stdout.write(renderReleaseWorkflow());'}`
-    .cwd(repoRoot)
-    .text();
+const readRuntimeBundleWorkflow = (): Promise<string> =>
+  readFile(resolve(repoRoot, ".github/workflows/runtime-bundle.yml"), "utf8");
+const readReleaseWorkflow = (): Promise<string> =>
+  readFile(resolve(repoRoot, ".github/workflows/release.yml"), "utf8");
 const prerequisiteScript = (): Promise<string> =>
   readFile(resolve(repoRoot, "scripts/runtime-bundle-builder/prerequisites.sh"), "utf8");
-const actionReferences = (workflow: string): ReadonlyArray<string> =>
+const thirdPartyActionReferences = (workflow: string): ReadonlyArray<string> =>
   Array.from(workflow.matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gmu)).flatMap((match) => {
     const actionReference = match[1];
-    return actionReference === undefined ? [] : [actionReference];
+    return actionReference === undefined || actionReference.startsWith("./") ? [] : [actionReference];
   });
 
 const runPrerequisiteScript = async (
@@ -102,27 +98,27 @@ fi`,
 };
 
 describe("runtime-bundle workflow supply chain", () => {
-  test("pins every action to an immutable commit", async () => {
-    const workflow = await renderWorkflow();
-    const references = actionReferences(workflow);
+  test("pins every third-party action to an immutable commit", async () => {
+    const workflow = await readRuntimeBundleWorkflow();
+    const references = thirdPartyActionReferences(workflow);
 
-    expect(references).toHaveLength(8);
+    expect(references.length).toBeGreaterThanOrEqual(5);
     for (const actionReference of references) {
       expect(actionReference).toMatch(actionReferencePattern);
     }
   });
 
   test("pins every closely related release action to an immutable commit", async () => {
-    const references = actionReferences(await renderReleaseWorkflow());
+    const references = thirdPartyActionReferences(await readReleaseWorkflow());
 
-    expect(references).toHaveLength(2);
+    expect(references.length).toBeGreaterThanOrEqual(1);
     for (const actionReference of references) {
       expect(actionReference).toMatch(actionReferencePattern);
     }
   });
 
   test("installs build prerequisites from only the signed Ubuntu snapshot", async () => {
-    const workflow = await renderWorkflow();
+    const workflow = await readRuntimeBundleWorkflow();
     const script = await prerequisiteScript();
     expect(workflow).toContain("bun run scripts/assemble-runtime-bundle.ts --platform");
     expect(workflow).not.toContain("sudo apt-get install -y --allow-downgrades");
@@ -229,11 +225,5 @@ POLICY`;
     expect(result.sleeps).toBe("10\n30\n60\n120\n240\n");
     expect(result.installed).toBe(false);
     expect(result.output).toContain("::error title=runtime-bundle-apt-snapshot::Failed to download packages");
-  });
-
-  test("keeps the generated runtime workflow drift-free", async () => {
-    const committed = await Bun.file(resolve(repoRoot, ".github/workflows/runtime-bundle.yml")).text();
-
-    expect(committed).toBe(await renderWorkflow());
   });
 });

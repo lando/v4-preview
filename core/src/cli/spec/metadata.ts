@@ -36,6 +36,25 @@ export type BooleanFlag<T = boolean | undefined> = FlagConfig<T> & {
 export type FlagDefinition = OptionFlag | BooleanFlag;
 export type FlagDefinitions = Readonly<Record<string, FlagDefinition>>;
 
+/** Structural shape of a CLI flag definition consumed by parsers, help, and bundled descriptors. */
+export interface CliFlagDefinition {
+  readonly attachedValue?: AttachedFlagValue;
+  readonly name?: string;
+  readonly description?: string;
+  readonly type?: string;
+  readonly valueType?: "string" | "integer";
+  readonly char?: string;
+  readonly aliases?: ReadonlyArray<string>;
+  readonly multiple?: boolean;
+  readonly options?: ReadonlyArray<string>;
+}
+
+/** Structural shape of a CLI positional arg definition consumed by parsers and help. */
+export interface CliArgDefinition {
+  readonly required?: boolean;
+  readonly multiple?: boolean;
+}
+
 export type ArgConfig = {
   readonly options?: readonly string[];
   readonly description?: string;

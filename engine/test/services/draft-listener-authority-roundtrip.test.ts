@@ -79,6 +79,7 @@ test("servicePlanFromDraft and toAppFeatureDraft round-trip listenerAuthority", 
     featureIds: [],
     primary: draft.primary,
   });
+  if (appDraft instanceof ServiceFeatureError) throw appDraft;
   expect(appDraft.listenerAuthority).toEqual(authority);
   expect(appDraft.user).toBe("mongodb");
   expect(appDraft.provenance).toEqual({ selected: "mongodb" });

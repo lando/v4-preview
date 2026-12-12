@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import type { StartAppResult } from "@lando/sdk/app";
 import type { ServiceRoute } from "@lando/sdk/schema";
-import { startOptionsFromInput, startSpec } from "../../src/cli/command-specs/app/start.ts";
+import { startOptionsFromInput, startSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections, routeRow } from "./connection-fixtures";

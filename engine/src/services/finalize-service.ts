@@ -10,6 +10,7 @@ import {
   pickDraftOptionalServicePlanFields,
   sortRecord,
 } from "./draft.ts";
+import { finalizeStorageOwnership } from "./storage-ownership.ts";
 
 const destinationError = (target: string, reason: "not-absolute" | "root"): ServiceFeatureError =>
   new ServiceFeatureError({
@@ -20,14 +21,15 @@ const destinationError = (target: string, reason: "not-absolute" | "root"): Serv
 
 export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFeatureError => {
   const featureIds = draft.featureIds ?? [];
-  const dataTrees = draft.storageOwnership ?? [];
+  const dataTrees = finalizeStorageOwnership(draft.storageOwnership);
+  if (dataTrees instanceof ServiceFeatureError) return dataTrees;
   const coreExtension =
     draft.buildSteps.length === 0 && featureIds.length === 0 && dataTrees.length === 0
       ? {}
       : {
           "@lando/core/service-features": {
             ...(featureIds.length === 0 ? {} : { featureIds: [...featureIds] }),
-            ...(dataTrees.length === 0 ? {} : { dataTrees: dataTrees.map((tree) => ({ ...tree })) }),
+            ...(dataTrees.length === 0 ? {} : { dataTrees }),
             ...(draft.buildSteps.length === 0
               ? {}
               : { buildSteps: draft.buildSteps.map((step) => ({ ...step })) }),

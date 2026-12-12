@@ -190,7 +190,7 @@ const main = async (): Promise<void> => {
       landoControlRole(argv[0] ?? "") === "help" &&
       !appAliasContext
     ) {
-      const { renderColdRootHelp } = await import("../src/cli/cold-path-output");
+      const { renderColdRootHelp } = await import("../src/cli/cold-help");
       const { helpColorMode, shouldStyleHelp } = await import("../src/cli/help-style");
       const style = shouldStyleHelp({
         isTTY: process.stdout.isTTY === true,
@@ -214,7 +214,7 @@ const main = async (): Promise<void> => {
         (argv.length === 2 && argv[0] === "recipes" && argv[1] === "list") ||
         (argv.length === 3 && argv[0] === "meta" && argv[1] === "recipes" && argv[2] === "list"))
     ) {
-      const { renderColdRecipesList } = await import("../src/cli/cold-path-output");
+      const { renderColdRecipesList } = await import("../src/cli/cold-help");
       await writeLine("stdout", renderColdRecipesList());
       return;
     }

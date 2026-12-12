@@ -1435,6 +1435,10 @@
       "digest": "f92baaee7515e99b88650435166e93627d093ee9c19aafd60e908b494e141180"
     },
     {
+      "fixture": "docs/guides/node/fixtures/node-cache-keep-id",
+      "digest": "0d7b68fb7d47fd645f1536293081f906baec5c788e968fb797d33c256c1d1080"
+    },
+    {
       "fixture": "docs/guides/node/fixtures/node-cache-second",
       "digest": "e53f0a5f7209aeab2374cb071c77b5c5ebf8fb2910003b61a0ec4ae02dcc8702"
     },
@@ -1533,6 +1537,14 @@
     {
       "fixture": "docs/guides/php-command-resolution/fixtures/php-command-resolution-demo",
       "digest": "c801751e50cb35d913cd98d3d3b6cfb38c03a53535119a5a1fca0106fcc260de"
+    },
+    {
+      "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-cache-first",
+      "digest": "c0fdfa4436463079c499f93c98570da9be98e2c1f37f5fbab553130306c95147"
+    },
+    {
+      "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-cache-second",
+      "digest": "e5b19d2d94132fddd7984690238732aa04511f115028cd0c054fb10eb14e4f5b"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-exact",

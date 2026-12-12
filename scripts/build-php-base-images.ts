@@ -6,10 +6,11 @@ import {
   SUPPORTED_PHP_VERSIONS,
   type SupportedPhpVersion,
 } from "../plugins/service-lando/src/services/php.ts";
+import { PHP_COMPOSER_PHAR } from "../plugins/service-lando/src/services/php-composer-cache.ts";
 import {
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_PATH,
+  PHP_COMPOSER_COMMAND,
   PHP_PREREQUISITES_COMMAND,
 } from "../plugins/service-lando/src/services/php-prerequisites.ts";
 
@@ -29,7 +30,8 @@ LABEL org.lando.php.extensions="${PHP_COMMON_EXTENSIONS.join(",")}" \\
       org.lando.composer.sha256="${PHP_COMPOSER.sha256}"
 
 RUN ${PHP_PREREQUISITES_COMMAND}
-ADD --checksum=sha256:${PHP_COMPOSER.sha256} --chmod=0755 ${PHP_COMPOSER.url} ${PHP_COMPOSER_PATH}
+ADD --checksum=sha256:${PHP_COMPOSER.sha256} --chmod=0755 ${PHP_COMPOSER.url} ${PHP_COMPOSER_PHAR}
+RUN ${JSON.stringify(PHP_COMPOSER_COMMAND)}
 `;
 
 const main = async (): Promise<void> => {

@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
-import type { FileSyncStatus } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
-import { fileSyncStatusLine } from "../core/src/cli/command-specs/meta/setup-summary.ts";
+import type { FileSyncStatus } from "../core/src/cli/commands/setup/setup-inputs.ts";
+import { fileSyncStatusLine } from "../core/src/cli/commands/setup/setup-summary.ts";
 import { cleanupWorkflowPerformanceSample } from "./workflow-performance-cleanup.ts";
 import type {
   WorkflowPerformanceCommand,

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
 
-import { renderReleaseWorkflow } from "../../../scripts/build-release-workflow.ts";
 import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms.ts";
 import { preparePackageJson } from "../../../scripts/prepare-npm-dev-packages.ts";
 import { RELEASE_STAGES } from "../../../scripts/release.ts";
@@ -98,8 +97,8 @@ test("delivers complete Tomcat notices when the service plugin is packed for pub
 test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
   "delivers complete Tomcat notices beside all binaries when the dev release is published",
   async () => {
-    // Given: the CI binary artifacts and generated publication command.
-    const workflow = renderReleaseWorkflow();
+    // Given: the CI binary artifacts and dev publication command.
+    const workflow = await readFile(resolve(repoRoot, ".github/workflows/release.yml"), "utf8");
     const publish = workflow.match(/^\s+if (gh release upload .+); then$/m)?.[1];
     if (publish === undefined) throw new Error("Missing dev publication upload command");
     await withFixture(async (root) => {

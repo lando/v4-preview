@@ -13,11 +13,11 @@ import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } fro
 import { DateTime, Effect } from "effect";
 
 import { withGlobalActivationScope, withGlobalPolicyChange } from "../../src/global-app/activation-scope.ts";
-import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
   GlobalRoutePublicationRecorder,
   publishGlobalRoutes as publishGlobalRoutesEffect,
-} from "../../src/operations/global-routes.ts";
+} from "../../src/global-app/routing.ts";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { makeUnavailableRouter, noRouterInstalled } from "../../src/subsystems/proxy/api.ts";
 
 const publishGlobalRoutes = (...args: Parameters<typeof publishGlobalRoutesEffect>) =>

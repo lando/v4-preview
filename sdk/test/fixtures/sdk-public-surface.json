@@ -2351,8 +2351,7 @@
       "validationIssuesFromSchemaIssue",
       "volumesRemovedAny",
       "wholeTemplatePattern",
-      "withDefaultKey",
-      "withSchemaDeprecations"
+      "withDefaultKey"
     ],
     "./schema/services": [
       "AdminerServiceConfig",
@@ -2438,6 +2437,7 @@
       "ConfigTranslatorRegistry",
       "ContainerHelperAssets",
       "DataMover",
+      "DataStoreOwnershipIntent",
       "DatabaseCredentialConvergence",
       "DatabaseCredentialConvergenceResult",
       "Dataset",
