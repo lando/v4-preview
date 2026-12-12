@@ -117,6 +117,8 @@ describe("hostile Lando 3 lifecycle", () => {
         LANDO_USER_CONF_ROOT: confRoot,
         LANDO_SHELL_PROFILE: profilePath,
         PATH: join(root, "no-host-runtimes"),
+        // shellenv prints the syntax of $SHELL; this journey reads POSIX.
+        SHELL: "/bin/sh",
       };
 
       // When (phase 1) installing in a separate directory through the real POSIX installer.

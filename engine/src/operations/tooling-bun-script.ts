@@ -8,22 +8,29 @@ import {
   ToolingCompileError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, Environment, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  Environment,
+  ToolingInputRevision,
+  ToolingInvocationInput,
+} from "@lando/sdk/schema";
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
 import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
 import { recoverToolingShellResult } from "../services/tooling-shell-result.ts";
 import { resolveBunShellScriptEnv } from "./bun-script-env.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
-import { commandAliasConflictError, reservedTopLevelAliasOwner } from "./reserved-aliases.ts";
+import { commandAliasConflictError } from "./reserved-aliases.ts";
 import {
   type PreparedBunShellScript,
   bunShellScriptEnvironment,
   prepareBunShellScript,
   withBunShellScriptInputs,
 } from "./tooling-bun-script-input.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 
@@ -40,18 +47,19 @@ export const findBunShellScriptForName = (
 interface BunShellScriptOptions {
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly cwd?: string;
   readonly env?: Environment;
   readonly hostIo?: "stdin" | "terminal";
   readonly signal?: AbortSignal;
   /** The caller's plan, so route-fact env values resolve without planning the app again. */
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }
 
 const withRouteEnv = Effect.fnUntraced(function* (
   prepared: PreparedBunShellScript,
   appRoot: string,
-  plan: AppPlan | undefined,
+  plan: AppPlanBase | undefined,
 ) {
   const routeEnv = yield* resolveBunShellScriptEnv({
     task: prepared.metadata,
@@ -142,12 +150,13 @@ export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(func
     readonly name: string;
     readonly expectedInputRevision?: ToolingInputRevision;
     readonly input?: ToolingInvocationInput;
+    readonly askMissingInput?: AskMissingToolingInput;
     readonly cwd?: string;
     readonly env?: Environment;
     readonly hostIo?: "stdin" | "terminal";
     readonly signal?: AbortSignal;
     readonly relativePath?: string;
-    readonly plan?: AppPlan;
+    readonly plan?: AppPlanBase;
   },
   appRoot: string,
 ) {
@@ -155,7 +164,7 @@ export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(func
   if (script === undefined) return undefined;
 
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
-  const reservedOwner = reservedTopLevelAliasOwner(toolingLookupKey);
+  const reservedOwner = reservedToolingNameOwner(toolingLookupKey);
   if (reservedOwner !== undefined) {
     return yield* Effect.fail(
       commandAliasConflictError(toolingLookupKey, `script-backed tooling task ${script.id}`),

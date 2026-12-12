@@ -29,7 +29,6 @@ import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  AppPlan,
   PortablePath,
   ProviderId,
   type VolumeSnapshotRef,
@@ -46,7 +45,7 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -121,19 +120,15 @@ const liveFixture = Effect.gen(function* () {
   const app = AppId.make(`snaprt-${suffix}`);
   const store = `snaprt-data-${suffix}`;
   const appRoot = absolute(`/tmp/lando-snaprt-${suffix}`);
-  const plan = Schema.decodeUnknownSync(AppPlan)({
+  const plan = makeAppPlanFixture({
     id: app,
     name: String(app),
     slug: String(app),
     root: appRoot,
-    provider: base.id,
+    provider: ProviderId.make(base.id),
     services: {},
-    routes: [],
     stores: [{ name: store, scope: "app", kind: "data" }],
-    fileSync: [],
     identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-    extensions: {},
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: join(appRoot, ".lando.yml"), runtime: 4 },
   });
   const helperImages: string[] = [];
   const pulledDigests: Array<string | undefined> = [];
@@ -408,7 +403,6 @@ describe("live volume snapshot round trip", () => {
                         RuntimeProviderRegistry,
                         makeTestRuntimeProviderRegistry({
                           list: Effect.succeed([ProviderId.make(fx.provider.id)]),
-                          capabilities: Effect.succeed(fx.provider.capabilities),
                           select: () => Effect.succeed(fx.provider),
                         }),
                       ),

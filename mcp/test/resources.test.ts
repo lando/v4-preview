@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { McpTransportError } from "@lando/sdk/errors";
+import { ConfigError, McpTransportError } from "@lando/sdk/errors";
 import { JSON_SCHEMA_NAMES, getJsonSchema } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { serverLayer, startServer } from "./server";
@@ -125,6 +125,60 @@ test("resource failures preserve redacted tagged error data", async () => {
       code: -32603,
       message: "Failure [redacted]",
       data: { _tag: "McpTransportError", message: "Failure [redacted]", remediation: "Retry [redacted]" },
+    },
+  });
+});
+
+test("resource failures keep structured validation issues readable under secret-named keys", async () => {
+  const response = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* startServer();
+        return yield* client.request("resources/read", { uri: "lando://app/config" });
+      }),
+    ).pipe(
+      Effect.provide(
+        serverLayer(
+          {
+            resources: [
+              {
+                uri: "lando://app/config",
+                name: "Config",
+                description: "Config",
+                resultSchema: Schema.Unknown,
+                read: Effect.fail(
+                  new ConfigError({
+                    message: "Invalid config file /app/config.yml: 1 validation issue.",
+                    remediation: "Fix each listed value.",
+                    issues: [
+                      {
+                        path: ["serviceDefaults", "environment", "API_TOKEN"],
+                        message: `Expected a string, got ${secret}.`,
+                        suggestion: "Quote the value.",
+                      },
+                    ],
+                  }),
+                ),
+              },
+            ],
+          },
+          [secret],
+        ),
+      ),
+    ),
+  );
+  expect(response).toMatchObject({
+    error: {
+      data: {
+        _tag: "ConfigError",
+        issues: [
+          {
+            path: ["serviceDefaults", "environment", "API_TOKEN"],
+            message: "Expected a string, got [redacted].",
+            suggestion: "Quote the value.",
+          },
+        ],
+      },
     },
   });
 });

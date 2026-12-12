@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { realpath } from "node:fs/promises";
+import { RuntimeCwd } from "@lando/sdk/services";
+import { Effect } from "effect";
 import {
+  HostExecutionDefaults,
   captureHostExecutionContext,
+  captureScopedHostExecutionContext,
   prepareHostExecutionContext,
 } from "../../src/services/host-execution-context.ts";
 import { prepareProcessSpawn } from "../../src/services/process-spawn-context.ts";
@@ -21,6 +25,25 @@ test.each([
   const result = await prepareHostExecutionContext(captured, async () => "C:\\app");
   // Then
   expect(result.env).toEqual({ [key]: expected });
+});
+
+test.each([
+  {
+    platform: "linux" as const,
+    parent: { GIT_SSL_NO_VERIFY: "1", PATH: "/bin" },
+    unset: ["GIT_SSL_NO_VERIFY"],
+  },
+  {
+    platform: "win32" as const,
+    parent: { Git_Ssl_No_Verify: "1", PATH: "C:\\bin" },
+    unset: ["GIT_SSL_NO_VERIFY"],
+  },
+])("unsetEnv drops an inherited variable on $platform", ({ platform, parent, unset }) => {
+  const captured = captureHostExecutionContext(
+    { unsetEnv: unset, env: { CALLER: "kept" } },
+    { cwd: platform === "win32" ? "C:\\app" : "/app", env: parent, platform },
+  );
+  expect(captured.env).toEqual({ PATH: parent.PATH, CALLER: "kept" });
 });
 
 test.each([undefined, "explicit", ""])(
@@ -127,4 +150,20 @@ test("aborting during directory lookup prevents acquiring a spawn context", asyn
   // Then
   await expect(result).rejects.toMatchObject({ name: "AbortError" });
   expect(acquired).toBe(false);
+});
+
+test("invocation cwd takes precedence over retained host execution defaults", async () => {
+  const captured = await Effect.runPromise(
+    captureScopedHostExecutionContext({}).pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: "/retained",
+        env: { PROBE: "kept" },
+        platform: "linux",
+      }),
+      Effect.provideService(RuntimeCwd, "/per-call"),
+    ),
+  );
+  expect(captured.requestedCwd).toBe("/per-call");
+  expect(captured.baseCwd).toBe("/per-call");
+  expect(captured.env.PROBE).toBe("kept");
 });

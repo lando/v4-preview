@@ -10,8 +10,8 @@ import { HostEnvironment } from "@lando/sdk/services";
 import * as StateStore from "@lando/state-store/service";
 import { Context, Effect, Layer, Option, Result, Schema, type Scope } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { interruptOnAbort } from "../interrupt-on-abort";
 import type { DoctorOptions } from "./doctor";
-import { interruptOnAbort } from "./doctor-abort";
 import type {
   DoctorFinding,
   DoctorReport,

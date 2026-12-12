@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import type { AppPlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture } from "@lando/sdk/test";
 import { Deferred, Effect, Fiber } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { startGlobalTreeId } from "../../src/operations/start-progress.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 test("abort cancels a pending router start within global-start progress", async () => {
-  const routed: AppPlan = {
+  const routed: AppPlan = makeAppPlanFixture({
     ...plan,
     requires: { globalServices: [TestRouterService.id] },
     routes: [
@@ -21,7 +21,8 @@ test("abort cancels a pending router start within global-start progress", async 
         backend: { service: web.name, protocol: "http", port: 3000 },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   const harness = makeHarness({ plannedApp: routed });
   const abort = new AbortController();
   const entered = Effect.runSync(Deferred.make<void>());

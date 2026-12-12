@@ -10,9 +10,10 @@ Initialization configures the stack. The first `lando start` scaffolds Drupal CM
 
 ## Bootstrapping the codebase
 
-The recipe writes a Landofile and `.lando/php/drupal-cms.ini` (a 512M PHP
-memory limit for Drush and web requests). After the first `lando start` scaffolds
-the project, install and open the site:
+The recipe writes a Landofile. Lando's stock PHP baseline
+(`conf.d/10-lando-baseline.ini`) gives Drush and web requests a 512M memory limit
+and accepts 100 MB uploads; set `ini:` on `appserver` to change them.
+After the first `lando start` scaffolds the project, install and open the site:
 
 ```bash
 lando start
@@ -52,7 +53,7 @@ the Composer project (`drupal/cms`) and its bundled install profile / recipes.
 
 ## Generated services
 
-- `appserver`: `php:8.4`, `framework: drupal`, `webroot: web`, `allowOverride: true`, with a first-start scaffold step. A root artifact step installs Git for the pinned SVG Image source. Database credentials are injected as environment variables.
+- `appserver`: `php:8.4`, `webroot: web`, `allowOverride: true`, with a first-start scaffold step. A root artifact step installs Git for the pinned SVG Image source. Database credentials are injected as environment variables.
 - `database`: `mariadb` or `postgres` (prompt: `database`).
 
 ## Generated tooling

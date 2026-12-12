@@ -49,6 +49,26 @@ bun run lint:guides
 A guide under `docs/guides/**` also needs an index row; see
 [coverage](#register-coverage).
 
+## Link to a guide or recipe
+
+From a guide under `docs/guides/`, link to another guide or a published recipe
+page with a relative `.mdx` source path. For example, use
+`../services/php.mdx` for a guide, or
+`../../../recipes/lemp/README.mdx` for the LEMP recipe README. Calculate the
+path from the source file's directory. Keep query parameters and fragments
+on the end of the path.
+
+The docs build's source-link resolver owns the mapping from source files to
+published routes, including recipe README pages and authored slugs.
+`bun run lint:guides` uses that same resolver to check page links; it rejects
+route-style spellings and reports a missing guide or recipe MDX target.
+The build's internal link check verifies the rendered destination and fragment.
+
+A relative path to a tracked repository folder opens that folder on GitHub.
+Keep that form when you mean source code, and label it as source. It does not
+stand for a documentation page. Use an explicit README source path when you
+mean the published recipe page.
+
 ## Write one complete scenario
 
 Save this as `docs/guides/authoring/my-first-guide.mdx`. Every component
@@ -350,9 +370,9 @@ longer shows a container command, or lint reports it as stale.
 
 `scripts/guides/container-command-baseline.json` lists the uncovered commands
 lint still allows, and it only shrinks. `check:guide-drift` compares it with
-the base revision and rejects new entries. If you move a guide, carry its
-entries to the new path once the old path is gone. When you cover, waive, or
-remove a listed command, delete its entry or run
+the baseline at the comparison's merge base and rejects new entries. If you
+move a guide, carry its entries to the new path once the old path is gone.
+When you cover, waive, or remove a listed command, delete its entry or run
 `bun run scripts/lint-guides.ts --prune-container-command-baseline`.
 
 ## How variables bind
@@ -472,9 +492,10 @@ real-provider layer.
 ## Register a new fixture
 
 A new directory under `docs/guides/<guide-id>/fixtures/<name>/` is checked
-by four tests outside the guide tooling. `lint:guides`, `dev:guides`,
-`check:guide-coverage`, and `check:public-transcripts` don't run them, so
-finish these steps from the repository root before you push:
+by the `guide-fixtures` test selection (four suites outside the local guide
+scripts, also run by `guide-scenarios-linux-x64-runner` in CI). `lint:guides`,
+`dev:guides`, `check:guide-coverage`, and `check:public-transcripts` don't run
+them locally, so finish these steps from the repository root before you push:
 
 1. Record the fixture in the golden corpus, then commit the changed
    `landofile/test/fixtures/golden-corpus-digests.json`. The update stores a
@@ -492,11 +513,11 @@ finish these steps from the repository root before you push:
    fixture that can't compose when it fails with the error tag step 1
    recorded, and the schema parity test reads the marker.
 
-3. Run the four tests in one command. Require exit status 0 and a positive
+3. Run the `guide-fixtures` selection. Require exit status 0 and a positive
    test count.
 
    ```sh
-   bun test landofile/test/pipeline/golden-corpus.test.ts landofile/test/provenance-invariant.test.ts sdk/test/schema/landofile-parity.test.ts core/test/guides/fixture-lint-plan-parity.test.ts
+   bun run test:selection guide-fixtures
    ```
 
 ## Keep a code block and its fixture file identical

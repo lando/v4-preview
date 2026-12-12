@@ -84,7 +84,7 @@ The appserver sets `uploadDirs: [images]` to keep PHP out of uploaded files.
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: joomla`, Apache on port `80`, depends on `database` |
+| `appserver` | `php:8.4`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando joomla`, `lando composer`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -181,7 +181,6 @@ Lando points PHP's `mail()` on `appserver` at Mailpit, so Joomla's default PHP M
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"joomla\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"joomla\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -210,7 +209,7 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Joomla recipe](/recipes/joomla/)
+- [Joomla recipe](../../../recipes/joomla/README.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)
-- [Customize PHP](../services/php-customization.mdx) for `php.ini` tuning
+- [Change PHP settings](../services/php-settings.mdx) for `php.ini` tuning

@@ -1,36 +1,25 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.ts";
-import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
+import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaBun, metaX } from "../../src/cli/commands/bun.ts";
-import { clearActiveCommandInvocation } from "../../src/cli/compiled-session.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
+import { runSource } from "./subprocess-support.ts";
 
 const cliEntry = resolve(import.meta.dirname, "../../bin/lando.ts");
 
 test("native Bun failure preserves the child's exact stdout and stderr", async () => {
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      cliEntry,
-      "--renderer=plain",
-      "bun",
-      "-e",
-      'process.stdout.write("payload"); process.stderr.write("diagnostic"); process.exit(37)',
-    ],
-    { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-  );
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, [
+    "--renderer=plain",
+    "bun",
+    "-e",
+    'process.stdout.write("payload"); process.stderr.write("diagnostic"); process.exit(37)',
   ]);
   expect(exitCode).toBe(37);
   expect(stdout).toBe("payload");
@@ -50,7 +39,7 @@ test.each(["text", "json", "yaml"] as const)(
         "-e",
         'const text = await Bun.stdin.text(); await Bun.write(Bun.stdout, text); await Bun.write(Bun.stderr, "diagnostic");',
       ],
-      { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+      { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
     );
     child.stdin.write("descriptor-input\n");
     await child.stdin.end();
@@ -112,15 +101,7 @@ describe("meta:bun command", () => {
 
 describe("meta:x command", () => {
   test("missing package input returns a validation envelope and exit 2", async () => {
-    const child = Bun.spawn([process.execPath, cliEntry, "--format=json", "x"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, ["--format=json", "x"]);
     expect(exitCode).toBe(2);
     expect(JSON.parse(stdout)).toMatchObject({
       ok: false,
@@ -130,15 +111,7 @@ describe("meta:x command", () => {
   });
   test("renders native help instead of executing bunx when no package payload is present", async () => {
     // Given / When
-    const subprocess = Bun.spawn([process.execPath, cliEntry, "meta:x", "--help"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      subprocess.exited,
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text(),
-    ]);
+    const { exitCode, stdout, stderr } = await runSource({ root: process.cwd() }, ["meta:x", "--help"]);
 
     // Then
     expect(exitCode).toBe(0);
@@ -227,18 +200,7 @@ describe("meta proxy completion", () => {
   );
 });
 
-const runProxy = async (argv: ReadonlyArray<string>) => {
-  const child = Bun.spawn([process.execPath, cliEntry, ...argv], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { code, stdout, stderr };
-};
+const runProxy = (argv: ReadonlyArray<string>) => runSource({ root: process.cwd() }, argv);
 
 test.each([
   { name: "without leading --verbose", prefix: ["--renderer=plain"] },
@@ -257,7 +219,7 @@ test.each([
       "--jq",
       ".",
     ]);
-    expect(result.code, result.stderr).toBe(0);
+    expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(["x", "--format=csv", "--json", "--jq", "."]);
   },
   30_000,
@@ -265,7 +227,7 @@ test.each([
 
 test("a leading --format=json keeps Lando's envelope for bun", async () => {
   const result = await runProxy(["--format=json", "bun", "-e", "console.log('envelope-child');"]);
-  expect(result.code, result.stderr).toBe(0);
+  expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({
     ok: true,
     output: { chunks: [{ _tag: "stdout", chunk: "envelope-child\n" }] },
@@ -274,14 +236,12 @@ test("a leading --format=json keeps Lando's envelope for bun", async () => {
 
 test("bun --help still shows Lando help", async () => {
   const result = await runProxy(["bun", "--help"]);
-  expect(result.code).toBe(0);
+  expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("USAGE");
   expect(result.stdout).toContain("meta:bun");
 }, 30_000);
 
 describe("passthrough input", () => {
-  afterEach(clearActiveCommandInvocation);
-
   test("meta:x keeps an explicit -- in the package argv", () => {
     const argv = ["prettier", "--", "--format=json"];
     const input = compiledCommandInputFromArgv("meta:x", argv, { resultFormat: "text" });

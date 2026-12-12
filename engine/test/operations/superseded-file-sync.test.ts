@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { AppId } from "@lando/sdk/schema";
+import { AppId, appliedPlanRecord } from "@lando/sdk/schema";
 import { FileSyncEngine } from "@lando/sdk/services";
 import { TestFileSyncEngine } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -16,6 +16,7 @@ test.each([false, true])(
     const harness = await Effect.runPromise(
       rotationHarness({ desired, ...(failDrain ? { failAt: "conflict" as const } : {}) }),
     );
+    const superseded = harness.applied();
     try {
       const target = {
         plan: desired,
@@ -27,7 +28,9 @@ test.each([false, true])(
           appLockTarget(desired),
           Effect.gen(function* () {
             const provider = yield* selectPreparedProvider(desired);
-            yield* retireSupersededRealizations(target, [oldPlan], { provider });
+            yield* retireSupersededRealizations(target, superseded === undefined ? [] : [superseded], {
+              provider,
+            });
           }),
         ).pipe(
           Effect.provideService(FileSyncEngine, {
@@ -43,8 +46,8 @@ test.each([false, true])(
       expect(harness.sessions.map(({ spec }) => spec)).toEqual(
         failDrain ? oldPlan.fileSync.map(({ session }) => session) : [],
       );
-      expect(harness.applied()).toEqual(failDrain ? oldPlan : undefined);
-      expect(harness.cleanedPlans).toEqual(failDrain ? [] : [oldPlan]);
+      expect(harness.applied()).toEqual(failDrain ? appliedPlanRecord(oldPlan) : undefined);
+      expect(harness.cleanedPlans).toEqual(failDrain ? [] : [appliedPlanRecord(oldPlan)]);
       expect(harness.events.filter((event) => event._tag === "message.info")).toHaveLength(failDrain ? 0 : 1);
       expect(harness.events.filter((event) => event._tag === "message.warn")).toHaveLength(0);
     } finally {

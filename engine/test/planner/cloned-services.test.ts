@@ -58,8 +58,8 @@ const request = (overrides: Partial<RecordedClonedService> = {}): RecordedCloned
   feature: "schedule.compile",
   from: "web",
   name: "web-schedule",
-  command: ["/usr/local/bin/supercronic", "-overlapping", "/usr/local/etc/supercronic/crontab"],
-  extraBuildSteps: [{ id: "schedule.supercronic", phase: "build", user: "root", command: ["true"] }],
+  command: ["/run/lando/helper/engines/lando-scheduler", "schedule-serve"],
+  extraBuildSteps: [{ id: "companion.extra", phase: "build", user: "root", command: ["true"] }],
   omitConfigKeys: ["schedule"],
   ...overrides,
 });
@@ -162,7 +162,7 @@ describe("cloned services", () => {
     const cloned = clone({ parent });
     expect(cloned.drafts[0]?.draft.buildSteps.map((step) => step.id)).toEqual([
       "parent.build",
-      "schedule.supercronic",
+      "companion.extra",
     ]);
   });
 

@@ -78,10 +78,16 @@ export interface RejectedEnvSetting {
 }
 
 /** Keys an environment variable sets only whole, as one JSON value of this shape, never entry by entry. */
+/** Keys whose value every layer supplies whole: a later layer replaces it, never merges into it. */
 const WHOLE_VALUE_KEYS = [
   [["serviceDefaults", "environment"], "object"],
   [["serviceDefaults", "labels"], "object"],
+  [["commandAliases", "custom"], "object"],
+  [["commandAliases", "disabled"], "array"],
 ] as const;
+
+export const isWholeValuePath = (path: readonly string[]): boolean =>
+  WHOLE_VALUE_KEYS.some(([whole]) => samePath(whole, path));
 
 // `commandAliases` -> `COMMAND_ALIASES`, the inverse of `segmentToKey`.
 const keyToSegment = (key: string): string => key.replace(/[A-Z]/g, (char) => `_${char}`).toUpperCase();

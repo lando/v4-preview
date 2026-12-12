@@ -12,9 +12,7 @@ import {
   resolveSupplied,
   validationFail,
 } from "./answer-resolution.ts";
-import { type ChoicesCommandRunner, createDefaultChoicesCommandRunner } from "./choices-command";
 import type { PromptChrome, PromptDriver } from "./driver";
-import { isDynamicChoicesPrompt, resolveDynamicChoicesPrompt } from "./dynamic-choices.ts";
 import { type EditorRunner, createDefaultEditorRunner } from "./editor-command";
 import { runInteractivePrompt } from "./interactive.ts";
 import type { PromptIO } from "./io";
@@ -29,8 +27,6 @@ export interface CollectPromptsOptions {
   readonly nonInteractive?: boolean;
   readonly cwd?: string;
   readonly io?: PromptIO;
-  readonly choicesRunner?: ChoicesCommandRunner;
-  readonly runs?: ReadonlyArray<string>;
   readonly interactiveDriver?: PromptDriver;
   readonly editorRunner?: EditorRunner;
   readonly chrome?: Readonly<Record<string, PromptChrome>>;
@@ -54,31 +50,37 @@ const applyPhpComposerCompat = (
   return effectivePrompt;
 };
 
+/**
+ * The driver for every question of the batch, or none. The driver and line input each read stdin,
+ * so a batch that line input must ask in part (a declined type, or a select or confirm that may be
+ * left unanswered) is asked through line input as a whole.
+ */
+const batchDriver = (options: CollectPromptsOptions, asks: boolean): PromptDriver | undefined => {
+  const driver = options.interactiveDriver;
+  if (driver === undefined || !asks || options.io?.isTTY !== true) return driver;
+  const answers = options.answers ?? {};
+  // An editor question opens its own editor before either reader, so it does not decide.
+  const asked = options.prompts.filter(
+    (prompt) => !Object.hasOwn(answers, prompt.name) && prompt.type !== "editor",
+  );
+  const lineOnly = asked.some(
+    (prompt) =>
+      driver.declines?.(prompt.type) === true ||
+      (canOmitAnswer(prompt) && (prompt.type === "select" || prompt.type === "confirm")),
+  );
+  return lineOnly ? undefined : driver;
+};
+
 export const collectPrompts = async (options: CollectPromptsOptions): Promise<PromptAnswers> => {
   const { prompts, answers = {}, yes = false, nonInteractive = false, cwd = process.cwd(), io } = options;
   const interactive = !nonInteractive && io !== undefined;
-  const driver = options.interactiveDriver;
-  const choicesRunner = options.choicesRunner ?? createDefaultChoicesCommandRunner();
   const editorRunner = options.editorRunner ?? createDefaultEditorRunner();
+  const driver = batchDriver(options, interactive && !yes);
   const resolved = new Map<string, PromptAnswer>();
   for (const prompt of prompts) {
     const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;
     const effectivePrompt = applyPhpComposerCompat(prompt, supplied, resolved.get("php"));
     if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) continue;
-    if (isDynamicChoicesPrompt(effectivePrompt)) {
-      const answer = await resolveDynamicChoicesPrompt(effectivePrompt, {
-        supplied,
-        runner: choicesRunner,
-        io,
-        interactive,
-        yes,
-        cwd,
-        runs: options.runs,
-        driver,
-      });
-      if (answer !== undefined) resolved.set(effectivePrompt.name, answer);
-      continue;
-    }
     if (supplied !== undefined) {
       resolved.set(effectivePrompt.name, await resolveSupplied(effectivePrompt, supplied, cwd));
       continue;

@@ -100,7 +100,7 @@ Typesense also reads `TYPESENSE_DATA_DIR`, `TYPESENSE_API_KEY`, and `TYPESENSE_E
 
 `lando app:config` masks the key either way: the command shows `--api-key=[redacted]` and `TYPESENSE_API_KEY` shows `[redacted]`. The container still gets the real value.
 
-Splitting is not a shell. It does not expand `$VARS`, globs, or `~`, and an unquoted `;`, `&`, `|`, `<`, or `>` ends the argv there, so `a && b` only ever runs `a`. The Typesense image has a binary entrypoint, so every argv entry goes to that binary; a `sh -c` prefix would too. For the shell pattern on an image that has one, see [Add a Compose service](../compose-passthrough/).
+Splitting is not a shell. It does not expand `$VARS`, globs, or `~`, and an unquoted `;`, `&`, `|`, `<`, or `>` ends the argv there, so `a && b` only ever runs `a`. The Typesense image has a binary entrypoint, so every argv entry goes to that binary; a `sh -c` prefix would too. For the shell pattern on an image that has one, see [Add a Compose service](./compose-passthrough.mdx).
 
 Malformed quotes fail planning with `LandofileValidationError`. This split applies only to `type: compose`. Other service types keep their string `command` as a shell script.
 
@@ -150,8 +150,8 @@ Keep the data directory and API key the same across bumps unless that release's 
 
 ## Next
 
-- [Add a Compose service](../compose-passthrough/)
-- [Add Meilisearch](../meilisearch/)
-- [Add Solr](../solr/)
-- [How services find each other](../../subsystems/service-dns/)
-- [Keep a service home across rebuilds and reach your host](../home-and-host/)
+- [Add a Compose service](./compose-passthrough.mdx)
+- [Add Meilisearch](./meilisearch.mdx)
+- [Add Solr](./solr.mdx)
+- [How services find each other](../subsystems/service-dns.mdx)
+- [Keep a service home across rebuilds and reach your host](./home-and-host.mdx)

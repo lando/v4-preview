@@ -55,7 +55,7 @@ lando shellenv
 lando shellenv --shell=powershell
 ```
 
-Append the output to `~/.bashrc`, `~/.zshrc`, or your PowerShell profile, then open a new shell. In a terminal on Linux or macOS, `lando setup` adds the same block for you, writing the profile as your user (never as root). It uses `LANDO_SHELL_PROFILE` when set, otherwise the profile for your `$SHELL`, and stops with the path when it cannot write that file.
+Without `--shell`, the snippet uses the syntax of your `$SHELL`: POSIX for bash, zsh, and ksh, and its own for fish and for csh and tcsh. Append the output to that shell's startup file or your PowerShell profile, then open a new shell. In a terminal on Linux or macOS, `lando setup` adds the same block for you, writing the profile as your user (never as root). It uses `LANDO_SHELL_PROFILE` when set, otherwise the startup file of your `$SHELL`, and stops with the path when it cannot write that file. [Keep lando on PATH in new terminals](../install/path-and-setup.mdx#keep-lando-on-path-in-new-terminals) lists the file for each shell.
 
 ## Update lando
 
@@ -111,7 +111,7 @@ Add `--format=json` when a script or an agent reads the result. Both checks are 
     <Step name="shellenv">
       <Run command="lando shellenv" expectExit={0} />
       <Verify command="lando shellenv" expect={{ stdout: { regex: "LANDO_USER_DATA_ROOT.+" } }} />
-      <Verify command="lando shellenv" expect={{ stdout: { regex: "PATH" } }} />
+      <Verify command="lando shellenv" expect={{ stdout: { regex: "PATH|path" } }} />
       <Verify command="lando shellenv" expect={{ stdout: { regex: "bin" } }} />
     </Step>
     <Step name="shellenv-powershell">

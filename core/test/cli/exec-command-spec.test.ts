@@ -3,10 +3,9 @@ import { TestRuntimeProvider, makeTestRuntime } from "@lando/core/testing";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Layer, Stream } from "effect";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
+import { Context, Effect, Layer, Stream } from "effect";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { execSpec, sshSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL } from "../../src/cli/service-login-shell.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
@@ -16,9 +15,9 @@ const serviceName = ServiceName.make("appserver");
 const runtimeTag = Context.Service<unknown>("exec-command-spec/runtime");
 
 import type { CurrentExecutableAppPlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("exec-command-spec"),
   name: "exec-command-spec",
   slug: "exec-command-spec",
@@ -26,34 +25,9 @@ const plan: CurrentExecutableAppPlan = {
   provider: providerId,
   primaryService: serviceName,
   services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-        source: "exec-command-spec.test",
-        runtime: 4,
-      },
-      extensions: {},
-    },
+    [serviceName]: makeServicePlanFixture({ name: serviceName, type: "node", provider: providerId }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-    source: "exec-command-spec.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 describe("exec command spec", () => {
   test.each([
@@ -63,6 +37,10 @@ describe("exec command spec", () => {
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false },
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false, format: "json" },
     { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true },
+    // A person at a terminal attaches the keyboard without naming a flag.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, implicit: true },
+    // The explicit opt-out detaches it and keeps the PTY the terminal output asked for.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, detach: true, keyboard: false },
     { command: "exec", stdinTTY: true, stdoutTTY: false, tty: false },
     // ndjson is the same frame stream as json, so it never allocates a PTY.
     { command: "exec", stdinTTY: true, stdoutTTY: true, tty: false, format: "ndjson", keyboard: false },
@@ -85,19 +63,20 @@ describe("exec command spec", () => {
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
     const spec = scenario.command === "ssh" ? sshSpec : execSpec;
-    const entry: BuiltInCommandEntry = {
-      spec: {
-        ...spec,
-        run: () =>
-          spec.run({
-            hostIo: "cli",
-            signal: controller.signal,
-            parsedArgv: ["cat"],
-            flags: { interactive: true, format: scenario.format },
-          }),
-      },
-      status: { kind: "implemented" },
-    };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec({
+      ...spec,
+      run: () =>
+        spec.run({
+          hostIo: "cli",
+          signal: controller.signal,
+          parsedArgv: ["cat"],
+          flags: {
+            ...("implicit" in scenario || "detach" in scenario ? {} : { interactive: true }),
+            ...("detach" in scenario ? { "no-interactive": true } : {}),
+            format: scenario.format,
+          },
+        }),
+    });
     const stdinIsTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
     const stdoutIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
     const savedTerm = process.env.TERM;
@@ -194,7 +173,7 @@ describe("exec command spec", () => {
               Effect.flatMap((context) =>
                 mode === "default event"
                   ? makeEventCommandExecutor(Context.add(context, runtimeTag, {}), [
-                      { spec: execSpec, status: { kind: "implemented" } },
+                      builtInEntryForSpec(execSpec),
                     ]).run({
                       command: execSpec.id,
                       flags: {},
@@ -257,7 +236,7 @@ describe("exec command spec", () => {
       },
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
-    const entry: BuiltInCommandEntry = { spec, status: { kind: "implemented" } };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec(spec);
 
     // When
     await Effect.runPromise(
@@ -367,7 +346,25 @@ describe("exec command spec", () => {
       stdoutIsTTY: true,
       interactiveFlag: false,
       expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: true,
       expectedStdinStream: false,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
     },
     {
       command: "exec",
@@ -462,6 +459,7 @@ describe("exec command spec", () => {
                   parsedArgv: ["cat"],
                   flags: {
                     interactive: scenario.interactiveFlag,
+                    ...("noInteractiveFlag" in scenario ? { "no-interactive": true } : {}),
                     ...("format" in scenario ? { format: scenario.format } : {}),
                   },
                   args: {},

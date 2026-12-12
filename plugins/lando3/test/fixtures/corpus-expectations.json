@@ -137,13 +137,13 @@
       "fixture": "core/examples/recipes",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     {
       "fixture": "core/examples/sluggy",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     {
       "fixture": "drupal/examples/drupal-custom",

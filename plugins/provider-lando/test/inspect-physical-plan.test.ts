@@ -7,52 +7,33 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-09T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "web",
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "nginx:alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("inspect-physical"),
   name: "Inspect Physical",
   slug: "inspect-physical",
   root: AbsolutePath.make("/tmp/inspect-physical"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
   networking: landoNetworkingPlan({
     slug: "inspect-physical",
     serviceNames: ["web"],
     sharedCrossAppNetwork: true,
     authoredNetworks: [{ key: "extra", external: false, members: { web: [] } }],
   }),
-};
+  primaryService: undefined,
+});
 
 test("inspects the physical container and reports its physical create evidence", async () => {
   // Given a container created under the machine's physical network naming.
@@ -60,7 +41,7 @@ test("inspects the physical container and reports its physical create evidence",
   const physical = windowsMachineNetworkPlan(plan, createdAt);
   const physicalService = physical.services[service.name];
   if (physicalService === undefined) throw new Error("Missing physical web service fixture");
-  const labels = commonContainerLabels(physical, physicalService);
+  const labels = Result.getOrThrow(commonContainerLabels(physical, physicalService));
   const requests: EngineHttpRequest[] = [];
   const api: PodmanApiClient = {
     info: Effect.succeed({}),

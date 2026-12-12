@@ -31,6 +31,8 @@ export * from "./interaction-contract.ts";
 export * from "./managed-file-contract.ts";
 export * from "./minting-certificate-authority.ts";
 export * from "./network-service-fixtures.ts";
+export * from "./plan-fixtures.ts";
+export { planWithCapabilities } from "./plan-with-capabilities.ts";
 /**
  * runPluginContract arguments:
  * - manifest: decoded or encoded plugin manifest object to validate.
@@ -65,7 +67,14 @@ export * from "./renderer-contract.ts";
 export * from "./renderer-panel-contract.ts";
 export * from "./renderer-panel-protocol.ts";
 export * from "./router-service-contract.ts";
-export { makeTestRuntimeProviderRegistry } from "./runtime-provider-registry.ts";
+export {
+  type AppliedStateInventorySource,
+  type AppliedStateSource,
+  type AppliedTeardownSource,
+  type ProviderRuntimeSnapshotSource,
+  type TestRuntimeProviderRegistryOverrides,
+  makeTestRuntimeProviderRegistry,
+} from "./runtime-provider-registry.ts";
 export * from "./service-contract.ts";
 export * from "./state-store-contract.ts";
 export { yamlRoundTripCorpus, yamlRoundTripRecord } from "./yaml-round-trip-corpus.ts";

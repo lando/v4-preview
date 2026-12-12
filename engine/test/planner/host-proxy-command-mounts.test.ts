@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Exit, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -30,9 +30,9 @@ const plan = async (service: Record<string, unknown>) => {
       ),
     );
     return await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, root), TestRuntimeProvider.capabilities),
-      ).pipe(Effect.provide(layer)),
+      planWithCapabilities(literalTestLandofile(document, root), TestRuntimeProvider.capabilities).pipe(
+        Effect.provide(layer),
+      ),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -7,7 +7,6 @@ import {
   installSupervisedExecFixture,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeLandoPaths } from "@lando/paths";
 import {
@@ -26,8 +25,9 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { appliedPlanPath } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -37,42 +37,24 @@ const appRoot = AbsolutePath.make("/tmp/docker-crossprocess-app");
 const webName = ServiceName.make("web");
 const containerName = "lando-crossprocessapp--web";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "cross-process.test",
-  runtime: 4 as const,
-};
-
-const web: ServicePlan = {
+const web: ServicePlan = makeServicePlanFixture({
   name: webName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", port: 31082, protocol: "http", name: "http" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Cross Process App",
   slug: "crossprocessapp",
   root: appRoot,
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const fileExists = async (path: string): Promise<boolean> => {
   try {
@@ -227,7 +209,6 @@ const makeFakeApi = (daemonId = "persistent-daemon") => {
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

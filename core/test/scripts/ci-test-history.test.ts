@@ -343,9 +343,12 @@ test("reads real Bun result lines from a benign temporary test run", async () =>
     const variant = "scenario.default=alpha.php=8-3.test.ts";
     await writeFile(join(root, variant), 'import { test } from "bun:test"; test("variant", () => {});');
     await writeFile(join(root, "z.test.ts"), 'import { test } from "bun:test"; test("adjacent", () => {});');
+    const env: Record<string, string | undefined> = { ...process.env, GITHUB_ACTIONS: "true", CI: "true" };
+    // Any of these makes Bun's runner print only failing tests; the parser needs every result line.
+    for (const agentMarker of ["AGENT", "CLAUDECODE", "REPL_ID"]) delete env[agentMarker];
     const child = Bun.spawn([process.execPath, "test", "fixture.test.ts", variant, "z.test.ts"], {
       cwd: root,
-      env: { ...process.env, GITHUB_ACTIONS: "true", CI: "true" },
+      env,
       stdout: "pipe",
       stderr: "pipe",
       timeout: 10_000,

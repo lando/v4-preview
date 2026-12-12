@@ -1,50 +1,45 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { commandSpecForId, flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
-import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
-import { nonePolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
+import { commandMetaForId, flagDefinitionsForCommand } from "../../src/cli/command-input.ts";
 import { resolveResultFormat } from "../../src/cli/format-flags.ts";
+import { nonePolicy, specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
-import { lastEnvelope as envelopeOf } from "./subprocess-support";
+import { type RunResult, lastEnvelope as envelopeOf, runSource } from "./subprocess-support";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
-const runSourceCli = async (args: ReadonlyArray<string>) => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runSourceCli = (args: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: repoRoot }, args);
 
 describe("strict:false catalog passthrough", () => {
   test.each([
-    { argv: ["web", "-c", "echo hi"], separated: false },
-    { argv: ["web", "--", "-tool"], separated: true },
-    { argv: ["-s", "web", "--", "-tool"], separated: true },
-  ])("retains only the explicit exec separator in $argv", ({ argv, separated }) => {
+    { argv: ["web", "-c", "echo hi"], separatorAt: undefined },
+    { argv: ["web", "--", "ls"], separatorAt: 1 },
+    { argv: ["--", "ls"], separatorAt: 0 },
+    { argv: ["web", "--user", "root", "--", "id"], separatorAt: 1 },
+    { argv: ["-s", "web", "--", "-tool"], separatorAt: 0 },
+    { argv: ["web", "cat", "--", "-n"], separatorAt: undefined },
+  ])("locates only Lando's exec separator in $argv", ({ argv, separatorAt }) => {
     const input = compiledCommandInputFromArgv("app:exec", argv);
 
-    expect(input.argv.includes("--")).toBe(separated);
+    expect(input.separatorAt).toBe(separatorAt);
   });
 
   test.each([
     ["app:ssh", ["--", "sh", "-c", "echo hi"], ["sh", "-c", "echo hi"]],
     ["app:ssh", ["ls", "-la"], ["ls", "-la"]],
     ["app:ssh", ["sh", "-u"], ["sh", "-u"]],
+    ["app:exec", ["--", "ls"], ["ls"]],
+    ["app:exec", ["web", "--", "ls"], ["web", "ls"]],
     ["app:exec", ["--", "ls", "-la"], ["ls", "-la"]],
     ["app:exec", ["web", "--", "sh", "-c", "x"], ["web", "sh", "-c", "x"]],
     ["app:exec", ["web", "--user", "root", "--", "id"], ["web", "id"]],
-    ["app:ssh", ["ls", "--", "-la"], ["ls", "-la"]],
+    ["app:ssh", ["ls", "--", "-la"], ["ls", "--", "-la"]],
+    ["app:ssh", ["ls", "-h", "--", "-dir"], ["ls", "-h", "--", "-dir"]],
+    ["app:exec", ["web", "node", "-v", "--", "x"], ["web", "node", "-v", "--", "x"]],
+    ["app:exec", ["web", "cat", "--", "-n"], ["web", "cat", "--", "-n"]],
+    ["app:exec", ["web", "--", "--", "-n"], ["web", "--", "-n"]],
+    ["app:exec", ["-is", "web", "cat", "--", "-n"], ["cat", "--", "-n"]],
+    ["apps:scratch:run", ["rm", "--", "-r", "build"], ["rm", "--", "-r", "build"]],
     ["apps:scratch:run", ["--", "composer", "--version"], ["composer", "--version"]],
     [
       "apps:scratch:run",
@@ -213,7 +208,7 @@ describe("declared value slots beat Lando spellings", () => {
 
 describe("dispatcher tokens and standalone input agree", () => {
   const viaTokens = (commandId: string, argv: ReadonlyArray<string>) => {
-    const spec = commandSpecForId(commandId);
+    const spec = commandMetaForId(commandId);
     const definitions = spec === undefined ? {} : flagDefinitionsForCommand(spec);
     const policy = spec === undefined ? nonePolicy(true) : specOwnerPolicy(spec, definitions);
     const split = splitCommandTokens(argv, policy, "output");
@@ -240,10 +235,6 @@ describe("dispatcher tokens and standalone input agree", () => {
     ["meta:x", ["prettier", "--check", "."]],
     ["app:info", ["--format", "json", "--service", "api"]],
   ])("%s produces the same input with and without dispatcher tokens for %j", (commandId, argv) => {
-    // Given a clean selection state
-    setActiveResultFormat("text");
-    setActiveRendererMode("lando");
-
     // When the standalone and dispatcher paths each build the input
     const standalone = comparable(compiledCommandInputFromArgv(commandId, argv));
     const dispatched = comparable(viaTokens(commandId, argv));

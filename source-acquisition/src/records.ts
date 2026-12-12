@@ -14,7 +14,7 @@ import { acquisitionError } from "./errors.ts";
  */
 export const EntryRecord = Schema.Struct({
   version: Schema.Literal(1),
-  kind: Schema.Literals(["git", "archive"]),
+  kind: Schema.Literals(["git", "archive", "file"]),
   id: Schema.String,
   format: Schema.Literal(1),
   treeDigest: Schema.String.check(Schema.isPattern(/^[a-f\d]{64}$/u)),
@@ -111,7 +111,8 @@ export const sourceRecords = (state: StateStoreShape) => ({
       .open({
         root: "userCache",
         namespace: "sources",
-        key: `ref-${sha256Hex(`${url}#${ref}`)}`,
+        // URLs and literal refs cannot contain NUL, so the pair stays unambiguous.
+        key: `ref-${sha256Hex(`${url}\0${ref}`)}`,
         schema: Schema.NullOr(RefRecord),
         default: null,
         version: 1,

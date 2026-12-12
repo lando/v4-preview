@@ -1,272 +1,139 @@
-/** One cold-safe config.yml reader keeps runtime config and root selection in agreement. */
-
 import {
-  YamlScalarSyntaxError,
-  decodeYamlQuotedScalar,
+  PLAIN_YAML_POLICY,
+  type YamlPosition,
+  type YamlProblem,
+  YamlReadError,
   plainYamlScalarProblem,
-  resolveYamlPlainKey,
-  resolveYamlPlainScalar,
+  readYamlDocument,
+  yamlDocumentValue,
 } from "@lando/sdk/yaml";
-import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
+import { retainConfigReferences } from "./config-yaml-reference.ts";
+export class MinimalYamlError extends Error {
+  readonly line: number | undefined;
+  readonly column: number | undefined;
+  readonly remediation: string;
 
-export { DuplicateYamlKeyError, MinimalYamlError } from "./yaml-keys.ts";
-
-const locatedError = (
-  category: string,
-  at: YamlLocation | undefined,
-  offset = 0,
-  remediation?: string,
-): MinimalYamlError =>
-  new MinimalYamlError(
-    category,
-    at === undefined ? undefined : { line: at.line, column: at.column + offset },
-    { remediation },
-  );
-
-export const parseScalar = (value: string, location?: YamlLocation): unknown => {
-  const trimmed = value.trim();
-  if (trimmed === "") return "";
-  if (trimmed === "[]") return [];
-  if (trimmed === "{}") return {};
-  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (trimmed.includes("{")) checkJsonKeys(trimmed, location ?? { line: 1, column: 1 });
-      return parsed;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      throw new MinimalYamlError("Unsupported YAML value", location);
-    }
+  constructor(
+    category: string,
+    at: YamlPosition | undefined,
+    options: { readonly remediation?: string | undefined; readonly detail?: string } = {},
+  ) {
+    super(
+      `${category.replace(/\.$/, "")}${at === undefined ? "" : ` at line ${at.line}, column ${at.column}`}${options.detail ?? ""}`,
+    );
+    this.name = "MinimalYamlError";
+    this.line = at?.line;
+    this.column = at?.column;
+    this.remediation =
+      options.remediation ?? "Fix the YAML syntax with `lando config edit` or edit the file directly.";
   }
-  const fail = (message: string, offset: number, remediation?: string): never => {
-    throw locatedError(message, location, offset, remediation);
-  };
-  if (/^[|>]/.test(trimmed))
-    fail("Block scalars are not supported in config.yml", 0, "Write the value as one quoted string.");
-  const quoted = trimmed.startsWith('"') || trimmed.startsWith("'");
-  try {
-    if (quoted) return decodeYamlQuotedScalar(trimmed);
-    const problem = plainYamlScalarProblem(trimmed, "block");
-    if (problem !== undefined) fail(problem.message, problem.offset, problem.remediation);
-    return resolveYamlPlainScalar(trimmed);
-  } catch (error) {
-    if (!(error instanceof YamlScalarSyntaxError)) throw error;
-    return fail(error.message, error.offset, error.remediation);
-  }
-};
-
-interface ParsedLine extends YamlLocation {
-  readonly indent: number;
-  readonly text: string;
 }
 
-const yamlError = (category: string, line: ParsedLine): MinimalYamlError =>
-  new MinimalYamlError(category, { line: line.line, column: line.indent + 1 });
+export class DuplicateYamlKeyError extends MinimalYamlError {
+  readonly _tag = "DuplicateYamlKeyError";
 
-const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\.)*"|'(?:[^'\u0000-\u001F]|'')*')`;
-const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
-const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
-const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
-const decodeKey = (key: string, at: YamlLocation): string => {
-  try {
-    return key.startsWith("'") || key.startsWith('"')
-      ? decodeYamlQuotedScalar(key)
-      : resolveYamlPlainKey(key);
-  } catch (error) {
-    if (!(error instanceof YamlScalarSyntaxError)) throw error;
-    throw locatedError(error.message, at, error.offset, error.remediation);
-  }
-};
-
-/** Track quotes in quoted scalars and JSON flow values, not apostrophes in plain text. */
-const stripInlineComment = (line: string): string => {
-  const valueStart = VALUE_PREFIX.exec(line)?.[0].length ?? 0;
-  const value = line.slice(valueStart);
-  const quoted = /^["'[{]/.test(value);
-  if (!quoted) {
-    for (let index = valueStart; index < line.length; index += 1) {
-      if (line[index] === "#" && (index === valueStart || /\s/.test(line[index - 1] ?? ""))) {
-        return line.slice(0, index);
-      }
-    }
-    return line;
-  }
-  let inSingle = false;
-  let inDouble = false;
-  for (let index = valueStart; index < line.length; index += 1) {
-    const char = line[index];
-    if (inDouble && char === "\\") {
-      index += 1;
-      continue;
-    }
-    if (char === "'" && !inDouble) {
-      if (inSingle && line[index + 1] === "'") {
-        index += 1;
-        continue;
-      }
-      inSingle = !inSingle;
-      continue;
-    }
-    if (char === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (char === "#" && !inSingle && !inDouble && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
-      return line.slice(0, index);
-    }
-  }
-  return line;
-};
-
-const toLines = (text: string): ReadonlyArray<ParsedLine> => {
-  const lines: ParsedLine[] = [];
-  for (const [index, rawLine] of text.split(/\r?\n/).entries()) {
-    const withoutComment = stripInlineComment(rawLine);
-    const trimmedLine = withoutComment.trim();
-    if (trimmedLine === "" || trimmedLine.startsWith("#")) continue;
-    const tab = withoutComment.match(/^ *\t/)?.[0].length;
-    if (tab !== undefined)
-      throw new MinimalYamlError(
-        "Tabs are not allowed in YAML indentation",
-        { line: index + 1, column: tab },
-        { remediation: "Indent with spaces." },
-      );
-    lines.push({
-      indent: withoutComment.match(/^ */)?.[0].length ?? 0,
-      column: withoutComment.length - withoutComment.trimStart().length + 1,
-      line: index + 1,
-      text: trimmedLine,
+  constructor(
+    readonly key: string,
+    readonly first: YamlPosition,
+    readonly repeated: YamlPosition,
+  ) {
+    super(`Duplicate key ${JSON.stringify(key)}`, repeated, {
+      remediation: "Keep one entry for the key, combining its settings if needed.",
+      detail: ` (first declared at line ${first.line}, column ${first.column}).`,
     });
+    this.name = this._tag;
   }
-  return lines;
-};
+}
 
-const scalarAfterKey = (at: YamlLocation, rawKey: string, rawValue: string) => {
-  if (rawValue !== "" && !/^\s/.test(rawValue)) {
-    throw locatedError(
-      "Add a space after ':' in a YAML mapping",
-      at,
-      rawKey.length + 1,
-      "Separate the mapping key from its value with a space.",
+const configError = (problem: YamlProblem): MinimalYamlError => {
+  if (problem.code === "size")
+    return new MinimalYamlError(
+      `config.yml exceeds the maximum input size: ${problem.bytes} bytes > ${problem.limit} bytes`,
+      undefined,
+      {
+        remediation: "Split the document or raise the configured maximum input size.",
+      },
     );
-  }
-  if (rawValue.trim() === "") return {};
-  return parseScalar(rawValue, {
-    line: at.line,
-    column: at.column + rawKey.length + 1 + rawValue.length - rawValue.trimStart().length,
-  });
-};
-
-const parseList = (
-  lines: ReadonlyArray<ParsedLine>,
-  start: number,
-  indent: number,
-): readonly [ReadonlyArray<unknown>, number] => {
-  const result: unknown[] = [];
-  let index = start;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.indent < indent) break;
-    if (line.indent > indent) throw yamlError("Malformed YAML indentation", line);
-    if (!line.text.startsWith("- ")) break;
-
-    const rawItem = line.text.slice(2);
-    const value = rawItem.trimStart();
-    const at = { line: line.line, column: line.column + 2 + rawItem.length - value.length };
-    if (value === "") throw yamlError("Malformed YAML", line);
-    const [, firstKey, firstRawValue] = LIST_MAP_ENTRY.exec(value) ?? [];
-    if (firstKey !== undefined && firstRawValue !== undefined) {
-      const key = decodeKey(firstKey, at);
-      const seen = new Map([[key, at]]);
-      const item: Record<string, unknown> = {
-        [key]: scalarAfterKey(at, firstKey, firstRawValue),
-      };
-      index += 1;
-      while (index < lines.length) {
-        const child = lines[index];
-        if (child === undefined || child.indent <= indent) break;
-        if (child.text.startsWith("- ")) break;
-        // Accept both the first key's physical alignment and the legacy two-space indent.
-        if (child.indent !== at.column - 1 && child.indent !== indent + 2) {
-          throw yamlError("Malformed YAML indentation", child);
-        }
-        const [, childKey, childRawValue] = MAP_ENTRY.exec(child.text) ?? [];
-        if (childKey === undefined || childRawValue === undefined) throw yamlError("Malformed YAML", child);
-        const key = decodeKey(childKey, child);
-        recordKey(seen, key, { line: child.line, column: child.column });
-        Object.defineProperty(item, key, {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value: scalarAfterKey(child, childKey, childRawValue),
-        });
-        index += 1;
-      }
-      result.push(item);
-      continue;
+  const error = (category: string, remediation?: string) =>
+    new MinimalYamlError(category, problem.at, { remediation });
+  switch (problem.code) {
+    case "line-break":
+      return error(
+        `Unsupported line break character ${problem.character}`,
+        "Save the file with LF or CRLF line endings.",
+      );
+    case "tab":
+      return error("Tabs are not allowed in YAML indentation", "Indent with spaces.");
+    case "line":
+      return error("Malformed YAML");
+    case "indentation":
+      return error("Malformed YAML indentation");
+    case "colon-space":
+      return error(
+        "Add a space after ':' in a YAML mapping",
+        "Separate the mapping key from its value with a space.",
+      );
+    case "empty-item":
+      return error(
+        "A list item needs its value on the - line",
+        "Write the item's first key or its value after the -.",
+      );
+    case "nested-sequence": {
+      const indicator = plainYamlScalarProblem("-", "block");
+      if (!indicator) throw new TypeError("Expected a sequence indicator diagnostic");
+      return error(indicator.message, indicator.remediation);
     }
-
-    result.push(parseScalar(value, at));
-    index += 1;
+    case "flow":
+      return new MinimalYamlError("Unsupported YAML value", problem.at, {
+        detail: `: malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}.`,
+      });
+    case "block-scalar":
+      return error(
+        "Block scalar indentation indicators are not supported",
+        "Remove the indentation digit from the block scalar header.",
+      );
+    case "duplicate-key":
+      return new DuplicateYamlKeyError(problem.key, problem.first, problem.at);
+    case "scalar":
+      return error(problem.message, problem.remediation);
+    case "quoted":
+      return error(
+        "Malformed quoted YAML value",
+        "Write one complete quoted scalar with matching delimiters.",
+      );
+    case "depth":
+      return error(
+        `config.yml nesting depth exceeds the maximum depth of ${problem.limit}`,
+        "Reduce block and flow nesting or raise the configured maximum depth.",
+      );
+    case "flow-mapping":
+      return error("Inline objects are not supported", "Write an indented block mapping instead.");
+    case "anchor":
+      return problem.form === "second"
+        ? error("A YAML value can have only one anchor", "Remove the extra anchor.")
+        : error("Duplicate YAML anchor", "Give each anchor a unique name.");
+    case "alias":
+      return error(
+        problem.form === "unknown" ? "Unknown YAML alias" : "Recursive YAML alias",
+        "Define the anchor before use and avoid recursive aliases.",
+      );
+    case "alias-limit":
+      return error("YAML alias expansion limit exceeded", "Reduce repeated or nested aliases.");
+    case "merge":
+      return error("Invalid YAML merge source", "Merge a mapping or a sequence of mappings.");
+    case "tag":
+      throw new TypeError(`Unexpected ${problem.code} problem under the config.yml policy`);
   }
-  return [result, index];
-};
-
-const parseMap = (
-  lines: ReadonlyArray<ParsedLine>,
-  start: number,
-  indent: number,
-): readonly [Record<string, unknown>, number] => {
-  const root: Record<string, unknown> = {};
-  const seen = new Map<string, YamlLocation>();
-  let index = start;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.indent < indent) break;
-    if (line.text.startsWith("- ")) {
-      if (line.indent > indent) throw yamlError("Malformed YAML indentation", line);
-      break;
-    }
-
-    if (line.indent > indent) throw yamlError("Malformed YAML indentation", line);
-    const [, rawKey, rawValue] = MAP_ENTRY.exec(line.text) ?? [];
-    if (rawKey === undefined || rawValue === undefined) throw yamlError("Malformed YAML", line);
-    const key = decodeKey(rawKey, line);
-    recordKey(seen, key, { line: line.line, column: line.column });
-    const assign = (value: unknown) =>
-      Object.defineProperty(root, key, { configurable: true, enumerable: true, writable: true, value });
-    if (rawValue.trim() === "") {
-      const next = lines[index + 1];
-      if (next === undefined || next.indent <= line.indent) {
-        assign({});
-        index += 1;
-        continue;
-      }
-      if (next.text.startsWith("- ")) {
-        const [items, nextIndex] = parseList(lines, index + 1, next.indent);
-        assign(items);
-        index = nextIndex;
-        continue;
-      }
-      const [nested, nextIndex] = parseMap(lines, index + 1, next.indent);
-      assign(nested);
-      index = nextIndex;
-      continue;
-    }
-
-    assign(scalarAfterKey(line, rawKey, rawValue));
-    index += 1;
-  }
-  return [root, index];
 };
 
 export const parseMinimalYaml = (text: string): Record<string, unknown> => {
-  // A byte order mark is not document content, so it must not shift first-line columns.
-  const lines = toLines(text.replace(/^\uFEFF/, ""));
-  const [parsed, index] = parseMap(lines, 0, 0);
-  if (index < lines.length) {
-    const line = lines[index];
-    if (line !== undefined) throw yamlError("Malformed YAML", line);
+  try {
+    const document = readYamlDocument(text, PLAIN_YAML_POLICY);
+    const tree = yamlDocumentValue(document);
+    retainConfigReferences(tree, document);
+    return tree;
+  } catch (cause) {
+    if (!(cause instanceof YamlReadError)) throw cause;
+    throw configError(cause.problem);
   }
-  return parsed;
 };

@@ -1,18 +1,23 @@
-import { resolveLandoRoots } from "@lando/paths";
+import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
-import { type FailureRole, ValidationIssue } from "@lando/sdk/schema";
+import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
+import {
+  type FailureRole,
+  ListenerObservation,
+  type TaggedErrorJson,
+  ValidationIssue,
+} from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { Schema } from "effect";
-import { diagnosticFields } from "./bug-report-fields";
-import { renderJsonBugReport, renderPlainBugReport } from "./bug-report-render";
+import { DateTime, Schema } from "effect";
+import { type RedactComponent, formatDiagnosticPath } from "./diagnostic-report";
 import { redactDetails } from "./redact";
 
-export { renderJsonBugReport, renderPlainBugReport } from "./bug-report-render";
 export type RendererMode = "lando" | "plain" | "json" | "verbose";
 
 export interface BugReportContext {
+  readonly coldConfig?: ColdConfigSnapshot | undefined;
   readonly commandId: string;
   readonly appId?: string;
   readonly providerId?: string;
@@ -41,6 +46,157 @@ export interface BugReportEnvelope {
     readonly extra: ReadonlyArray<readonly [string, string]>;
   }>;
 }
+
+export interface PlainBugReportOptions {
+  /** A CLI usage failure ran nothing, so the report omits the log and cache locations. */
+  readonly usage?: boolean;
+}
+
+const consumedFields = new Set([
+  "_tag",
+  "message",
+  "remediation",
+  "appId",
+  "appName",
+  "app",
+  "providerId",
+  "provider",
+  "additionalErrors",
+  "role",
+  "commandId",
+  "code",
+  "body",
+  "logsDir",
+  "cacheDir",
+  "timestamp",
+]);
+
+const isScalar = (value: unknown): value is string | number | boolean =>
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value));
+
+const TAB_STOP = 8;
+
+const expandTabs = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => {
+      if (!line.includes("\t")) return line;
+      let out = "";
+      for (const character of line) {
+        out += character === "\t" ? " ".repeat(TAB_STOP - (out.length % TAB_STOP)) : character;
+      }
+      return out;
+    })
+    .join("\n");
+
+const logTailField = (value: unknown): readonly [string, string] | undefined => {
+  if (value === null || typeof value !== "object") return undefined;
+  const lines = Reflect.get(value, "lines");
+  if (!Array.isArray(lines) || lines.length === 0) return undefined;
+  const text = lines.filter((line): line is string => typeof line === "string").join("\n");
+  if (text.length === 0) return undefined;
+  const parts: string[] = [];
+  const service = Reflect.get(value, "service");
+  if (typeof service === "string" && service.length > 0) parts.push(service);
+  const exitCode = Reflect.get(value, "exitCode");
+  if (typeof exitCode === "number" && Number.isFinite(exitCode)) parts.push(`exit ${exitCode}`);
+  if (Reflect.get(value, "timedOut") === true) parts.push("timed out");
+  if (Reflect.get(value, "truncated") === true) parts.push("truncated");
+  return [parts.length === 0 ? "logTail" : `logTail (${parts.join(", ")})`, expandTabs(text)];
+};
+
+const diagnosticFields = (
+  error: typeof TaggedErrorJson.Type,
+  redact: RedactComponent,
+): ReadonlyArray<readonly [string, string]> => {
+  const out: Array<readonly [string, string]> = [];
+  const description = describeFailure(error, redact);
+  const push = (key: string, text: string): void => {
+    out.push([key, redact(text)]);
+  };
+  for (const [key, value] of Object.entries(error)) {
+    if (consumedFields.has(key) || value === "") continue;
+    if (key === "step" && typeof error.index === "number") continue;
+    if (key === "index" && typeof error.step === "number") {
+      push("step", String(error.step));
+      continue;
+    }
+    const path = key === "path" ? formatDiagnosticPath(value) : undefined;
+    if (key === "failures") {
+      if (description.failureLines.length > 0) out.push([key, description.failureLines.join("\n")]);
+    } else if (path !== undefined) {
+      push(key, path);
+    } else if (key === "issues") {
+      const text = description.ownIssueLines.join("\n");
+      if (text) out.push([key, `\n${text}`]);
+    } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
+      const ports = [...new Set(value.listening.map((binding) => binding.port))];
+      push(
+        key,
+        `${value.state} on ${value.port} (observed ${ports.length === 0 ? "none" : ports.join(", ")})`,
+      );
+    } else if (key === "logTail") {
+      const tail = logTailField(value);
+      if (tail !== undefined) push(...tail);
+    } else if (key === "outputTail" && typeof value === "string") {
+      push(key, expandTabs(value));
+    } else if (isScalar(value)) push(key, String(value));
+    else if (Array.isArray(value) && value.every(isScalar)) push(key, value.join(", "));
+  }
+  return out;
+};
+
+export const renderPlainBugReport = (
+  envelope: BugReportEnvelope,
+  options: PlainBugReportOptions = {},
+): string => {
+  const renderText = (text: string) => text.split("\n").map(escapeDiagnosticText).join("\n");
+  const lines = [renderText(envelope.body)];
+  for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
+  lines.push(...envelope.remediation.split("\n").map((line) => `  ↳ ${escapeDiagnosticText(line)}`));
+  for (const error of envelope.additionalErrors ?? []) {
+    const label = { rollback: "Rollback also failed", cleanup: "Cleanup also failed", peer: "Also failed" }[
+      error.role
+    ];
+    lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
+    for (const [key, value] of error.extra) if (key === "failures") lines.push(renderText(value));
+    lines.push(...error.remediation.split("\n").map((line) => `  ↳ ${escapeDiagnosticText(line)}`));
+    for (const [key, value] of error.extra)
+      if (key !== "failures")
+        lines.push(`  ${renderText(key)}: ${renderText(value).replaceAll("\n", "\n  ")}`);
+  }
+  const details = [`code: ${renderText(envelope.code)}`, `commandId: ${renderText(envelope.commandId)}`];
+  if (envelope.appId !== undefined) details.push(`appId: ${renderText(envelope.appId)}`);
+  if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
+  for (const [key, value] of envelope.extra)
+    if (key !== "failures" && value !== "") details.push(`${renderText(key)}: ${renderText(value)}`);
+  if (options.usage !== true)
+    details.push(`logsDir: ${renderText(envelope.logsDir)}`, `cacheDir: ${renderText(envelope.cacheDir)}`);
+  return [...lines, ...details].join("\n");
+};
+
+export const renderJsonBugReport = (envelope: BugReportEnvelope): string => {
+  const { extra, issues, failures, additionalErrors, ...base } = envelope;
+  const fields = Object.fromEntries(extra.filter(([key]) => key !== "issues" && key !== "failures"));
+  return JSON.stringify({
+    _tag: "message.error",
+    ...base,
+    ...fields,
+    ...(issues === undefined ? {} : { issues }),
+    ...(failures === undefined ? {} : { failures }),
+    ...(additionalErrors === undefined
+      ? {}
+      : {
+          additionalErrors: additionalErrors.map(({ extra: additionalExtra, ...error }) => ({
+            ...Object.fromEntries(additionalExtra.filter(([key]) => key !== "issues")),
+            ...error,
+          })),
+        }),
+    timestamp: DateTime.formatIso(DateTime.nowUnsafe()),
+  });
+};
 
 const asString = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
@@ -84,7 +240,9 @@ export const buildBugReport = (input: {
   let cacheDir = ctx.cacheRoot;
   if (cacheDir === undefined) {
     try {
-      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env }, ["userCacheRoot"]).userCacheRoot;
+      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+        "userCacheRoot",
+      ]).userCacheRoot;
     } catch (error) {
       if (
         !(
@@ -140,8 +298,6 @@ export const buildBugReport = (input: {
     }
   }
   return {
-    // Every printed component takes the redactor, so the boundary may treat this
-    // report as already redacted instead of rescanning its labels as free text.
     code: redactor.redactString(error._tag),
     commandId: redactor.redactString(ctx.commandId),
     body: redactor.redactString(text.message.join("\n")),

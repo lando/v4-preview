@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DataStorePlan,
   type PortablePath,
   type ServiceName,
@@ -57,7 +57,9 @@ export interface StorageResetSelection {
   };
 }
 
-export type PlannedStorageReset = StorageResetSelection & { readonly relaunchPlan: AppPlan };
+export type PlannedStorageReset<P extends AppPlanBase = AppPlanBase> = StorageResetSelection & {
+  readonly relaunchPlan: P;
+};
 
 export type MountedVolume = {
   readonly service: ServicePlan;
@@ -66,7 +68,7 @@ export type MountedVolume = {
 export type ProtectedReason = Extract<KeptStore, { readonly disposition: "protected" }>["reason"];
 
 /** The desired services that mount `storeName`, in plan order. */
-export const mountedVolumes = (plan: AppPlan, storeName: string): ReadonlyArray<MountedVolume> =>
+export const mountedVolumes = (plan: AppPlanBase, storeName: string): ReadonlyArray<MountedVolume> =>
   Object.values(plan.services).flatMap((service) =>
     service.mounts.flatMap((mount) =>
       mount.type === "volume" && mount.store === storeName ? [{ service, mount }] : [],
@@ -74,20 +76,20 @@ export const mountedVolumes = (plan: AppPlan, storeName: string): ReadonlyArray<
   );
 
 /** Every mount of the named services, in plan order. */
-export const namedMounts = (plan: AppPlan, named: ReadonlySet<string>) =>
+export const namedMounts = (plan: AppPlanBase, named: ReadonlySet<string>) =>
   Object.values(plan.services)
     .filter((service) => named.has(String(service.name)))
     .flatMap((service) => service.mounts.map((mount) => ({ service, mount })));
 
 /** A generated companion counts as the service it was cloned from, never as another consumer. */
-export const storeOwners = (plan: AppPlan, storeName: string): ReadonlySet<string> =>
+export const storeOwners = (plan: AppPlanBase, storeName: string): ReadonlySet<string> =>
   new Set(mountedVolumes(plan, storeName).map(({ service }) => clonedServiceParent(service) ?? service.name));
 
 export const persistedHomeStore = (service: ServicePlan): string | undefined =>
   service.home?.state === "persisted" ? service.home.store : undefined;
 
 export const roleOf = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   mount: VolumeMountPlan,
   store: DataStorePlan,
@@ -127,7 +129,7 @@ const mountsFor = (roleFrom: MountedVolume, all: ReadonlyArray<MountedVolume>): 
 };
 
 export const selectedStore = (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly store: DataStorePlan;
   readonly roleFrom: MountedVolume;
   readonly mounts: ReadonlyArray<MountedVolume>;
@@ -145,12 +147,12 @@ export const selectedStore = (input: {
   };
 };
 
-export const withHolders = (
-  plan: AppPlan,
+export const withHolders = <P extends AppPlanBase>(
+  plan: P,
   named: ReadonlySet<ServiceName>,
   reset: ReadonlyArray<SelectedStore>,
   kept: ReadonlyArray<KeptStore>,
-): PlannedStorageReset => {
+): PlannedStorageReset<P> => {
   const holders = new Set<ServiceName>();
   for (const entry of reset) {
     for (const { service } of mountedVolumes(plan, entry.store.name)) holders.add(service.name);

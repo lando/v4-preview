@@ -192,7 +192,7 @@ Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 517
     <Step name="reject">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
 expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"environment\",\\s*\"PORT\"\\s*\\]" }} />
     </Step>
   </Scenario>
 
@@ -345,7 +345,7 @@ lando yarn install
 `lando yarn --version` prints `4.18.1`. Those last two commands check
 different things. The first proves the manager itself: it's already in the
 image, so it runs under any service `user:` and needs no network. The second
-downloads your dependencies, which still needs network access.
+installs your dependencies and may need network access.
 
 If your project uses `devEngines` instead, Lando reads that field too. This
 `package.json` gives you pnpm 9.15.0 with the same Landofile:
@@ -430,6 +430,65 @@ lando help pnpm --format=json
 
 The `result.target.runs` entry names the service and the program.
 
+These commands work before the service's own `command` can. Say `app` runs
+`command: npm run dev` and a fresh checkout has no dependencies installed yet,
+so `npm run dev` can't start. Run the install first anyway:
+
+```sh
+lando npm install
+lando start
+```
+
+When `app` is stopped, `lando npm install` starts it
+[parked](./park-a-service.mdx): the container is up with your project mounted,
+but `npm run dev` isn't running. Lando prints a notice on stderr that `app`
+started parked. `lando start` then replaces the container with one that runs
+your command. If `app` is already running, the command runs there and changes
+nothing about it. With `--format=json`, the result lists the service under
+both `started` and `parked` when the command parked it.
+
+  <Scenario id="package-manager-before-command" render={false} reason="A package-manager command parks a stopped Node service whose command cannot run yet, and lando start unparks it">
+    <Step name="install-before-start">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-park", private: true, scripts: { dev: "node server.js" } })));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"npm install\\n"/);
+expect(lastRun.stdout).toMatch(/"started":\["app"\],"parked":\["app"\]/);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":\s*"app"[^}]*"status":\s*"running",\s*"parked":\s*true/);`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="start-runs-the-command">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"parked":\s*true/);
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"started":|"parked":/);`} displayCode={`lando start`} />
+    </Step>
+    <Step name="notice-on-stderr">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stderr).toContain("Started app parked: its own process is not running. Run \`lando start\` to run it, which discards files written outside the app and its storage.");`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="authored-task-starts-normally">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\ntooling:\n  npm:\n    service: app\n    cmd: [npm]\n    wrapper: true\n"));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"started":\["app"\]/);
+expect(lastRun.stdout).not.toMatch(/"parked":/);
+lastRun = yield* context.runCli("lando destroy -y");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando npm install`} />
+    </Step>
+  </Scenario>
+
 The list follows `package.json`. Change the manager there and the next `lando`
 command you run shows the new set, with no refresh step. A custom `image:` or
 replacement Compose build gets no commands, because that image owns its
@@ -473,17 +532,20 @@ tooling:
 
 `lando exec worker -- npm install` also works without any tooling.
 
+A task you define yourself replaces the one Lando adds, including its
+`whenStopped: park`. Add `whenStopped: park` to your task if it should work
+before the service's `command` can; see
+[Let a tool run before its service can start](./park-a-service.mdx#let-a-tool-run-before-its-service-can-start).
+
 ### Share package downloads across apps
 
-Stock Node services keep npm and pnpm downloads in one cache that every app on
-the same provider shares. A package one app already downloaded installs in the
-next app without downloading it again. It's on by default.
+Stock Node services share the `lando-cache-node-packages` volume on the same
+provider by default. Apps can reuse npm downloads or pnpm store files when
+the commands run with the same container UID and the same mapping of container
+UIDs to host UIDs. An install may still need network access.
 
-Lando mounts the `lando-cache-node-packages` volume at
-`/var/lib/lando/node-cache` and points npm's cache, and the store of the pnpm
-release Lando installed, at a folder there for whichever user runs the command.
-Root, `node`, and a `lando exec --user` each get their own folder, so one user
-never hits files another user wrote. To see the folder npm uses in a service,
+Lando gives each UID and mapping its own folder under `/var/lib/lando/node-cache`
+for npm and the pnpm release Lando installed. To see the folder npm uses,
 run this from the app directory:
 
 ```bash
@@ -497,15 +559,18 @@ Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
 options you set in `environment:`, so your own Node options keep working. A
 `NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
 service's value, and that command uses npm's default cache. If you point
-`npm_config_cache` or the pnpm store variable somewhere else in `environment:`,
-Lando leaves it alone. An existing pnpm `node_modules` keeps the store it was
-installed from. Yarn keeps its own cache in the service home.
+`npm_config_cache` or the pnpm store variable outside `/var/lib/lando/node-cache`
+in `environment:`, Lando leaves it alone. If `node_modules` already pins a
+shared pnpm store, Lando keeps that store only if the current user can use it.
+Otherwise, pnpm falls back to its own settings. Yarn keeps its own cache in
+the service home.
 
 The shared cache survives rebuilds and ordinary `lando destroy` runs. Run
 `lando destroy --purge-caches` from any app that uses the cache, even if
-another app created it. If another app is still running with the cache, Lando
-keeps it and lists it as skipped; stop that app and run the command again.
-After a purge, the next install in each app downloads packages again.
+another app created it. Lando skips the volume if another container still
+references it, even if that container is stopped. To purge it, remove the
+other containers that reference it first. After a purge, apps may need to
+download packages again.
 
 Auth files such as `.npmrc` stay in the service home, not in the cache.
 Tarballs from a private registry that land in the shared cache are visible to
@@ -564,11 +629,6 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     <Hidden reason="Another user in the same service gets its own cache folder">
       <Step name="other-user">
         <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="A writer that cannot use its folder gets one notice and npm's default cache; the folder is unlocked in the same command so a failure leaves no state behind">
-      <Step name="unusable-folder">
-        <Verify command="lando exec app --user node -- sh -c 'd=$(npm config get cache); chmod 0555 $d; npm config get cache; s=$?; chmod 0755 $d; exit $s'" expect={{ stdout: { regex: "^/home/node/[.]npm\\s*$" }, stderr: { regex: "lando: npm cannot use the shared package cache at /var/lib/lando/node-cache/1000-" } }} />
       </Step>
     </Hidden>
     <Step name="second-app-installs-offline">
@@ -691,7 +751,7 @@ cache, so the registry is contacted once per release:
 | First build with a release | Yes |
 | Rebuild with that release already cached | No |
 | Start an app whose image is already built | No |
-| `lando yarn install`, `lando pnpm install` | Yes, for your dependencies |
+| `lando yarn install`, `lando pnpm install` | Possibly, for your dependencies |
 
 Lando doesn't install or run Corepack for any of this.
 

@@ -4,6 +4,7 @@ import { DependencyEnvironmentIntent, landoServiceStoreName, normalizeAppSlug } 
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
+import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 import { finalizeDataVersion } from "./data-version.ts";
 import { type BaseSeed, type DraftServicePlan, makeDraft } from "./draft.ts";
 import { endpointValidationError, normalizeEndpoints } from "./endpoint-normalizer.ts";
@@ -99,7 +100,7 @@ const makeContext = (
         owned.push({ target, owner: "planned-user", seededOwners: [...ownership.seededOwners] });
         break;
       case "each-writer":
-        owned.push({ target, owner: "each-writer" });
+        owned.push({ ...ownership, target });
         break;
     }
     draft.storageOwnership = owned;
@@ -209,6 +210,8 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
             remediation: "Correct the feature's dependency-environment declaration or update the plugin.",
           });
         }
+        const invalidSources = invalidAcquisitionError(feature.id, draft.buildSteps.slice(firstStep));
+        if (invalidSources !== undefined) return yield* invalidSources;
         const reserved = draft.buildSteps.slice(firstStep).find(isAuthoredBuildStep);
         if (reserved !== undefined) {
           return yield* Effect.fail(

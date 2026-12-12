@@ -140,8 +140,7 @@ test.each([
   if (result._tag !== "Failure") return;
   expect(result.failure).toBeInstanceOf(ConfigError);
   expect(result.failure.issues?.map((issue) => issue.path)).toEqual([hostPath, ["router", "httpPort"]]);
-  expect(result.failure.message).toContain(hostPath.length === 1 ? "hostEvents:" : "hostEvents.pre-start[0]");
-  expect(result.failure.message).toContain("(and 1 more issues)");
+  expect(result.failure.message).toContain("2 validation issues.");
   expect(result.failure.remediation).toContain("Edit hostEvents");
   expect(result.failure.remediation).toContain(env ? "environment override" : "lando config unset");
   if (env) expect(result.failure.remediation).not.toContain("lando config set");
@@ -233,6 +232,48 @@ test("accepts plugin-contributed notify command ids", () => {
   expect(result._tag).toBe("Success");
 });
 
+test("authoring validation accepts only built-in and plugin ids as global alias targets", () => {
+  // Given a target catalog of built-in and plugin ids; an app task id is in no global catalog.
+  const aliasTargetIds = new Set(["app:start", "meta:version", "db:export"]);
+  const commandAliases = { custom: { up: "app:start", dump: "db:export", hi: "app:greet" } };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When authoring and runtime decoders read the same policy
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds });
+  const runtime = decodeGlobalConfigSources(stack, { excessKeys: "warn", aliasTargetIds });
+  // Then authoring reports the task target at its alias, and runtime config loading still succeeds.
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([["commandAliases", "custom", "hi"]]);
+  expect(runtime._tag).toBe("Success");
+});
+
+test("authoring validation refuses a global policy that remaps or disables a reserved name or fixed alias", () => {
+  // Given reserved names and fixed aliases under custom (with valid targets) and under disabled,
+  // beside ordinary entries
+  const aliasTargetIds = new Set(["app:start", "app:destroy", "meta:version"]);
+  const builtInAliases = [
+    ["start", "app:start"],
+    ["destroy", "app:destroy"],
+    ["version", "meta:version"],
+  ] as const;
+  const commandAliases = {
+    custom: { up: "app:start", scratch: "meta:version", start: "meta:version" },
+    disabled: ["version", "init", "destroy"],
+  };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds, builtInAliases });
+  // Then only the reserved and fixed entries are issues
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([
+    ["commandAliases", "custom", "scratch"],
+    ["commandAliases", "custom", "start"],
+    ["commandAliases", "disabled", 1],
+    ["commandAliases", "disabled", 2],
+  ]);
+});
+
 test("strict validation flags hostEvents ${NAME}, which Lando never expands, and :host text Bun Shell can't run", () => {
   // Given a step Bun Shell rejects, one with ${NAME}, and one whose $${NAME} reaches Bun Shell
   const hostEvents = {
@@ -252,7 +293,9 @@ test("strict validation flags hostEvents ${NAME}, which Lando never expands, and
     "hostEvents.post-start.1.cmd",
     "hostEvents.post-start.2.cmd",
   ]);
-  expect(result.failure.message).toContain("Column 9: Bun Shell needs an explicit source descriptor in >&2.");
+  expect(result.failure.issues?.[0]?.message).toContain(
+    "Column 9: Bun Shell needs an explicit source descriptor in >&2.",
+  );
   expect(result.failure.issues?.[1]).toMatchObject({
     message: "Lando does not expand ${NAME} in hostEvents.",
     suggestion:

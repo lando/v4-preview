@@ -1,47 +1,33 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Option, References, Tracer } from "effect";
+import {
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Option, References, Tracer } from "effect";
 
 import { infoForPlan } from "../../src/operations/info.ts";
 
 test("nests provider inspection under the operation span when info runs against the test provider", async () => {
   const provider = makeTestRuntimeProvider();
   const providerId = ProviderId.make(provider.id);
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-    source: "operation-spans",
-    runtime: 4 as const,
-  };
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("operation-spans"),
     name: "operation-spans",
     slug: "operation-spans",
     root: AbsolutePath.make("/tmp/operation-spans"),
     provider: providerId,
     services: {
-      [ServiceName.make("web")]: {
-        name: ServiceName.make("web"),
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "nginx",
         provider: providerId,
         artifact: { kind: "ref", ref: "nginx:alpine" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const spans: Tracer.NativeSpan[] = [];
   const tracer = Tracer.make({
     span(options) {
@@ -55,7 +41,6 @@ test("nests provider inspection under the operation span when info runs against 
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

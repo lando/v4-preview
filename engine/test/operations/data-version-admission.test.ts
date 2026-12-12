@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { type CommandSpec, DataMover, type ExecTarget } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, Effect } from "effect";
 import { withAppActivation, withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -253,29 +254,31 @@ test.each([
 ] as const)(
   "a reset of %s still checks the retained data version for %s in the start closure",
   async (discarded, retained) => {
-    const pair = (image: string): AppPlan => ({
-      ...plan,
-      services: Object.fromEntries(
-        [db, web.name].map((name) => [
-          name,
-          versionedService(
-            {
-              ...web,
-              name,
-              dependsOn:
-                name === discarded
-                  ? [{ service: retained, condition: "service_started", required: true }]
-                  : [],
-            },
-            { image, store: `${name}-data` },
-          ),
-        ]),
-      ),
-      stores: [
-        { name: "db-data", scope: "service", kind: "data" },
-        { name: "web-data", scope: "service", kind: "data" },
-      ],
-    });
+    const pair = (image: string): AppPlan =>
+      makeAppPlanFixture({
+        ...plan,
+        services: Object.fromEntries(
+          [db, web.name].map((name) => [
+            name,
+            versionedService(
+              {
+                ...web,
+                name,
+                dependsOn:
+                  name === discarded
+                    ? [{ service: retained, condition: "service_started", required: true }]
+                    : [],
+              },
+              { image, store: `${name}-data` },
+            ),
+          ]),
+        ),
+        stores: [
+          { name: "db-data", scope: "service", kind: "data" },
+          { name: "web-data", scope: "service", kind: "data" },
+        ],
+        primaryService: plan.primaryService,
+      });
     const applied = pair("11.4");
     const desired = pair("10.11");
     const { layer } = makeHarness({

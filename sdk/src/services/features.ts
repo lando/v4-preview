@@ -14,6 +14,7 @@
 import { type Effect, Schema } from "effect";
 
 import type { ServiceFeatureError } from "../errors/index.ts";
+import { BuildGitSource } from "../schema/artifacts.ts";
 import type {
   ArtifactBuildSpec,
   ArtifactRef,
@@ -26,6 +27,7 @@ import type {
   EnvironmentValue,
   HealthcheckPlan,
   HostAliasPlan,
+  InlineMountPlan,
   ListenerAuthority,
   MountPlan,
   PortablePath,
@@ -44,8 +46,9 @@ import type { ServiceTypeHostFacts } from "./plugins.ts";
  * through a file-sync engine is decided later by core's finalization stage.
  */
 export type ServiceMountIntent =
-  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "origin">
-  | Omit<TmpfsMountPlan, "origin">;
+  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "syncOwner" | "origin">
+  | Omit<TmpfsMountPlan, "origin">
+  | Omit<InlineMountPlan, "origin">;
 
 /**
  * The app-source mount a feature declares, stripped of the `realization`
@@ -66,6 +69,17 @@ export const ServiceCaFileDescriptor = Schema.Struct({
 export type ServiceCaFileDescriptor = typeof ServiceCaFileDescriptor.Type;
 
 /**
+ * The warning an app-phase step reports instead of failing. Lando adds the step's exit status or
+ * provider failure to `message`.
+ */
+export const ServiceBuildStepAdvisory = Schema.Struct({
+  code: Schema.Literal("LANDO_SERVICE_CA_TRUST_NOT_INSTALLED"),
+  message: Schema.String,
+  remediation: Schema.String,
+});
+export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
+
+/**
  * A build step a feature declares. `ServicePlan` carries no build-step slot;
  * the draft retains build-step intent for the build-orchestration
  * consumer. Provider-neutral: a feature never names a provider here.
@@ -80,11 +94,12 @@ export type ServiceCaFileDescriptor = typeof ServiceCaFileDescriptor.Type;
  * - `each-writer`: every process that writes the store keeps its own directory
  *   inside it, as in a cache several apps and users share. No single user is
  *   given the tree; its root stays root-owned with mode `1777` so any writer
- *   can create a directory there and none can remove another's.
+ *   can create a directory there and none can remove another's. Set `seededRoot`
+ *   when the feature's image already provides that ownership and mode.
  */
 export type DataStoreOwnershipIntent =
   | { readonly owner: "planned-user"; readonly seededOwners: ReadonlyArray<string> }
-  | { readonly owner: "each-writer" };
+  | { readonly owner: "each-writer"; readonly seededRoot?: true };
 
 /** Image directories created without executing image binaries or changing its user. */
 export const ServiceBuildDirectoryCommand = Schema.Struct({
@@ -102,15 +117,21 @@ const BuildAcquisitionFile = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u),
 );
 
-export const ServiceBuildAcquisition = Schema.Struct({
+const BuildAcquisitionContextName = Schema.String.check(
+  Schema.isMaxLength(60),
+  Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/u),
+);
+const BuildAcquisitionImagePath = Schema.String.check(
+  Schema.isMaxLength(256),
+  Schema.isPattern(/^\/(?:[A-Za-z0-9_-][A-Za-z0-9._+-]*)(?:\/[A-Za-z0-9_-][A-Za-z0-9._+-]*)*$/u),
+);
+
+const NpmBuildAcquisition = Schema.Struct({
   kind: Schema.Literal("npm"),
   name: Schema.String.check(Schema.isPattern(/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u)),
   version: Schema.String,
-  contextName: Schema.String.check(Schema.isMaxLength(60), Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/u)),
-  destination: Schema.String.check(
-    Schema.isMaxLength(256),
-    Schema.isPattern(/^\/(?:[A-Za-z0-9_-][A-Za-z0-9._+-]*)(?:\/[A-Za-z0-9_-][A-Za-z0-9._+-]*)*$/u),
-  ),
+  contextName: BuildAcquisitionContextName,
+  destination: BuildAcquisitionImagePath,
   integrity: Schema.optionalKey(
     Schema.Union(
       (
@@ -130,6 +151,35 @@ export const ServiceBuildAcquisition = Schema.Struct({
     ),
   ),
 });
+
+/** One pinned file fetched on the host, verified by its SHA-256, and copied to `path` in the image. */
+const FileBuildAcquisition = Schema.Struct({
+  kind: Schema.Literal("file"),
+  url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s]+$/u)),
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  contextName: BuildAcquisitionContextName,
+  path: BuildAcquisitionImagePath,
+  executable: Schema.Boolean,
+});
+
+/**
+ * One git repository fetched on the host, its `.git` directory removed, and copied to `destination` in
+ * the image. A full commit `ref` pins the tree; a tag, branch, or absent ref is resolved on each build.
+ */
+const GitBuildAcquisition = Schema.Struct({
+  kind: Schema.Literal("git"),
+  // The authored locator rules, so no plan-carried locator can hold a credential.
+  url: BuildGitSource.fields.git,
+  ref: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
+  contextName: BuildAcquisitionContextName,
+  destination: BuildAcquisitionImagePath,
+});
+
+export const ServiceBuildAcquisition = Schema.Union([
+  NpmBuildAcquisition,
+  FileBuildAcquisition,
+  GitBuildAcquisition,
+]);
 export type ServiceBuildAcquisition = typeof ServiceBuildAcquisition.Type;
 
 export interface ServiceBuildStepIntent {
@@ -152,6 +202,12 @@ export interface ServiceBuildStepIntent {
   readonly acquisitions?: ReadonlyArray<ServiceBuildAcquisition>;
   /** Step ids this step depends on, if any. */
   readonly dependsOn?: ReadonlyArray<string>;
+  /**
+   * App phase only: Lando runs the step quietly before the build phase, outside its progress
+   * output and dependency gates. A failure never fails the start; Lando reports only this
+   * warning and runs the step again on the next start.
+   */
+  readonly advisory?: ServiceBuildStepAdvisory;
 }
 
 /**

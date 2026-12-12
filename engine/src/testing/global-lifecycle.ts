@@ -4,12 +4,14 @@ import { ProxyApplyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   GlobalConfig,
   type PluginManifest,
   ProviderId,
   ServiceName,
   type ServiceRunObservation,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -49,8 +51,8 @@ export const makeGlobalLifecycleFixture = (
   const stopped: string[] = [];
   const published: string[][] = [];
   const planned: Array<Parameters<AppPlanner["Service"]["plan"]>[0]> = [];
-  let applied: AppPlan | undefined;
-  let consumers: ReadonlyArray<AppPlan> = [];
+  let applied: AppliedAppPlan | undefined;
+  let consumers: ReadonlyArray<AppliedAppPlan> = [];
   let online = true;
   let failRoutes = false;
   const baseProvider = makeTestRuntimeProvider();
@@ -107,7 +109,7 @@ export const makeGlobalLifecycleFixture = (
         if (disposition === "stop") {
           if (current.status !== "running")
             return { service: row.service, containerId, action: "already-stopped" as const };
-          const { health: _health, healthCheckedAt: _checkedAt, ...fields } = current;
+          const { health: _health, healthCheckedAt: _checkedAt, parked: _parked, ...fields } = current;
           containers.set(row.service, { ...fields, status: "exited", publications: { status: "missing" } });
           stopped.push(String(row.service));
           return { service: row.service, containerId, action: "stopped" as const };
@@ -122,7 +124,6 @@ export const makeGlobalLifecycleFixture = (
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.succeed(provider.capabilities),
     appliedStateInventory: () => provider.appliedStateInventory,
     appliedPlansFor: () => Effect.sync(plans),
     readAppliedPlanStrict: ({ id, provider }) =>
@@ -219,8 +220,8 @@ export const makeGlobalLifecycleFixture = (
     planned,
     planFor,
     inventory,
-    setApplied: (plan: AppPlan) => {
-      applied = plan;
+    setApplied: (plan: AppPlanBase) => {
+      applied = appliedPlanRecord(plan);
     },
     setOnline: (value: boolean) => {
       online = value;
@@ -231,10 +232,10 @@ export const makeGlobalLifecycleFixture = (
     setCapabilities: (value: typeof capabilities) => {
       capabilities = value;
     },
-    setConsumers: (value: ReadonlyArray<AppPlan>) => {
-      consumers = value;
+    setConsumers: (value: ReadonlyArray<AppPlanBase>) => {
+      consumers = value.map(appliedPlanRecord);
     },
-    startContainer: (plan: AppPlan, name: string) =>
+    startContainer: (plan: AppPlanBase, name: string) =>
       containers.set(name, {
         app: plan.id,
         appRoot: plan.root,

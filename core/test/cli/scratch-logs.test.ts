@@ -15,8 +15,13 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, ScratchAppService, type ScratchHandle } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { type Context, DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { type Context, Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { followScratchLogs, scratchLogs } from "../../src/cli/commands/scratch.ts";
 
@@ -29,46 +34,24 @@ const handle: ScratchHandle = {
   app: { kind: "scratch", id: AppId.make(scratchId), root },
 };
 
-const serviceAt = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "lando",
-  provider: providerId,
-  artifact: { kind: "ref", ref: `${name}:test` },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const serviceAt = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "lando",
+    provider: providerId,
+    artifact: { kind: "ref", ref: `${name}:test` },
+  });
 
-const appliedPlan = (): AppPlan => ({
-  id: AppId.make(scratchId),
-  name: scratchId,
-  slug: scratchId,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {
-    [ServiceName.make("web")]: serviceAt("web"),
-    [ServiceName.make("db")]: serviceAt("db"),
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const appliedPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(scratchId),
+    name: scratchId,
+    slug: scratchId,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: { [ServiceName.make("web")]: serviceAt("web"), [ServiceName.make("db")]: serviceAt("db") },
+  });
 
 type ResolveById = Context.Service.Shape<typeof ScratchAppService>["resolveById"];
 
@@ -131,7 +114,6 @@ const harness = (input: {
         return input.plan;
       }),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.die("unexpected capabilities"),
     resolveTeardownEvidence: () => Effect.die("unexpected teardown resolution"),
   });
   const layer = Layer.merge(
@@ -187,7 +169,7 @@ describe("scratch:logs", () => {
     const result = await run(
       current,
       TestClock.setTime(3_600_000).pipe(
-        Effect.andThen(scratchLogs(scratchId, { service: "db", tail: 5, since: "15m" })),
+        Effect.andThen(scratchLogs(scratchId, { services: [ServiceName.make("db")], tail: 5, since: "15m" })),
         Effect.provide(TestClock.layer()),
       ),
     );
@@ -208,7 +190,10 @@ describe("scratch:logs", () => {
 
   test("follow passes follow mode to the provider", async () => {
     const current = harness({ plan: appliedPlan() });
-    const result = await run(current, followScratchLogs(scratchId, { service: "web", follow: true }));
+    const result = await run(
+      current,
+      followScratchLogs(scratchId, { services: [ServiceName.make("web")], follow: true }),
+    );
 
     expect(current.calls).toEqual([{ service: "web", follow: true }]);
     expect(result.lines).toEqual([{ service: "web", stream: "stdout", line: "web line" }]);

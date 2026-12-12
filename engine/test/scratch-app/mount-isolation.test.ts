@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, type BindMountPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { isolateScratchMounts, rebindScratchAppMounts } from "../../src/scratch-app/mount-isolation.ts";
 import * as Events from "../../src/services/event-service.ts";
@@ -51,15 +52,16 @@ test.each([
       mode: "two-way-safe" as const,
       excludes: [],
     };
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
       services: {
         [service.name]: service,
-        [name]: { ...service, name, mounts: [relativeBind, absolute] },
+        [name]: makeServicePlanFixture({ ...service, name, mounts: [relativeBind, absolute] }),
       },
       fileSync: [{ engineId: "mutagen", session }],
-    };
+      primaryService: plan.primaryService,
+    });
     // When bare cwd isolation is applied.
     const result = rebindScratchAppMounts(input, cwd);
     // Then the relative bind is plain passthrough, independent of its container target.
@@ -87,10 +89,10 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
       bind(join(root, "inside", "missing"), "/safe"),
       absoluteBind(join(directory, "outside"), "/absolute"),
     ];
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
-      services: { [service.name]: { ...service, mounts } },
+      services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
       fileSync: mounts.map((mount) => ({
         engineId: "mutagen",
         session: {
@@ -103,7 +105,8 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
           excludes: [],
         },
       })),
-    };
+      primaryService: plan.primaryService,
+    });
     // When acquisition checks the materialized root.
     const { result, warnings } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -202,9 +205,9 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
       readOnly: false,
     },
   ];
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
-    services: { [service.name]: { ...service, mounts } },
+    services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
     fileSync: [mounts[0], include, nested].flatMap((mount) =>
       mount?.type === "bind"
         ? [
@@ -223,7 +226,8 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
           ]
         : [],
     ),
-  };
+    primaryService: plan.primaryService,
+  });
   // When baked isolation removes app-relative owners.
   const result = await Effect.runPromise(
     isolateScratchMounts(input, true).pipe(Effect.provide(Events.layer)),
@@ -231,4 +235,31 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
   // Then the deepest non-derived owner protects its includes, shadows, and sessions.
   expect(result.services[service.name]?.mounts).toEqual(mounts.slice(1, 4));
   expect(result.fileSync).toEqual(input.fileSync.slice(1));
+});
+
+test("keeps inline files, which have no host source, through cwd rebasing and both isolations", async () => {
+  // Given an inline file beneath the app mount, next to a relative bind that isolation removes.
+  const file = {
+    type: "inline" as const,
+    origin: "service" as const,
+    target: PortablePath.make("/app/settings.ini"),
+    content: "memory_limit = 1G\n",
+    mode: 0o444,
+    readOnly: true as const,
+  };
+  const mounts = [bind("/original", "/app", { role: "app" }), bind("/original/config", "/config"), file];
+  const input = { ...plan, services: { [service.name]: { ...service, mounts } } };
+  // When
+  const rebased = rebindScratchAppMounts(input, "/cwd");
+  const [owned, baked] = await Effect.runPromise(
+    Effect.all([isolateScratchMounts(input, false), isolateScratchMounts(input, true)]).pipe(
+      Effect.provide(Events.layer),
+    ),
+  );
+  // Then
+  for (const result of [rebased, owned, baked])
+    expect(result.services[service.name]?.mounts.filter((mount) => mount.type === "inline")).toEqual([file]);
+  expect(baked.services[service.name]?.mounts.map((mount) => String(mount.target))).toEqual([
+    "/app/settings.ini",
+  ]);
 });

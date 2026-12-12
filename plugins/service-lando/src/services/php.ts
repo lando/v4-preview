@@ -15,6 +15,7 @@ import { PHP_FEATURE_ID } from "./php-feature.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-policy.ts";
+import { validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
 
@@ -31,7 +32,6 @@ export {
   PHP_APT_PACKAGE_PINS,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_COMMAND,
   PHP_COMPOSER_RELEASES,
   PHP_COMPOSER_STEP_ID,
   PHP_PREREQUISITES_COMMAND,
@@ -44,10 +44,23 @@ export {
   PHP_LISTENERS,
 } from "./php-via.ts";
 export const APP_MOUNT_TARGET = "/app";
+export const SUPPORTED_PHP_FRAMEWORKS = ["wordpress", "none"] as const;
+export type SupportedPhpFramework = (typeof SUPPORTED_PHP_FRAMEWORKS)[number];
+const PhpFramework = Schema.Literals(SUPPORTED_PHP_FRAMEWORKS);
 const PhpVersion = Schema.Literals(SUPPORTED_PHP_VERSIONS);
 const PHP_ARTIFACTS = Object.fromEntries(
   SUPPORTED_PHP_VERSIONS.map((version) => [version, phpImageFor(version, "apache")]),
 );
+
+const validateFramework = (raw: string | undefined): SupportedPhpFramework => {
+  const value = raw ?? "none";
+  if (Schema.is(PhpFramework)(value)) return value;
+  throw new ServiceConfigIssue(
+    ["framework"],
+    `Unsupported PHP framework "${value}".`,
+    `Set framework to one of: ${SUPPORTED_PHP_FRAMEWORKS.join(", ")} (got ${value}), or remove framework: (PHP recipes configure webroot, tooling, and extensions directly).`,
+  );
+};
 
 const validateVersion = (
   declaredType: string | undefined,
@@ -91,6 +104,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
   resolve: (input) =>
     serviceTypeResolve(`php:${version}`, `Failed to resolve php:${version}`, () => {
       const resolvedVersion = validateVersion(input.service.type, version);
+      validateFramework(input.service.framework);
       const composer = resolvePhpComposer(input.service.composer);
       resolvePhpComposerPackages(input.service.composer);
       assertPhpComposerCompatible(resolvedVersion, input.service.composer);
@@ -101,6 +115,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const webroot = resolveWebroot("PHP", input.service.webroot, input.service.appMount);
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
+      validatePhpIni({ ini: input.service.ini, policy, xdebug });
       const owned = via === "apache" && policy.processAuthority === "lando";
       const generatedCertificateEndpoint = apacheGeneratedCertificateEndpoint({
         plainPort: phpListenPort("apache", input.service.port),

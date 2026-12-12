@@ -54,7 +54,8 @@ export const serviceStateRow = (service: StartedService): string => {
     ...(patterns.length === 0 ? [] : [`Route patterns: ${patterns}`]),
     ...(app.length === 0 ? [] : [`App Network: ${app}`]),
   ];
-  return `${service.name} (${service.state}) ${addresses.length === 0 ? "no endpoints" : addresses.join(" ")}`;
+  const state = service.parked === true ? `${service.state}, parked` : service.state;
+  return `${service.name} (${state}) ${addresses.length === 0 ? "no endpoints" : addresses.join(" ")}`;
 };
 
 export const joinServiceRows = (rows: ReadonlyArray<string>): string => rows.join("; ");

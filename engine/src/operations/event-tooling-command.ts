@@ -60,6 +60,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
         plan,
         tool: name,
         lookupKey: name,
+        bracketService: compiled.bracketService,
         invocations: compiled.invocations,
         requiresProvider: requiresProvider(compiled.normalized),
         redactionTokens: compiled.redactionTokens,

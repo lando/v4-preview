@@ -2,12 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   landoServiceHomeStoreName as homeStoreName,
 } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import { appBuildKeyForStep, buildKeyForService } from "../../src/services/build-key.ts";
 
@@ -15,74 +14,64 @@ const providerId = ProviderId.make("test");
 const provider = { ...TestRuntimeProvider, id: providerId, version: "1.0.0", platform: "linux" as const };
 
 const baseServiceFields = {
-  name: ServiceName.make("web"),
   type: "node",
-  provider: providerId,
   artifact: { kind: "ref" as const, ref: "debian:12" },
-  environment: {},
-  mounts: [] as ServicePlan["mounts"],
-  endpoints: [] as ServicePlan["endpoints"],
-  routes: [] as ServicePlan["routes"],
-  dependsOn: [] as ServicePlan["dependsOn"],
-  hostAliases: [] as ServicePlan["hostAliases"],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
-    source: "build-key-user.test",
-    runtime: 4 as const,
-  },
 };
 
-const serviceWithStepUser = (user?: string | null): ServicePlan => ({
-  ...baseServiceFields,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [
-        {
-          id: "scaffold",
-          phase: "build",
-          command: "mkdir -p /etc/lando",
-          ...(user === null ? { user: undefined } : user === undefined ? {} : { user }),
-        },
-      ],
+const serviceWithStepUser = (user?: string | null): ServicePlan =>
+  makeServicePlanFixture({
+    ...baseServiceFields,
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          {
+            id: "scaffold",
+            phase: "build",
+            command: "mkdir -p /etc/lando",
+            ...(user === null ? { user: undefined } : user === undefined ? {} : { user }),
+          },
+        ],
+      },
     },
-  },
-});
+  });
 
-const serviceWithOrderedSteps = (steps: ReadonlyArray<{ readonly user?: string }>): ServicePlan => ({
-  ...baseServiceFields,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: steps.map((step, index) => ({
-        id: `step-${index}`,
-        phase: "build" as const,
-        command: "true",
-        ...(step.user === undefined ? {} : { user: step.user }),
-      })),
+const serviceWithOrderedSteps = (steps: ReadonlyArray<{ readonly user?: string }>): ServicePlan =>
+  makeServicePlanFixture({
+    ...baseServiceFields,
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: steps.map((step, index) => ({
+          id: `step-${index}`,
+          phase: "build" as const,
+          command: "true",
+          ...(step.user === undefined ? {} : { user: step.user }),
+        })),
+      },
     },
-  },
-});
+  });
 
 const keyForStepUser = (user?: string | null): Promise<string> =>
   Effect.runPromise(buildKeyForService(provider, serviceWithStepUser(user)));
 
 const keyForOrderedSteps = (steps: ReadonlyArray<{ readonly user?: string }>): Promise<string> =>
   Effect.runPromise(buildKeyForService(provider, serviceWithOrderedSteps(steps)));
-const serviceWithRenumber = (uid: string): ServicePlan => ({
-  ...baseServiceFields,
-  projectUser: { name: "www-data", uid: Number(uid), gid: Number(uid) },
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [
-        {
-          id: "lando.project-user:renumber",
-          phase: "build",
-          user: "root",
-          command: ["sh", "-c", `usermod -o -u '${uid}' www-data`],
-        },
-      ],
+const serviceWithRenumber = (uid: string): ServicePlan =>
+  makeServicePlanFixture({
+    ...baseServiceFields,
+    projectUser: { name: "www-data", uid: Number(uid), gid: Number(uid) },
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          {
+            id: "lando.project-user:renumber",
+            phase: "build",
+            user: "root",
+            command: ["sh", "-c", `usermod -o -u '${uid}' www-data`],
+          },
+        ],
+      },
     },
-  },
-});
+  });
 
 describe("build step user identity", () => {
   test("keeps the artifact build key unchanged when home storage is added", async () => {
@@ -145,10 +134,7 @@ describe("build step user identity", () => {
 });
 
 describe("appBuildKeyForStep user identity", () => {
-  const appService = (): ServicePlan => ({
-    ...baseServiceFields,
-    extensions: {},
-  });
+  const appService = (): ServicePlan => makeServicePlanFixture({ ...baseServiceFields, extensions: {} });
 
   test("keeps the app-step build key unchanged when home storage is added", () => {
     // Given

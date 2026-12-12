@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import {
   CONTEXTS,
   DIFFERENCE_APPLIES,
-  RESTRICTIONS,
   type ScalarContext,
   YAML_DIFFERENCES,
   type YamlDifference,
 } from "./dialect.ts";
-import { READERS, type Reader, read, readYaml, sameValue } from "./readers.ts";
+import { READERS, read, readYaml, sameValue } from "./readers.ts";
 
 const SPELLING_COUNT = 400;
 const SEED = 0x5eed;
@@ -93,9 +92,6 @@ const spellings = (count: number): ReadonlyArray<string> => {
   return [...found];
 };
 
-const restrictedReaders = (context: ScalarContext, spelling: string): ReadonlySet<Reader> =>
-  new Set(RESTRICTIONS.filter(({ applies }) => applies(context, spelling)).flatMap(({ readers }) => readers));
-
 const recordedDifferences = (context: ScalarContext, spelling: string): ReadonlyArray<YamlDifference> =>
   (Object.keys(YAML_DIFFERENCES) as YamlDifference[]).filter((difference) =>
     DIFFERENCE_APPLIES[difference](context, spelling),
@@ -129,11 +125,9 @@ test(`${SPELLING_COUNT} generated scalar spellings read alike in every context a
         failures.push(report(`${reader} differs from Bun.YAML ${JSON.stringify(yaml)}:`));
     }
 
-    const restricted = restrictedReaders(context, spelling);
-    const applicable = outcomes.filter(({ reader }) => !restricted.has(reader));
-    const values = applicable.flatMap(({ outcome }) => ("ok" in outcome ? [outcome.ok] : []));
+    const values = outcomes.flatMap(({ outcome }) => ("ok" in outcome ? [outcome.ok] : []));
     const [first] = values;
-    if (values.length !== 0 && values.length !== applicable.length)
+    if (values.length !== 0 && values.length !== outcomes.length)
       failures.push(report("only some readers accept"));
     else if (values.some((value) => !sameValue(value, first))) failures.push(report("readers disagree"));
   }

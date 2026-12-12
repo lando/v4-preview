@@ -18,7 +18,7 @@ import { type SyncResult, SyncResult as SyncResultSchema, appIdentityKey } from 
 import type { DataMoverShape, InteractionServiceShape, RemoteSourceShape } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
-import { pushSpec } from "../../src/cli/command-specs/app/push.ts";
+import { pushSpec } from "../../src/cli/command-specs/app-remote.ts";
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
 
 type RemoteConfigInput = { readonly source: string } & Readonly<Record<string, unknown>>;
@@ -130,14 +130,14 @@ const isCommandSpec = (
 describe("remote sync command skeleton", () => {
   test("registers app command specs with result schemas and no command-owned format flag", async () => {
     const modules = await Promise.all([
-      import("../../src/cli/command-specs/app/pull.ts"),
-      import("../../src/cli/command-specs/app/push.ts"),
-      import("../../src/cli/command-specs/app/remote/list.ts"),
-      import("../../src/cli/command-specs/app/remote/add.ts"),
-      import("../../src/cli/command-specs/app/remote/remove.ts"),
-      import("../../src/cli/command-specs/app/remote/test.ts"),
-      import("../../src/cli/command-specs/app/remote/setup.ts"),
-      import("../../src/cli/command-specs/app/remote/env/list.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
+      import("../../src/cli/command-specs/app-remote.ts"),
     ]);
 
     const specs = modules.map((mod) => Object.values(mod).find((value) => isCommandSpec(value)));
@@ -150,7 +150,7 @@ describe("remote sync command skeleton", () => {
   });
 
   test("remote selector parsing keeps --remote authoritative while honoring @env", async () => {
-    const { remoteSyncOptionsFromInput } = await import("../../src/cli/command-specs/app/remote/common.ts");
+    const { remoteSyncOptionsFromInput } = await import("../../src/cli/command-specs/app-remote.ts");
 
     expect(remoteSyncOptionsFromInput({ flags: {}, args: { env: "stage@dev" } })).toMatchObject({
       remote: "stage",

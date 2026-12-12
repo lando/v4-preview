@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
-import { setActiveLogLevel, setActiveRendererMode } from "../../src/cli/renderer-mode-state.ts";
+import {
+  cliRuntimeOptions,
+  setActiveLogLevel,
+  setActiveRendererMode,
+} from "@lando/engine/runtime/cli-options";
 
 describe("cliRuntimeOptions logLevel", () => {
   afterEach(() => {

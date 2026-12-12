@@ -4,15 +4,16 @@ import type {
   BunSelfReentryError,
   ConfigError,
   FileIoError,
-  InteractionRequiredError,
   LandoCommandError,
   NotImplementedError,
   PluginManifestError,
   PluginPackageOperationError,
+  PluginTrustRequiredError,
   ProcessExecError,
   ProcessTimeoutError,
 } from "@lando/sdk/errors";
 import { UpdateChannel as UpdateChannelSchema } from "@lando/sdk/schema";
+import type { InteractionError } from "@lando/sdk/services";
 import { Schema } from "effect";
 import type { InstallOwnershipError } from "../install/owned-executable.ts";
 
@@ -121,10 +122,11 @@ export type UpdateError =
   | BunSelfReentryError
   | ConfigError
   | FileIoError
-  | InteractionRequiredError
+  | InteractionError
   | NotImplementedError
   | PluginManifestError
   | PluginPackageOperationError
+  | PluginTrustRequiredError
   | ProcessExecError
   | ProcessTimeoutError
   | InstallOwnershipError

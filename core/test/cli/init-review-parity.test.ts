@@ -65,7 +65,6 @@ variants:
       userDataRoot: join(root, "state"),
       recipe,
       full: false,
-      runPostInit: false,
       interaction: {
         promptAll: async () => ({ name: "summary-app", insecure: true, scheme: "http", path: "/final" }),
         confirm: async () => {

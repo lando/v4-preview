@@ -19,8 +19,8 @@ import { formatSummary } from "@lando/renderer/summary";
 import type { InfoAppResult } from "@lando/sdk/app";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
 import { connections } from "./connection-fixtures";
 
@@ -72,21 +72,12 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "info-no-secret.test",
-  runtime: 4 as const,
-};
-
-const postgres: ServicePlan = {
+const postgres: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("postgres"),
   type: "postgres",
   provider: providerId,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
-  // The service carries a secret-shaped value in its environment; info must
-  // never serialize this. The connection is the published creds surface and
-  // must emit redacted password fields only.
   environment: {
     POSTGRES_USER: "lando",
     POSTGRES_DB: "appdb",
@@ -100,28 +91,18 @@ const postgres: ServicePlan = {
     port: PortNumber.make(5432),
     creds: { user: "lando", database: "appdb", password: { _tag: "SecretRef", reference: "DB_PASSWORD" } },
   },
-  mounts: [],
   endpoints: [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-info-secret"),
   name: "test-info-secret",
   slug: "test-info-secret",
   root: AbsolutePath.make("/tmp/test-info-secret"),
   provider: providerId,
   services: { [postgres.name]: postgres },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeInfoLayer = () => {
   const provider: RuntimeProviderShape = {
@@ -187,7 +168,6 @@ const makeInfoLayer = () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

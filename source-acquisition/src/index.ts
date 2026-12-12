@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { orDieWithRole } from "@lando/sdk/command-result";
 import { Clock, Effect } from "effect";
 import { archiveAcquisition } from "./acquire-archive.ts";
+import { fileAcquisition } from "./acquire-file.ts";
 import { gitAcquisition } from "./acquire-git.ts";
 import { npmAcquisition } from "./acquire-npm.ts";
 import { SourceAcquisitionError, displaySource } from "./errors.ts";
@@ -69,6 +70,7 @@ export const makeSourceStore = (input: SourceStoreOptions): SourceStore => {
           return yield* archives.acquireArchive(pin, acquisition);
         }),
         ...npmAcquisition(input, storage, archives),
+        ...fileAcquisition(input, storage),
         registerRoot: Effect.fn("SourceSession.registerRoot")(function* (lockfile: string) {
           const path = resolve(lockfile);
           if (registeredRoots.has(path)) return;

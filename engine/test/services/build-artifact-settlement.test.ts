@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { AbsolutePath, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   BuildOrchestrator,
   EventService,
@@ -13,44 +13,35 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue } from "effect";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import * as BuildLayer from "../../src/services/build-orchestrator.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "settlement",
+const plan = makeAppPlanFixture({
+  id: AppId.make("settlement"),
   name: "Settlement",
   slug: "settlement",
-  root: "/tmp/settlement",
-  provider: "test",
+  root: AbsolutePath.make("/tmp/settlement"),
   services: Object.fromEntries(
     ["web", "sibling", "queued"].map((name) => [
       name,
-      {
-        name,
+      makeServicePlanFixture({
+        name: ServiceName.make(name),
         type: "test",
-        provider: "test",
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        extensions: {},
-        metadata: { resolvedAt: "2026-11-14T00:00:00Z", source: "settlement", runtime: 4 },
         ...(name === "queued" ? { provenance: { clonedBy: { feature: "test.clone", from: "web" } } } : {}),
-      },
+      }),
     ]),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-11-14T00:00:00Z", source: "settlement", runtime: 4 },
+  primaryService: undefined,
 });
 const failure = new ProviderInternalError({
   providerId: "test",
@@ -94,7 +85,6 @@ const dependencies = (provider: RuntimeProviderShape, root: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

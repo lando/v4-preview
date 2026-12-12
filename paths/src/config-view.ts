@@ -1,5 +1,5 @@
 import type { ConfigLayer } from "./config-sources.ts";
-import { ROOT_ENV_VARIABLES, rejectedEnvSettingAffects } from "./overlay.ts";
+import { ROOT_ENV_VARIABLES, isWholeValuePath, rejectedEnvSettingAffects } from "./overlay.ts";
 
 export const configRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -20,12 +20,11 @@ export type ColdSetting =
   | { readonly _tag: "ambiguous"; readonly variables: readonly string[] }
   | { readonly _tag: "unreadable"; readonly file: string };
 
-const wholeValue = (path: readonly string[]): boolean =>
-  path.length === 2 && path[0] === "serviceDefaults" && (path[1] === "environment" || path[1] === "labels");
-
 /** An acquisition shares one merge; each reader decides how to handle uncertainty and invalid values. */
-export const coldSettings = (layers: readonly ConfigLayer[]): ((path: readonly string[]) => ColdSetting) => {
-  const merged = mergeGlobalConfigSources(layers);
+export const coldSettings = (
+  layers: readonly ConfigLayer[],
+  merged = mergeGlobalConfigSources(layers),
+): ((path: readonly string[]) => ColdSetting) => {
   const precedence = [...layers].reverse();
   const discoveryRootFixed = layers.some((layer) => layer.layer === "default");
   return (path: readonly string[]): ColdSetting => {
@@ -65,7 +64,7 @@ export const coldSettings = (layers: readonly ConfigLayer[]): ((path: readonly s
         entry = entry[segment];
         if (index === 0 && entry === "" && Object.hasOwn(ROOT_ENV_VARIABLES, segment) && discoveryRootFixed)
           break;
-        if (!configRecord(entry) || wholeValue(path.slice(0, index + 1))) return resolved;
+        if (!configRecord(entry) || isWholeValuePath(path.slice(0, index + 1))) return resolved;
       }
     }
     return resolved;
@@ -101,7 +100,7 @@ export const mergeGlobalConfigSources = (layers: readonly ConfigLayer[]): Merged
         continue;
       const path = [...origin.path, key];
       const previous = result[key];
-      const whole = wholeValue(path.map(String));
+      const whole = isWholeValuePath(path.map(String));
       if (!whole && configRecord(previous) && configRecord(entry)) {
         result[key] = fold(previous, entry, { layer: origin.layer, path });
       } else {

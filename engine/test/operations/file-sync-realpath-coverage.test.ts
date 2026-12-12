@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, FileSyncSessionRef } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { prepareDestroyFileSync } from "../../src/operations/destroy-file-sync.ts";
 import { normalizeFileSyncBundle } from "../../src/operations/file-sync-bundle.ts";
@@ -21,7 +21,7 @@ test("operation coverage and info accept retained session roots and sources thro
     const alias = AbsolutePath.make(join(directory, "legacy"));
     await mkdir(root);
     await symlink(root, alias);
-    const retained: AppPlan = {
+    const retained: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       root,
       services: Object.fromEntries(
@@ -43,7 +43,8 @@ test("operation coverage and info accept retained session roots and sources thro
           source: alias,
         },
       })),
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const original = JSON.stringify(retained.fileSync);
     const calls: string[] = [];
     const harness = makeHarness({

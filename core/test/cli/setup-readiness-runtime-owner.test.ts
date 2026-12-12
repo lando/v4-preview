@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { Effect } from "effect";
-import { makeSetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
+import { makeSetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 import {
   readSetupReadiness,
   setupReadinessPath,

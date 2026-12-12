@@ -9,6 +9,7 @@ import {
   LandofileShape,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -16,15 +17,21 @@ import {
   EventService,
   InteractionService,
   PathsService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ServiceReadiness,
   StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
@@ -45,40 +52,27 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       scope: "app",
       appId: "sql-port",
     });
-    const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "readiness-test", runtime: 4 as const };
-    const planned: AppPlan = {
-      valueModel: 1,
+    const planned: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("sql-port"),
       name: "sql-port",
       slug: "sql-port",
       root: AbsolutePath.make(f.root),
       provider: providerId,
       services: {
-        [service]: {
+        [service]: makeServicePlanFixture({
           name: service,
           type: "php:8.3",
           provider: providerId,
           sqlite: { path: "db.sqlite" },
           artifact: { kind: "ref", ref: "php:8.3" },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata,
-        },
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata,
-    };
+    });
     const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
     const recorded =
-      scenario === "foreign engine" ? { ...planned, engineIdentity: engine("first") } : planned;
+      scenario === "foreign engine"
+        ? appliedPlanRecord({ ...planned, engineIdentity: engine("first") })
+        : appliedPlanRecord(planned);
     const suspended = new ServiceNotFoundError({
       providerId,
       operation: "suspend",
@@ -139,7 +133,6 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: () => Effect.succeed([recorded]),
           readAppliedPlanStrict: () =>
             scenario === "protected receipt" ? Effect.fail(protection) : Effect.succeed(recorded),
@@ -172,6 +165,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         query: () => Effect.succeed([]),
       }),
       Layer.succeed(PathsService, makeLandoPaths()),
+      Layer.succeed(RuntimeCwd, f.root),
       Layer.succeed(StateStore, makeTestStateStore().service),
       Layer.succeed(PrivateFileAccessService, f.deps.privateFileAccess),
     );
@@ -223,7 +217,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       ).pipe(Effect.timeout("2 seconds")),
     );
 
-    expect(result.selected).toEqual({ provider, plan: planned, services: [service] });
+    expect(result.selected).toEqual({ provider, plan: recorded, services: [service] });
     expect(result.waiting).toBeUndefined();
     expect(result.outcome).toMatchObject({ _tag: "Failure", failure: suspended });
   },

@@ -108,7 +108,7 @@ lando scratch --fork --detach
 lando scratch --fork --detach --exclude=coverage/
 ```
 
-Both commands skip `generated/` and paths matching `*.dump`, along with the [default exclusions](./mount-and-share-flags.mdx#control-a-full-fork-copy). The second fork also skips `coverage/`. The file and flag use the same pattern syntax. Lando doesn't open excluded directories.
+Both commands skip `generated/` and paths matching `*.dump`, along with the [default exclusions](./mount-and-share-flags.mdx#control-a-full-fork-copy). The second fork also skips `coverage/`. The file and flag use the same [pattern syntax](#pattern-syntax). Lando doesn't open excluded directories.
 
 Rules can't restore excluded paths. Lando rejects patterns starting with `!` and doesn't read `.gitignore` or `.dockerignore`.
 
@@ -128,6 +128,22 @@ If the file changes while Lando copies your project, the fork fails at `material
 Lando copies `.lando/fork-ignore` into the fork like any other project file. To leave it behind, add `/.lando/fork-ignore` to it.
 
 After copying 1 GiB or more, Lando warns with `LANDO_SCRATCH_FORK_LARGE_COPY` and continues startup. Exclude files the next fork doesn't need.
+
+### Pattern syntax
+
+Where a slash sits decides what a pattern matches against. A pattern with no slash, like `*.log`, matches a file or directory name at any depth. A leading or inner slash, as in `/build` or `build/cache/`, anchors the pattern to the app root. A trailing `/` matches only directories.
+
+Five wildcards are special:
+
+| Wildcard | Matches |
+| --- | --- |
+| `*` | Any run of characters inside one path segment |
+| `**` | Any number of directories, including none, as in `/build/**/out.js` |
+| `?` | One character other than `/` |
+| `[abc]`, `[a-c]` | One character from the set or range. Start the set with `!` or `^` to match any character outside it |
+| `{a,b}` | Either alternative, as in `{debug,error}.log` |
+
+Every other character matches itself, including `(`, `)`, `|`, `@`, `+`, a `!` after the first character, and `\`. A pair of braces without a comma is literal too, so `*(1).txt` excludes `copy(1).txt` and `shard-{1..3}.json` excludes only a file with that exact name.
 
 ## Fork an app whose Landofile imports packages
 
@@ -722,6 +738,31 @@ expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(ru
 `} />
     </Step>
   </Scenario>
+  <Scenario id="fork-matches-wildcards-only" render={false} reason="Parentheses and comma-free braces in a fork-ignore rule or --exclude match themselves, so a Bun glob upgrade cannot change what a rule excludes (#3359)">
+    <Step name="literal-characters">
+      <UseFixture name="fork-project-layers" />
+      <Run runtime="library" displayCode={'lando scratch --fork --detach --exclude=shard-{1..3}.json --format=json'} code={`
+const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "fork-project-layers");
+const files = ["copy(1).txt", "1.txt", "shard-{1..3}.json", "shard-2.json", "a.log"];
+yield* Effect.promise(async () => {
+  await Promise.all(files.map((file) => Bun.write(join(app, file), file)));
+  await Bun.write(join(app, ".lando", "fork-ignore"), "*(1).txt\n+(a).log\n");
+});
+const started = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json", "--exclude=shard-{1..3}.json"]);
+expect(started.exitCode, started.stdout).toBe(0);
+const handle = JSON.parse(started.stdout).result.handle;
+yield* Effect.gen(function* () {
+  const found = yield* Effect.promise(() => Promise.all(files.map((file) => lstat(join(handle.app.root, file)).then(() => true, () => false))));
+  expect(files.filter((_, index) => found[index])).toEqual(["1.txt", "shard-2.json", "a.log"]);
+}).pipe(Effect.ensuring(Effect.gen(function* () {
+  const cleanup = yield* context.runCli(["lando", "scratch:destroy", handle.id, "--yes"]).pipe(Effect.orDie);
+  expect(cleanup.exitCode).toBe(0);
+})));
+`} />
+    </Step>
+  </Scenario>
   <Scenario id="fork-applies-fork-ignore-to-typescript" render={false} reason="Named and unnamed full forks from a TypeScript-only app apply .lando/fork-ignore">
     <Step name="fork-a-typescript-only-app">
       <UseFixture name="fork-project-layers" />
@@ -826,18 +867,18 @@ const app = join(context.testDir, "app");
 const packageName = "lando-guide-linked-dependency";
 const link = join(app, "node_modules", packageName);
 const variant = (name: string) => join(context.testDir, "packages", name);
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
   ),
 });
 const providerLayers = [
   LandoTesting.withService(LandoCore.RuntimeProvider, provider),
   LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
-    capabilities: Effect.succeed(provider.capabilities),
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),

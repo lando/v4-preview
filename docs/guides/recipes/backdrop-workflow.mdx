@@ -25,7 +25,7 @@ The appserver sets `uploadDirs: [files]` to keep PHP out of uploaded files.
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: backdrop`, Apache on port `80`, depends on `database` |
+| `appserver` | `php:8.4`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando bee`, `lando composer`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -50,7 +50,6 @@ The blob overrides `$database` in `settings.php`. If you change the database nam
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"backdrop\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"BACKDROP_SETTINGS\":\\s*\"\\{" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "BACKDROP_SETTINGS[^}]*database\\W{1,6}\\{\\{ services\\.database\\.creds\\.database \\}\\}" } }} />
@@ -304,7 +303,7 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Backdrop recipe](/recipes/backdrop/)
+- [Backdrop recipe](../../../recipes/backdrop/README.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)
 - [Add phpMyAdmin](../services/phpmyadmin.mdx)

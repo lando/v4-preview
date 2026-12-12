@@ -1,6 +1,6 @@
 import { RouteUrlBindingError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EnvironmentValue,
   type ProxyAuthority,
   type RoutePlan,
@@ -28,7 +28,7 @@ export interface PreparedRouteUrls {
   readonly facts: ReadonlyMap<string, RouteFacts>;
 }
 
-export const routeUrlRouterError = (plan: AppPlan, router: RouterServiceShape | undefined) => {
+export const routeUrlRouterError = (plan: AppPlanBase, router: RouterServiceShape | undefined) => {
   const reference = routeUrlConsumers(plan)[0];
   return reference !== undefined && router?.routeAuthorities === undefined
     ? unsupported(reference.service)
@@ -68,11 +68,11 @@ export const authorizedRouteFacts = (
 };
 
 export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBindings")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly routes: readonly RoutePlan[];
   readonly router?: RouterServiceShape | undefined;
   readonly retainedTargets?: ReadonlySet<string>;
-  readonly appliedPlan?: AppPlan | undefined;
+  readonly appliedPlan?: AppPlanBase | undefined;
 }) {
   const targets = [
     ...new Set([
@@ -108,10 +108,10 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   return { [preparedRouteUrls]: true, routes: input.routes, authorities, facts } satisfies PreparedRouteUrls;
 });
 
-export const lowerRouteUrls = (
-  plan: AppPlan,
+export const lowerRouteUrls = <P extends AppPlanBase>(
+  plan: P,
   proof?: PreparedRouteUrls,
-): Result.Result<AppPlan, RouteUrlBindingError> => {
+): Result.Result<P, RouteUrlBindingError> => {
   const references = routeUrlConsumers(plan);
   const first = references[0];
   if (first === undefined) return Result.succeed(plan);

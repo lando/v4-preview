@@ -19,10 +19,6 @@ import { type Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { doctor } from "../../src/cli/commands/doctor.ts";
 import { hostProxyTransportDoctorChecks } from "../../src/cli/commands/doctor-host-proxy.ts";
-import {
-  buildHostProxyAllowlistDoctorCheck,
-  hostProxyAllowlistFreshness,
-} from "../../src/cli/commands/doctor-host-proxy-allowlist.ts";
 import { HostProxyDoctorFileSystem } from "../../src/cli/commands/doctor-host-proxy-filesystem.ts";
 import { DoctorReportSchema, collectDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { independentSection } from "../../src/cli/commands/doctor-sections";
@@ -74,7 +70,6 @@ const tempRoot = async (prefix = "lando-doctor-host-proxy-"): Promise<string> =>
 const buildRegistry = (provider: typeof testProvider) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 
@@ -135,33 +130,6 @@ const listenTcp = (server: Server): Promise<void> =>
   });
 
 describe("meta:doctor host-proxy transport reachability", () => {
-  test("reports stale generated allowlist entries from literal manifest metadata", () => {
-    // Given
-    const commands = {
-      "app:open": { spec: { hostProxyAllowed: true } },
-      "app:info": { spec: { hostProxyAllowed: true } },
-      "app:start": { spec: { hostProxyAllowed: false } },
-    };
-
-    // When
-    const freshness = hostProxyAllowlistFreshness(["app:open", "removed:command"], commands);
-
-    // Then
-    expect(freshness).toEqual({
-      fresh: false,
-      missing: ["app:info"],
-      unexpected: ["removed:command"],
-    });
-    expect(hostProxyAllowlistFreshness(["app:open", "app:info"], commands).fresh).toBe(false);
-    expect(hostProxyAllowlistFreshness(["app:info", "app:open", "app:open"], commands).fresh).toBe(false);
-    expect(buildHostProxyAllowlistDoctorCheck(freshness)).toMatchObject({
-      name: "host-proxy-allowlist",
-      status: "warn",
-      context: { freshness: "stale", missing: ["app:info"], unexpected: ["removed:command"] },
-      solutions: [{ command: "bun run codegen:host-proxy-allowlist" }],
-    });
-  });
-
   test.each(["supported", "outside"] as const)("reports a live Unix-socket worker (%s)", async (kind) => {
     // Given
     const root = await tempRoot("ldhp-");

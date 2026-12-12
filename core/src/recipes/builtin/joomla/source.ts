@@ -9,7 +9,7 @@ export const source = {
   tags: ["joomla", "php", "apache", "mariadb"],
   extends: "lamp",
   config: {
-    services: { appserver: { framework: "joomla", allowOverride: true, uploadDirs: ["images"] } },
+    services: { appserver: { allowOverride: true, uploadDirs: ["images"] } },
     tooling: {
       joomla: {
         service: "appserver",
@@ -19,5 +19,5 @@ export const source = {
       },
     },
   },
-  postInit: [{ type: "message", text: "Run 'lando start' inside the new app directory to bring Joomla up." }],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring Joomla up." }],
 } as const satisfies RecipeSource;

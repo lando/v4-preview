@@ -1,11 +1,12 @@
-import { type ConfigLayer, type ConfigOrigin, rejectedEnvSettingIssue } from "@lando/paths/config-sources";
+import {
+  type ConfigLayer,
+  type ConfigOrigin,
+  configReferenceLocation,
+  rejectedEnvSettingIssue,
+} from "@lando/paths/config-sources";
 import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
-import {
-  type ValidationIssue,
-  formatValidationIssueLine,
-  formatValidationIssuePath,
-} from "@lando/sdk/schema";
+import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
 
 /** An issue for each variable the environment overlay refused, attributed to that variable. */
 export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
@@ -20,13 +21,16 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
   let source: NonNullable<ValidationIssue["source"]>;
   let fix: string;
   switch (layer.layer) {
-    case "config-file":
+    case "config-file": {
+      const definition = configReferenceLocation(layer.tree, path);
       source = { layer: layer.layer, file: layer.file, path };
-      fix =
-        path[0] === "hostEvents"
+      fix = definition
+        ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
+        : path[0] === "hostEvents"
           ? "Edit hostEvents in config.yml directly or use `lando config edit`."
           : `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`;
       break;
+    }
     case "config-drop-in":
       source = { layer: layer.layer, file: layer.file, path };
       fix = `Edit ${layer.file}.`;
@@ -78,23 +82,15 @@ export const globalConfigIssuesError = (
       }),
     ),
   ].sort();
-  const first = issues[0];
   const remediationIssues = issues.filter(
     (issue) =>
       issue.suggestion === undefined ||
       (issue.reason !== "env-conflict" && !Object.hasOwn(ROOT_ENV_VARIABLES, issue.path[0] ?? "")),
   );
-  const firstLine =
-    first === undefined
+  const detail =
+    issues.length === 0
       ? "Invalid value."
-      : formatValidationIssueLine({
-          path: first.path,
-          message: /[.!?]$/.test(first.message) ? first.message : `${first.message}.`,
-          ...(remediationIssues.includes(first) && first.suggestion !== undefined
-            ? { suggestion: first.suggestion }
-            : {}),
-        });
-  const detail = `${firstLine}${issues.length > 1 ? ` (and ${issues.length - 1} more issues)` : ""}`;
+      : `${issues.length} validation ${issues.length === 1 ? "issue" : "issues"}.`;
   const onlyFile = sources.length === 1 && issues.every((issue) => issue.source?.layer === "config-file");
   return new ConfigError({
     path: file,
@@ -117,7 +113,7 @@ export const globalConfigIssuesError = (
               (issue) => issue.source?.layer === "config-file" && issue.path[0] !== "hostEvents",
             )
               ? [
-                  "Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.",
+                  "Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`.",
                 ]
               : []),
           ].join(" "),

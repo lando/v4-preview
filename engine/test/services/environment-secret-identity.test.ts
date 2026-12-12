@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Schema } from "effect";
+import { AbsolutePath, AppId, AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
   APP_PLAN_CACHE_MAGIC,
+  APP_PLAN_CACHE_SCHEMA_VERSION,
   readCachedAppPlan,
   writeCachedAppPlan,
 } from "../../src/cache/app-plan.ts";
@@ -22,40 +23,21 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { CORE_VERSION } from "../../src/version.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-22T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
-  provider: ProviderId.make("test"),
   environment: { TOKEN: { _tag: "SecretRef", reference: "TEST" } },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan = makeExecutableAppPlanFixture({
   id: AppId.make("identity"),
   name: "identity",
   slug: "identity",
   root: AbsolutePath.make("/tmp/identity"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-test("separates active and literal environment bytes in build identities", async () => {
+test("separates active and literal environment bytes in app-step identities only", async () => {
   // Given
   const literal = { ...service, environment: { TOKEN: "${secret:TEST}" } };
   // When
@@ -65,8 +47,8 @@ test("separates active and literal environment bytes in build identities", async
       buildKeyForService(TestRuntimeProvider, literal),
     ]),
   );
-  // Then
-  expect(keys[0]).not.toBe(keys[1]);
+  // Then the image never sees the environment, while app steps run with it.
+  expect(keys[0]).toBe(keys[1]);
   expect(appBuildKeyForStep({ command: ["true"], service, stepId: "app" })).not.toBe(
     appBuildKeyForStep({ command: ["true"], service: literal, stepId: "app" }),
   );
@@ -143,17 +125,25 @@ test("roundtrips bindings through applied state", async () => {
 test("misses an unmarked plan even in the current cache revision", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-unmarked-cache-"));
-  const { valueModel: _marker, ...historical } = plan;
+  const { valueModel: _marker, ...historical } = Schema.encodeSync(AppPlan)(plan);
   try {
-    await Effect.runPromise(
-      writeCachedAppPlan({
-        cacheRoot: root,
-        appName: "historical",
-        appRoot: plan.root,
-        key: "same",
-        plan: historical,
-      }).pipe(Effect.provide(AppCacheService.layer)),
-    );
+    const body = serialize({
+      schemaVersion: Number(APP_PLAN_CACHE_SCHEMA_VERSION),
+      landoVersion: CORE_VERSION,
+      key: "same",
+      versionConstraints: [],
+      shadowHostChecks: [],
+      gitHostChecks: [],
+      generatedAtMs: 1,
+      plan: historical,
+    });
+    const header = Buffer.alloc(APP_PLAN_CACHE_HEADER_BYTES);
+    APP_PLAN_CACHE_MAGIC.copy(header, 0);
+    header.writeBigUInt64BE(APP_PLAN_CACHE_SCHEMA_VERSION, 4);
+    createHash("sha256").update(body).digest().copy(header, 12);
+    const path = appPlanCachePath(root, "historical", plan.root);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, Buffer.concat([header, body]));
     // When
     const loaded = await Effect.runPromise(
       readCachedAppPlan({ cacheRoot: root, appName: "historical", appRoot: plan.root, key: "same" }),

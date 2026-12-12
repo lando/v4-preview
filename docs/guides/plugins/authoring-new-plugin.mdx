@@ -2,27 +2,27 @@
 id: authoring-new-plugin
 provider: test
 platforms: [darwin, linux, win32, wsl]
-timeout: 60000
+timeout: 120000
 tags: [docs, plugins, authoring]
 ---
 
 # Scaffold a plugin
 
-Run `lando meta:plugin:new` to create a plugin checkout. From the directory that
-will contain it, use the example below to create `./demo` with the package name
+Run `lando meta:plugin:new` to create a plugin checkout. From an empty directory,
+use the example below to create the project in place with the package name
 `@acme/lando-plugin-demo` and contribution namespace `acme`. Choose an empty or
 new destination; Lando rejects a non-empty directory and does not overwrite it.
 
 ```sh
-lando meta:plugin:new @acme/lando-plugin-demo ./demo \
+lando meta:plugin:new @acme/lando-plugin-demo . \
   --template bare --cspace acme \
   --description Demo-plugin --no-interactive
 ```
 
 For a non-interactive run, supply every required value as shown above.
 `--no-interactive` does not choose a package name for you. After the command
-succeeds, check `demo/package.json` and `demo/src/index.ts` before adapting the
-plugin. The template is built into the CLI, not read from files on disk.
+succeeds, check `package.json` and `src/index.ts` before adapting the plugin.
+The template is built into the CLI, not read from files on disk.
 
 ## Pick a template
 
@@ -34,19 +34,32 @@ plugin. The template is built into the CLI, not read from files on disk.
 
 | Path | Why it is there |
 | --- | --- |
-| `package.json` | `landoPlugin.api: 4`, `requires["@lando/core"]: "^4.0.0"`, scripts for `meta:plugin:test` / `build` / `link` |
+| `package.json` | `landoPlugin.api: 4`, `requires["@lando/core"]: "^4.0.0"`, scripts for `typecheck` / `meta:plugin:test` / `build` / `link` |
 | `plugin.yaml` | Same manifest, YAML form |
 | `src/config.ts` | Effect Schema options (`enabled` defaults true) |
 | `src/service.ts` | `Greeter` service with a static Effect layer and a traced method |
 | `src/index.ts` | Decoded `PluginManifest`, config, and `definePlugin` wired to the service layer |
 | `test/plugin.test.ts` | Manifest assertions and a greeting executed through Effect |
-| `tsconfig.json`, `README.md` | Strict TypeScript and a one-page README |
+| `tsconfig.json`, `README.md` | Strict TypeScript for source and tests, plus a one-page README |
+| `.gitignore` | Keeps installed `node_modules` and build output out of version control |
+| `vendor/lando-sdk-<digest>.tgz` | The SDK archive pinned by content and kept with your project |
+| `node_modules/` | The SDK, Effect, Bun declarations, and TypeScript the project checks and builds with |
+
+The scaffold writes the authoring kit as ordinary local `node_modules`. Its
+`devDependencies` entry for `@lando/sdk` is a relative `file:` reference to a
+vendored archive. Keep that archive with the project so TypeScript and the generated tests resolve the same SDK that
+Lando itself runs. The dependency versions come from the Lando build that
+scaffolded the project, including the transitive declarations and compiler
+support packages. Those exact development pins also keep a normal package
+manager install on the same versions.
 
 The default destination, if you omit it, is the package basename with a leading `lando-plugin-` stripped to `plugin-`.
 
 ## Adapt the service
 
-You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods. When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` to the module, so the installed copy shares Lando's service tags and schemas; a local install of those two packages is for editor types only, while every other dependency must ship in the plugin's `node_modules`.
+You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods.
+
+When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` so your plugin shares Lando's service tags and schemas. Other runtime dependencies must ship in the plugin's `node_modules`. The scaffold already provides compatible SDK, Effect, Bun, and TypeScript versions for development. Run `lando bun run typecheck` to check source and tests with the local compiler, then `lando meta:plugin:test` and `lando meta:plugin:build` to run the tests and emit declarations. See [Test and build a plugin](./test-and-build-plugin.mdx).
 
 ```ts
 import { Context, Effect, Layer } from "effect";
@@ -150,8 +163,8 @@ declaration, not an application draft. Do not run `apply`, inspect images, resol
 secrets, or acquire filesystem, network, or provider resources to validate.
 
 On success, return a `ServiceFeatureValidationResult` with `handledServiceFields`
-for the fields the feature actually consumes, currently `webroot` and
-`consolePort`. A property with the same name in feature configuration is not a
+for the fields the feature actually consumes: `webroot`, `consolePort`,
+`uploadDirs`, `bucket`, `creds`, or `ini`. A property with the same name in feature configuration is not a
 support declaration. Claim `webroot` only when this feature really uses the root
 for server configuration or supported context; conditional mount-dependent
 features must not claim it when that context is absent.
@@ -244,6 +257,66 @@ declaration index, and a safe field path, never the raw payload. See [Write
 routes as shorthand strings and add
 filters](../proxy/route-shorthand.mdx#choose-a-catalog-services-endpoints) for
 the authoring grammar shared with `.lando.yml`.
+
+## Render a settings file
+
+To let app authors set your service's configuration directives in the Landofile, render a flat map of them into a file and mount that file. `@lando/sdk/settings` does the rendering, and an `inline` mount delivers the result without an image rebuild.
+
+First pick the Landofile key. You have two choices, because a plugin can't register a new top-level service key:
+
+- Claim `ini`, the settings key the SDK defines, when your service reads INI files. Authors write `ini:` as they do on PHP services, and your feature reads it from `ctx.normalizedConfig.ini`. Return `ini` in `handledServiceFields` from `validateEffective`. If no feature on the service claims a non-empty `ini`, Lando refuses the Landofile with `Service <name> sets ini, but its type does not render INI settings.`
+- Use an extension key such as `x-acme-settings` for any other format. Lando keeps `x-*` keys and never interprets them, so `ctx.normalizedConfig["x-acme-settings"]` is `unknown`: decode and validate it in your feature before you render it.
+
+This feature claims `ini` and writes it for a PHP image:
+
+```ts
+import { ServiceFeatureError } from "@lando/sdk/errors";
+import { PortablePath } from "@lando/sdk/schema";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { type SettingsEntries, phpIniDialect, renderSettings } from "@lando/sdk/settings";
+import { Effect } from "effect";
+
+const FEATURE = "acme.php-settings";
+const TARGET = PortablePath.make("/usr/local/etc/php/conf.d/zzz-acme.ini");
+const HEADER = "Written from ini: in the Landofile.\nChange it there, then run lando restart.";
+
+const render = (entries: SettingsEntries): Effect.Effect<string, ServiceFeatureError> => {
+  const rendered = renderSettings(phpIniDialect, { header: HEADER, entries });
+  return rendered._tag === "Rendered"
+    ? Effect.succeed(rendered.text)
+    : Effect.fail(
+        new ServiceFeatureError({
+          feature: FEATURE,
+          message: rendered.issues[0].message,
+          remediation: "Fix the listed ini settings, then run the command again.",
+          issues: rendered.issues.map((issue) => ({ ...issue, path: ["ini", ...issue.path] })),
+        }),
+      );
+};
+
+export const settingsFeature: ServiceFeatureDefinition = {
+  id: FEATURE,
+  priority: 600,
+  validateEffective: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(Effect.as({ handledServiceFields: ["ini" as const] })),
+  apply: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(
+      Effect.map((content) =>
+        ctx.addMount({ type: "inline", target: TARGET, content, mode: 0o444, readOnly: true }),
+      ),
+    ),
+};
+```
+
+`renderSettings(dialect, { header, entries })` validates and renders in one pass. It returns `{ _tag: "Rendered", text }`, or `{ _tag: "Invalid", issues }` with every problem and its path inside the map, never a partial file. Keys come out sorted and the same input always gives the same bytes. Keep `header` constant: it becomes the comment at the top of the file, so an app name or a timestamp there would change the file on every plan.
+
+Render in `validateEffective` as well as `apply`, as above. Lint and planning then report a bad value at `services.<name>.ini.<key>` before anything starts. Prefix each issue path with your key, because issue paths are relative to the service.
+
+`phpIniDialect` writes php.ini syntax: booleans as `On` and `Off`, text quoted so PHP can't read it as a constant, and a list only for `extension` and `zend_extension`. For another `key = value` format, pass your own `SettingsDialect`: it decides how a key and a value are spelled, and `renderSettings` still owns ordering, list expansion, and refusing control characters.
+
+An `inline` mount takes a `target` path, UTF-8 `content` of at most 64 KiB, a `mode` with no write bits (`0o400` to `0o555`), and `readOnly: true`. Lando mounts a private read-only copy of the content, and a content change replaces the service's container on the next `lando restart` without rebuilding its image. Only features can add one. Authored `mounts:` has no inline form.
+
+Lando keeps the content of an inline mount out of events, logs, and command output, and reports its size and digest instead.
 
 ## Renderer plugins
 
@@ -575,6 +648,35 @@ A command without `streamingMode` gets no sink from the CLI and refuses
 `--format=ndjson` with `RendererSelectionError`, naming the formats it does
 support. Any other value fails to load with `PluginDescriptorMismatchError`.
 
+### Run until stopped
+
+Some commands have no natural end. A log follower or a watcher keeps going
+until someone tells it to stop. Read `CommandStop` from `@lando/sdk/services`
+and race the open-ended work against `stop.requested` with `raceJoined` from
+`@lando/sdk/command-result`, then return your normal result:
+
+```ts
+import { raceJoined } from "@lando/sdk/command-result";
+import { CommandStop } from "@lando/sdk/services";
+
+run: Effect.fn("Queue.watch")(function* () {
+  const stop = yield* CommandStop;
+  yield* raceJoined(watchQueue, stop.requested);
+  return { watched: true };
+}),
+```
+
+`raceJoined` waits for `watchQueue` to finish its cleanup before your command
+returns, and fails the command if that cleanup fails. `Effect.raceFirst` would
+drop such a failure, so don't use it here.
+
+An MCP client asks for the stop when it closes stdin, so the call ends with
+your result instead of holding the session open. A Landofile event step that
+runs your command gets the stop of the command that triggered it. At a
+terminal there is no stop: `stop.requested` never completes, and Ctrl+C cancels
+the command, which returns no result. Commands that end on their own can ignore
+`CommandStop`.
+
 ### Warn without failing the command
 
 When a command finishes its work but the user should know about a problem, such
@@ -645,14 +747,75 @@ A few rules keep warnings useful to scripts:
 
 ## Verify
 
-Check your generated service and package before you start replacing the example.
+Check the generated service, the local authoring kit, and the full authoring loop
+before you start replacing the example.
 
 <Guide>
   <Scenario id="scaffold-bare" render>
     <Step name="scaffold">
-      <Run command="lando meta:plugin:new @acme/lando-plugin-demo ./demo --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
-      <Verify file="demo/src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
-      <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"[\\s\\S]*\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"[\\s\\S]*\"typescript\":\\s*\"\\^7\\.0\\.2\"" }} />
+      <Run command="lando meta:plugin:new @acme/lando-plugin-demo . --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
+      <Verify file="src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
+      <Verify file="package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"" }} />
+      <Verify file="package.json" expect={{ regex: "\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"" }} />
+      <Verify file="package.json" expect={{ regex: "\"@lando/sdk\":\\s*\"file:\\./vendor/lando-sdk-[a-f0-9]{64}\\.tgz\"" }} />
+      <Verify file="tsconfig.json" expect={{ regex: "\"types\":\\s*\\[\\s*\"bun\"\\s*\\][\\s\\S]*\"include\":\\s*\\[\\s*\"\\./src/\\*\\*/\\*\\.ts\",\\s*\"\\./test/\\*\\*/\\*\\.ts\"\\s*\\]" }} />
+      <Verify file=".gitignore" expect={{ regex: "node_modules" }} />
+      <Verify file="node_modules/@lando/sdk/package.json" expect={{ regex: "\"name\":\\s*\"@lando/sdk\"" }} />
+    </Step>
+    <Step name="typecheck">
+      <Run command="lando bun run typecheck" />
+    </Step>
+    <Step name="test">
+      <Run command="lando meta:plugin:test --format=json" />
+    </Step>
+    <Step name="build">
+      <Run command="lando meta:plugin:build --format=json" />
+      <Verify file="dist/index.js" expect={{ regex: "export" }} />
+      <Verify file="dist/index.d.ts" expect={{ regex: "export" }} />
+    </Step>
+    <Step name="publish-dry-run">
+      <Run command="lando meta:plugin:publish --dry-run --format=json" />
+    </Step>
+  </Scenario>
+  <Scenario id="command-stop" render={false} reason="A plugin command that runs until stopped returns its result when an MCP client closes stdin">
+    <Step name="stop-on-mcp-eof">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-watch";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: watch-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:watch", summary: "Watch until stopped" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:watch", async () => (await import("./watch.ts")).spec]]);');
+yield* write(join(plugin, "watch.ts"), [
+  'import { raceJoined } from "@lando/sdk/command-result";',
+  'import { CommandStop } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:watch", namespace: "fixture", bootstrap: "app", resultSchema: Schema.Struct({ watched: Schema.Boolean }), run: Effect.fn("Queue.watch")(function* () {',
+  '  const stop = yield* CommandStop;',
+  '  yield* raceJoined(Effect.never, stop.requested);',
+  '  return { watched: true };',
+  '}) };',
+].join("\n"));
+const child = yield* context.startCli("lando mcp --allow fixture:watch", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write([
+  '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}',
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+  '{"jsonrpc":"2.0","id":"watch","method":"tools/call","params":{"name":"fixture:watch","arguments":{}}}',
+  "",
+].join("\n"));
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);
+const frames = result.stdout.trimEnd().split("\n").map((line) => decode(line));
+expect(frames.find((frame) => frame.id === "watch")).toMatchObject({
+  result: { isError: false, structuredContent: { ok: true, command: "fixture:watch", result: { watched: true } } },
+});`} />
     </Step>
   </Scenario>
   <Scenario id="command-warning" render={false} reason="A plugin command's coded and uncoded warnings reach the JSON envelope once each">

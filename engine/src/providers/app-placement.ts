@@ -3,7 +3,7 @@ import { AppPlacementError, AppResolveError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type AppliedAppPlan,
   type ProviderId,
@@ -35,9 +35,11 @@ export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
 ) {
   const root = AbsolutePath.make(yield* canonicalMissingAppRoot(app.root));
   const registry = yield* RuntimeProviderRegistry;
+  // The global root realizes only the global app, so its placement reads no other app's record.
   const discovered = yield* registry.appliedPlansFor(root, {
     ...(providerId === undefined ? {} : { providerId }),
     ...(observe ? { observe: true } : {}),
+    ...(app.kind === "global" ? { appId: AppId.make(app.id) } : {}),
   });
   const plans = discovered.filter(
     (plan) =>
@@ -115,11 +117,11 @@ export const admitRecordedApp = (
   requireOwningEngine(provider, kind, records).pipe(Effect.as(provider));
 
 /** The app kind a plan realizes, for wording a refusal's retirement command. */
-export const planAppKind = (plan: Pick<AppPlan, "extensions">): "scratch" | "user" =>
+export const planAppKind = (plan: Pick<AppPlanBase, "extensions">): "scratch" | "user" =>
   Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user";
 
 export const observedAppPlan = Effect.fn("AppPlacement.observedPlan")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   observe = false,
 ) {
   const placement = yield* resolveAppPlacement(

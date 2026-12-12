@@ -79,12 +79,14 @@ describe("jekyll decomposition", () => {
           description: "Run the Jekyll CLI inside the builder service.",
           cmds: ["bundle exec jekyll"],
           wrapper: true,
+          whenStopped: "park",
         },
         bundle: {
           service: "builder",
           description: "Run Bundler inside the builder service.",
           cmds: ["bundle"],
           wrapper: true,
+          whenStopped: "park",
         },
       },
     });
@@ -135,9 +137,9 @@ describe("jekyll decomposition", () => {
     },
   );
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

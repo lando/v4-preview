@@ -24,7 +24,7 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 
 interface EventSink {
   readonly events: LandoEvent[];
@@ -89,7 +89,6 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
   );
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("lando")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   return Layer.mergeAll(
@@ -234,7 +233,6 @@ describe("meta:setup task tree progress", () => {
       );
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const layer = Layer.mergeAll(

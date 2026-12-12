@@ -2,12 +2,12 @@ import { expect, spyOn, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { ProxyError } from "@lando/sdk/errors";
 import { type AppPlan, GlobalConfig, LandofileShape, PluginManifest, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService, PluginRegistry, RouterService } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService, PluginRegistry, RouterService } from "@lando/sdk/services";
+import { TestRouterService, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
-import { routerBackingServices } from "../../src/global-app/router-admission.ts";
+import { routerBackingServices } from "../../src/global-app/routing.ts";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import * as ServiceCertificates from "../../src/lifecycle/service-certificates.ts";
 import { withGlobalConsumerAdmission } from "../../src/operations/global-consumer-admission.ts";
@@ -87,9 +87,9 @@ const planned = (options: {
     },
   });
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, base.root), TestRuntimeProvider.capabilities),
-    ).pipe(Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(dependencies)))),
+    planWithCapabilities(literalTestLandofile(landofile, base.root), TestRuntimeProvider.capabilities).pipe(
+      Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(dependencies))),
+    ),
   );
 };
 

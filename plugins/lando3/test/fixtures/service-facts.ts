@@ -55,7 +55,7 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
   },
   phpmyadmin: { versions: ["5", "latest"], listener: { port: 80, variable: "APACHE_PORT" }, httpPort: 80 },
   postgres: {
-    versions: ["15", "16", "17", "18"],
+    versions: ["15", "16", "17", "18", "19"],
     listener: { port: 5432, variable: "PGPORT" },
     configTargets: { server: "/etc/lando/postgresql.conf" },
   },

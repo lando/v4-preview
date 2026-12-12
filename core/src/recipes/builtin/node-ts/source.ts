@@ -19,9 +19,8 @@ export const source = {
       },
     },
   },
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Open the generated Landofile to customize its environment expressions before running 'lando start'.",
     },
   ],

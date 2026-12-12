@@ -1,0 +1,63 @@
+{
+  "justification": "Parked services (#3145) widen the output-only `ServiceContainerChange.reason` with `park` and `unpark`, which a provider reports instead of `config` when a container is replaced only to switch between Lando's holder and the service's own process. The field is optional and describes one apply; no store persists it, and a consumer that does not know a reason still reads `action: replaced`, as it does for any reason a newer provider adds.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2dc6843a4788f6394ca054550aba464cdabce1c7e4a5faa6d295082c996d4405",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "command:app:rebuild",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "command:app:restart",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "command:app:start",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "command:app:storage:reset",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "command:meta:global:rebuild",
+          "path": "$.servicesRebuilt.items.container.reason"
+        },
+        {
+          "surface": "command:meta:global:restart",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "command:meta:global:start",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "schema:RebuildAppResult",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "schema:RestartAppResult",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "schema:ServiceContainerChange",
+          "path": "$.reason"
+        },
+        {
+          "surface": "schema:StartAppResult",
+          "path": "$.servicesStarted.items.container.reason"
+        },
+        {
+          "surface": "schema:StartedService",
+          "path": "$.container.reason"
+        },
+        {
+          "surface": "schema:StorageResetAppResult",
+          "path": "$.servicesStarted.items.container.reason"
+        }
+      ]
+    }
+  ]
+}

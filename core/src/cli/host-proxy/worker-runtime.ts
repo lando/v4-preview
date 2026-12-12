@@ -6,7 +6,7 @@ import { hostProxyMountInfoFromPlan } from "@lando/engine/subsystems/host-proxy/
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { detachStdioWrites, isStdioRendererIO } from "@lando/renderer/io";
 import { mapFailures } from "@lando/sdk/command-result";
-import { AppPlan, type AppRef } from "@lando/sdk/schema";
+import { AppPlanBase, type AppRef } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import {
@@ -14,13 +14,13 @@ import {
   type CliInvocationContext,
   processInvocationContext,
 } from "../../runtime/invocation-context";
-import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "../generated/host-proxy-allowlist";
+import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "../built-in-command-meta";
 import { hostProxyChildExecutor, hostProxyChildOpenExecutor } from "./call-spawn";
 import { WorkerInput } from "./worker-config";
 import { watchWorkerDirectory } from "./worker-directory";
 
 export const runHostProxyWorkerProcess = async (
-  context: CliInvocationContext = processInvocationContext(),
+  { coldConfig: _entryConfig, ...context }: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
   const env = { ...context.env };
   ensureHostProxyNoProxy("127.0.0.1", env);
@@ -57,7 +57,7 @@ export const runHostProxyWorkerProcess = async (
             openExecutor: hostProxyChildOpenExecutor(input),
             providerId: input.plan.provider,
             configure: async (body) => {
-              const decoded = Schema.decodeUnknownResult(AppPlan)(body);
+              const decoded = Schema.decodeUnknownResult(AppPlanBase)(body);
               if (
                 decoded._tag === "Failure" ||
                 decoded.success.id !== app.id ||

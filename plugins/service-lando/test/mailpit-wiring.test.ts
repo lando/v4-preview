@@ -3,38 +3,36 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { mailpitServiceType } from "../src/services/mailpit.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
 
 const planEffect = (mailFrom: unknown, php = true, firstOverrides: Record<string, unknown> = {}) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(
-      compileTestLandofile(
-        Schema.decodeUnknownSync(LandofileShape)({
-          name: "mail-demo",
-          services: {
-            mail: { type: "mailpit", ...(mailFrom === undefined ? {} : { mailFrom }) },
-            ...(php
-              ? {
-                  first: {
-                    type: "php:8.3",
-                    via: "cli",
-                    composer: false,
-                    dbClient: false,
-                    ...firstOverrides,
-                  },
-                  second: { type: "php:8.3", via: "cli", composer: false, dbClient: false },
-                }
-              : {}),
-            cache: { type: "redis" },
-          },
-        }),
-      ),
-      TestRuntimeProvider.capabilities,
+  planWithCapabilities(
+    compileTestLandofile(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "mail-demo",
+        services: {
+          mail: { type: "mailpit", ...(mailFrom === undefined ? {} : { mailFrom }) },
+          ...(php
+            ? {
+                first: {
+                  type: "php:8.3",
+                  via: "cli",
+                  composer: false,
+                  dbClient: false,
+                  ...firstOverrides,
+                },
+                second: { type: "php:8.3", via: "cli", composer: false, dbClient: false },
+              }
+            : {}),
+          cache: { type: "redis" },
+        },
+      }),
     ),
+    TestRuntimeProvider.capabilities,
   ).pipe(
     Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
     Effect.provide(PluginRegistryLayer.layer),

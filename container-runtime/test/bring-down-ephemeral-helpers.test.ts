@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AppPlan } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
@@ -15,7 +16,12 @@ import { FakeEngine } from "./support/fake-engine.ts";
 const data = { name: "data", scope: "app", kind: "data" } as const;
 const cache = { name: "cache", scope: "app", kind: "cache" } as const;
 const global = { name: "global", scope: "global", kind: "data" } as const;
-const basePlan = { ...networkPlan, services: {}, stores: [data, cache, global] } satisfies AppPlan;
+const basePlan = makeAppPlanFixture({
+  ...networkPlan,
+  services: {},
+  stores: [data, cache, global],
+  primaryService: networkPlan.primaryService,
+});
 const redactor = {
   redactString: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
   redactPrefix: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),

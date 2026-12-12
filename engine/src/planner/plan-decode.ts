@@ -1,12 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   CurrentExecutableAppPlan,
   type RoutePlan,
   ServicePlan,
   type ValidationIssue,
-  formatValidationIssueLine,
   routeHostnameUrlProblem,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -15,18 +14,18 @@ import { httpsAlternative, httpsRouteCoverageGap } from "./route-coverage.ts";
 
 export const encodeServicePlan = (appRoot: string, name: string, plan: ServicePlan) =>
   Schema.encodeEffect(ServicePlan)(plan).pipe(
-    mapFailures(
-      (cause) =>
-        new LandofileValidationError({
-          message: `Planned service ${name} is invalid: ${cause.message}`,
-          remediation: "Correct the reported plan fields or the plugin that produced them.",
-          file: appRoot,
-          issues: validationIssuesFromCause(cause).map((issue) => ({
-            ...issue,
-            path: ["services", name, ...issue.path],
-          })),
-        }),
-    ),
+    mapFailures((cause) => {
+      const issues = validationIssuesFromCause(cause).map((issue) => ({
+        ...issue,
+        path: ["services", name, ...issue.path],
+      }));
+      return new LandofileValidationError({
+        message: `Planned service ${name} is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
+        remediation: "Correct the reported plan fields or the plugin that produced them.",
+        file: appRoot,
+        issues,
+      });
+    }),
   );
 
 // Coverage is planning policy, not plan shape: applied state written before it must stay readable.
@@ -83,17 +82,14 @@ const planPolicyIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<Valid
 
 const invalidPlan = (appRoot: string, issues: ReadonlyArray<ValidationIssue>) =>
   new LandofileValidationError({
-    message: `Planned AppPlan is invalid: ${issues.map(formatValidationIssueLine).join(", ")}`.replace(
-      /(?<![.?!])$/u,
-      ".",
-    ),
+    message: `Planned AppPlanBase is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
     remediation: "Correct the reported plan fields or the plugin that produced them.",
     file: appRoot,
     issues,
   });
 
 const planSchemaIssues = (plan: unknown, cause: Parameters<typeof validationIssuesFromCause>[0]) =>
-  validationIssuesFromCause(cause, { fallback: "Invalid AppPlan." }).map((issue) => {
+  validationIssuesFromCause(cause, { fallback: "Invalid AppPlanBase." }).map((issue) => {
     if (
       issue.path[0] !== "routes" ||
       typeof issue.path[1] !== "number" ||
@@ -130,7 +126,7 @@ export const decodeAppPlan = (
 
 export const validateAppPlan = (
   appRoot: string,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<void, LandofileValidationError> => {
   const encoded = Schema.encodeUnknownResult(CurrentExecutableAppPlan)(plan);
   const issues = Result.isSuccess(encoded)

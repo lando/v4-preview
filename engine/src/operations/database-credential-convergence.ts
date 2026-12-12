@@ -68,8 +68,10 @@ const resolveTarget = Effect.fn("DatabaseConvergence.resolveTarget")(function* (
   const provider = yield* registry.select(plan).pipe(mapFailures(() => rejected));
   yield* requireOwningEngine(provider, "user", [plan]);
   const desiredPlan = yield* planner
-    .plan(landofile, provider.capabilities, {
+    .plan(landofile, {
       kind: "user",
+      // A Landofile that now plans on another provider than the applied plan is refused.
+      capabilities: { placed: { provider: plan.provider, capabilities: provider.capabilities } },
       ...(identity.dataName === undefined ? {} : { dataName: identity.dataName }),
     })
     .pipe(mapFailures(() => rejected));

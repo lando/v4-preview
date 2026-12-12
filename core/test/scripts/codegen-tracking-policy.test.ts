@@ -23,16 +23,6 @@ const derivedTypeScriptPolicies = [
     trackingPath: "plugins/service-lando/src/services/generated/node-releases.ts",
   },
   {
-    ids: ["command-registry-manifest"],
-    ignoreProbe: "core/src/cli/allowlists/recipe-post-init.ts",
-    trackingPath: "core/src/cli/allowlists/recipe-post-init.ts",
-  },
-  {
-    ids: ["command-registry-manifest"],
-    ignoreProbe: "docs/reference/recipe-post-init.mdx",
-    trackingPath: "docs/reference/recipe-post-init.mdx",
-  },
-  {
     ids: ["service-type-reference"],
     ignoreProbe: "docs/reference/service-types.mdx",
     trackingPath: "docs/reference/service-types.mdx",
@@ -53,14 +43,14 @@ const derivedTypeScriptPolicies = [
     trackingPath: "docs/reference/warning-codes.mdx",
   },
   {
-    ids: ["command-registry-manifest", "setup-plugin-flags"],
-    ignoreProbe: "core/src/cli/generated/command-ids.ts",
+    ids: ["setup-plugin-flags", "bundled-command-descriptors"],
+    ignoreProbe: "core/src/cli/generated/setup-plugin-flags.ts",
     trackingPath: "core/src/cli/generated",
   },
   {
-    ids: ["mcp-allowlist", "host-proxy-allowlist"],
+    ids: ["mcp-allowlist"],
     ignoreProbe: "mcp/src/generated/mcp-allowlist.ts",
-    trackingPath: "core/src/cli/generated",
+    trackingPath: "mcp/src/generated",
   },
   {
     ids: ["provider-images"],

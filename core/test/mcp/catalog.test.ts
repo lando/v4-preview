@@ -13,17 +13,17 @@ import { AbsolutePath, ToolingInputRevision } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { appConfigDescribeSpec } from "../../src/cli/command-specs/app/config/describe.ts";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
-import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild.ts";
-import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps/list.ts";
-import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
+import { appConfigDescribeSpec } from "../../src/cli/command-specs/app-config.ts";
+import { infoSpec, rebuildSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { mcpRegistryFromBuiltIns, mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { defaultIdsOf } from "../../src/cli/commands/meta/mcp-registry.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
-import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const listSpec: LandoCommandSpec = typedListSpec;
 
@@ -65,6 +65,7 @@ describe("deriveToolInputSchema", () => {
     const spec: LandoCommandSpec = appConfigDescribeSpec;
     const input = validateToolInput(spec, {});
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: [{ kind: "command" as const, spec }],
       effective: computeEffectiveAllowlist({ defaults: ["app:config:describe"] }),
     });
@@ -271,6 +272,7 @@ describe("buildCatalog", () => {
     ]);
     // When
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       ...projected,
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:greet"] }),
       options: { tooling: true },
@@ -299,6 +301,7 @@ describe("buildCatalog", () => {
 
   test("emits one sorted tool per effective-allowlist command", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
       effective: computeEffectiveAllowlist({ defaults: ["meta:version", "app:info"] }),
     });
@@ -313,6 +316,7 @@ describe("buildCatalog", () => {
 
   test("marks an explicitly-allowed destructive id as destructive", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: [entry("app:destroy")],
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:destroy"] }),
     });
@@ -354,6 +358,7 @@ describe("buildCatalog", () => {
       },
     ]);
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       ...projected,
       effective: computeEffectiveAllowlist({
         defaults: [],
@@ -372,6 +377,7 @@ describe("buildCatalog", () => {
 
   test("projects tooling entries only when tooling is requested", () => {
     const base = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
       toolingEntries: [{ ...entry("app:php"), kind: "tooling" as const }],
       effective: computeEffectiveAllowlist({ defaults: ["app:info"], allow: ["app:php"] }),
@@ -385,6 +391,7 @@ describe("buildCatalog", () => {
 
   test("filters tooling entries through the effective allowlist", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
       toolingEntries: [{ ...entry("app:php"), kind: "tooling" as const }],
       effective: computeEffectiveAllowlist({ defaults: ["app:info"], allow: ["app:php"], deny: ["app:php"] }),
@@ -397,6 +404,7 @@ describe("buildCatalog", () => {
     const projected = mcpRegistryFromBuiltIns([{ spec: spec("app:config", { summary: "App config" }) }]);
 
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: projected.commandEntries,
       effective: computeEffectiveAllowlist({ defaults: ["app:config:get", "app:config:view"] }),
     });
@@ -426,7 +434,7 @@ describe("buildCatalog", () => {
 
 describe("scratch MCP tools", () => {
   const registry = mcpRegistryFromBuiltIns(
-    builtInCommandEntries.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
+    loadedBuiltIns.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
   );
   const startId = "apps:scratch:start";
   const runId = "apps:scratch:run";
@@ -435,16 +443,22 @@ describe("scratch MCP tools", () => {
 
   test("list remains public by default; start and run require opt-in", () => {
     const catalog = (allow: readonly string[] = []) =>
-      buildCatalog({ ...registry, effective: computeEffectiveAllowlist({ defaults, allow }) }).tools.map(
-        (tool) => tool.toolId,
-      );
+      buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        ...registry,
+        effective: computeEffectiveAllowlist({ defaults, allow }),
+      }).tools.map((tool) => tool.toolId);
     expect(catalog()).toEqual(["apps:scratch:list"]);
     expect(catalog([startId])).toEqual(["apps:scratch:list", startId]);
     expect(catalog([runId])).toEqual(["apps:scratch:list", runId]);
   });
 
   test("opted-in start publishes canonical modes and a nonempty target", () => {
-    const catalog = buildCatalog({ ...registry, effective: optedIn });
+    const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      effective: optedIn,
+    });
     expect(catalog.tools.find((tool) => tool.toolId === startId)?.inputSchema).toMatchObject({
       properties: {
         flags: {

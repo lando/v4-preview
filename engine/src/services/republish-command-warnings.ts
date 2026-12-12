@@ -17,6 +17,7 @@ export const externalWarningEvent = (warning: CommandWarning, timestamp: DateTim
     ...(warning.code === UNCODED_WARNING_CODE ? {} : { code: warning.code }),
     ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
     ...(warning.context === undefined ? {} : { context: warning.context }),
+    ...(warning.issues === undefined ? {} : { issues: warning.issues }),
     timestamp,
   });
 

@@ -1,50 +1,36 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
-import { execDataFrames, execEofFrame, execSignalFrame } from "../src/exec-control.ts";
+import {
+  execDataFrames,
+  execEofFrame,
+  execResizeFrame,
+  execSignalFrame,
+  terminalSizeArgument,
+} from "../src/exec-control.ts";
 import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { execStream as dispatchExecStream } from "../src/podman/exec.ts";
-import { execStream as plainExecStream } from "../src/podman/exec-transport.ts";
-import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
 
 const ctx = { providerId: "docker", remediation: "Reconnect the provider.", env: {} };
 const service = ServiceName.make("web");
 const provider = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "exec-supervision.test.ts",
-  runtime: 4 as const,
-};
-const plan = {
+const plan = makeAppPlanFixture({
   id: AppId.make("exec-supervision"),
   name: "Exec",
   slug: "exec-supervision",
   root: AbsolutePath.make("/tmp/exec-supervision"),
   provider,
   services: {
-    [service]: {
-      name: service,
+    [service]: makeServicePlanFixture({
       type: "node",
       provider,
       artifact: { kind: "ref" as const, ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const target = { app: plan.id, service };
 const helperTarget = { os: "linux", arch: "x64" } as const;
 const helper = {
@@ -112,7 +98,7 @@ const fixture = (mounted = true) => {
   };
 };
 
-test("encodes bounded DATA frames and distinct logical EOF and signal frames", () => {
+test("encodes bounded DATA frames and distinct logical EOF, signal, and resize frames", () => {
   const bytes = Uint8Array.from({ length: 65_537 }, (_, index) => index % 256);
   const frames = [...execDataFrames(bytes)];
   expect(frames.map((frame) => new DataView(frame.buffer).getUint32(1))).toEqual([65_536, 1]);
@@ -122,6 +108,13 @@ test("encodes bounded DATA frames and distinct logical EOF and signal frames", (
   signal.abort("SIGINT");
   expect([...execSignalFrame(signal.signal)]).toEqual([2, 0, 0, 0, 1, 2]);
   expect([...execSignalFrame(undefined)]).toEqual([2, 0, 0, 0, 1, 15]);
+  // RESIZE carries big-endian uint16 columns then rows.
+  expect([...(execResizeFrame({ columns: 121, rows: 43 }) ?? [])]).toEqual([3, 0, 0, 0, 4, 0, 121, 0, 43]);
+  expect(execResizeFrame({ columns: 0, rows: 43 })).toBeUndefined();
+  expect(execResizeFrame({ columns: 121, rows: 65_536 })).toBeUndefined();
+  expect(terminalSizeArgument(undefined)).toBe("80x24");
+  expect(terminalSizeArgument({ columns: 0, rows: 0 })).toBe("80x24");
+  expect(terminalSizeArgument({ columns: 132, rows: 43 })).toBe("132x43");
 });
 
 test("preserves exact output and exit status with no stdin", async () => {
@@ -215,17 +208,39 @@ test("sends byte-exact DATA followed by logical EOF while retaining control atta
   expect(f.input).toEqual([...execDataFrames(payload), execEofFrame()]);
 });
 
-test("a disconnected attach preserves its provider error and confirms the same exec stopped", async () => {
+test("a disconnected attach the engine never accepted preserves its error and proves the exec never ran", async () => {
+  const f = fixture();
+  const failure = new ProviderUnavailableError({ ...ctx, operation: "exec", message: "Disconnected" });
+  const api = {
+    ...f.api,
+    stream: () => Stream.fail(failure),
+  };
+  const result = await Effect.runPromise(
+    Stream.runDrain(supervisedExecStream(plan, target, { command: ["payload"] }, { ...f.options, api })).pipe(
+      Effect.flip,
+    ),
+  );
+  expect(result).toBe(failure);
+  // No response head means the start was never accepted; the single inspection reports no pid.
+  expect(f.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "GET /containers/lando-exec-supervision--web/json",
+    "POST /containers/container/exec",
+    "GET /exec/exec/json",
+  ]);
+});
+
+test("a disconnected attach after an accepted start confirms the executor stopped", async () => {
   const f = fixture();
   const failure = new ProviderUnavailableError({ ...ctx, operation: "exec", message: "Disconnected" });
   const api = {
     ...f.api,
     stream: (request: EngineHttpRequest) => {
+      f.requests.push(request);
       if (request.path === "/exec/control/start") {
-        f.requests.push(request);
         request.onResponseHead?.();
         return Stream.empty;
       }
+      request.onResponseHead?.();
       return Stream.fail(failure);
     },
   };
@@ -238,6 +253,7 @@ test("a disconnected attach preserves its provider error and confirms the same e
   expect(f.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "GET /containers/lando-exec-supervision--web/json",
     "POST /containers/container/exec",
+    "POST /exec/exec/start",
     "POST /containers/container/exec",
     "POST /exec/control/start",
     "GET /exec/control/json",
@@ -245,30 +261,16 @@ test("a disconnected attach preserves its provider error and confirms the same e
   ]);
 });
 
-test("warm supervision uses exactly the plain transport engine request set", async () => {
+test("supervision inspects the container, runs the helper payload, and observes the exit", async () => {
   const supervised = fixture();
-  const plain = fixture();
-  rememberExecUmask(supervised.api, "container", { status: "ok", umask: "0022" });
-  rememberExecUmask(plain.api, "container", { status: "ok", umask: "0022" });
   await Effect.runPromise(
     Effect.scoped(
       Stream.runDrain(dispatchExecStream(plan, target, { command: ["payload"] }, supervised.options)),
     ),
   );
-  await Effect.runPromise(
-    Effect.scoped(
-      Stream.runDrain(plainExecStream(plan, target, { command: ["payload"] }, { api: plain.api, ctx })),
-    ),
-  );
-  const execRequests = (requests: readonly EngineHttpRequest[]) =>
-    requests.map(
-      (request) =>
-        `${request.method} ${request.path.replace("/container/", "/lando-exec-supervision--web/")}`,
-    );
-  expect(execRequests(supervised.requests)).toEqual(execRequests(plain.requests));
-  expect(execRequests(supervised.requests)).toEqual([
+  expect(supervised.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "GET /containers/lando-exec-supervision--web/json",
-    "POST /containers/lando-exec-supervision--web/exec",
+    "POST /containers/container/exec",
     "POST /exec/exec/start",
     "GET /exec/exec/json",
   ]);
@@ -292,10 +294,8 @@ test("refuses exec before dispatch when the observed container no longer matches
   expect(f.requests.map(({ method }) => method)).toEqual(["GET"]);
 });
 
-test.each([true, false])("supervised umask compensation requires no shell (shell=%s)", async (shell) => {
+test("supervised exec leaves umask compensation to the helper without a probe exec", async () => {
   const f = fixture();
-  rememberExecUmask(f.api, "container", { status: "ok", umask: "0000" });
-  rememberContainerHasShell(f.api, "container", shell);
   await Effect.runPromise(
     Effect.scoped(
       Stream.runDrain(
@@ -317,7 +317,7 @@ test.each([true, false])("supervised umask compensation requires no shell (shell
         "exec-run",
         "--nonce",
         expect.stringMatching(/^[a-f0-9]{32}$/u),
-        "--umask",
+        "--umask-if-zero",
         "0022",
         "--",
         "payload",

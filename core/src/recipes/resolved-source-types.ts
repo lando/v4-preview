@@ -2,7 +2,7 @@ import type {
   RecipeConfigLayer,
   RecipeContentDigest,
   RecipeFile,
-  RecipePostInitAction,
+  RecipeMessage,
   RecipeSource,
   RecipeSourceOption,
 } from "@lando/sdk/schema";
@@ -23,11 +23,13 @@ export interface ResolvedRecipeDeclaration<Value> extends RecipeDeclaration<Valu
   readonly evaluation: "declarative" | "typescript";
 }
 
-export type ResolvedAuthoredSource = ResolvedRecipeDeclaration<RecipeSource>;
+export interface ResolvedAuthoredSource extends ResolvedRecipeDeclaration<RecipeSource> {
+  readonly authoredYaml?: { readonly form: "plain-yaml"; readonly content: string };
+}
 
 export interface ResolvedRecipeEntry<Value> extends ResolvedRecipeDeclaration<Value> {
   readonly declaration: ResolvedAuthoredSource;
-  readonly prefix: readonly ["files" | "postInit", number];
+  readonly prefix: readonly ["files" | "messages", number];
 }
 
 export interface ResolvedRecipeSource {
@@ -40,7 +42,7 @@ export interface ResolvedRecipeSource {
     readonly prefix: readonly ["options", string];
   }[];
   readonly files: readonly ResolvedRecipeEntry<RecipeFile>[];
-  readonly postInit: readonly ResolvedRecipeEntry<RecipePostInitAction>[];
+  readonly messages: readonly ResolvedRecipeEntry<RecipeMessage>[];
   readonly configLayers: readonly {
     readonly value: RecipeConfigLayer;
     readonly declaration: ResolvedAuthoredSource;

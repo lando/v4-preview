@@ -73,10 +73,8 @@ try {
   });
   const plan = yield* Effect.gen(function* () {
     const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
-    const registry = yield* LandoCore.RuntimeProviderRegistry;
-    const capabilities = yield* registry.capabilities;
     const planner = yield* LandoCore.AppPlanner;
-    return yield* planner.plan(landofile, capabilities);
+    return yield* planner.plan(landofile);
   }).pipe(Effect.provide(layer));
   const command = plan.services[ServiceName.make("cache")]?.command;
   if (command === undefined) throw new Error("expected planned command for cache");

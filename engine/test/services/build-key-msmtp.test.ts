@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import type { ServicePlan } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { buildKeyForService } from "../../src/services/build-key.ts";
 
 /**
@@ -20,23 +20,10 @@ type MsmtpStep = {
 };
 
 const key = (buildSteps: ReadonlyArray<MsmtpStep>) => {
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "php:8.3",
-    provider: ProviderId.make("test"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-09-18T00:00:00.000Z"),
-      source: "build-key-msmtp.test",
-      runtime: 4,
-    },
     extensions: { "@lando/core/service-features": { buildSteps } },
-  };
+  });
   return Effect.runPromise(buildKeyForService(TestRuntimeProvider, service));
 };
 

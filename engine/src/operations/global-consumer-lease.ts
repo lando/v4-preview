@@ -5,7 +5,7 @@ import {
   type GlobalAutoStartError,
   type ServiceNotReadyError,
 } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Context, Effect, Ref } from "effect";
 import {
@@ -14,7 +14,7 @@ import {
   admitsGlobalConsumers,
   withGlobalActivationPolicyGate,
 } from "../global-app/activation-scope.ts";
-import { globalPolicyIdentity } from "../global-app/mutation.ts";
+import { globalPolicyIdentity } from "../global-app/placement.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 
 type AdmissionCheck = Effect.Effect<void, AppPlacementError | GlobalAutoStartError | ServiceNotReadyError>;
@@ -55,7 +55,7 @@ export const readGlobalConsumerReservations = Effect.fnUntraced(function* (selec
 });
 
 export const withGlobalConsumerReservation = Effect.fnUntraced(function* <A, E, R>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   services: ReadonlyArray<string>,
   body: Effect.Effect<A, E, R>,
   exclusive: ReadonlyArray<string> = [],

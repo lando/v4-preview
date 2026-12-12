@@ -15,9 +15,8 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { Schema } from "effect";
-import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
-import { HelpCatalogResult } from "../core/src/cli/compiled-help.ts";
-import { HelpTargetResult } from "../core/src/cli/help-target.ts";
+import { loadAllBuiltInCommandSpecs } from "../core/src/cli/built-in-command-registry.ts";
+import { HelpCatalogResult, HelpTargetResult } from "../core/src/cli/help-catalog.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
 import { assertLayerMergeCompleteness } from "../sdk/src/landofile/layer-merge-trie.ts";
 import { assertEditorSchemaNaming } from "../sdk/src/schema/editor-naming.ts";
@@ -91,8 +90,9 @@ type CommandResultSchemaArtifact = {
   readonly schema: unknown;
 };
 
-const generateCommandResultSchemas = (): ReadonlyArray<CommandResultSchemaArtifact> => {
-  const artifacts = builtInCommandEntries.map(({ spec }) => {
+const generateCommandResultSchemas = async (): Promise<ReadonlyArray<CommandResultSchemaArtifact>> => {
+  const loaded = await loadAllBuiltInCommandSpecs();
+  const artifacts = loaded.map(({ spec }) => {
     const commandId = spec.id;
     if (spec.resultSchema === undefined || spec.resultSchema === null) {
       throw new Error(`Command ${commandId} does not declare a resultSchema.`);
@@ -172,7 +172,7 @@ export const buildSchemaSnapshot = async (): Promise<{
     ]),
     EMITTED_FIELD_DESCRIPTION_DEBT,
   );
-  const commandResultSchemas = generateCommandResultSchemas();
+  const commandResultSchemas = await generateCommandResultSchemas();
   const bundledPluginManifests = BUNDLED_PLUGIN_MODULES.map((plugin) => ({
     name: plugin.name,
     manifest: stable(Schema.encodeSync(PluginManifest)(plugin.manifest)),

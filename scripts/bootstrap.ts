@@ -1,30 +1,35 @@
 #!/usr/bin/env bun
 /**
  * `bun run bootstrap`: make a fresh checkout or worktree ready for typecheck, tests, and
- * `cd core && bun run build` with one command. It installs dependencies, runs codegen, builds
- * the SDK, then restores the container helper from the per-user cache keyed by its source digest
+ * `cd core && bun run build` with one command. It checks the running Bun against the pin in
+ * `.bun-version` and the root `engines.bun` floor, installs dependencies, runs codegen (including
+ * the SDK declarations), then restores the container helper from the per-user cache keyed by its source digest
  * (`scripts/container-helper-cache.ts`). A cache miss does not start the multi-minute provider
  * build unless `--build-helper` asks for it; the report names that command instead.
  *
- * Runs before `bun install`, so this file imports only Bun and Node built-ins. Bun keeps the
- * missing `node_modules` it saw at startup, so even after the install step this process cannot
- * load workspace modules; `scripts/bootstrap-container-helper.ts` does that in a child.
+ * Runs before `bun install`, so this file imports only Bun and Node built-ins and the root
+ * manifest. Bun keeps the missing `node_modules` it saw at startup, so even after the install step
+ * this process cannot load workspace modules; `scripts/bootstrap-container-helper.ts` does that in
+ * a child.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import rootPackage from "../package.json";
+import { checkBunVersion } from "./bootstrap-bun-check.ts";
 import type { ContainerHelperRestoreReport } from "./bootstrap-container-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const BUILD_HELPER_FLAG = "--build-helper";
 const HELPER_BUILD_COMMAND = `bun run bootstrap ${BUILD_HELPER_FLAG}`;
 
-type StepStatus = "ok" | "failed" | "skipped";
+type StepStatus = "ok" | "warning" | "failed" | "skipped";
 interface StepReport {
   readonly id: string;
   readonly status: StepStatus;
   readonly seconds?: number;
   readonly log?: string;
+  readonly detail?: string;
 }
 interface HelperReport {
   readonly status: "current" | "restored" | "built" | "missing" | "failed" | "skipped";
@@ -74,8 +79,21 @@ const run = async (id: string, argv: ReadonlyArray<string>): Promise<{ exitCode:
 const steps: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["install", ["install"]],
   ["codegen", ["run", "codegen"]],
-  ["sdk build", ["run", "--filter=@lando/sdk", "build"]],
 ];
+
+/** Compares the running Bun with the pin and the floor without spawning anything. */
+const checkBun = async (): Promise<{ readonly step: StepReport; readonly next?: string }> => {
+  const pin = (await Bun.file(join(REPO_ROOT, ".bun-version")).text()).trim();
+  const check = checkBunVersion(Bun.version, pin, rootPackage.engines.bun);
+  switch (check.status) {
+    case "ok":
+      return { step: { id: "bun", status: "ok", detail: Bun.version } };
+    case "warning":
+      return { step: { id: "bun", status: "warning", detail: check.detail } };
+    case "failed":
+      return { step: { id: "bun", status: "failed", detail: check.detail }, next: check.next };
+  }
+};
 
 const RESTORE_STATUSES = ["current", "restored", "missing", "failed"] as const;
 
@@ -132,7 +150,8 @@ const prepareHelper = async (): Promise<HelperReport> => {
 };
 
 const bootstrap = async (): Promise<BootstrapReport> => {
-  const reports: StepReport[] = [];
+  const bun = await checkBun();
+  const reports: StepReport[] = [bun.step];
   for (const [id, argv] of steps) {
     if (reports.some((step) => step.status === "failed")) {
       reports.push({ id, status: "skipped" });
@@ -145,7 +164,12 @@ const bootstrap = async (): Promise<BootstrapReport> => {
   }
   const failed = reports.find((step) => step.status === "failed");
   if (failed !== undefined)
-    return { ok: false, steps: reports, helper: { status: "skipped" }, next: "bun run bootstrap" };
+    return {
+      ok: false,
+      steps: reports,
+      helper: { status: "skipped" },
+      next: bun.next ?? "bun run bootstrap",
+    };
   const helper = await prepareHelper();
   const ready = helper.status === "current" || helper.status === "restored" || helper.status === "built";
   return { ok: ready, steps: reports, helper, ...(ready ? {} : { next: HELPER_BUILD_COMMAND }) };
@@ -155,7 +179,7 @@ const renderText = (report: BootstrapReport): string => {
   const lines = ["Bootstrap report"];
   for (const step of report.steps)
     lines.push(
-      `  ${step.id.padEnd(16)} ${step.status}${step.seconds === undefined ? "" : ` (${step.seconds}s)`}${step.status === "failed" ? ` log: ${step.log}` : ""}`,
+      `  ${step.id.padEnd(16)} ${step.status}${step.seconds === undefined ? "" : ` (${step.seconds}s)`}${step.detail === undefined ? "" : `: ${step.detail}`}${step.log === undefined ? "" : ` log: ${step.log}`}`,
     );
   const digest =
     report.helper.sourceDigest === undefined ? "" : ` [${report.helper.sourceDigest.slice(0, 12)}]`;
@@ -171,7 +195,7 @@ const renderText = (report: BootstrapReport): string => {
 
 const report = await bootstrap();
 // Keep the logs only when a step failed and they need reading.
-if (!report.steps.some((step) => step.status === "failed") && report.helper.status !== "failed")
+if (!report.steps.some((step) => step.log !== undefined) && report.helper.status !== "failed")
   await rm(logDir, { recursive: true, force: true });
 process.stdout.write(args.has("--json") ? `${JSON.stringify(report)}\n` : renderText(report));
 process.exitCode = report.ok ? 0 : 1;

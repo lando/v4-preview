@@ -16,7 +16,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { databaseCredentialsDoctorChecks } from "../../src/cli/commands/doctor-database-credentials";
@@ -36,27 +36,21 @@ const planFor = async (): Promise<{ plan: AppPlan; root: string }> => {
     source: "test",
     runtime: 4 as const,
   };
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: ServiceName.make("db"),
     type: "mariadb",
     provider: ProviderId.make("docker"),
-    environment: {},
-    mounts: [],
     endpoints: [{ kind: "internal", protocol: "tcp", port: 3306, primary: true }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    extensions: {},
-    metadata,
     connection: {
       family: "mariadb",
       port: PortNumber.make(3306),
       creds: { user: "lando", password: "original", database: "appdb", rootPassword: "rootpass" },
     },
-  };
+  });
   return {
     root,
     plan: {
+      events: {},
       valueModel: 1,
       id: AppId.make("creds-demo"),
       name: "creds-demo",

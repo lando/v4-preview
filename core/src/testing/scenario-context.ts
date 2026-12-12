@@ -1,11 +1,11 @@
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import { createStandaloneRedactor } from "@lando/redaction/service";
+import { isPathWithin } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   annotateFailureRole,
@@ -39,13 +39,10 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { initSpec } from "../cli/command-specs/apps/init.ts";
-import { splitCommandTokens } from "../cli/command-tokens";
+import { initSpec } from "../cli/command-specs/apps-init.ts";
 import { resolveInitDestination } from "../cli/commands/init-destination";
-import { specOwnerPolicy } from "../cli/flag-claims";
-import { flagDefinitionsByToken } from "../cli/flag-tokens";
-import { formatFlagDefsForCommand } from "../cli/format-flag-metadata";
-import { redactDetails } from "../cli/redact";
+import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
+import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import { makeTestInteractionService } from "./interaction";
@@ -59,6 +56,7 @@ import {
 import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
 import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
+import { sanitizeTranscriptValue } from "./scenario-transcript-sanitizer.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
 
 const repoRoot = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
@@ -344,8 +342,6 @@ const fixtureIoError = (path: string, message: string): FileIoError =>
     remediation: `Ensure \`${path}\` exists and is readable/writable by this user, then re-run the command.`,
   });
 
-const TIMESTAMP_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z\b|\b\d{10,13}\b/g;
-
 const stable = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(stable);
   if (value === null || typeof value !== "object") return value;
@@ -354,28 +350,6 @@ const stable = (value: unknown): unknown => {
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, child]) => [key, stable(child)]),
   );
-};
-
-const sanitizeTranscriptValue = (value: unknown, testDir: string): unknown => {
-  const redacted = redactDetails(value, createStandaloneRedactor("secrets", { sourceEnv: {} }));
-  const sanitize = (input: unknown, key?: string): unknown => {
-    if (typeof input === "string") {
-      const withPath = input.split(testDir).join("<testDir>");
-      const lowerKey = key?.toLowerCase() ?? "";
-      return lowerKey === "stderr" || lowerKey.includes("stdout")
-        ? withPath.replace(TIMESTAMP_PATTERN, "<timestamp>")
-        : withPath;
-    }
-    if (Array.isArray(input)) return input.map((child) => sanitize(child, key));
-    if (input === null || typeof input !== "object") return input;
-    return Object.fromEntries(
-      Object.entries(input as Record<string, unknown>).map(([childKey, child]) => [
-        childKey,
-        sanitize(child, childKey),
-      ]),
-    );
-  };
-  return sanitize(redacted);
 };
 
 const persistTranscript = Effect.fnUntraced(function* (
@@ -911,8 +885,7 @@ const makeScenarioContext = (
   const getWorkingDirectory = () => workingDirectory;
   // A scenario never leaves its own workspace, whatever path a command names.
   const setWorkingDirectory = (path: string) => {
-    const scoped = relative(testDir, path);
-    if (scoped.startsWith("..") || isAbsolute(scoped)) {
+    if (!isPathWithin(testDir, path)) {
       throw new Error(`Scenario working directory ${path} is outside the scenario workspace ${testDir}.`);
     }
     workingDirectory = path;

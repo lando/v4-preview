@@ -6,7 +6,7 @@ import * as VerifiedDownloader from "@lando/http-client/downloader";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { NoProviderInstalledError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, GlobalConfig, ProviderId, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -19,39 +19,29 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import * as PluginRegistryLayer from "../../src/plugins/registry";
 import * as RuntimeProviderRegistryLayer from "../../src/providers/registry";
 import { GlobalConfigSources } from "../../src/services/config.ts";
 
-const appPlan: AppPlan = {
-  id: AppId.make("myapp"),
-  name: "My App",
-  slug: "myapp",
+const appPlan: AppPlan = makeAppPlanFixture({
   root: AbsolutePath.make("/srv/apps/myapp"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-    source: "runtime-provider-registry.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
-const dockerAppPlan: AppPlan = {
+const dockerAppPlan: AppPlan = makeAppPlanFixture({
   ...appPlan,
   provider: ProviderId.make("docker"),
-};
+  primaryService: appPlan.primaryService,
+});
 
 const registryLayer = (
   defaultProviderId: "lando" | "docker" | "missing",
@@ -86,7 +76,10 @@ const registryLayer = (
       Layer.succeed(GlobalConfigSources, { env: { ...process.env }, sources: { user: false, env: true } }),
     ),
     Layer.provideMerge(
-      Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+      Layer.succeed(
+        AppPlanSanitizer,
+        AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+      ),
     ),
     Layer.provideMerge(
       Layer.succeed(
@@ -249,10 +242,10 @@ describe("RuntimeProviderRegistryLayer.layer", () => {
     }
   });
 
-  test("returns the active provider capabilities", async () => {
-    const capabilities = await runWithRegistry(
+  test("selects the active provider with its capabilities", async () => {
+    const { capabilities } = await runWithRegistry(
       "lando",
-      Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.capabilities),
+      Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select()),
     );
 
     expect(capabilities.serviceExec).toBe(true);

@@ -1,131 +1,213 @@
-import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { yamlScalarText } from "@lando/sdk/yaml";
+import { type YamlDocument, yamlLine } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
+import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
+import { editFlowList } from "./yaml-flow-edit";
+import { fragment, itemFragment } from "./yaml-fragment";
 import {
-  type UnsupportedEdit,
+  type FlowListTarget,
+  type LocatedEntry,
+  explicitRefusal,
+  listAppendSite,
   locateYamlEdit,
-  scanYamlLines,
-  subtreeHasAnchor,
-  unsupported,
+  nextLineComment,
 } from "./yaml-locate";
 
-export type YamlEdit = {
-  readonly source: string;
+export interface YamlEdit {
   readonly path: ValidationIssuePath;
   readonly next: unknown;
-} & ({ readonly operation: "set" | "unset" } | { readonly operation: "append"; readonly value: string });
+  /** Only when the caller projected the logical edit with its anchor bindings intact. */
+  readonly definition?: boolean;
+  /** `append` writes the last entry of the list at `path` in `next` after the list's existing entries. */
+  readonly operation: "set" | "unset" | "append";
+}
 
-const fragment = (key: string, value: unknown, indent: number, ending: string) => {
-  const emitted = emitLandofileYamlEither({ [key]: value });
-  if (Result.isFailure(emitted)) return unsupported(emitted.failure.message);
-  return Result.succeed(
-    emitted.success
-      .trimEnd()
-      .split("\n")
-      .map((line) => " ".repeat(indent) + line)
-      .join(ending),
-  );
-};
-
-export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, UnsupportedEdit> => {
-  const scanned = scanYamlLines(input.source);
-  if (Result.isFailure(scanned)) return Result.fail(scanned.failure);
+export const spliceYamlEdit = (
+  doc: YamlDocument,
+  input: YamlEdit,
+): Result.Result<string, UnsupportedEdit> => {
   const segments = input.path;
-  const located = locateYamlEdit(scanned.success, segments);
+  const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
+  const located = locateYamlEdit(doc, segments, input.operation, input.definition);
   if (Result.isFailure(located)) return Result.fail(located.failure);
-  const { entry, parent, remaining, entries, indent, emptyFlowParent } = located.success;
-  const ending = input.source.match(/\r\n|\n|\r/)?.[0] ?? "\n";
+  const { text: source } = doc;
+  const firstLine = yamlLine(doc, 0);
+  const ending = source.slice(firstLine.contentEnd, firstLine.end) || "\n";
   const splice = (start: number, end: number, text: string) => {
-    const next = input.source.slice(0, start) + text + input.source.slice(end);
+    const next = source.slice(0, start) + text + source.slice(end);
     return Result.succeed(
-      end === input.source.length && input.source !== "" && !/[\r\n]$/.test(input.source)
-        ? next.replace(/(?:\r\n|\r|\n)$/, "")
-        : next,
+      end === source.length && source !== "" && !source.endsWith("\n") ? next.replace(/\r?\n$/, "") : next,
     );
   };
   const insertLine = (offset: number, text: string) => {
-    const lead = offset > 0 && !/[\r\n]$/.test(input.source.slice(0, offset)) ? ending : "";
-    const tail =
-      offset < input.source.length || /[\r\n]$/.test(input.source) || input.source === "" ? ending : "";
+    const lead = offset > 0 && source[offset - 1] !== "\n" ? ending : "";
+    const tail = offset < source.length || source.endsWith("\n") || source === "" ? ending : "";
     return splice(offset, offset, lead + text + tail);
   };
+  // A key's single-line flow value becomes block children; the key line keeps its comment.
+  const blockUnder = (holder: LocatedEntry, children: string) => {
+    const node = holder.member.value;
+    const start = node.anchor?.valueStart ?? node.start;
+    if (start >= holder.line.end && start > holder.keyEnd) {
+      const line = yamlLine(doc, start);
+      const comment = nextLineComment(doc, holder);
+      const [header = "", ...rest] = children.split(ending);
+      return splice(line.start, line.contentEnd, [header + comment, ...rest].join(ending));
+    }
+    const suffix = source.slice(holder.valueEnd, holder.line.contentEnd);
+    const newline = holder.line.end > holder.line.contentEnd ? ending : "";
+    return splice(
+      node.anchor?.end ?? holder.keyEnd,
+      holder.line.end,
+      `${suffix}${ending}${children}${newline}`,
+    );
+  };
+  const flowChange = (target: FlowListTarget, value: unknown) =>
+    Result.flatMap(editFlowList(doc, target, { ...input, value, ending }), (change) =>
+      "children" in change
+        ? blockUnder(target.holder, change.children)
+        : splice(change.start, change.end, change.text),
+    );
+  if ("flow" in located.success) return flowChange(located.success, getAtPath(input.next, segments));
+  const { entry } = located.success;
   if (entry === undefined) {
-    if (input.operation === "unset") return Result.succeed(input.source);
-    const first = remaining[0];
-    if (typeof first !== "string") return unsupported("Cannot create a list index.");
-    const prefix = segments.slice(0, segments.length - remaining.length + 1);
-    const emitted = fragment(first, getAtPath(input.next, prefix), indent, ending);
-    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
-    if (emptyFlowParent === true && parent !== undefined) {
-      let start = parent.valueStart;
-      while (start > 0 && input.source[start - 1] === " ") start -= 1;
-      const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd).trim();
-      const newline = parent.line.end > parent.line.contentEnd ? ending : "";
-      return splice(
-        start,
-        parent.line.end,
-        `${comment === "" ? "" : ` ${comment}`}${ending}${emitted.success}${newline}`,
-      );
+    if (input.operation === "unset") return Result.succeed(source);
+    const { key, prefix, indent, insert } = located.success;
+    const emitted = fragment(key, getAtPath(input.next, prefix), indent, ending);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
+    if (typeof insert === "number") return insertLine(insert, emitted.success);
+    if ("marker" in insert.member && !insert.member.value.anchor) {
+      const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
+      const comment = source.slice(insert.valueEnd, insert.line.contentEnd);
+      return splice(insert.valueStart, insert.line.contentEnd, [firstLine + comment, ...rest].join(ending));
     }
-    const offset = entries.at(-1)?.regionEnd ?? parent?.line.end ?? input.source.length;
-    return insertLine(offset, emitted.success);
+    return blockUnder(insert, emitted.success);
   }
+  const { soleChildOf: parent, path, followingField } = located.success;
+  const { indent } = entry;
   if (input.operation === "append") {
-    const item = yamlScalarText(input.value);
-    if (entry.value.startsWith("[") && entry.value.endsWith("]")) {
-      const inner = entry.value.slice(1, -1).trimEnd();
-      const hasTrailingComma = inner.endsWith(",");
-      const offset = entry.valueStart + 1 + inner.length - Number(hasTrailingComma);
-      return splice(offset, offset, inner === "" ? item : `, ${item}`);
-    }
-    const firstItem = entry.children.find((line) => line.code.trim() !== "");
-    if (entry.value !== "" || firstItem === undefined || !/^-\s/.test(firstItem.code))
-      return unsupported("Expected a block list or a single-line flow list to append to.");
-    return insertLine(entry.regionEnd, `${" ".repeat(firstItem.indent)}- ${item}`);
+    const list = getAtPath(input.next, segments);
+    if (!Array.isArray(list) || list.length === 0)
+      return unsupported("uncertain-syntax", "Expected a list to append to.", segments);
+    const item: unknown = list.at(-1);
+    const node = entry.member.value;
+    if (node.kind === "sequence" && node.style === "flow")
+      return flowChange({ flow: node, holder: entry, index: node.items.length }, item);
+    if (node.kind !== "sequence" || node.style !== "block")
+      return unsupported(
+        "uncertain-syntax",
+        "Expected a block list or a single-line flow list to append to.",
+        segments,
+      );
+    // After the last item and the comments it owns, before comments at the items' column.
+    const site = listAppendSite(doc, node);
+    if (!site) return unsupported("uncertain-syntax", "Expected a list item.", segments);
+    const { marker, offset } = site;
+    const emitted = itemFragment(item, marker.length);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
+    const [first = "", ...rest] = emitted.success;
+    return insertLine(offset, [marker + first, ...rest].join(ending));
   }
-  if (subtreeHasAnchor(entry))
-    return unsupported("An anchor is defined inside the replaced or removed subtree.");
-  const last = segments.at(-1);
+  const node = entry.member.value;
+  if (
+    [...doc.anchors.values()].some(
+      (anchored) =>
+        anchored.start >= node.start &&
+        anchored.start < node.end &&
+        !(input.definition && input.operation === "set" && anchored === node),
+    )
+  )
+    return unsupported(
+      "anchor-in-subtree",
+      "An anchor is defined inside the replaced or removed subtree.",
+      segments,
+    );
+  const last = path.at(-1);
   if (input.operation === "unset") {
-    if (entries.length === 1 && parent !== undefined) {
-      const gap = input.source[parent.valueStart - 1] === ":" ? " " : "";
-      const suffix = input.source.slice(parent.valueEnd, parent.line.end);
+    if (entry.marker !== undefined) {
+      const markerEnd = entry.marker.end;
+      const next = followingField;
+      const markerText = source.slice(entry.line.start, markerEnd);
+      // The marker moves onto the next field. Comments between them move above it at the marker's
+      // column, where they cannot read as the previous item's block-scalar content.
+      if (next !== undefined) {
+        if (next.explicit) return explicitRefusal(segments);
+        const nextStart = next.keySpan.start;
+        return splice(
+          entry.line.start,
+          nextStart,
+          source
+            .slice(entry.deletionEnd, yamlLine(doc, nextStart).start)
+            .replace(/^[ \t]*(?=#)/gm, source.slice(entry.line.start, entry.marker.start)) + markerText,
+        );
+      }
+      const tail = source[entry.deletionEnd - 1] === "\n" ? ending : "";
+      return splice(markerEnd, entry.deletionEnd, `{}${tail}`);
+    }
+    if (parent !== undefined) {
+      const anchor = parent.member.value.anchor;
+      const gap = anchor || source[parent.valueStart - 1] === ":" ? " " : "";
+      const suffix = source.slice(parent.valueEnd, parent.line.end);
       return splice(
-        parent.valueStart,
-        entry.regionEnd,
+        anchor?.end ?? parent.valueStart,
+        entry.deletionEnd,
         `${gap}${typeof last === "number" ? "[]" : "{}"}${suffix.startsWith("#") ? " " : ""}${suffix}`,
       );
     }
-    return splice(entry.line.start, entry.regionEnd, "");
+    return splice(entry.line.start, entry.deletionEnd, "");
   }
-  const value = getAtPath(input.next, segments);
-  if (typeof last === "number" && value !== null && typeof value === "object")
-    return unsupported("Only scalar block-list items can be replaced.");
+  const value = getAtPath(input.next, path);
+  const { anchor } = node;
+  const hasChildren = node.end > entry.line.contentEnd;
+  const suffix = source.slice(entry.valueEnd, entry.line.contentEnd);
+  // Creating children in place of null does not delete the parent's standalone notes.
+  const replacementEnd = path.length < segments.length && !hasChildren ? entry.line.end : entry.deletionEnd;
+  const tail = source[replacementEnd - 1] === "\n" ? ending : "";
+  if (!anchor && typeof last === "number" && value !== null && typeof value === "object") {
+    const emitted = itemFragment(value, entry.valueStart - entry.line.start);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
+    const [first = "", ...rest] = emitted.success;
+    const text = [first + suffix, ...rest].join(ending);
+    return hasChildren
+      ? splice(entry.valueStart, entry.deletionEnd, text + tail)
+      : splice(entry.valueStart, entry.line.contentEnd, text);
+  }
   const emitted = fragment("value", value, 0, ending);
-  if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+  if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
   const rendered = emitted.success.slice("value:".length);
-  const multiline = rendered.includes(ending);
-  const inline = rendered.trimStart();
-  const hasChildren = entry.children.some((line) => line.code.trim() !== "");
-  const gap = input.source[entry.valueStart - 1] === ":" ? " " : "";
-  const commentGap = input.source[entry.valueEnd] === "#" ? " " : "";
-  if (!multiline && !hasChildren) return splice(entry.valueStart, entry.valueEnd, gap + inline + commentGap);
-  const childText = multiline
-    ? rendered
-        .slice(rendered.indexOf(ending) + ending.length)
-        .split(ending)
-        .map((line) => " ".repeat(indent) + line)
-        .join(ending)
-    : "";
-  const suffix = input.source.slice(entry.valueEnd, entry.line.contentEnd);
-  const tail = /[\r\n]$/.test(input.source.slice(0, entry.regionEnd)) ? ending : "";
-  if (!multiline) return splice(entry.valueStart, entry.regionEnd, gap + inline + commentGap + suffix + tail);
-  const comment = suffix.trimStart();
-  return splice(
-    entry.keyEnd,
-    entry.regionEnd,
-    (comment === "" ? "" : ` ${comment}`) + ending + childText + tail,
-  );
+  const lineBreak = rendered.indexOf(ending);
+  const inline = lineBreak === -1 ? rendered.trimStart() : undefined;
+  const gap = source[entry.valueStart - 1] === ":" ? " " : "";
+  const commentGap = source[entry.valueEnd] === "#" ? " " : "";
+  if (inline !== undefined) {
+    if (anchor && node.kind === "scalar" && !("header" in node)) {
+      const space = anchor.valueStart === anchor.end ? " " : "";
+      return splice(anchor.valueStart, node.end, space + inline);
+    }
+    if (!anchor && !hasChildren) return splice(entry.valueStart, entry.valueEnd, gap + inline + commentGap);
+  }
+  let comment = suffix;
+  if (anchor) {
+    const { contentEnd } = yamlLine(doc, anchor.end);
+    const headerValueEnd =
+      anchor.valueStart <= contentEnd
+        ? Math.min(contentEnd, Math.max(anchor.end, entry.valueEnd))
+        : anchor.end;
+    comment = source.slice(headerValueEnd, contentEnd);
+  } else if (inline === undefined && suffix.startsWith("#")) {
+    comment = source.slice(entry.keyEnd, entry.line.contentEnd);
+  }
+  const later = nextLineComment(doc, entry).trimStart();
+  const retained = later ? ending + " ".repeat(indent + 2) + later : "";
+  if (inline !== undefined) {
+    const replacement = (anchor ? " " : gap) + inline + (anchor ? "" : commentGap);
+    return splice(anchor?.end ?? entry.valueStart, replacementEnd, replacement + comment + retained + tail);
+  }
+  const children = rendered
+    .slice(lineBreak + ending.length)
+    .split(ending)
+    .map((line) => " ".repeat(indent) + line)
+    .join(ending);
+  return splice(anchor?.end ?? entry.keyEnd, replacementEnd, comment + retained + ending + children + tail);
 };

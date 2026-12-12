@@ -17,7 +17,7 @@ import {
   type ServiceFeatureDefinition,
   type ServiceType,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import {
   ROUTE_HOSTNAME_ENV_EXTENSION_KEY,
@@ -38,19 +38,14 @@ const planMetadata: ServicePlan["metadata"] = {
 };
 
 const planService = (environment: Record<string, string>, extensions: ServicePlan["extensions"] = {}) =>
-  ({
+  makeServicePlanFixture({
     name: WEB,
     type: "node:22",
     provider: ProviderId.make("lando"),
     environment,
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
     metadata: planMetadata,
     extensions,
-  }) satisfies ServicePlan;
+  });
 
 const concreteRoute: RoutePlan = {
   priority: 2,

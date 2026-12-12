@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import { emptyProvenance } from "@lando/landofile/provenance";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { withValueOrigins } from "@lando/sdk/landofile";
-import { CurrentExecutableAppPlan, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer, Result, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  planWithCapabilities,
+} from "@lando/sdk/test";
+import { Effect, Layer, Result } from "effect";
 import { adoptDotenvFiles } from "../../src/planner/dotenv.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
@@ -16,8 +21,7 @@ const root = process.cwd();
 const planIn = (appRoot: string, landofile: Readonly<Record<string, unknown>>) =>
   Effect.gen(function* () {
     const compiled = yield* compileTestLandofile({ name: "dotenv-plan", ...landofile }, appRoot);
-    const planner = yield* AppPlanner;
-    return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
   }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(Registry.layer),
@@ -295,34 +299,19 @@ test("a second plan carries the same merged dotenv content", async () => {
 test("refuses a dotenv file that is a loaded Landofile include fragment", async () => {
   // Given planning provenance that records a local include fragment as a source.
   const appRoot = "/workspace/dotenv-source";
-  const plan = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
-    valueModel: 1,
-    id: "app",
+  const plan = makeExecutableAppPlanFixture({
+    id: AppId.make("app"),
     name: "app",
     slug: "app",
-    root: appRoot,
-    provider: "lando",
+    root: AbsolutePath.make(appRoot),
+    provider: ProviderId.make("lando"),
     services: {
-      web: {
-        name: "web",
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "php:8.3",
-        provider: "lando",
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 },
-        extensions: {},
+        provider: ProviderId.make("lando"),
         dotenv: { file: "config/services.yml", values: { A: "1" } },
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 },
-    extensions: {},
   });
   const provenance = {
     ...emptyProvenance(
@@ -337,7 +326,7 @@ test("refuses a dotenv file that is a loaded Landofile include fragment", async 
         form: "yaml" as const,
         content: "",
         document: {},
-        digest: "sha256:0000",
+        digest: landofileSourceDigest(new Uint8Array()),
       },
     ],
   };

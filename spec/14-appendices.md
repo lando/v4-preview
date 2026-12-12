@@ -22,7 +22,7 @@ This part is reference material, not workflow. Keep it open while reading the ot
 | Exposed port | Endpoint |
 | Traefik middleware | Route filter |
 | Docker labels | Provider metadata |
-| Dockerfile | Sourcefile, or Containerfile in container-specific docs |
+| Dockerfile | Build specification (`ArtifactBuildSpec`) in core plans; `Dockerfile` in Compose authoring and container-provider docs |
 | Mutagen | File-sync engine; use the product name only in `@lando/file-sync-mutagen` docs and §10.6.2 |
 | Mutagen session | File-sync session |
 | Mutagen daemon | File-sync daemon; §10.6.2 alone uses “Mutagen daemon” canonically |
@@ -45,7 +45,7 @@ The implementation must satisfy every item below; binary-shipping criteria remai
 - Canonical namespaced commands and configured top-level aliases both resolve. Global `commandAliases.disabled`/`custom` require no rebuild; app-local custom aliases override built-in, plugin, or global aliases only in that app while canonical ids remain callable.
 - Tooling can wrap a canonical command with `command:` plus surrounding shell steps. Literal and resolved flags/args/raw inputs validate against the target's command declaration (`LandoCommandSpec` for built-ins, `ExecutableCommandSpec` for plugin commands) or raise `CommandInputValidationError`; direct and indirect cycles raise `ToolingCommandCycleError`; effective bootstrap is the reachable maximum and is cached.
 - Tooling defaults to `app:` and may request `topLevelAlias`; plugin namespaces must match id prefixes; all alias collisions fail with remediation.
-- Config translators detect external sources, preview fragments, and write only after validation. `app:cache:refresh` rebuilds app plan, tooling graph, and command index without starting services; dispatch and help run the same rebuild automatically whenever the index is not fresh.
+- Config translators detect external sources, preview fragments, and write only after validation. `app:cache:refresh` rebuilds app plan, tooling graph, and command index without starting services; dispatch and help run the same rebuild automatically whenever the index is not fresh, except for a token that resolves to a built-in, which never rebuilds (§8.7).
 - `lando app config` edits the user Landofile with schema validation; `lando config` edits `<userConfRoot>/config.yml` with schema validation.
 - `lando apps:init --recipe <id>` is deterministic between interactive defaults and `--no-interactive --answers`; every canonical `recipes/` scaffold validates.
 - `includes:` supports local, git, and npm fragments, precedence merge, and `.lando.lock.yml` refs/checksums; warm `app:includes:verify` is offline. Landofile `plugins:` materialize into app-scoped locked stores and are reused offline.

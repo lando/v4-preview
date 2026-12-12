@@ -126,7 +126,7 @@ for (const kind of cases) {
     }
     if (kind === "described-select") {
       expect(result.frame).toContain("Beta preview");
-      expect(result.frame).toMatch(/│\s+b\s+│/);
+      expect(result.frame).toContain("Filter: b 1/2 Esc clears");
     }
     if (["text", "number", "path", "editor", "textarea", "manual-choice"].includes(kind)) {
       expect(result.cursor.visible).toBe(true);

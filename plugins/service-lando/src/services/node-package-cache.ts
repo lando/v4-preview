@@ -47,13 +47,23 @@ const PRELOAD_BODY = String.raw`(() => {
     const usable = (dir, create) => {
       try {
         if (!managed(dir) || path.resolve(dir) !== dir) return false;
-        if (create) fs.mkdirSync(dir, { recursive: true });
-        if (fs.realpathSync(dir) !== dir) return false;
-        for (let at = dir; at.startsWith(ROOT + "/"); at = path.dirname(at)) {
-          const stat = fs.statSync(at);
-          if (!stat.isDirectory() || stat.uid !== uid) return false;
+        let at = ROOT;
+        for (const part of dir.slice(ROOT.length + 1).split("/")) {
+          at += "/" + part;
+          // Check the parent before creating anything below it.
+          let stat = fs.lstatSync(at, { throwIfNoEntry: false });
+          if (!stat && create) {
+            try {
+              fs.mkdirSync(at, 0o700);
+            } catch (error) {
+              if (error.code !== "EEXIST") throw error;
+            }
+            stat = fs.lstatSync(at);
+          }
+          if (!stat?.isDirectory() || stat.uid !== uid) return false;
+          if ((stat.mode & 0o300) !== 0o300 || (stat.mode & 0o022) !== 0) return false;
+          fs.accessSync(at, fs.constants.W_OK | fs.constants.X_OK);
         }
-        fs.accessSync(dir, fs.constants.W_OK);
         return true;
       } catch {
         return false;
@@ -145,17 +155,17 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = nodePackageCachePreloadSource(
   `${PACKAGE_MANAGER_INSTALL_ROOT}/pnpm/`,
 );
 
-const INSTALL_PRELOAD = [
-  'const fs = require("node:fs");',
-  `fs.mkdirSync(${JSON.stringify(PRELOAD_DIR)}, { recursive: true });`,
-  `fs.writeFileSync(${JSON.stringify(NODE_PACKAGE_CACHE_PRELOAD)}, process.argv[1], { mode: 0o644 });`,
-].join(" ");
-
 const nodePackageCacheBuildStep: ServiceBuildStepIntent = {
   id: NODE_PACKAGE_CACHE_STEP_ID,
   phase: "build",
   user: "root",
-  command: ["/usr/local/bin/node", "-e", INSTALL_PRELOAD, NODE_PACKAGE_CACHE_PRELOAD_SOURCE],
+  command: [
+    "sh",
+    "-ec",
+    `install -d -o 0 -g 0 -m 1777 ${NODE_PACKAGE_CACHE_TARGET}; mkdir -p ${PRELOAD_DIR}; printf "%s" "$1" > ${NODE_PACKAGE_CACHE_PRELOAD}; chmod 0644 ${NODE_PACKAGE_CACHE_PRELOAD}`,
+    "install-preload",
+    NODE_PACKAGE_CACHE_PRELOAD_SOURCE,
+  ],
 };
 
 const PRELOAD_OPTION = `--require=${NODE_PACKAGE_CACHE_PRELOAD}`;
@@ -185,7 +195,7 @@ export const nodePackageCacheFeature: ServiceFeatureDefinition = {
     "service-lando.node-package-cache failed to apply",
     (ctx) => {
       const { store, target, readOnly } = NODE_PACKAGE_CACHE;
-      ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
+      ctx.addStorage({ store, target, readOnly }, { owner: "each-writer", seededRoot: true });
       ctx.addEnv("NODE_OPTIONS", withNodePackageCachePreload(ctx.normalizedConfig.environment?.NODE_OPTIONS));
       ctx.addBuildStep(nodePackageCacheBuildStep);
     },

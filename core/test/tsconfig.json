@@ -1,9 +1,4 @@
 {
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "noEmit": true,
-    "rootDir": "../.."
-  },
-  "include": ["./**/*.ts"],
-  "references": [{ "path": ".." }]
+  "extends": "../../tsconfig.test.json",
+  "include": ["./**/*.ts"]
 }

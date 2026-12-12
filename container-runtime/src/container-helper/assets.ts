@@ -12,8 +12,10 @@ import { Effect, Layer } from "effect";
 import {
   CONTAINER_HELPER_COMMANDS,
   CONTAINER_HELPER_FILE,
+  CONTAINER_HELPER_PARK,
   CONTAINER_HELPER_PROFILE_HOOK,
   CONTAINER_HELPER_PROFILE_STUB,
+  CONTAINER_HELPER_SCHEDULER,
   CONTAINER_HELPER_SERVICE_RUN,
   containerHelperCommandEnginePath,
   containerHelperCommandMount,
@@ -190,8 +192,11 @@ const publishContainerHelperCommand = async (helper: ContainerHelperArtifact): P
     await publishContainerHelperEngine(helper, name);
   }
   await publishContainerHelperEngine(helper, CONTAINER_HELPER_FILE);
-  // Only a helper carrying the `service-run` contract publishes this role link.
+  // Only a helper carrying the `service-run`, `schedule-serve`/`schedule-run` and `park` contracts
+  // publishes these role links; an older Lando republishing the shared link never touches them.
   await publishContainerHelperEngine(helper, CONTAINER_HELPER_SERVICE_RUN);
+  await publishContainerHelperEngine(helper, CONTAINER_HELPER_SCHEDULER);
+  await publishContainerHelperEngine(helper, CONTAINER_HELPER_PARK);
   await publishHelperFile(containerHelperProfileStubPath(helper), {
     content: CONTAINER_HELPER_PROFILE_STUB,
     mode: 0o644,

@@ -18,11 +18,11 @@ export const isolatedInitManifest: RecipeManifest = Schema.decodeUnknownSync(Rec
       name: "apiToken",
       type: "secret",
       message: "API token",
-      disposition: { kind: "init-only", sink: { kind: "secretEnv", name: "ISOLATED_API_TOKEN" } },
+      disposition: { kind: "secret-store", field: "services.appserver.environment.TOKEN" },
     },
   ],
-  files: [{ src: "config/isolated.conf", dest: "config/isolated.conf", template: false }],
-  postInit: [{ type: "command", cmd: "app:info", secretEnv: { ISOLATED_API_TOKEN: "apiToken" } }],
+  files: [{ src: "config/isolated.conf", dest: "config/isolated.conf" }],
+  messages: [{ text: "Ready" }],
 });
 
 export const ISOLATED_RECIPE_PRODUCER: RecipeProducer = {

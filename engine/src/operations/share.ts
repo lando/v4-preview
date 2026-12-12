@@ -2,7 +2,7 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type { AppPlanResolutionError, ShareAppError } from "@lando/sdk/app";
 import { type StateStoreError, TunnelProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ShareStopAppResult,
   TunnelSession,
   type TunnelSession as TunnelSessionType,
@@ -14,7 +14,7 @@ import {
   AppPlanner,
   LandofileService,
   type PathsService,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
   type StateStore,
   type TunnelError,
   TunnelService,
@@ -95,21 +95,18 @@ const resolveTunnelService = Effect.fnUntraced(function* (requested?: string) {
 const resolvePlan = Effect.fnUntraced(function* (
   cwd: string | undefined,
   target: ResolvedAppTarget | undefined,
-): Effect.fn.Return<AppPlan, AppPlanResolutionError, ShareServices> {
+): Effect.fn.Return<AppPlanBase, AppPlanResolutionError, ShareServices> {
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  const capabilities = yield* registry.capabilities;
-  return yield* planner.plan(landofile, capabilities);
+  return yield* AppPlanner.use((planner) => planner.plan(landofile));
 });
 
 /**
  * Default share target. A shared-router hostname is only reachable when the
  * router publishes it, so a disabled router shares the app itself instead.
  */
-export const defaultTunnelTarget = (plan: AppPlan): TunnelTargetType => {
+export const defaultTunnelTarget = (plan: AppPlanBase): TunnelTargetType => {
   const routes = routerEnabled(plan) ? plan.routes : [];
   const name = plan.primaryService;
   const primary = Object.values(plan.services).find((service) => service.name === name);
@@ -129,7 +126,7 @@ export const defaultTunnelTarget = (plan: AppPlan): TunnelTargetType => {
 
 const appShareWithPlan = Effect.fnUntraced(function* <E, R>(
   options: ShareOptions,
-  planEffect: Effect.Effect<AppPlan, E, R>,
+  planEffect: Effect.Effect<AppPlanBase, E, R>,
 ): Effect.fn.Return<TunnelSessionType, ShareRuntimeError | E, R | Scope.Scope | StateStore | PathsService> {
   const service = yield* resolveTunnelService(options.provider);
   const plan = yield* planEffect;
@@ -175,7 +172,7 @@ export const appShare = Effect.fn("AppOperation.share")(function* (
 
 const appShareListWithPlan = Effect.fnUntraced(function* <E, R>(
   options: ShareListOptions,
-  planEffect: Effect.Effect<AppPlan, E, R>,
+  planEffect: Effect.Effect<AppPlanBase, E, R>,
 ): Effect.fn.Return<
   ReadonlyArray<TunnelSessionType>,
   ShareListRuntimeError | E,

@@ -6,6 +6,7 @@ import {
   type ServicePlan,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { appMount, plan, runInfo, service, withAppMount } from "./info-storage-fixture.ts";
 
 test("exposes declared storage and full app mount with one selection and inspection", async () => {
@@ -191,7 +192,7 @@ test("omits internal agent and host-proxy mounts from user storage facts", async
     "/usr/local/bin/xdg-open",
     "/usr/local/bin/open",
   ];
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: {
       SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock",
@@ -208,7 +209,7 @@ test("omits internal agent and host-proxy mounts from user storage facts", async
       target: PortablePath.make(target),
       readOnly: true,
     })),
-  };
+  });
   const { row } = await runInfo(
     {
       ...selected,
@@ -238,7 +239,7 @@ test("keeps disabled app mounts absent and unavailable tables distinct from obse
 });
 
 test("does not hide a user mount solely because it shares a host-proxy target", async () => {
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     mounts: [
       {
@@ -249,7 +250,7 @@ test("does not hide a user mount solely because it shares a host-proxy target", 
         realization: "passthrough",
       },
     ],
-  };
+  });
   const { row } = await runInfo(selected, {
     status: "present",
     mounts: [{ type: "bind", source: "/host/tool", target: "/usr/local/bin/lando", readOnly: true }],

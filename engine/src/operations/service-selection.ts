@@ -1,7 +1,8 @@
 import { ServiceNotFoundError } from "@lando/sdk/errors";
-import { type AppPlan, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
+import { type AppPlanBase, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
 import { Effect, Graph } from "effect";
-import { withDependencyEnvironmentJobs } from "../planner/dependency-environments.ts";
+import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
+import { withGeneratedJobs } from "../planner/dependency-environments.ts";
 import { mountedStoreNames } from "./mounted-stores.ts";
 
 const uniqueRequested = (requested: ReadonlyArray<ServiceName>): ReadonlyArray<ServiceName> => [
@@ -13,7 +14,7 @@ const chooseServiceRemediation = (available: ReadonlyArray<string>): string =>
     ? "Add a service to the Landofile, then retry with a defined service name."
     : `Choose one of: ${available.join(", ")}.`;
 
-const unknownService = (plan: AppPlan, service: ServiceName, requested: ReadonlyArray<ServiceName>) =>
+const unknownService = (plan: AppPlanBase, service: ServiceName, requested: ReadonlyArray<ServiceName>) =>
   new ServiceNotFoundError({
     providerId: String(plan.provider),
     operation: "selectServices",
@@ -26,7 +27,7 @@ const unknownService = (plan: AppPlan, service: ServiceName, requested: Readonly
     remediation: chooseServiceRemediation(Object.keys(plan.services)),
   });
 
-const filteredPlan = (plan: AppPlan, orderedNames: ReadonlyArray<string>): AppPlan => {
+const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArray<string>): P => {
   const services = Object.fromEntries(
     orderedNames.flatMap((name) => {
       const service = plan.services[ServiceName.make(name)];
@@ -44,7 +45,7 @@ const filteredPlan = (plan: AppPlan, orderedNames: ReadonlyArray<string>): AppPl
 };
 
 export const validateRequested = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   requested: ReadonlyArray<ServiceName> | undefined,
 ): Effect.Effect<ReadonlyArray<ServiceName>, ServiceNotFoundError> => {
   const unique = uniqueRequested(requested ?? []);
@@ -68,10 +69,10 @@ export const validateRequested = (
   return missing === undefined ? Effect.succeed(unique) : Effect.fail(unknownService(plan, missing, unique));
 };
 
-export const selectInfoPlan = (
-  plan: AppPlan,
+export const selectInfoPlan = <P extends AppPlanBase>(
+  plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
-): Effect.Effect<AppPlan, ServiceNotFoundError> =>
+): Effect.Effect<P, ServiceNotFoundError> =>
   validateRequested(plan, requested).pipe(
     Effect.map((unique) =>
       unique.length === 0
@@ -85,21 +86,31 @@ export const selectInfoPlan = (
     ),
   );
 
-export const selectRestartPlan = (plan: AppPlan, requested: ReadonlyArray<ServiceName> | undefined) =>
+export const selectRestartPlan = <P extends AppPlanBase>(
+  plan: P,
+  requested: ReadonlyArray<ServiceName> | undefined,
+): Effect.Effect<P, ServiceNotFoundError> =>
   validateRequested(plan, requested).pipe(
     Effect.map((names) =>
-      names.length === 0 ? plan : filteredPlan(plan, withDependencyEnvironmentJobs(plan.services, names)),
+      names.length === 0 ? plan : filteredPlan(plan, withGeneratedJobs(plan.services, names)),
     ),
   );
 
-export const selectRebuildPlan = (
-  plan: AppPlan,
+export const selectRebuildPlan = <P extends AppPlanBase>(
+  plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
-): Effect.Effect<AppPlan, ServiceNotFoundError> =>
+): Effect.Effect<P, ServiceNotFoundError> =>
   validateRequested(plan, requested).pipe(Effect.map((unique) => rebuildPlanForServices(plan, unique)));
 
-/** The ordinary rebuild closure, given service names already validated against this plan. */
-export const rebuildPlanForServices = (plan: AppPlan, unique: ReadonlyArray<ServiceName>): AppPlan => {
+/**
+ * The ordinary rebuild closure, given service names already validated against this plan. A parked
+ * service brings its prerequisites but not its companions.
+ */
+export const rebuildPlanForServices = <P extends AppPlanBase>(
+  plan: P,
+  unique: ReadonlyArray<ServiceName>,
+  parked: ReadonlySet<string> = new Set(),
+): P => {
   if (unique.length === 0) return plan;
   const indices = new Map<string, Graph.NodeIndex>();
   const graph = Graph.directed<string, void>((mutable) => {
@@ -128,7 +139,10 @@ export const rebuildPlanForServices = (plan: AppPlan, unique: ReadonlyArray<Serv
     const index = indices.get(name);
     if (index === undefined || closure.has(index)) continue;
     closure.add(index);
-    queue.push(...(companions.get(name) ?? []));
+    if (!parked.has(name)) queue.push(...(companions.get(name) ?? []));
+    // A prepare job runs only for its service, so selecting it brings that service.
+    const prepared = buildPrepareJobConsumer(plan.services[name]);
+    if (prepared !== undefined) queue.push(ServiceName.make(prepared));
     const service = plan.services[name];
     if (service !== undefined) queue.push(...service.dependsOn.map((entry) => entry.service));
   }

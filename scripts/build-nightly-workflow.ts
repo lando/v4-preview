@@ -6,8 +6,8 @@ import {
   containerHelperDownloadStep,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
-import { renderNightlyFailureJob } from "./_nightly-failure-workflow.ts";
 import { serviceListenerMatrixNightlyJob } from "./_service-listener-matrix-nightly.ts";
 import { serviceListenerNightlyJob } from "./_service-listener-nightly.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -66,10 +66,8 @@ ${regenerateDerivedSourcesStep}
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
 
 ${nightlyGuideE2eProviderSetupSteps}
@@ -148,10 +146,8 @@ ${landoRootlessPrereqSteps}
       - name: Build Linux x64 binary
         run: |
           mkdir -p dist/cache/runtime-bundle
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target bun-linux-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
 
       - name: Configure rootless overlay storage
@@ -210,10 +206,6 @@ const distributionCompileLines = CI_PLATFORMS.map(
     `          bun run scripts/build-compiled-binary.ts --target ${platform.bunTarget} --outfile ${distributionBundlePath(platform)} --version "$VERSION" --minify --sourcemap=external`,
 ).join("\n");
 
-const distributionSanitizeLines = CI_PLATFORMS.map(
-  (platform) => `          bun run scripts/sanitize-compiled-binary.ts ${distributionBundlePath(platform)}`,
-).join("\n");
-
 const linuxX64Platform = CI_PLATFORMS.find((platform) => platform.id === "linux-x64");
 if (linuxX64Platform === undefined) throw new Error("CI_PLATFORMS must include linux-x64.");
 const distributionLinuxSmokePath = distributionBundlePath(linuxX64Platform);
@@ -231,16 +223,12 @@ ${regenerateDerivedSourcesStep}
 
 ${containerHelperDownloadStep}
 
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Compile all platform binaries
         run: |
           mkdir -p dist/bundle
           bun install --frozen-lockfile --os="*" --cpu="*"
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 ${distributionCompileLines}
-${distributionSanitizeLines}
           ${distributionLinuxSmokePath} --version
 
       - name: Package distribution bundle
@@ -380,10 +368,8 @@ ${regenerateDerivedSourcesStep}
       - name: Build Linux arm64 binary
         run: |
           mkdir -p dist
-          bun run --filter='@lando/core' build:manifest
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target ${linuxArm64.bunTarget} --outfile ./dist/${linuxArm64.binaryName} --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ./dist/${linuxArm64.binaryName}
           ./dist/${linuxArm64.binaryName} --version
           test "$(uname -m)" = aarch64
 
@@ -526,9 +512,6 @@ ${regenerateDerivedSourcesStep}
 
 ${containerHelperDownloadStep}
 ${gitPrereqSteps}
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build ${platform.id} binary
         shell: bash
         run: |
@@ -536,7 +519,6 @@ ${gitPrereqSteps}
           bun install --frozen-lockfile --os='*' --cpu='*'
           VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
           bun run scripts/build-compiled-binary.ts --target ${platform.bunTarget} --outfile ${binaryPath} --version "$VERSION" --minify --sourcemap=external
-          bun run scripts/sanitize-compiled-binary.ts ${binaryPath}
 
       - name: Run source-store acceptance
         env:
@@ -580,7 +562,12 @@ permissions:
 
 jobs:
 ${jobsYaml}
-${renderNightlyFailureJob(jobsYaml)}
+
+${renderFailureReportJob({
+  needs: [...jobsYaml.matchAll(/^ {2}([\w-]+):$/gm)].flatMap((match) => match.slice(1)),
+  condition: "!cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'",
+  issue: { title: "nightly automation failure", assignee: "AaronFeledy" },
+})}
 `;
 };
 

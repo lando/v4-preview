@@ -1,11 +1,11 @@
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { effectiveReadiness } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { HealthcheckRunnerShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { ServiceReadiness } from "@lando/sdk/services";
 import { Duration, Effect, Fiber, Layer, Ref, Result } from "effect";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
+import { readinessSupervisorBudgetMs } from "./service-readiness-budget.ts";
 import { failReadiness, inspectReadinessRuntime } from "./service-readiness-error.ts";
 import { makeReadinessProgress } from "./service-readiness-progress.ts";
 import { makeServiceSupervision } from "./service-readiness-supervision.ts";
@@ -15,7 +15,7 @@ export { inspectAppliedService, inspectServiceRunning } from "./service-readines
 
 export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(function* (options: {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
   readonly runner?: HealthcheckRunnerShape;
@@ -87,13 +87,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       120_000,
       ...targets.map(({ target }) => {
         const service = target.plan.services[target.service];
-        const check = service === undefined ? undefined : effectiveReadiness(service);
-        return check === undefined
-          ? 0
-          : ((check.startPeriodSeconds ?? 0) +
-              Math.max(1, check.retries) * (check.timeoutSeconds + check.intervalSeconds) +
-              3) *
-              1_000;
+        return service === undefined ? 0 : readinessSupervisorBudgetMs(service);
       }),
     );
     yield* runProbe(

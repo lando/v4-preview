@@ -7,7 +7,7 @@ import {
   FileSyncStopError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan, AppRef, ProviderId } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase, AppRef, AppliedAppPlan, ProviderId } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type EventService,
@@ -32,6 +32,7 @@ import {
   verifyActiveVolumeCoordination,
   withPlanVolumeCoordination,
 } from "../lifecycle/volume-coordination.ts";
+import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
@@ -44,7 +45,7 @@ import {
   teardownResolutionAtRoot,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { landofilePresentAt } from "./landofile-events.ts";
+import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
@@ -117,7 +118,7 @@ const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations |
         result.shutdownObservations,
       );
 
-type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlan };
+type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlanBase };
 
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
 const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
@@ -128,30 +129,35 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const registry = yield* RuntimeProviderRegistry;
   const stateStore = yield* StateStore;
   let superseded: StoppedRealizations | undefined;
-  let validatedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
+  const requestedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
   const placement = yield* resolveAppPlacement(
-    execution.reconcileApp ?? validatedTarget.app,
-    validatedTarget.plan.provider,
+    execution.reconcileApp ?? requestedTarget.app,
+    requestedTarget.plan.provider,
     yield* TeardownProvider,
   );
   const pending =
-    execution.missingRoot === true ? null : (yield* readDiscardableStart(validatedTarget.app)).pending;
+    execution.missingRoot === true ? null : (yield* readDiscardableStart(requestedTarget.app)).pending;
+  // Teardown acts on the record the provider kept: its services, mounts and identity are what is
+  // running. Hooks and the tooling they call come from the current Landofile, never from that
+  // record, so the event target is the caller's desired plan only while it still describes the
+  // applied app; otherwise the applied target replans the Landofile at the root and skips it when
+  // that file names another app, root, or provider.
+  let validatedTarget = requestedTarget;
   if (placement.plan !== undefined && (pending === null || pending.phase === "completed")) {
-    const desired = validatedTarget.plan;
-    // An applied record never carries Landofile events. A target resolved from its Landofile
-    // keeps that Landofile's steps while the record still describes the same app and provider.
-    const events =
-      validatedTarget.landofile !== undefined &&
-      desired.id === placement.plan.id &&
-      desired.provider === placement.plan.provider
-        ? desired.events
-        : undefined;
     validatedTarget = {
-      ...validatedTarget,
-      plan: events === undefined ? placement.plan : { ...placement.plan, events },
+      ...requestedTarget,
+      phase: "applied",
+      plan: placement.plan,
       root: placement.plan.root,
     };
   }
+  const eventTarget =
+    requestedTarget.phase === "applied" ||
+    requestedTarget.plan.id !== validatedTarget.plan.id ||
+    requestedTarget.plan.root !== validatedTarget.plan.root ||
+    requestedTarget.plan.provider !== validatedTarget.plan.provider
+      ? validatedTarget
+      : requestedTarget;
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
@@ -242,21 +248,37 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     ? stopAppWithPlanUnlocked(validatedTarget, {
         ...stopOptions,
         prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
+        eventTarget,
       })
-    : withPlanVolumeCoordination({
-        plan: validatedTarget.plan,
-        additionalPlans: placement.plan === undefined ? [] : [placement.plan],
-        provider,
-        stateStore,
-        body: Effect.fnUntraced(function* () {
-          yield* verifyActiveVolumeCoordination(provider);
-          const preflight = yield* preflightStopApp(
-            validatedTarget,
-            runtimeState,
-            execution.missingRoot === true,
-          );
-          return yield* stopAppWithPlanUnlocked(validatedTarget, { ...stopOptions, prepared: preflight });
-        }),
+    : Effect.gen(function* () {
+        // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
+        // needs it under these locks, so it is taken here in order with the rest. Its skip notice
+        // waits for the preflight, which must refuse an untrusted stop before anything is published.
+        const events = yield* prepareLandofileEventPlan(eventTarget);
+        const eventPlan = events.resolved.plan;
+        return yield* withPlanVolumeCoordination({
+          plan: validatedTarget.plan,
+          additionalPlans: [
+            ...(placement.plan === undefined ? [] : [placement.plan]),
+            ...(planUsesEphemeralSteps(eventPlan.events) ? [eventPlan] : []),
+          ],
+          provider,
+          stateStore,
+          body: Effect.fnUntraced(function* () {
+            yield* verifyActiveVolumeCoordination(provider);
+            const preflight = yield* preflightStopApp(
+              validatedTarget,
+              runtimeState,
+              execution.missingRoot === true,
+            );
+            return yield* stopAppWithPlanUnlocked(validatedTarget, {
+              ...stopOptions,
+              prepared: preflight,
+              eventTarget,
+              events,
+            });
+          }),
+        });
       });
   return { ...stopped, result: withSuperseded(stopped.result, superseded) };
 });
@@ -293,12 +315,12 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   target?: ResolvedAppTarget,
   beforeStop?: Effect.Effect<void, E, EventService>,
 ): Effect.fn.Return<
-  { readonly result: StopAppResult; readonly plan: AppPlan },
+  { readonly result: StopAppResult; readonly plan: AppPlanBase },
   StopAppError | E,
   StopAppServices
 > {
   return yield* target === undefined
-    ? resolveDesiredAppTarget.pipe(
+    ? resolveDesiredAppTarget("available").pipe(
         Effect.flatMap((resolved) =>
           haltResolvedRuntime<E>(resolved, {
             revalidate: false,
@@ -474,7 +496,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
       const landofilePresent = Result.isSuccess(present) ? present.success : true;
       const targetFor = rootExists
         ? appliedStateTarget
-        : (plan: AppPlan) => missingRootAppliedTarget(plan, root);
+        : (plan: AppliedAppPlan) => missingRootAppliedTarget(plan, root);
       const resolution = yield* teardownResolutionAtRoot(root, landofilePresent, targetFor);
       return yield* stopResolution(
         {
@@ -482,7 +504,10 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
           rootExists,
           retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
           options,
-          desired: mode === "cwd" ? resolveDesiredAppTarget : resolveDesiredAppTargetAtRoot(root),
+          desired:
+            mode === "cwd"
+              ? resolveDesiredAppTarget("available")
+              : resolveDesiredAppTargetAtRoot(root, "available"),
           loadDesiredOnAbsent: mode === "cwd",
         },
         resolution,

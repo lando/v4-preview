@@ -1,7 +1,7 @@
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
-import { type FileSyncStatus, SetupResultSchema } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
+import { type FileSyncStatus, SetupResultSchema } from "../core/src/cli/commands/setup/setup-inputs.ts";
 import {
   FAILURE_EVIDENCE_PREFIX,
   FailureEvidenceSchema,

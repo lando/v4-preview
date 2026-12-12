@@ -1,5 +1,5 @@
 import { RedactionService } from "@lando/redaction/service";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { withOutputRegistration } from "../providers/output-policy.ts";
@@ -7,7 +7,7 @@ import { registerProviderOutput } from "../providers/output-redaction.ts";
 
 export const outputRegisteredTestProvider = (
   provider: RuntimeProviderShape,
-  plan?: AppPlan,
+  plan?: AppPlanBase,
 ): RuntimeProviderShape =>
   withOutputRegistration(provider, (target) =>
     registerProviderOutput({

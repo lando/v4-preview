@@ -1,4 +1,9 @@
-import type { BuildScript, BuildScriptStep, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
+import type {
+  ArtifactBuildScript,
+  ArtifactBuildScriptStep,
+  ServiceConfig,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import { serviceAppMount } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution } from "@lando/sdk/services";
 import { Predicate } from "effect";
@@ -10,12 +15,15 @@ import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draf
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
 export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
 
-type NormalizedBuildStep = Exclude<BuildScriptStep, string>;
+type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 
-const normalizeBuildStep = (step: BuildScriptStep): NormalizedBuildStep =>
+const normalizeBuildStep = (step: ArtifactBuildScriptStep): NormalizedBuildStep =>
   typeof step === "string" ? { run: step } : step;
 
-export const normalizeBuildScripts = (value: BuildScript | undefined): ReadonlyArray<NormalizedBuildStep> => {
+/** `build.app` scripts are the `build.artifact` form without `sources`, so both normalize here. */
+export const normalizeBuildScripts = (
+  value: ArtifactBuildScript | undefined,
+): ReadonlyArray<NormalizedBuildStep> => {
   if (value === undefined) return [];
   if (typeof value === "string") return [{ run: value }];
   if ("run" in value) return [value];
@@ -27,16 +35,9 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
   service: ServiceConfig,
 ): S => {
   // Native start_interval comes only from healthcheck (not readiness): Compose
-  // start_interval stays lossless; Lando startIntervalSeconds becomes "<n>s".
+  // start_interval stays lossless; Lando startIntervalSeconds lowers as numeric seconds.
   const healthcheck = service.healthcheck === false ? undefined : service.healthcheck;
-  const startInterval =
-    healthcheck === undefined
-      ? undefined
-      : healthcheck.start_interval !== undefined
-        ? healthcheck.start_interval
-        : healthcheck.startIntervalSeconds === undefined
-          ? undefined
-          : `${healthcheck.startIntervalSeconds}s`;
+  const startInterval = healthcheck?.start_interval ?? healthcheck?.startIntervalSeconds;
   const hasDependencyRestart =
     service.depends_on?.some((dependency) => dependency.restart !== undefined) ?? false;
   const authoredExtensions = Object.entries(service).filter(([key]) => key.startsWith("x-"));
@@ -104,7 +105,7 @@ const serviceFeatureDataTrees = (extensions: ServicePlan["extensions"]): Array<S
     ? trees.map((tree) => {
         const entry = tree as StorageOwnership;
         return entry.owner === "each-writer"
-          ? { target: entry.target, owner: "each-writer" }
+          ? { ...entry }
           : { target: entry.target, owner: "planned-user", seededOwners: [...entry.seededOwners] };
       })
     : [];
@@ -159,6 +160,7 @@ export const toAppFeatureDraft = ({
           return role === "app" ? [] : [intent];
         }
         case "tmpfs":
+        case "inline":
           return [mount];
         case "volume":
           return [];

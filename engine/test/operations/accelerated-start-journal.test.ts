@@ -3,6 +3,7 @@ import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
 import {
   beginOrResumeAcceleratedStart,
@@ -26,10 +27,11 @@ import {
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 test("journal hashes the original persisted entries rather than reconstructing the normalized bundle", async () => {
-  const original: AppPlan = {
+  const original: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     fileSync: acceleratedPlan.fileSync.map(({ engineId, session }) => ({ session, engineId })),
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
   const harness = makeHarness({ plannedApp: original });
   await Effect.runPromise(beginOrResumeAcceleratedStart(original, app).pipe(Effect.provide(harness.layer)));
   const record = await Effect.runPromise(
@@ -49,10 +51,11 @@ test.each(["preparing", "sessions-ready", "apply-intent"] as const)(
       readPendingAcceleratedStart(app).pipe(Effect.provide(harness.layer)),
     );
     if (before === null) throw new Error("Expected historical pending journal");
-    const explicit: AppPlan = {
+    const explicit: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       fileSync: acceleratedPlan.fileSync.map((entry) => ({ ...entry, session: { ...entry.session } })),
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     // When
     const resumed = await Effect.runPromise(
       beginOrResumeAcceleratedStart(explicit, app).pipe(Effect.provide(harness.layer)),
@@ -189,7 +192,7 @@ test("a pending attempt for one root does not block another app with the same ID
     const harness = await Effect.runPromise(recoveryHarness());
     const otherRoot = AbsolutePath.make(other);
     const otherApp = { ...app, root: otherRoot };
-    const otherPlan: AppPlan = {
+    const otherPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       root: otherRoot,
       services: Object.fromEntries(
@@ -207,7 +210,8 @@ test("a pending attempt for one root does not block another app with the same ID
         ...entry,
         session: { ...entry.session, app: otherApp, source: otherRoot },
       })),
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     expect(
       await Effect.runPromise(readPendingAcceleratedStart(otherApp).pipe(Effect.provide(harness.layer))),
     ).toBeNull();

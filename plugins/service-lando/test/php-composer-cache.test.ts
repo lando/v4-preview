@@ -63,7 +63,7 @@ describe.skipIf((php === null && process.env.CI === undefined) || process.platfo
       expect(exitCode).toBe(0);
       expect(env).toMatch(new RegExp(`^${root}/${OWNER}-[0-9a-f]{12}$`));
       expect(server).toBe(env);
-      expect(fs.statSync(env ?? "").isDirectory()).toBe(true);
+      expect(fs.statSync(env ?? "").mode & 0o777).toBe(0o700);
       expect(stderr).toBe("");
     });
 
@@ -96,6 +96,14 @@ describe.skipIf((php === null && process.env.CI === undefined) || process.platfo
       expect(stdout).toBe("(default) (default)");
       expect(stderr).toContain(`Composer cannot use the shared package cache at ${own},`);
       expect(stderr).toContain("lando destroy --purge-caches");
+    });
+
+    test.each([0o600, 0o770, 0o707])("rejects unsafe writer mode %i", (mode) => {
+      const own = composer(root).stdout.split(" ")[0] ?? "";
+      fs.chmodSync(own, mode);
+      const { stdout, stderr } = composer(root);
+      expect(stdout).toBe("(default) (default)");
+      expect(stderr).toContain(`Composer cannot use the shared package cache at ${own},`);
     });
 
     test.skipIf(OWNER === 0)(

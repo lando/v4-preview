@@ -5,14 +5,14 @@ import {
   projectObservedServices,
 } from "@lando/engine/operations/connection-collector";
 import { hostnameCandidates, publishedRouteRules } from "@lando/engine/operations/hostname-route";
-import { type AppPlan, hostnameMatchesRoute, isWildcardHostname } from "@lando/sdk/schema";
+import { type AppPlanBase, hostnameMatchesRoute, isWildcardHostname } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { diagnoseBrowserRoute, diagnoseUnresolvedHostname } from "./open-diagnosis";
 import type { OpenTarget } from "./open-targets";
 
 export const resolveHostnameTarget = Effect.fn("OpenApp.resolveHostname")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   hostname: string,
   provider: RuntimeProviderShape,
 ) {

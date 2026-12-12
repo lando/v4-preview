@@ -1,46 +1,23 @@
 import { expect, test } from "bun:test";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-import { APP_LABEL, APP_ROOT_LABEL } from "../src/labels.ts";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { APP_LABEL, APP_ROOT_LABEL, PARKED_LABEL } from "../src/labels.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { inspect } from "../src/podman/inspect.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "inspect-state", runtime: 4 as const };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
-  type: "node",
-  provider: ProviderId.make("podman"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+const service: ServicePlan = makeServicePlanFixture({ type: "node", provider: ProviderId.make("podman") });
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("inspect-state"),
   name: "inspect-state",
   slug: "inspect-state",
   root: AbsolutePath.make("/tmp/inspect-state"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-test("projects mounts and connections from one container inspect request", async () => {
+test("projects mounts, connections, and stop settings from one container inspect request", async () => {
   const requests: string[] = [];
   const result = await Effect.runPromise(
     inspect(
@@ -55,6 +32,7 @@ test("projects mounts and connections from one container inspect request", async
                 status: 200,
                 body: JSON.stringify({
                   State: { Running: true },
+                  Config: { StopSignal: "2", StopTimeout: 7 },
                   Mounts: [{ Type: "volume", Name: "db", Destination: "/data", RW: true }],
                   NetworkSettings: { Ports: { "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "8080" }] } },
                 }),
@@ -74,6 +52,7 @@ test("projects mounts and connections from one container inspect request", async
     status: "present",
     bindings: [{ port: 80, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8080 }],
   });
+  expect(result.stop).toEqual({ signal: "SIGINT", gracePeriodSeconds: 7 });
 });
 
 test("marks mounts missing only when the container is absent", async () => {
@@ -89,6 +68,7 @@ test("marks mounts missing only when the container is absent", async () => {
   );
   expect(result.status).toBe("absent");
   expect(result.mounts).toEqual({ status: "missing" });
+  expect(result).not.toHaveProperty("stop");
 });
 
 test.each([{}, { State: {} }, { State: { Status: "unrecognized" } }])(
@@ -182,3 +162,32 @@ test.each([true, false])(
     expect(result.labels?.[APP_ROOT_LABEL]).toBe(foreignRoot);
   },
 );
+
+test.each([
+  ["running", { Running: true, Status: "running" }, true],
+  ["exited", { Running: false, Status: "exited", ExitCode: 0 }, false],
+] as const)("reports parked from the creation label only while %s", async (_label, state, parked) => {
+  const result = await Effect.runPromise(
+    inspect(
+      plan,
+      { app: plan.id, service: service.name },
+      {
+        api: {
+          request: () =>
+            Effect.succeed({
+              status: 200,
+              body: JSON.stringify({
+                State: state,
+                Config: {
+                  Labels: { ...containerOwnershipLabels(plan, service.name), [PARKED_LABEL]: "true" },
+                },
+              }),
+            }),
+        },
+        ctx: { providerId: "podman", remediation: "Retry inspect.", env: {} },
+      },
+    ),
+  );
+  expect(result.status).toBe(parked ? "running" : "exited");
+  expect("parked" in result && result.parked === true).toBe(parked);
+});

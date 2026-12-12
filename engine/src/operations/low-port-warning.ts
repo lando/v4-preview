@@ -1,8 +1,8 @@
-import { type AppPlan, type LandoCommandWarning, groupLogicalEndpoints } from "@lando/sdk/schema";
+import { type AppPlanBase, type LandoCommandWarning, groupLogicalEndpoints } from "@lando/sdk/schema";
 
 type LowPortWarning = Extract<LandoCommandWarning, { code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED" }>;
 
-export const selectLowPortWarnings = (plan: AppPlan): readonly LowPortWarning[] =>
+export const selectLowPortWarnings = (plan: AppPlanBase): readonly LowPortWarning[] =>
   Object.values(plan.services).flatMap((service) => {
     const user = service.user;
     if (user === undefined || user.length === 0 || /^(?:root|0+)(?::|$)/u.test(user)) return [];

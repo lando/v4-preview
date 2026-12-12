@@ -3,14 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { CommandAliasConflictError } from "@lando/sdk/errors";
-
-import { CommandRegistrationError } from "../../src/cli/spec/command-base.ts";
-import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
+import { resolveTopLevelAliases } from "../../src/cli/built-in-command-meta.ts";
+import { CommandRegistrationError } from "../../src/cli/spec/command-spec.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const repoRoot = resolve(coreRoot, "..");
 const registryPath = resolve(coreRoot, "src/cli/built-in-command-registry.ts");
-const nativeDispatchPaths = ["src/cli/run.ts", "src/cli/native-only-built-in-adapters.ts"] as const;
 
 type SyntheticRegistration = {
   readonly spec: { readonly id: string; readonly aliases?: ReadonlyArray<string> };
@@ -19,7 +17,6 @@ type SyntheticRegistration = {
 type SyntheticIndex = {
   readonly entries: ReadonlyArray<SyntheticRegistration>;
   readonly byToken: ReadonlyMap<string, SyntheticRegistration>;
-  readonly namespaceHeads: ReadonlySet<string>;
 };
 
 const isRegistryBuilder = (
@@ -32,43 +29,42 @@ const syntheticRegistration = (id: string, aliases: ReadonlyArray<string> = []):
 });
 
 describe("built-in command registry contract", () => {
-  test("one catalog owns canonical executable specs and implementation status", async () => {
+  test("one catalog owns canonical lazy executable specs and pure metadata", async () => {
     // Given: the canonical built-in command registry module on disk.
     const registryFile = Bun.file(registryPath);
 
     // When: the registry module is loaded.
     const exists = await registryFile.exists();
+    const registrySource = readFileSync(registryPath, "utf-8");
 
-    // Then: every canonical command is uniquely owned and its projections agree.
+    // Then: every canonical command is uniquely owned, lazily loaded, and its projections agree.
     expect(exists, "built-in-command-registry.ts must own the canonical command universe").toBe(true);
+    expect(registrySource).not.toMatch(/^\s*import\s+.*["']\.\/command-specs\//m);
     const registry = await import("../../src/cli/built-in-command-registry.ts");
     const entries = registry.builtInCommandEntries;
-    const canonicalIds = entries.map((entry) => entry.spec.id);
+    const canonicalIds = entries.map((entry) => entry.id);
 
     expect(new Set(canonicalIds).size).toBe(canonicalIds.length);
     expect(canonicalIds).toEqual([...canonicalIds].sort((left, right) => left.localeCompare(right)));
     for (const [key, entry] of Object.entries(registry.builtInCommandCatalog)) {
-      expect(key).toBe(entry.spec.id);
-      expect(registry.resolveBuiltInCommand(entry.spec.id)).toBe(entry);
-      expect(Object.keys(entry).sort()).toEqual(["spec", "status"]);
-      for (const alias of resolveTopLevelAliases(entry.spec)) {
-        expect(registry.resolveBuiltInCommand(alias), `${alias} must resolve to ${entry.spec.id}`).toBe(
-          entry,
-        );
+      expect(key).toBe(entry.id);
+      expect(registry.resolveBuiltInCommand(entry.id)).toBe(entry);
+      expect(Object.keys(entry).sort()).toEqual(["id", "load", "meta"]);
+      for (const alias of resolveTopLevelAliases(entry.meta)) {
+        expect(registry.resolveBuiltInCommand(alias), `${alias} must resolve to ${entry.id}`).toBe(entry);
       }
     }
 
-    expect(registry.deferredBuiltInCommandIds).toEqual(["meta:events:follow"]);
-    expect(entries.filter((entry) => entry.status.kind === "deferred").map((entry) => entry.spec.id)).toEqual(
-      [...registry.deferredBuiltInCommandIds],
-    );
+    expect(registry.unavailableBuiltInCommandIds).toEqual(["meta:events:follow"]);
+    expect(entries.filter((entry) => entry.meta.unavailable !== undefined).map((entry) => entry.id)).toEqual([
+      ...registry.unavailableBuiltInCommandIds,
+    ]);
     expect(
-      entries.filter((entry) => entry.status.kind === "embedding-exempt").map((entry) => entry.spec.id),
+      entries.filter((entry) => entry.meta.embeddingExempt !== undefined).map((entry) => entry.id),
     ).toEqual(["apps:init", "meta:setup", "meta:shellenv", "meta:uninstall"]);
-    for (const entry of entries.filter((candidate) => candidate.status.kind === "embedding-exempt")) {
-      if (entry.status.kind !== "embedding-exempt") continue;
-      expect(entry.status.reason.length).toBeGreaterThan(0);
-      expect(entry.status.remediation.length).toBeGreaterThan(0);
+    for (const entry of entries.filter((candidate) => candidate.meta.embeddingExempt !== undefined)) {
+      expect(entry.meta.embeddingExempt?.reason.length).toBeGreaterThan(0);
+      expect(entry.meta.embeddingExempt?.remediation.length).toBeGreaterThan(0);
     }
   });
 
@@ -106,92 +102,46 @@ describe("built-in command registry contract", () => {
     ).toThrow(CommandAliasConflictError);
   });
 
-  test("registry construction derives reserved bare namespace heads from canonical ids and colon aliases", async () => {
-    // Given
-    const registry = await import("../../src/cli/built-in-command-registry.ts");
-    const buildIndex = Reflect.get(registry, "buildBuiltInCommandIndex");
-    const isBuilder = isRegistryBuilder(buildIndex);
-    expect(isBuilder).toBe(true);
-    if (!isBuilder) return;
-
-    // When
-    const index = buildIndex([
-      ["app:one", syntheticRegistration("app:one", ["one", "plugin:one", "--legacy-one"])],
-      ["meta:two", syntheticRegistration("meta:two", ["global:two"])],
-    ]);
-
-    // Then
-    expect([...index.namespaceHeads].sort()).toEqual(["app", "global", "meta", "plugin"]);
-  });
-
-  test("registry namespace routing reserves bare heads without reserving colon-qualified tooling ids", async () => {
-    // Given
-    const registry = await import("../../src/cli/built-in-command-registry.ts");
-
-    // When / Then
-    expect(registry.isReservedNamespaceHead("app")).toBe(true);
-    expect(registry.isReservedNamespaceHead("plugin")).toBe(true);
-    expect(registry.isReservedNamespaceHead("app:quality")).toBe(false);
-  });
-
-  test("help, schema, MCP, and native dispatch project from the registry", () => {
-    // Given: help, schema, MCP allowlist, and compiled-argv consumers of the registry.
+  test("help, schema, MCP, and input parsing project from pure metadata and the lazy registry", () => {
+    // Given: help, schema, MCP allowlist, and command-input consumers.
     const consumers = [
-      "src/cli/compiled-argv.ts",
-      "src/cli/compiled-help.ts",
+      "src/cli/command-input.ts",
+      "src/cli/help-dispatch.ts",
       "../scripts/build-schema-snapshot.ts",
       "../scripts/build-mcp-allowlist.ts",
     ].map((path) => readFileSync(resolve(coreRoot, path), "utf-8"));
 
-    // When: their registry dependencies are inspected.
-    const registryConsumers = consumers.filter((source) => source.includes("built-in-command-registry"));
+    // When: their metadata/registry dependencies are inspected.
+    const catalogConsumers = consumers.filter(
+      (source) => source.includes("built-in-command-meta") || source.includes("built-in-command-registry"),
+    );
 
-    // Then: all projections use the registry and dispatch resolves an entry before topic adapters.
-    expect(registryConsumers).toHaveLength(consumers.length);
+    // Then: all projections use the single metadata/registry source without legacy OCLIF shims.
+    expect(catalogConsumers).toHaveLength(consumers.length);
     expect(consumers.every((source) => !source.includes("oclif/compiled-commands"))).toBe(true);
   });
 
-  test("native execution dispatches resolved catalog entries by status", () => {
+  test("native execution dispatches resolved catalog entries declaratively without hardcoded command switches", () => {
     // Given: only the executable runCompiledCli body, excluding imports.
     const source = readFileSync(resolve(coreRoot, "src/cli/run.ts"), "utf-8");
     const functionStart = source.indexOf("const runCompiledCli =");
     const functionEnd = source.indexOf("\n};", functionStart);
     const body = source.slice(functionStart, functionEnd);
 
-    // When: the status gates and catalog execution call sites are located.
-    const deferredGate = body.indexOf('entry.status.kind === "deferred"');
-    const exemptAdapter = body.indexOf("runNativeOnlyBuiltIn(entry, tokens, signal, context)");
-    const catalogExecution = body.indexOf("runBuiltInCommand(entry, tokens, signal, hostProxy, context)");
+    // When: the unavailable gate and catalog execution call site are located.
+    const unavailableGate = body.indexOf("entry.meta.unavailable !== undefined");
+    const catalogExecution = body.indexOf("runBuiltInCommand(entry, tokens, {");
 
-    // Then: deferred entries fail before explicit exemptions and implemented entries run directly.
+    // Then: unavailable entries fail before execution and implemented entries dispatch via one entry point.
     expect(functionStart).toBeGreaterThanOrEqual(0);
     expect(functionEnd).toBeGreaterThan(functionStart);
-    expect(deferredGate).toBeGreaterThanOrEqual(0);
-    expect(exemptAdapter).toBeGreaterThan(deferredGate);
-    expect(catalogExecution).toBeGreaterThan(exemptAdapter);
+    expect(unavailableGate).toBeGreaterThanOrEqual(0);
+    expect(catalogExecution).toBeGreaterThan(unavailableGate);
     expect(body).not.toContain("dispatchAppCommand");
     expect(body).not.toContain("dispatchAppsCommand");
     expect(body).not.toContain("dispatchMetaCommand");
-  });
-
-  test("only embedding-exempt commands have native-only adapters", async () => {
-    // Given: the canonical registry and the narrowly scoped native-only adapter.
-    const registry = await import("../../src/cli/built-in-command-registry.ts");
-    const dispatchSources = nativeDispatchPaths.map((path) => readFileSync(resolve(coreRoot, path), "utf-8"));
-
-    // When: canonical argv[0] equality adapters are collected structurally.
-    const adaptedIds = new Set(
-      dispatchSources.flatMap((source) =>
-        [...source.matchAll(/case\s+"([^"]+)"/g)].flatMap((match) =>
-          match[1] === undefined ? [] : [match[1]],
-        ),
-      ),
-    );
-
-    // Then: adapter ids are exactly the explicit embedding exemptions.
-    for (const entry of registry.builtInCommandEntries) {
-      expect(adaptedIds.has(entry.spec.id), entry.spec.id).toBe(entry.status.kind === "embedding-exempt");
-    }
+    expect(body).not.toContain("runNativeOnlyBuiltIn");
+    expect([...source.matchAll(/case\s+"(?:app|apps|meta):/g)]).toEqual([]);
   });
 
   test("legacy dual-dispatch parity assets are absent", () => {

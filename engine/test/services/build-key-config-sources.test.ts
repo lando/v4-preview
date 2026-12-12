@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { ServiceConfigSource } from "../../src/planner/service-config-files.ts";
 import { buildKeyForService } from "../../src/services/build-key.ts";
 
@@ -19,23 +19,11 @@ const dir: ServiceConfigSource = {
   digest: "b".repeat(64),
 };
 const key = (configSources: ReadonlyArray<ServiceConfigSource>) => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: ServiceName.make("db"),
     type: "postgres",
-    provider: ProviderId.make("test"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-07-30T00:00:00.000Z"),
-      source: "config-sources.test",
-      runtime: 4,
-    },
     extensions: { "@lando/core/service-features": { configSources } },
-  };
+  });
   return Effect.runPromise(buildKeyForService(TestRuntimeProvider, service));
 };
 

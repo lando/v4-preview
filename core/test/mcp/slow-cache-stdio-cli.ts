@@ -5,6 +5,7 @@ import { Deferred, Effect, Exit, Layer, Result } from "effect";
 import "../../src/runtime/bundled-plugins";
 import { BuiltInCommandCatalog } from "../../src/cli/built-in-command-catalog-service";
 import { dispatchMcpCommand } from "../../src/cli/commands/meta/mcp";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections";
 import { processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeLandoGenerationRuntime } from "../../src/runtime/layer";
 
@@ -33,8 +34,7 @@ await dispatchMcpCommand({
   flags: {},
   commandRuntime: Layer.merge(runtime.host, BuiltInCommandCatalog.layerWith([])),
   sessionRuntime: Result.succeed({ ...runtime, host }),
-  rendererMode: "plain",
-  resultFormat: "text",
+  selections: { ...DEFAULT_CLI_OUTPUT_SELECTION, rendererMode: "plain", resultFormat: "text" },
   invocation: { commandId: "meta:mcp", argv: [], args: {}, flags: {}, cwd: context.cwd },
   formatError: ({ error }) => String(error),
 });

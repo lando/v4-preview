@@ -4,6 +4,11 @@ import {
   writeAppCommandCacheStrict,
 } from "@lando/engine/cache/command-index-writer";
 import { fingerprintsFromInspection } from "@lando/engine/cache/command-script-freshness";
+import {
+  effectiveCommandAliasPolicy,
+  globalCommandAliasPolicy,
+} from "@lando/engine/commands/global-alias-policy";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
@@ -37,17 +42,20 @@ import {
   LandofileService,
   PluginRegistry,
   type ProviderError,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-/** Rebuilds the app plan and command index caches without contacting the provider. */
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { loadUserLandofile } from "../app-resolution";
+import { BUILT_IN_COMMAND_IDS } from "../built-in-command-meta";
 import { commandAliasRegistrationError } from "../command-alias-policy";
-import { BUILT_IN_COMMAND_IDS } from "../generated/command-ids";
 import { isToolingDiagnostic } from "../tooling-unavailable";
 
 export interface AppCacheRefreshOptions {
+  /**
+   * `live` for commands that use the provider next. `declared-first` plans from the offline
+   * declaration, a conservative lower bound, and asks the provider only when that refuses.
+   */
+  readonly capabilities: "live" | "declared-first";
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly cacheRoot?: string;
@@ -131,20 +139,20 @@ export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult): stri
   `refreshed: ${result.app} (${result.commandsCompiled} command${result.commandsCompiled === 1 ? "" : "s"})`;
 
 export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
-  options: AppCacheRefreshOptions = {},
+  options: AppCacheRefreshOptions,
 ): Effect.fn.Return<AppCacheRefreshResult, AppCacheRefreshError, AppCacheRefreshServices> {
   const landofileService = yield* LandofileService;
   const pluginRegistry = yield* PluginRegistry;
-  const registry = yield* RuntimeProviderRegistry;
   const planner = yield* AppPlanner;
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  const capabilities = yield* registry.capabilities;
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
-  const plan = yield* planner.plan(landofile, capabilities);
+  const plan = yield* planner.plan(landofile, { capabilities: options.capabilities });
   yield* publishHostShellWarnings(plan);
-  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, landofile.document.commandAliases));
+  const manifests = yield* pluginRegistry.list;
+  const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
+  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, aliasPolicy, manifests));
 
   const cwd = options.cwd ?? (yield* discoveryCwd());
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
@@ -214,13 +222,14 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     } satisfies LandoCommandWarning;
     yield* publishCommandWarnings([warning]);
   }
-  const manifests = yield* pluginRegistry.list;
-  const aliasError = commandAliasRegistrationError(
-    landofile.document.commandAliases,
-    entries.map((entry) => entry.id),
+  const aliasError = commandAliasRegistrationError({
+    app: landofile.document.commandAliases,
+    global: yield* globalCommandAliasPolicy,
     entries,
-    manifests.flatMap((manifest) => (manifest.contributes?.commands ?? []).map((command) => command.id)),
-  );
+    pluginIds: manifests.flatMap((manifest) =>
+      (manifest.contributes?.commands ?? []).map((command) => command.id),
+    ),
+  });
   if (aliasError !== undefined) yield* Effect.fail(aliasError);
 
   yield* makeSubscriberRegistrationClosure(manifests).close({

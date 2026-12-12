@@ -1,8 +1,11 @@
 import type { ExecAppRuntimeOptions } from "@lando/engine/operations/exec";
+import { Predicate } from "effect";
+import type { RecipeTsAuthority } from "../../recipes/ts-consent";
 import { parseAnswerFlags } from "../prompts/answer-flags";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { extractSpecAbortSignal } from "../spec/command-spec";
 import { specArgsOf, specFlagsOf } from "../spec/input-coercion";
+import { withRecipeTsAuthority } from "./recipe-ts-authorization";
 
 export interface ScratchRunOptions
   extends Pick<ExecAppRuntimeOptions, "stdinStream" | "tty" | "hostTerminal" | "terminalResize"> {
@@ -12,6 +15,9 @@ export interface ScratchRunOptions
   readonly mount: boolean;
   readonly answers: Record<string, string>;
   readonly keep: boolean;
+  readonly recipeTsConsent?: RecipeTsAuthority;
+  /** An event dispatch without `--interactive` must not prompt, recipe.ts consent included. */
+  readonly nonInteractive?: boolean;
   readonly signal?: AbortSignal;
   readonly hostIo?: "cli";
   readonly machineFormat?: boolean;
@@ -38,6 +44,9 @@ export const scratchRunOptionsFromInput = (input: unknown): ScratchRunOptions =>
     mount: flags["no-mount"] !== true,
     answers: parseAnswerFlags(answerFlags),
     keep: flags.keep === true,
+    ...withRecipeTsAuthority(input),
+    nonInteractive:
+      Predicate.isObject(input) && "interaction" in input && input.interaction === "non-interactive",
     ...(signal === undefined ? {} : { signal }),
   };
 };

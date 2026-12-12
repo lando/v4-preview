@@ -7,40 +7,45 @@ import type {
   CommandStdioError,
   ConfigError,
   LandoRuntimeBootstrapError,
+  MalformedCliFlagValueError,
+  UnknownCliFlagError,
 } from "@lando/sdk/errors";
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { DeprecationNotice } from "@lando/sdk/schema";
 import { DeprecationService, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Layer } from "effect";
+import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { commandDescriptorNotice } from "./command-catalog";
+import { commandRequestsPayloadStdout, createInvocationSnapshot } from "./command-input";
+import { CommandPayloadStdout } from "./command-payload-stdout";
 import {
   type CommandStdioStdin,
   commandStdioRequest,
   commandStdioRequestError,
   grantCommandStdio,
 } from "./command-stdio";
-import { commandRequestsPayloadStdout } from "./command-stdout-request";
-import { type CommandTokens, splitCommandTokens } from "./command-tokens";
 import {
-  activeRendererMode,
-  activeResultFormat,
   emitJsonListModeIfRequested,
-  resetActiveCommandInvocation,
   runCompiledCommand,
   runWithProcessAbortSignal,
-  setActiveCommandId,
 } from "./compiled-runtime";
 import { validateEventCommandInput } from "./event-command-input";
-import { specOwnerPolicy } from "./flag-claims";
+import { type CommandTokens, specOwnerPolicy, splitCommandTokens } from "./invocation-parse";
+import {
+  type CliOutputSelection,
+  DEFAULT_CLI_OUTPUT_SELECTION,
+  rejectUnsupportedResultFormat,
+} from "./invocation-selections";
 import {
   type PluginCommandCatalog,
-  type PluginCommandDiagnostic,
   type PluginCommandRow,
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
+import { withRedactedRenderer } from "./redacted-renderer";
 
 export { pluginFlagDefinitions } from "./plugin-flag-definitions";
 export {
@@ -48,12 +53,6 @@ export {
   pluginOwnedCommandInputFromArgv,
   renderPluginOwnedCommandHelp,
 } from "./plugin-owned-command-input";
-
-import type { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
-import type { CliInvocationContext } from "../runtime/invocation-context";
-import { CommandPayloadStdout } from "./command-payload-stdout";
-import { withRedactedRenderer } from "./redacted-renderer";
-import { rejectUnsupportedResultFormat } from "./result-format-guard";
 
 const PLUGIN_OWNED_COMMAND_ID = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 
@@ -64,6 +63,7 @@ export interface RunPluginOwnedCommandOptions {
   readonly io?: RendererIO;
   readonly stdin?: CommandStdioStdin;
   readonly signal?: AbortSignal;
+  readonly selections?: CliOutputSelection;
   readonly deprecation?: { readonly id: string; readonly notice: DeprecationNotice };
 }
 
@@ -81,9 +81,21 @@ type PluginOwnedRuntime = Layer.Layer<unknown, ConfigError | LandoRuntimeBootstr
 const defaultPluginRuntime = (
   bootstrap: ExecutableCommandSpec["bootstrap"],
   cwd: string,
+  selections: CliOutputSelection,
+  context?: CliInvocationContext,
 ): PluginOwnedRuntime =>
   makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap, cwd, plugins: { policy: "discovery" } }),
+    cliRuntimeOptions(
+      {
+        bootstrap,
+        cwd,
+        logLevel: selections.logLevel,
+        renderer: selections.rendererMode,
+        plugins: { policy: "discovery" },
+      },
+      context?.env,
+      context?.coldConfig,
+    ),
   ) as PluginOwnedRuntime;
 
 const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOwnedCommandOptions) => ({
@@ -165,19 +177,23 @@ export const pluginOwnedCommandEffect = <A, E, R>(
   );
 };
 
-const renderPluginOwnedPreCommandFailure = async (
-  error: unknown,
-  io?: RendererIO,
-  payloadStdout = false,
-  context?: CliInvocationContext,
-  usage = false,
-): Promise<void> => {
-  await runCompiledCommand(Effect.fail(error), Layer.empty, () => undefined, {
-    ...(context === undefined ? {} : { context }),
+const renderPluginOwnedPreCommandFailure = async (params: {
+  readonly commandId: string;
+  readonly error: unknown;
+  readonly selections: CliOutputSelection;
+  readonly io?: RendererIO;
+  readonly payloadStdout?: boolean;
+  readonly context?: CliInvocationContext;
+  readonly usage?: boolean;
+}): Promise<void> => {
+  await runCompiledCommand(Effect.fail(params.error), Layer.empty, () => undefined, {
+    commandId: params.commandId,
+    selections: params.selections,
+    ...(params.context === undefined ? {} : { context: params.context }),
     preCommand: true,
-    payloadStdout,
-    ...(usage ? { usage } : {}),
-    ...(io === undefined ? {} : { io }),
+    payloadStdout: params.payloadStdout === true,
+    ...(params.usage ? { usage: true } : {}),
+    ...(params.io === undefined ? {} : { io: params.io }),
   });
 };
 
@@ -185,21 +201,24 @@ const runPluginOwnedCommand = (
   spec: ExecutableCommandSpec,
   tokens: CommandTokens,
   options: RunPluginOwnedCommandOptions = {},
-): Promise<void> =>
-  runWithProcessAbortSignal(
+): Promise<void> => {
+  const selections = options.selections ?? DEFAULT_CLI_OUTPUT_SELECTION;
+  return runWithProcessAbortSignal(
     async (signal) => {
       await import("../runtime/bundled-plugins");
-      const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, activeResultFormat());
+      const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, selections.resultFormat);
       const request = commandStdioRequest(spec, parsed.args);
       const flagError = pluginOwnedCliFlagError(spec, tokens);
       if (flagError !== undefined) {
-        await renderPluginOwnedPreCommandFailure(
-          flagError,
-          options.io,
-          request.stdout === true,
-          options.context,
-          true,
-        );
+        await renderPluginOwnedPreCommandFailure({
+          commandId: spec.id,
+          error: flagError,
+          selections,
+          ...(options.io === undefined ? {} : { io: options.io }),
+          payloadStdout: request.stdout === true,
+          ...(options.context === undefined ? {} : { context: options.context }),
+          usage: true,
+        });
         return;
       }
       const completion = spec.completion;
@@ -212,8 +231,8 @@ const runPluginOwnedCommand = (
         stdoutIsTTY:
           options.io?.stdoutIsTTY === true || (options.io === undefined && process.stdout.isTTY === true),
         stdinIsTTY: stdinSource.isTTY === true,
-        resultFormat: activeResultFormat(),
-        rendererMode: activeRendererMode(),
+        resultFormat: selections.resultFormat,
+        rendererMode: selections.rendererMode,
       };
       if (signal.aborted) return;
       // Derive refusals from argv alone, without invoking plugin parsers before the lifecycle.
@@ -223,12 +242,14 @@ const runPluginOwnedCommand = (
         ...stdio,
       });
       if (refusal !== undefined) {
-        await renderPluginOwnedPreCommandFailure(
-          refusal,
-          options.io,
-          request.stdout === true,
-          options.context,
-        );
+        await renderPluginOwnedPreCommandFailure({
+          commandId: spec.id,
+          error: refusal,
+          selections,
+          ...(options.io === undefined ? {} : { io: options.io }),
+          payloadStdout: request.stdout === true,
+          ...(options.context === undefined ? {} : { context: options.context }),
+        });
         return;
       }
       let normalizedInput: ExecutableCommandInput;
@@ -247,50 +268,61 @@ const runPluginOwnedCommand = (
         return yield* withGrantedStdio(spec, normalizedInput, stdio);
       });
       const cwd = options.context?.cwd ?? (await Effect.runPromise(discoveryCwd()));
-      await runCompiledCommand(operation, defaultPluginRuntime(spec.bootstrap, cwd), () => undefined, {
-        ...compiledPluginOptions(spec, options),
-        payloadStdout: request.stdout === true,
-        signal,
-        ...(completion === undefined
-          ? {}
-          : { completion: (value: unknown) => completion(value, normalizedInput) }),
-        renderEffect: (completed) =>
-          spec.render === undefined
-            ? Effect.void
-            : withRedactedRenderer(
-                spec.render({
-                  input: normalizedInput,
-                  result: completed.value,
-                  stdout: "",
-                  stderr: "",
-                  exitCode: completed.exitCode,
-                }),
-                { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
-              ),
-      });
+      const snapshot = createInvocationSnapshot(
+        spec.id,
+        { argv: tokens.argv, args: parsed.args, flags: parsed.flags },
+        options.context,
+      );
+      await runCompiledCommand(
+        operation,
+        defaultPluginRuntime(spec.bootstrap, cwd, selections, options.context),
+        () => undefined,
+        {
+          ...compiledPluginOptions(spec, options),
+          commandId: spec.id,
+          selections,
+          invocation: snapshot,
+          payloadStdout: request.stdout === true,
+          signal,
+          ...(completion === undefined
+            ? {}
+            : { completion: (value: unknown) => completion(value, normalizedInput) }),
+          renderEffect: (completed) =>
+            spec.render === undefined
+              ? Effect.void
+              : withRedactedRenderer(
+                  spec.render({
+                    input: normalizedInput,
+                    result: completed.value,
+                    stdout: "",
+                    stderr: "",
+                    exitCode: completed.exitCode,
+                  }),
+                  { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
+                ),
+        },
+      );
     },
     options.signal === undefined ? {} : { signal: options.signal },
   );
+};
 
 const dispatchPluginOwnedCommand = async (
   row: PluginCommandRow,
   token: string,
   tokens: CommandTokens,
+  selections: CliOutputSelection,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<"dispatched" | "not-found"> => {
   if (signal?.aborted) return "dispatched";
   const spec = row.spec;
   if (spec === undefined) return "not-found";
-  setActiveCommandId(spec.id);
-  resetActiveCommandInvocation(spec.id, tokens.argv, {
-    ...(catalog.context === undefined ? {} : { context: catalog.context }),
-  });
   // A plugin-owned command honors the universal set plus `ndjson` when it
   // streams live. Refuse before --json key listing can report success.
   const payloadStdout = commandRequestsPayloadStdout(spec, tokens, pluginFlagDefinitions(spec));
   if (
-    await rejectUnsupportedResultFormat(spec.id, spec, {
+    await rejectUnsupportedResultFormat(spec.id, spec, selections, {
       payloadStdout,
       ...(catalog.context === undefined ? {} : { context: catalog.context }),
     })
@@ -298,18 +330,21 @@ const dispatchPluginOwnedCommand = async (
     return "dispatched";
   const flagError = pluginOwnedCliFlagError(spec, tokens);
   if (flagError !== undefined) {
-    await renderPluginOwnedPreCommandFailure(
-      flagError,
-      catalog.context?.io,
+    await renderPluginOwnedPreCommandFailure({
+      commandId: spec.id,
+      error: flagError,
+      selections,
+      ...(catalog.context?.io === undefined ? {} : { io: catalog.context.io }),
       payloadStdout,
-      catalog.context,
-      true,
-    );
+      ...(catalog.context === undefined ? {} : { context: catalog.context }),
+      usage: true,
+    });
     return "dispatched";
   }
-  if (await emitJsonListModeIfRequested(spec.resultSchema, catalog.context)) return "dispatched";
+  if (await emitJsonListModeIfRequested(selections, spec.resultSchema, catalog.context)) return "dispatched";
   const notice = commandDescriptorNotice(row.descriptor, token);
   await runPluginOwnedCommand(spec, tokens, {
+    selections,
     ...(catalog.context === undefined ? {} : { context: catalog.context, io: catalog.context.io }),
     ...(signal === undefined ? {} : { signal }),
     ...(notice === undefined ? {} : { deprecation: { id: token, notice } }),
@@ -323,18 +358,20 @@ export const dispatchPluginUnavailable = async (input: {
   readonly row: PluginCommandRow | { readonly unavailable: PluginCommandDiagnostic };
   readonly tokens: CommandTokens;
   readonly catalog: PluginCommandCatalog;
+  readonly selections: CliOutputSelection;
   readonly payloadStdout?: boolean;
 }): Promise<"unknown" | "dispatched"> => {
-  const { token, row, tokens, catalog, payloadStdout } = input;
+  const { token, row, tokens, catalog, selections, payloadStdout } = input;
   // Failed discovery cannot claim a typo of a command that does not need plugins.
   if ("unavailable" in row && (await catalog.hasCloseSpelling([token, ...tokens.argv]))) return "unknown";
-  setActiveCommandId("unavailable" in row ? token : row.id);
-  await renderPluginOwnedPreCommandFailure(
-    "unavailable" in row ? row.unavailable : row.loadError,
-    catalog.context?.io,
-    payloadStdout,
-    catalog.context,
-  );
+  await renderPluginOwnedPreCommandFailure({
+    commandId: "unavailable" in row ? token : row.id,
+    error: "unavailable" in row ? row.unavailable : row.loadError,
+    selections,
+    ...(catalog.context?.io === undefined ? {} : { io: catalog.context.io }),
+    ...(payloadStdout === undefined ? {} : { payloadStdout }),
+    ...(catalog.context === undefined ? {} : { context: catalog.context }),
+  });
   return "dispatched";
 };
 
@@ -349,6 +386,7 @@ export const tryPluginOwnedCommand = async (
   row: PluginCommandRow,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
+  selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
 ): Promise<boolean> =>
-  (await dispatchPluginOwnedCommand(row, token, tokens, signal, catalog)) === "dispatched";
+  (await dispatchPluginOwnedCommand(row, token, tokens, selections, signal, catalog)) === "dispatched";

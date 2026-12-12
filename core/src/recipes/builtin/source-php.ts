@@ -59,9 +59,9 @@ export const phpTool = {
   wrapper: true,
 } as const;
 
-export const phpAppserver = (framework: string) => ({
+export const phpAppserver = (framework?: "wordpress") => ({
   type: "php:{{ recipe.php }}",
-  framework,
+  ...(framework === undefined ? {} : { framework }),
   webroot: "{{ recipe.webroot }}",
   composer: "{{ recipe.composer }}",
   depends_on: ["database"],
@@ -99,7 +99,34 @@ export const drupalSiteOptions = {
     default: false,
     prompt: { message: "Add PHPUnit and browser testing?" },
   },
+  cron: {
+    type: { kind: "boolean" },
+    default: false,
+    prompt: { message: "Run Drupal cron every hour?" },
+  },
 } as const satisfies Readonly<Record<string, RecipeSourceOption>>;
+
+export const drupalCronVariant = {
+  when: "{{ options.cron }}",
+  config: {
+    services: {
+      appserver: {
+        environment: {
+          DRUSH_OPTIONS_URI:
+            '{{ eq(recipe.webserver, "nginx") ? services.edge.url : services.appserver.url }}',
+        },
+        schedule: [
+          {
+            name: "drupal-cron",
+            every: "@hourly",
+            run: "cd /app && exec vendor/bin/drush cron",
+            user: "www-data",
+          },
+        ],
+      },
+    },
+  },
+} as const satisfies RecipeConfigLayer;
 
 /** Separate additions avoid deleting Apache fields in the FPM branch. */
 export const phpWebVariantsFor = (options: {

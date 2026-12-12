@@ -64,7 +64,8 @@ export const resolveSelectPreviewLayout = (input: SelectPreviewLayoutInput): Sel
   const innerCols = panelCols - INNER_PAD;
   const innerRows = Math.max(2, input.rows - (CHROME_ROWS + input.issueRows + input.searchRows));
   const sideFits = input.hasPreview && innerCols >= LIST_MIN_COLS + COL_GAP + PREVIEW_MIN_COLS;
-  const stackFits = input.hasPreview && innerRows >= LIST_VISIBLE_MIN + ROW_GAP + PREVIEW_STACK_ROWS;
+  const requiredListRows = Math.min(LIST_VISIBLE_MIN, Math.max(2, input.optionCount));
+  const stackFits = input.hasPreview && innerRows >= requiredListRows + ROW_GAP + PREVIEW_STACK_ROWS;
   const mode: SelectPreviewLayoutMode = sideFits ? "side" : stackFits ? "stack" : "hide";
 
   switch (mode) {

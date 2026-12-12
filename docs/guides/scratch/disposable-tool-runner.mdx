@@ -18,8 +18,9 @@ lando run -- composer --version
 ```
 
 This prints the tool's version and destroys the scratch when the tool exits.
-Without `--from`, Lando uses the bundled `toolbox` recipe. Arguments after `--`
-belong to the tool, not to Lando.
+Without `--from`, Lando uses the bundled `toolbox` recipe. Lando consumes `--`
+only before the command starts, so `lando run ls -- -la` passes `ls -- -la`
+to list a file named `-la` rather than set listing options.
 
 Put Lando options before the command. An unknown option such as `--image` there
 fails with exit code 2 before Lando creates a scratch app. Use `--from` to pick
@@ -40,6 +41,12 @@ lando run --from lamp --service appserver -- composer --version
 ```
 
 `--from` is a recipe reference, the same kind `scratch:start --from` takes. See [Start a scratch app from a recipe](./scratch-from-recipe.mdx).
+
+A local `recipe.ts` runs TypeScript on your host, so `lando run` asks before it evaluates one, the same as `scratch:start`. Without a terminal to ask in, review the recipe and pass `--trust`; otherwise the run fails with `ScratchAppError`, caused by a `RecipeTrustRequiredError`, before the tool starts:
+
+```sh
+lando run --from ./tool-runner-ts --trust -- busybox --help
+```
 
 `--service` selects the service. Without it, Lando uses the
 [primary service](../landofile/your-landofile.mdx#choose-the-default-service).
@@ -75,7 +82,7 @@ From a terminal with nothing piped in, the tool gets your keyboard and a real te
 lando run --no-mount -- bash
 ```
 
-Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. Without a terminal, `SIGINT` or `SIGTERM` stops the tool inside the scratch along with everything it started, then Lando exits `130` or `143`.
+Lando paints the scratch's build and start progress first, then hands the terminal over. From there Ctrl+C goes to the tool, the same as in any shell. When `lando run` itself gets `SIGINT` or `SIGTERM`, from a script or a CI step for example, Lando stops the tool inside the scratch along with everything it started, then exits `130` or `143`.
 
 With `--format=json`, `--format=yaml`, or `--renderer=json`, piped input still arrives but the keyboard does not, so a tool that waits for typed input reads end of input instead of hanging an agent.
 
@@ -94,7 +101,7 @@ That destroy keeps the newest image Lando built for each service for up to seven
 
 ## Exit codes
 
-The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`) with a `CommandInterruptedError`.
+The tool's exit code becomes the CLI exit code. `exit 7` from the tool is `7`, not a tagged Lando error. An interrupted run exits `130` (`SIGINT`) or `143` (`SIGTERM`). Your own Ctrl+C prints nothing more. `SIGTERM` and `--format=json` report a `CommandInterruptedError`; see [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
 
 ```sh
 lando run -- sh -c 'exit 7'
@@ -113,6 +120,22 @@ lando run -- sh -c 'exit 7'
       <Run command="lando run --help" />
       <Verify command="lando run --help" expect={{ stdout: { regex: "--service" } }} />
       <Verify command="lando run --help" expect={{ stdout: { regex: "--keep" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="disposable-run-command-separator" render={false} reason="Check that the disposable runner keeps the inner command's separator">
+    <Step name="keep-command-separator">
+      <Verify command="lando run --format=json ls -- -la" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"ls\",\\s*\"--\",\\s*\"-la\"\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="disposable-run-local-recipe-ts" render={false} reason="Check that lando run needs --trust for a local recipe.ts">
+    <Step name="refuse-untrusted-recipe-ts">
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando run --from ./tool-runner-ts --format=json -- true" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"RecipeTrustRequiredError\"" }} />
+    </Step>
+    <Step name="run-trusted-recipe-ts">
+      <Verify command="lando run --from ./tool-runner-ts --trust --format=json -- busybox --help" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"busybox\",\\s*\"--help\"\\s*\\]" } }} />
     </Step>
   </Scenario>
 </Guide>

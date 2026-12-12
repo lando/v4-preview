@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { FileSyncStopError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, FileSyncSessionInfo, FileSyncSessionSpec } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, FileSyncSessionInfo, FileSyncSessionSpec } from "@lando/sdk/schema";
 import { FileSyncEngine, type FileSyncEngineShape, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
@@ -143,7 +143,7 @@ const noSelectedFileSync: SelectedFileSync = { engine: undefined, sessions: [] }
  * that is not running all fail before any container is removed.
  */
 export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   ref: AppRef,
   selected: ReadonlySet<string>,
   absentServices: ReadonlySet<string>,

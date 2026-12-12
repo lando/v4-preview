@@ -8,6 +8,7 @@ import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
 import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
 import { ServiceRoute } from "./service-route.ts";
 
@@ -57,9 +58,18 @@ export const ServiceContainerChange = Schema.Struct({
     description: "What apply did to the service container: kept, started in place, replaced, or created.",
   }),
   reason: Schema.optionalKey(
-    Schema.Literals(["reconcile", "config", "publish-port", "bind-source", "network", "host-port"]).annotate({
+    Schema.Literals([
+      "reconcile",
+      "config",
+      "park",
+      "unpark",
+      "publish-port",
+      "bind-source",
+      "network",
+      "host-port",
+    ]).annotate({
       description:
-        "Why an existing container was replaced: reconcile, create-config drift, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
+        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
     }),
   ),
   anonymousVolumes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -76,6 +86,10 @@ export const StartedService = Schema.Struct({
   }),
   container: Schema.optionalKey(ServiceContainerChange).annotate({
     description: "What apply did to this service's container; absent when the provider does not report it.",
+  }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
   }),
   ...addressFields,
 });
@@ -133,6 +147,22 @@ const ServiceInfoReadiness = Schema.Struct({
   }),
 });
 
+export const ServiceStopObservation = Schema.Struct({
+  signal: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Stop signal the container was created with: a `SIG` name such as `SIGTERM` whatever spelling the runtime used, the number of a realtime signal, or the runtime's own value when Lando does not recognize it.",
+  }),
+  gracePeriodSeconds: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ).annotate({
+    description: "Seconds the runtime waits after the stop signal before it kills what is still running.",
+  }),
+}).annotate({
+  description:
+    "Stop settings read from the service container's inspection; a value the runtime did not report is omitted.",
+});
+export type ServiceStopObservation = typeof ServiceStopObservation.Type;
+
 export const ServiceInfo = Schema.Struct({
   listenerAuthority: Schema.optionalKey(ListenerAuthority).annotate({
     description: "Planned listener ownership and configuration advice, without claiming an observation.",
@@ -144,6 +174,10 @@ export const ServiceInfo = Schema.Struct({
   provider: Schema.String,
   primary: Schema.Boolean,
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The provider reports the container running Lando's holding process in place of the service's own; `lando start` runs the service's own process again.",
+  }),
   removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",
@@ -200,6 +234,11 @@ export const ServiceInfo = Schema.Struct({
   creds: Schema.optionalKey(ServiceCredsDisplay).annotate({
     description: "Service login credentials surfaced by `lando info` when the service publishes them.",
   }),
+  stop: Schema.optionalKey(ServiceStopObservation).annotate({
+    description:
+      "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
+  }),
+  createConfig: Schema.optionalKey(ServiceCreateConfig),
 });
 export type ServiceInfo = typeof ServiceInfo.Type;
 

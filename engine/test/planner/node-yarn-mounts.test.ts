@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName, bindSyncIgnores, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -24,9 +24,9 @@ const planAt = (root: string, services: typeof LandofileShape.Encoded.services) 
     ),
   );
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (service) =>
-      service.plan(literalTestLandofile(landofile, root), TestRuntimeProvider.capabilities),
-    ).pipe(Effect.provide(planner)),
+    planWithCapabilities(literalTestLandofile(landofile, root), TestRuntimeProvider.capabilities).pipe(
+      Effect.provide(planner),
+    ),
   );
 };
 

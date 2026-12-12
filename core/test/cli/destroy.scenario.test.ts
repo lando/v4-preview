@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 
 import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { destroyApp, renderDestroyAppResult } from "@lando/core/cli/operations";
 import { EventError, FileSyncStopError, ProviderUnavailableError, ProxyError } from "@lando/core/errors";
 import {
@@ -17,6 +17,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -50,28 +51,26 @@ import type {
 } from "@lando/sdk/services";
 import { DataMover, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app/destroy.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
-import { clearActiveCommandInvocation, commandErrorMessage } from "../../src/cli/compiled-session.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -108,50 +107,40 @@ const capabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "destroy.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "test_destroy_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
-      : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "test_destroy_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
+        : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-destroy-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-destroy"),
   name: "test-destroy",
   slug: "test-destroy",
@@ -159,15 +148,12 @@ const plan: AppPlan = {
   identity: { appRoot: AbsolutePath.make(testAppRoot), ownerKey: ownerKey(testAppRoot) },
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [
     { name: "test_destroy_database_data", scope: "app", kind: "data" },
     { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" },
   ],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const testSessionSpec = (mountKey: string) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
@@ -188,22 +174,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeDestroyLayer = (
   options: {
@@ -407,7 +379,6 @@ const makeDestroyLayer = (
               : { kind: "absent" as const },
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
         ...(options.ownedEvidence === true
@@ -460,7 +431,7 @@ const makeDestroyLayer = (
                   destroyCalls.length === 0
                     ? {
                         kind: "applied" as const,
-                        plan: plannedApp,
+                        plan: appliedPlanRecord(plannedApp),
                         ownership:
                           options.appliedInventory === true
                             ? [
@@ -554,7 +525,7 @@ const runDestroyCli = (
     render: (result, context) => destroySpec.render?.(result, input, context),
     io,
     formatError: (failure) => commandErrorMessage(failure, "app:destroy"),
-  }).finally(clearActiveCommandInvocation);
+  });
 };
 
 const seedSnapshot = async (
@@ -830,10 +801,14 @@ describe("lando destroy", () => {
   test("missing-root applied teardown sweeps leftover orphans within one bracket", async () => {
     await withTempCwd(async (dataRoot) => {
       const root = AbsolutePath.make(join(dataRoot, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
+      const desired = {
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: ownerKey(root) },
+      };
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
-        plannedApp: appliedPlan,
+        plannedApp: desired,
         appliedPlanEvidence: true,
         leftoverOrphans: true,
       });
@@ -858,8 +833,13 @@ describe("lando destroy", () => {
   test("relative --root resolves against cwd and destroys the recorded missing app", async () => {
     await withTempCwd(async (parent) => {
       const root = AbsolutePath.make(join(parent, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
-      const harness = makeDestroyLayer({ plannedApp: appliedPlan, appliedPlanEvidence: true });
+      const desired = {
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: ownerKey(root) },
+      };
+      const appliedPlan = appliedPlanRecord(desired);
+      const harness = makeDestroyLayer({ plannedApp: desired, appliedPlanEvidence: true });
       const io = createBufferedRendererIO();
       await withCwd(parent, () => runDestroyCli(["--root", "gone", "--yes"], harness, io, "plain"));
       expect(harness.evidenceRoots.length).toBeGreaterThan(0);
@@ -1024,7 +1004,7 @@ describe("lando destroy", () => {
     expect(harness.mutations.indexOf("inventory")).toBeGreaterThan(harness.mutations.indexOf("pre-destroy"));
     expect(harness.mutations.indexOf("inventory")).toBeLessThan(harness.mutations.indexOf("post-destroy"));
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan });
+    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan: appliedPlanRecord(plan) });
     expect(harness.destroyCalls[0]?.options).toEqual({
       containers: "remove",
       volumes: false,
@@ -1039,11 +1019,12 @@ describe("lando destroy", () => {
 
   test("uses the captured scratch AppRef when destroying a resolved scratch target", async () => {
     await withTempCwd(async (root) => {
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(root),
         identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeDestroyLayer({ plannedApp: scratchPlan });
       const scratchRef = { kind: "scratch" as const, id: scratchPlan.id, root: scratchPlan.root };
 

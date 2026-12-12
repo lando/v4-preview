@@ -47,7 +47,11 @@ export interface TaskTreeRenderState {
 export { SPINNER_FRAMES, styleFrame };
 
 type CompletionStatus = "ONLINE" | "CACHED" | "SKIPPED";
-const COMPLETION_STATUS_MARKER = /(?:\s*\((cached|skipped)\)|\s+·\s*(cached|skipped))\s*$/i;
+// Build steps report a reused result as `<step> cached`; the bracketed and dotted forms carry either word.
+const COMPLETION_STATUS_MARKER = /(?:\s*\((cached|skipped)\)|\s+·\s*(cached|skipped)|\s+(cached))\s*$/i;
+
+/** True when the producer's summary says the step reused or skipped its work instead of running it. */
+export const isIdleCompletion = (summary: string): boolean => COMPLETION_STATUS_MARKER.test(summary);
 
 const assertNever = (value: never): never => {
   throw new Error(`Unexpected task-tree variant: ${String(value)}`);
@@ -66,7 +70,7 @@ const classifyCompletion = (
   if (summary === undefined) return { status: "ONLINE", label: fallbackLabel };
   const match = COMPLETION_STATUS_MARKER.exec(summary);
   if (match === null) return { status: "ONLINE", label: summary };
-  const marker = (match[1] ?? match[2] ?? "").toLowerCase();
+  const marker = (match[1] ?? match[2] ?? match[3] ?? "").toLowerCase();
   const stripped = summary.slice(0, match.index).trim();
   return {
     status: marker === "cached" ? "CACHED" : "SKIPPED",

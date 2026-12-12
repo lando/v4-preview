@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { makeLandoPaths } from "@lando/paths";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import {
@@ -14,14 +13,14 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { ConfigService, RuntimeCwd, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
-import { appsListPathFromInput } from "../../src/cli/command-specs/apps/list.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appsListPathFromInput } from "../../src/cli/command-specs/apps.ts";
 import { appliedPlansDirectory, listServices } from "../../src/cli/commands/list.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";

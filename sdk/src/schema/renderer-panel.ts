@@ -41,11 +41,18 @@ export const RendererPanelId = Schema.String.pipe(
 });
 export type RendererPanelId = typeof RendererPanelId.Type;
 
+// JSON Schema reads the source annotation; metadata reads the final check's.
+const PANEL_WATCH_DESCRIPTION =
+  "List of 1 to 32 distinct event tags that identify when a panel should recompute its view. Event membership is checked separately from this list shape.";
+
 /**
  * Event tags a panel re-renders on: 1..32 entries, unique. Shape-only at schema decode;
  * known-event membership is validated by the plugin loader after command registration.
  */
 export const RendererPanelWatch = Schema.Array(Schema.String)
+  .annotate({
+    description: PANEL_WATCH_DESCRIPTION,
+  })
   .pipe(
     Schema.check(Schema.isMinLength(1)),
     Schema.check(Schema.isMaxLength(32)),
@@ -55,10 +62,7 @@ export const RendererPanelWatch = Schema.Array(Schema.String)
       }),
     ),
   )
-  .annotate({
-    description:
-      "List of 1 to 32 distinct event tags that identify when a panel should recompute its view. Event membership is checked separately from this list shape.",
-  });
+  .annotate({ description: PANEL_WATCH_DESCRIPTION });
 export type RendererPanelWatch = typeof RendererPanelWatch.Type;
 
 /**
@@ -135,11 +139,17 @@ export type StyledSpan = typeof StyledSpan.Type;
 
 const encodedByteLength = (text: string): number => new TextEncoder().encode(text).length;
 
+const PANEL_VIEW_DESCRIPTION =
+  "Rows of styled text spans for the panel contract. Bounds are eight rows, 32 spans per row and 4,096 UTF-8 text bytes in total; oversized views are rejected rather than clipped.";
+
 /**
  * Bounded rows-of-spans: ≤8 rows, ≤32 spans/row, ≤4096 UTF-8 text bytes total.
  * Over-bound results fail decode (dropped); never clipped or truncated.
  */
 export const PanelView = Schema.Array(Schema.Array(StyledSpan).pipe(Schema.check(Schema.isMaxLength(32))))
+  .annotate({
+    description: PANEL_VIEW_DESCRIPTION,
+  })
   .pipe(
     Schema.check(Schema.isMaxLength(8)),
     Schema.check(
@@ -151,10 +161,7 @@ export const PanelView = Schema.Array(Schema.Array(StyledSpan).pipe(Schema.check
       ),
     ),
   )
-  .annotate({
-    description:
-      "Rows of styled text spans for the panel contract. Bounds are eight rows, 32 spans per row and 4,096 UTF-8 text bytes in total; oversized views are rejected rather than clipped.",
-  });
+  .annotate({ description: PANEL_VIEW_DESCRIPTION });
 export type PanelView = typeof PanelView.Type;
 
 /** Positive terminal-size context for a panel slot. */

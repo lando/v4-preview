@@ -61,7 +61,7 @@ Runs `echo` on the host.
 
 The program name appears only when the task is a single step whose command is one simple program: the first item of an argv list, or the first word of shell text after any leading `NAME=value` assignments, as long as nothing in the text could start a second command (an unquoted operator such as `&&` or `|`, `$(...)`, backticks, or a line break). Quoted arguments are fine, so `echo "version {{ vars.VERSION }}"` still reports `echo`. Otherwise the sentence describes the shape instead: `Runs a command on the host.`, `Runs a command in the service named by --service.`, `Runs 2 commands in web and on the host.`, or `Runs .lando/scripts/deploy.bun.sh on the host.` for a script. `lando help greet --format=json` carries the same data as `result.target.runs`: `{ "kind": "commands", "steps": 1, "targets": [{ "kind": "service", "name": "web" }], "program": "echo" }`, where a target is a named `service`, `host`, `flag` (with the flag name), `primary`, or `dynamic`, and a script reports `{ "kind": "script", "path": ".lando/scripts/deploy.bun.sh" }`. Help never runs the task, and it redacts this data like the rest of the page.
 
-Host `.bun.sh` scripts support the same nested input declarations in their comment front matter. Use `LANDO_FLAG_<NAME>` and `LANDO_ARG_<NAME>` inside those scripts to read the resolved values. See [Declare flags and read inputs by name](../bun-shell-scripts/#declare-flags-and-read-inputs-by-name) for a working host example; service-targeted scripts still require a Landofile task.
+Host `.bun.sh` scripts support the same nested input declarations in their comment front matter. Use `LANDO_FLAG_<NAME>` and `LANDO_ARG_<NAME>` inside those scripts to read the resolved values. See [Declare flags and read inputs by name](./bun-shell-scripts.mdx#declare-flags-and-read-inputs-by-name) for a working host example; service-targeted scripts still require a Landofile task.
 
 ## Declare flags
 
@@ -88,7 +88,7 @@ For a command that accepts only argv, Lando forwards value flags as `--name=valu
 
 MCP, structured event, and library calls keep declared inputs as named maps until an execution adapter needs argv. Defaults and validation run once against the resolved task, after normal task precedence and late connection-client resolution. Omitted values, empty strings, and false are distinct; a supplied false or empty string is not replaced by a default.
 
-Retained callers carry the discovered input revision. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy cause `ToolingInputError` before execution. Refresh command metadata and reconnect the MCP client, or resolve the event's command again, before retrying. Description and body changes do not change the input revision. There is no automatic catalog reload or replay.
+Retained callers carry the discovered input revision. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy cause `ToolingInputError` before execution. Refresh command metadata and reconnect the MCP client, or resolve the event's command again, before retrying. Description, `prompt`, and body changes do not change the input revision. There is no automatic catalog reload or replay.
 
 ## Declare arguments
 
@@ -133,7 +133,7 @@ tooling:
 
 `lando tag v1` runs with `channel=stable`, and `lando tag v1 beta` runs with `channel=beta`. Plain `lando tag` fails: `channel` picks up `stable` from its default while `label` has nothing, and the error names `label` in its `field`. Supply the label, give it a default, or remove the later default if omission is intended.
 
-A `.bun.sh` script is map-capable instead: MCP can send only `args.channel` and the script receives that value in `LANDO_ARG_CHANNEL` while `label` stays absent from `LANDO_INPUT.args`. No positional gap is compacted and no argv is synthesized. Required arguments still must be supplied. See [Drive Lando through MCP](../../agent-native/mcp/).
+A `.bun.sh` script is map-capable instead: MCP can send only `args.channel` and the script receives that value in `LANDO_ARG_CHANNEL` while `label` stays absent from `LANDO_INPUT.args`. No positional gap is compacted and no argv is synthesized. Required arguments still must be supplied. See [Drive Lando through MCP](../agent-native/mcp.mdx).
 
 ## Use inputs in the command
 
@@ -155,7 +155,62 @@ Unknown references such as `flags.naem` are `landofile.tooling` lint findings wi
 
 Set `sensitive: true` on a flag or argument, including one named `note` or another name that does not suggest a credential. The existing secret-name heuristic also marks inputs sensitive; `sensitive: false` is not an opt-out. Lando rejects defaults and choices on effectively sensitive declarations so credential literals cannot enter cached metadata or catalogs. The declaration exposes sensitivity safely, including `writeOnly: true` in MCP's input schema.
 
-Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](../bun-shell-scripts/#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
+Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](./bun-shell-scripts.mdx#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
+
+## Ask for a missing value
+
+Add `prompt` with a `message` to a flag or argument, and Lando asks for the value when you run the task on a terminal without it. Save this as `.lando.yml`:
+
+```yaml fixture="prompt-demo/.lando.yml"
+name: prompt-demo
+tooling:
+  word:
+    description: Print a word
+    service: ":host"
+    flags:
+      word:
+        alias: w
+        description: The word to print
+        default: bird
+        prompt:
+          message: What is the word?
+    cmd: echo "word={{ flags.word }}"
+  login:
+    description: Log in with an API token
+    service: ":host"
+    flags:
+      token:
+        description: API token
+        required: true
+        prompt:
+          message: API token?
+    cmd: echo "token={{ flags.token }}"
+```
+
+Run `lando word` from the app directory on a terminal. Lando asks `What is the word?` and offers `bird`, the flag's `default`, as the answer Enter accepts. The task then runs with your answer, as if you had passed `--word`. A value you pass is never asked for: `lando word --word=fox` and `lando word -w fox` run without a question.
+
+`lando login` asks `API token?`. The name `token` makes the flag [sensitive](#protect-sensitive-values), so Lando hides what you type and redacts the answer from its output like any other sensitive value.
+
+The declaration decides how Lando asks. `prompt` only adds the question:
+
+| The input declares | Lando asks |
+| --- | --- |
+| `boolean: true` | A yes or no question. Enter answers no unless `default` is `true`. On an optional switch with no `default`, Enter binds `false`, while a run that doesn't ask leaves the flag unset |
+| `choices` | For one of the listed choices |
+| `sensitive: true`, or a secret-like name | For masked input |
+| None of those | For one line of text |
+
+A `default` is the answer Enter accepts. An input with `required: true` has to be answered. A text, list, or masked question for an input with neither can be skipped with a blank answer, and that input stays omitted.
+
+Lando asks for flags in the order you declare them, then for arguments by position. It checks the input you did pass first, so a misspelled flag or a value outside `choices` fails before any question. Ctrl-C cancels a question and the task doesn't run. [Answer or skip prompts](../cli/interactive-prompts.mdx) describes how questions look on your terminal.
+
+A `.bun.sh` script declares `prompt` the same way, under a flag or argument in its front matter.
+
+### When Lando doesn't ask
+
+Lando asks only when a person can answer: stdin, stdout, and stderr are all terminals, and the output is for a person. It never asks in a script, a pipe, or a CI job, with `--format=json` or another machine format, with the `json` renderer, or when an event, an MCP client, or a library call runs the task. There, `prompt` changes nothing. The `default` applies, a `required` input without a value fails, and any other input stays omitted.
+
+With the file above, `lando word --format=json` returns `word=bird` in `result.stdout`. `lando login --format=json` exits `1` with `ToolingInputError` and the message `Missing required flag token.`, the same error the task reports without `prompt`.
 
 ## Use a flag name Lando also has
 
@@ -433,7 +488,7 @@ tooling:
 
 A few positions cannot read a computed var: another var's definition (including its target) and the task-level `service`, `user`, and `dir`. Lando refuses the task with `ToolingCompileError` when you run it, and `lando app:config:lint` reports the same site as a `landofile.tooling` finding. Use a literal or a declared flag there, and read the computed value in commands or step-level overrides. Any var whose effective target is `:host` runs in Bun Shell, so lint also checks its syntax (`landofile.host-shell` at `tooling.<task>.vars.<name>.sh`) and `lando app:cache:refresh` warns about it. Other computed values appear in output normally; mark sensitive values explicitly. For a secret-store lookup, write `${secret:...}` in the var's `sh` command or in its `env`.
 
-`{ default: ... }` and `{ prompt: ... }` are not var forms. Lando rejects them at load with `NotImplementedError`. Write the value directly as `vars.<name>: <value>`; for a value the caller should supply, declare a flag or argument, or compute it with `sh`.
+`{ default: ... }` and `{ prompt: ... }` are not var forms. Lando rejects them at load with `NotImplementedError`. Write the value directly as `vars.<name>: <value>`; for a value the caller should supply, declare a flag or argument, which can [ask for it](#ask-for-a-missing-value), or compute it with `sh`.
 
 ## Fix an unavailable task
 
@@ -619,7 +674,7 @@ expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCo
 expect(lastRun.exitCode).toBe(1);
 const path = ["services", "web", "command"];
 expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidationError", issues: [{ path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } }] });`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.web\\.command: Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
     </Step>
     <Step name="accept-declared-marker">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />
@@ -659,6 +714,32 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="ask-for-a-missing-value" render>
+    <Step name="scaffold-prompts">
+      <UseFixture name="prompt-demo" />
+    </Step>
+    <Step name="run-without-a-terminal">
+      <Verify command="lando word --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=bird\\\\n\"" } }} />
+      <Run command="lando login --format=json" expectExit={1} />
+      <Verify errorTag="ToolingInputError" expect={{ regex: "Missing required flag token\\." }} />
+    </Step>
+    <Step name="pass-the-value">
+      <Verify command="lando word --word=fox --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=fox\\\\n\"" } }} />
+      <Verify command="lando word -w fox --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=fox\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="A run with no terminal of its own never asks, a passed secret stays redacted, and a script declares prompt like a task">
+      <Step name="prompt-edges">
+        <Verify command="lando word" expect={{ stdout: "word=bird\n" }} />
+        <Verify command="lando login --token=s3cr3t-value --format=json" expect={{ stdout: { regex: "token=\\[redacted\\]", not: { regex: "s3cr3t-value" } } }} />
+        <Verify command="lando tone --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"tone=plain\\\\n\"" } }} />
+        <Verify command="lando tone --tone=warm --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"tone=warm\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-prompts">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="run-with-flag-alias-and-positional" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
@@ -727,6 +808,13 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     <Step name="run-deploy-with-default">
       <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"deploy\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
     </Step>
+    <Hidden reason="The command line carries neither the selector flag nor its value, whether typed, aliased, or defaulted">
+      <Step name="selector-never-reaches-the-command">
+        <Verify command="lando deploy -s worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --service=worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>

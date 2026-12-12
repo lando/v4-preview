@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { LandofileService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
-import { appConfigMcpSpecs } from "../../src/cli/command-specs/app/config/index.ts";
+import { appConfigMcpSpecs } from "../../src/cli/command-specs/app-config.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { SOURCE_CLI_DEADLINE_MS, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
@@ -79,7 +80,11 @@ test.each(["app:config:view", "app:config:get"])(
       Effect.runPromise(
         spec
           .run({ args: { subcommand: "set" }, flags: { source: "raw", path: "x-echo" } })
-          .pipe(Effect.provide(layer), Effect.provide(ConfigLayer.layer)),
+          .pipe(
+            Effect.provide(layer),
+            Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
+          ),
       ),
     );
     expect(result).toMatchObject(

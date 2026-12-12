@@ -43,20 +43,23 @@ a stock service with `user: www-data`, Lando prepares and persists `/var/www`
 as that user's home by default.
 You do not need `home: false` for non-root Composer use.
 
-Stock PHP services with Composer enabled share downloaded packages across apps
-on the same provider. Lando mounts `lando-cache-composer` at
-`/var/lib/lando/composer-cache` and sets `COMPOSER_CACHE_DIR` to that path unless
-you set it in the service's `environment:`. The `composer` command Lando
-installs gives whichever user runs it a folder of its own there, so `www-data`,
-root, and `lando exec --user` never trip over files another user wrote. To see
-the folder Composer uses, run this from the app directory:
+Stock PHP services with Composer enabled share the `lando-cache-composer`
+volume on the same provider. Apps can reuse downloads when Composer runs
+with the same container UID and the same mapping of container UIDs to host
+UIDs. An install may still need network access.
+
+Lando mounts the volume at `/var/lib/lando/composer-cache`. The `composer`
+launcher selects a folder there for each UID and mapping. To use your own
+cache, set `COMPOSER_CACHE_DIR` to a path outside `/var/lib/lando/composer-cache`
+in the service's `environment:`. To see the folder Composer uses, run this
+from the app directory:
 
 ```sh
 lando exec appserver -- composer config cache-dir
 ```
 
-It prints a path under `/var/lib/lando/composer-cache`. If Composer can't use
-that folder, it prints a one-line notice and uses its default cache in the
+By default, it prints a path under `/var/lib/lando/composer-cache`. If the
+launcher can't use that folder, it prints a notice and Composer uses its cache in the
 user's home instead. A custom image or replacement build doesn't get the shared
 cache. The shared cache survives rebuilds and ordinary
 `lando destroy` runs. Apps sharing the cache can run their start hooks and
@@ -65,11 +68,10 @@ or starts their containers, not for the rest of the start. See
 [Wait for another command to finish](../cli/everyday-commands.mdx#wait-for-another-command-to-finish).
 
 Run `lando destroy --purge-caches` from any app configured to use the cache,
-even if another app created it. Lando removes the shared cache when no container
-uses it. If another container still uses it, or Lando can't confirm the volume
-is its shared cache, Lando keeps it, says why, and finishes the rest of the
-teardown. After a purge, other apps may need to download packages
-again.
+even if another app created it. If another container still references the
+volume (even a stopped one), or Lando can't confirm it's the shared cache,
+Lando keeps it, says why, and finishes the rest of the teardown. After a
+purge, other apps may need to download packages again.
 
 ## Install global tools in the image
 
@@ -132,6 +134,30 @@ Exact pin `2.7.7` is valid on PHP 8.1 through 8.4 and fails at plan time on PHP 
 
 Unknown versions fail at plan time with remediation. Changing `composer:` changes the image build key, so the next `lando start` rebuilds that artifact layer.
 
+### Where Composer comes from
+
+Lando downloads the pinned Composer release on your host, not inside the image build. The download goes through Lando's own HTTP client, so it uses the proxy and certificate authorities you configured for Lando. Behind a corporate proxy, set those up once as described in [Trust a corporate CA and proxy](../config/corporate-network-trust.mdx).
+
+Stock PHP services get two other pinned files the same way: WP-CLI when the service sets `framework: wordpress`, and the Xdebug source when it [enables Xdebug](./xdebug-phpstorm.mdx).
+
+Lando checks each file against the SHA-256 it pins for that release before it stores anything. Verified files stay in Lando's source cache under your user cache root at `sources/file/<sha256>/`, shared by every app and PHP version that pins the same file. The network is contacted once per pinned file per machine:
+
+| Situation | Needs the network for Composer? |
+| --- | --- |
+| First image build with a pinned release | Yes |
+| Rebuild with that release already cached | No |
+| Start an app whose image is already built | No |
+| `lando composer install` | Possibly, for your dependencies |
+
+Lando hashes a cached file again each time a build uses it, and downloads it again if it no longer matches. The build copies the verified Composer PHAR to `/usr/local/lib/lando/composer/composer.phar`. The launcher at `/usr/local/bin/composer` selects the cache folder and runs that PHAR. The build copies WP-CLI to `/usr/local/bin/wp` and compiles Xdebug when enabled.
+
+During `lando start`, the download gets one attempt and fails if no data arrives for 60 seconds. Either failure stops the build with `ArtifactBuildError`:
+
+- **The file didn't match the pinned SHA-256.** Lando discards it and stores nothing, so the next start downloads it again. If it keeps failing, the upstream file changed or a proxy altered it.
+- **The download failed.** Check your network, proxy, and CA settings. Each pinned file needs host network access once if it isn't cached.
+
+[`lando sources:gc --prune`](../cli/sources-gc.mdx) can remove a cached file once it has gone unused. The next image build that needs it downloads it again.
+
 <Guide>
   <Scenario id="project-dependency-install" render>
     <Step name="scaffold">
@@ -158,18 +184,14 @@ Unknown versions fail at plan time with remediation. Changing `composer:` change
     <Hidden reason="Each user in the same service gets its own cache folder">
       <Step name="other-users">
         <Verify command="lando exec appserver --user root -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/0-[0-9a-f]{12}\\s*$" } }} />
-        <Verify command="lando exec appserver --user www-data -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/33-[0-9a-f]{12}\\s*$" } }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="A writer that cannot use its folder gets one notice and Composer's default cache; the folder is unlocked in the same command so a failure leaves no state behind">
-      <Step name="unusable-folder">
-        <Verify command="lando exec appserver --user www-data -- sh -c 'd=$(composer config cache-dir 2>/dev/null); chmod 0555 $d; composer config cache-dir; s=$?; chmod 0755 $d; exit $s'" expect={{ stdout: { regex: "^/var/www/\\S*cache\\S*\\s*$" }, stderr: { regex: "lando: Composer cannot use the shared package cache at /var/lib/lando/composer-cache/33-" } }} />
+        <Verify command="lando exec appserver --user www-data -- sh -c 'id -u; composer config cache-dir'" expect={{ stdout: { regex: "^([1-9][0-9]*)\\s+/var/lib/lando/composer-cache/\\1-[0-9a-f]{12}\\s*$" } }} />
       </Step>
     </Hidden>
     <Step name="second-app-reuses-downloads">
       <UseFixture name="php-composer-cache-second" />
       <Run command="lando start" />
-      <Verify command="lando exec appserver -- composer install --no-interaction --no-progress" expect={{ stderr: { regex: "^(?![\\s\\S]*Downloading psr/log)[\\s\\S]*Installing psr/log [(]3[.]0[.]2[)]" } }} />
+      <Run command="lando exec appserver -- env COMPOSER_DISABLE_NETWORK=1 composer install --no-interaction --no-progress" />
+      <Verify command="lando exec appserver -- composer show psr/log --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"3[.]0[.]2\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

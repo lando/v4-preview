@@ -124,7 +124,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
             cacheRoot,
           }),
         );
-        const versionProcess = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "pipe" });
+        const versionProcess = Bun.spawn([binary, "--version"], { env, stdout: "pipe", stderr: "pipe" });
         const version = (await new Response(versionProcess.stdout).text()).trim();
         expect(await versionProcess.exited).toBe(0);
         for (const path of [
@@ -207,7 +207,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
             cacheRoot,
           }),
         );
-        const versionProcess = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "pipe" });
+        const versionProcess = Bun.spawn([binary, "--version"], { env, stdout: "pipe", stderr: "pipe" });
         const version = (await new Response(versionProcess.stdout).text()).trim();
         expect(await versionProcess.exited).toBe(0);
         for (const path of [

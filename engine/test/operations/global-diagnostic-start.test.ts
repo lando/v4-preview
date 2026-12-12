@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runServiceStartSchedule } from "@lando/container-runtime/service-start-schedule";
+import {
+  type ScheduledStart,
+  runServiceStartSchedule,
+} from "@lando/container-runtime/service-start-schedule";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -21,7 +24,13 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Schema } from "effect";
 
 import { renderGlobalDist } from "../../src/global-app/service.ts";
@@ -49,7 +58,7 @@ for (const failBuild of [false, true]) {
         retries: 1,
       },
     };
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       name: "global",
@@ -57,16 +66,25 @@ for (const failBuild of [false, true]) {
       root: globalRoot,
       identity: { appRoot: globalRoot, ownerKey: appIdentityKey("owner", globalRoot) },
       services: {
-        [traefik]: {
+        [traefik]: makeServicePlanFixture({
           ...web,
           name: traefik,
           dependsOn: [{ service: diagnostics, condition: "service_healthy", required: true }],
-        },
+        }),
         [diagnostics]: diagnosticService,
-        [ServiceName.make("unrelated")]: { ...web, name: ServiceName.make("unrelated") },
+        [ServiceName.make("unrelated")]: makeServicePlanFixture({
+          ...web,
+          name: ServiceName.make("unrelated"),
+        }),
       },
-    };
-    const appPlan: AppPlan = { ...plan, root, requires: { globalServices: ["traefik"] } };
+      primaryService: plan.primaryService,
+    });
+    const appPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      root,
+      requires: { globalServices: ["traefik"] },
+      primaryService: plan.primaryService,
+    });
     const running = new Set<string>();
     let appliedGlobal: AppPlan | undefined;
     const steps: string[] = [];
@@ -93,6 +111,7 @@ for (const failBuild of [false, true]) {
               health: _health,
               healthCheckedAt: _healthCheckedAt,
               exitCode: _exitCode,
+              parked: _parked,
               ...runtime
             }) => ({
               ...runtime,
@@ -110,16 +129,22 @@ for (const failBuild of [false, true]) {
       apply: (applied: AppPlan) =>
         applied.id === globalPlan.id
           ? runServiceStartSchedule(applied, {
-              startService: (service) =>
-                Effect.promise(async () => {
-                  if (service.name === traefik) {
-                    expect(await readFile(fallback, "utf8")).toContain("traefik-diagnostics");
-                    expect(running.has(diagnostics)).toBe(true);
-                  }
-                  steps.push(`start:${service.name}`);
-                  running.add(service.name);
-                  return { changed: true };
-                }),
+              startService: (service, admit) =>
+                Effect.flatMap(
+                  admit,
+                  (admission): Effect.Effect<ScheduledStart> =>
+                    admission._tag === "Blocked"
+                      ? Effect.succeed({ changed: false, gateBlocked: true as const })
+                      : Effect.promise(async () => {
+                          if (service.name === traefik) {
+                            expect(await readFile(fallback, "utf8")).toContain("traefik-diagnostics");
+                            expect(running.has(diagnostics)).toBe(true);
+                          }
+                          steps.push(`start:${service.name}`);
+                          running.add(service.name);
+                          return { changed: true };
+                        }),
+                ),
               execHealthcheck: () =>
                 Effect.sync(() => {
                   steps.push("healthy:diagnostics");
@@ -205,7 +230,6 @@ for (const failBuild of [false, true]) {
             resolveAppliedPlan: (requestedRoot) =>
               Effect.sync(() => (requestedRoot === globalRoot ? appliedGlobal : undefined)),
             list: Effect.succeed([plan.provider]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(provider),
           }),
         ),

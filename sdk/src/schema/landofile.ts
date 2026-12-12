@@ -4,6 +4,8 @@ import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
+import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -17,12 +19,17 @@ import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
-import { ComposeEnvironmentInput, ToolingEnvironment } from "./environment-input.ts";
+import {
+  ComposeEnvironmentInput,
+  ToolingEnvironment,
+  assignableEnvironmentNames,
+} from "./environment-input.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
@@ -804,7 +811,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     framework: Schema.optionalKey(Schema.String).annotate({
       description:
-        "Language or recipe framework preset (for example drupal, laravel, fastapi, rails, or none) that supplies overridable defaults.",
+        "Framework preset selected by the service type (php, python, or ruby; for example fastapi, rails, sinatra, or wordpress). Presets supply overridable defaults; they do not start application servers.",
     }),
     packageRoot: Schema.optionalKey(Schema.String).annotate({
       description:
@@ -826,7 +833,8 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         "Webroot-relative directories that hold user uploads. Lando never runs PHP from them. Each path may use a single-segment '*' and cannot be a bare '*', start or end with '/', contain empty, '.' or '..' segments, contain '**', or include server metacharacters.",
     }),
     allowOverride: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Whether an Apache-backed service enables .htaccess overrides for its webroot.",
+      description:
+        "Whether an Apache service (apache or php with via: apache) enables .htaccess overrides for its webroot.",
     }),
     composer: Schema.optionalKey(
       Schema.Union([Schema.Literal(false), Schema.String, PhpComposerConfig]),
@@ -845,6 +853,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'PHP Xdebug selection: true installs with mode "debug", a comma-separated Xdebug 3 mode string, or false to skip install.',
     }),
+    ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",
@@ -1020,6 +1029,10 @@ export const ToolingStepShape = Schema.Struct({
   user: Schema.optionalKey(Schema.String).annotateKey({
     description: "User this step runs as; overrides the task user.",
   }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when this step's service is not running; overrides the task's `whenStopped`.",
+  }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment overlaid on the task environment for this step.",
   }),
@@ -1038,6 +1051,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * - `arguments: false` — reject caller-supplied positional arguments.
  * - `wrapper:` — mark a thin wrapper around one CLI tool.
  * - `dir:` — task working directory.
+ * - `whenStopped:` — `start` (default) or `park` a service that is not running.
  * - `env:` — task environment overrides.
  * - `vars:` — literals and `{ sh: <command> }` only; caller vars win.
  *
@@ -1089,6 +1103,10 @@ export const ToolingTaskShape = Schema.Struct({
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory used when the tooling task runs.",
+  }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when the task's service is not running: `start` (default) starts it with its prerequisites; `park` starts it parked, its container running Lando's holding process instead of the service's own, for tools that install or build what that process needs. A running service is used as it is.",
   }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment variables applied to this tooling task after app-wide tooling defaults.",
@@ -1174,7 +1192,7 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
  * - `env:` — literal environment values for the script process, plus public
  *   route facts such as `{{ services.web.url }}` that Lando resolves when the
- *   script runs. Names cannot be `LANDO` or start with `LANDO_`.
+ *   script runs. Names cannot contain `=`, be `LANDO`, or start with `LANDO_`.
  *
  * Unsupported fields (`aliases`, `topLevelAlias`, `bootstrap`,
  * `passThrough`, `sources`, `generates`, `status`,
@@ -1192,7 +1210,9 @@ export const BunShellScriptFrontMatter = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   summary: Schema.optionalKey(Schema.String),
   ...ToolingAuthoredInputFields,
-  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotateKey({
+  env: Schema.optionalKey(
+    propertyNameCheckedRecord(Schema.Record(Schema.String, Schema.String), assignableEnvironmentNames),
+  ).annotateKey({
     description:
       "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
   }),
@@ -1262,19 +1282,6 @@ const ComposeConfigConfig = Schema.Struct({
   }),
 });
 
-export const CommandAliasesShape = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Whether top-level command aliases are enabled for this app. Defaults to true.",
-  }),
-  disabled: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Top-level alias tokens disabled for this app; canonical command ids remain callable.",
-  }),
-  custom: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-    description: "App-specific top-level alias tokens mapped to canonical command ids.",
-  }),
-}).annotate({ identifier: "CommandAliasesShape", title: "Command Aliases" });
-export type CommandAliasesShape = typeof CommandAliasesShape.Type;
-
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
 
@@ -1321,7 +1328,8 @@ const LandofileShapeBase = Schema.Struct({
       "Installed tooling engine id used to run this app's tasks when a task does not select its own engine.",
   }),
   commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
-    description: "Per-app top-level command alias remapping and disablement policy.",
+    description:
+      "Per-app top-level command alias remapping and disablement policy, layered over the global commandAliases.",
   }),
   agentEnv: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:

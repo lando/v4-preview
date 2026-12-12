@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { Context, Effect, Schema } from "effect";
-import { HELP_TOPICS } from "../../src/cli/cold-path-output.ts";
-import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
+import { HELP_TOPICS } from "../../src/cli/cold-help.ts";
+import { buildCommandCatalog, commandView } from "../../src/cli/command-catalog.ts";
 import { COMMAND_TOPICS } from "../../src/cli/command-topics.ts";
-import { buildHelpCatalog } from "../../src/cli/compiled-help.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
+import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 
 const rows = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
@@ -33,18 +33,21 @@ test("plugin aliases yield to built-ins, core topics, canonical ids and tooling"
         source: "app",
       },
     ],
-    {
-      entries: [
-        {
-          id: "app:inspect",
-          summary: "Tooling inspect.",
-          _tag: "Ready",
-          sourceKind: "tooling",
-          visibility: "public",
-          input: emptyToolingInput(),
-        },
-      ],
-    },
+    commandView(
+      {
+        entries: [
+          {
+            id: "app:inspect",
+            summary: "Tooling inspect.",
+            _tag: "Ready",
+            sourceKind: "tooling",
+            visibility: "public",
+            input: emptyToolingInput(),
+          },
+        ],
+      },
+      undefined,
+    ),
   );
   expect(catalog.resolve("start")?.id).toBe("app:start");
   expect(catalog.resolve("inspect")?.id).toBe("app:inspect");
@@ -80,12 +83,49 @@ test("a colon tooling task owns its bare spelling but a nested script leaves it 
         source: "app",
       },
     ],
-    { entries: [tooling("app:xdebug:worker", "tooling"), tooling("app:db:wait", "bun-script")] },
+    commandView(
+      { entries: [tooling("app:xdebug:worker", "tooling"), tooling("app:db:wait", "bun-script")] },
+      undefined,
+    ),
   );
   // Then the task keeps its bare spelling and the plugin keeps the script's
   expect(catalog.resolve("xdebug:worker")?.id).toBe("app:xdebug:worker");
   expect(catalog.resolve("db:wait")?.id).toBe("fx:inspect");
   expect(catalog.resolve("app:db:wait")?.id).toBe("app:db:wait");
+});
+
+test("a plugin that loses a task's id marks only the plugin, never the reachable task, as shadowed", () => {
+  // Given a plugin command whose canonical id equals a task's app:<name> id
+  const descriptor = { id: "app:inspect", summary: "Plugin inspect." };
+  const catalog = buildCommandCatalog(
+    [
+      {
+        id: descriptor.id,
+        summary: descriptor.summary,
+        descriptor,
+        pluginName: "@example/fx",
+        source: "app",
+      },
+    ],
+    commandView(
+      {
+        entries: [
+          {
+            id: "app:inspect",
+            summary: "Tooling inspect.",
+            _tag: "Ready",
+            sourceKind: "tooling",
+            visibility: "public",
+            input: emptyToolingInput(),
+          },
+        ],
+      },
+      undefined,
+    ),
+  );
+  // Then the task owns its id and is not listed as shadowed
+  expect(catalog.resolve("app:inspect")?.source).toBe("tooling");
+  expect(catalog.shadowed).toEqual([]);
 });
 
 test.each([...new Set([...Object.keys(COMMAND_TOPICS), ...HELP_TOPICS])])(
@@ -126,15 +166,16 @@ test("dispatch, machine help and diagnostics keep the discovery-first alias owne
       run: () => Effect.succeed(id),
     }),
   }));
-  const catalog = createPluginCommandCatalog(undefined, () =>
-    Effect.succeed({
-      plugins: [],
-      globalPlugins: [],
-      commands,
-      certificateAuthorities: [],
-      hostContext: Context.empty(),
-    }),
-  );
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
+      Effect.succeed({
+        plugins: [],
+        globalPlugins: [],
+        commands,
+        certificateAuthorities: [],
+        hostContext: Context.empty(),
+      }),
+  });
   // When the alias is listed, dispatched and projected into machine help
   const listing = await catalog.list();
   const dispatched = await catalog.resolve("inspect");
@@ -167,15 +208,16 @@ test("manifest summary enriches omitted module summary and mismatch stays comman
       ...(id === "fx:mismatch" ? { summary: "Different module summary." } : {}),
     }),
   }));
-  const catalog = createPluginCommandCatalog(undefined, () =>
-    Effect.succeed({
-      plugins: [],
-      globalPlugins: [],
-      commands,
-      certificateAuthorities: [],
-      hostContext: Context.empty(),
-    }),
-  );
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
+      Effect.succeed({
+        plugins: [],
+        globalPlugins: [],
+        commands,
+        certificateAuthorities: [],
+        hostContext: Context.empty(),
+      }),
+  });
   expect((await catalog.list()).rows.map((row) => row.summary)).toEqual([
     "Manifest summary.",
     "Manifest summary.",

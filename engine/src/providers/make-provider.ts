@@ -10,7 +10,7 @@ import {
   ServiceExecError,
 } from "@lando/sdk/errors";
 import type { LandoPluginContext, RuntimeProviderContribution } from "@lando/sdk/plugins";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import {
   AppPlanSanitizer,
@@ -59,7 +59,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
   } = services;
   return (
     descriptor: { readonly contribution: RuntimeProviderContribution; readonly context: LandoPluginContext },
-    desired?: AppPlan,
+    desired?: AppPlanBase,
   ) =>
     Effect.gen(function* () {
       const effectiveEnv = yield* resolveScopedHostEnv(services.hostEnv);
@@ -134,6 +134,11 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                           Effect.andThen(redaction.value.forProfile("secrets", redactorOptions)),
                         )
                     : createStandaloneRedactor("secrets", redactorOptions);
+                // A gate may probe a dependency this apply does not name.
+                const probePlan =
+                  options.completionPlan === undefined
+                    ? plan
+                    : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
                 return yield* runtime
                   .apply(plan, {
                     ...options,
@@ -143,7 +148,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                           probe,
                           service,
                           app: plan.id,
-                          plan,
+                          plan: probePlan,
                           exec: runtime.exec,
                           ...(services.hostProbeRunners === undefined
                             ? {}

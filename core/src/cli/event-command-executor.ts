@@ -1,4 +1,3 @@
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { type ShellRedactionCarrier, withShellRedactionTokens } from "@lando/engine/services/shell-runner";
@@ -13,18 +12,18 @@ import {
   failureOutcomeFromCause,
 } from "@lando/sdk/command-result";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { InteractionService, Renderer, StreamFrameSink } from "@lando/sdk/services";
+import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Context, Effect, Layer, Option } from "effect";
 import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BuiltInCommandCatalog } from "./built-in-command-catalog-service";
-import { type BuiltInCommandEntry, embeddingExemptErrorForCommand } from "./built-in-command-registry";
+import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-lifecycle";
-import { notImplementedErrorForSpec } from "./deferred-commands";
 import { validateEventCommandInput } from "./event-command-input";
 import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
 import { withRedactedRenderer } from "./redacted-renderer";
+import { embeddingExemptErrorForMeta, notImplementedErrorForMeta } from "./spec/command-spec";
 
 const silentRenderer = Renderer.of({
   id: "silent",
@@ -52,11 +51,11 @@ export const makeEventCommandExecutor = (
         fixedEntries,
         resolved.plan,
       );
-      if (target.kind === "built-in" && target.builtIn.status.kind === "deferred") {
-        return yield* Effect.fail(notImplementedErrorForSpec(target.builtIn.spec));
+      if (target.kind === "built-in" && target.builtIn.meta.unavailable !== undefined) {
+        return yield* Effect.fail(notImplementedErrorForMeta(target.builtIn.meta));
       }
-      if (target.kind === "built-in" && target.builtIn.status.kind === "embedding-exempt") {
-        return yield* Effect.fail(embeddingExemptErrorForCommand(target.builtIn));
+      if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
+        return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
       }
       if (target.kind !== "tooling")
         yield* validateEventCommandInput(target.spec, {
@@ -76,11 +75,11 @@ export const makeEventCommandExecutor = (
           fixedEntries,
           resolved.plan,
         );
-        if (target.kind === "built-in" && target.builtIn.status.kind === "deferred") {
-          return yield* Effect.fail(notImplementedErrorForSpec(target.builtIn.spec));
+        if (target.kind === "built-in" && target.builtIn.meta.unavailable !== undefined) {
+          return yield* Effect.fail(notImplementedErrorForMeta(target.builtIn.meta));
         }
-        if (target.kind === "built-in" && target.builtIn.status.kind === "embedding-exempt") {
-          return yield* Effect.fail(embeddingExemptErrorForCommand(target.builtIn));
+        if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
+          return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
         }
         const input =
           target.kind === "tooling"

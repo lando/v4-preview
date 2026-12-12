@@ -1,15 +1,18 @@
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { type LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
+import {
+  type GlobalMutationServices,
+  resolveGlobalPlacement,
+  withGlobalMutation,
+} from "@lando/engine/global-app/placement";
 import {
   appliedGlobalRouterStartupPlan,
   revalidateAppliedGlobalRouterStartup,
-} from "@lando/engine/global-app/router-admission";
+  withdrawGlobalRoutes,
+} from "@lando/engine/global-app/routing";
 import { captureGlobalStartupAdmission } from "@lando/engine/global-app/startup-admission";
 import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
 import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
 import { requireSelectableGlobalRouter } from "@lando/engine/operations/global-consumer-admission";
-import { installAndLoadGlobalPlan } from "@lando/engine/operations/global-install";
-import type { LoadGlobalPlanError } from "@lando/engine/operations/global-plan";
-import { withdrawGlobalRoutes } from "@lando/engine/operations/global-routes";
 import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
 import type {
   DebuggerHostUnavailableError,
@@ -44,7 +47,6 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
-import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import { selectPreparedProvider } from "../providers/prepared.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
@@ -149,8 +151,8 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           events.publish(
             PostGlobalRebuildEvent.make({
               scope: "global",
-              app: globalAppRef(builtPlan),
-              plan: builtPlan,
+              app: globalAppRef(loaded.plan),
+              plan: loaded.plan,
               services: servicesRebuilt.map((service) => service.name),
               timestamp: now(),
             }),

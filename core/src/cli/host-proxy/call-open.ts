@@ -13,7 +13,7 @@ import {
   processInvocationContext,
 } from "../../runtime/invocation-context";
 import { makeLandoRuntime } from "../../runtime/layer";
-import { BUILT_IN_COMMAND_IDS } from "../generated/command-ids";
+import { BUILT_IN_COMMAND_IDS } from "../built-in-command-meta";
 import type { HostProxyCall } from "./call-context";
 
 type OpenCall = Exclude<HostProxyCall, { readonly operation: "runLando" }>;

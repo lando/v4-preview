@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { ScratchAppService } from "@lando/core/services";
-import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/core/services";
+import { MalformedCliFlagValueError, ScratchAppError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appsScratchStartSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { scratchRunOptionsFromInput } from "../../src/cli/commands/scratch-run-input.ts";
+import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const parseScratchStartArgv = (argv: ReadonlyArray<string>) =>
@@ -69,7 +72,6 @@ describe("apps:scratch:start recipe flag mapping", () => {
       "coverage/",
       "--exclude=tmp/*.log",
       "--keep-on-failure",
-      "--run-post-init",
       "--no-local-overrides",
       "--no-hostname-suffix",
       "--hostname",
@@ -79,7 +81,6 @@ describe("apps:scratch:start recipe flag mapping", () => {
 
     expect(options.excludes).toEqual(["coverage/", "tmp/*.log"]);
     expect(options.keepOnFailure).toBe(true);
-    expect(options.runPostInit).toBe(true);
     expect(options.noLocalOverrides).toBe(true);
     expect(options.noHostnameSuffix).toBe(true);
     expect(options.hostnames).toEqual(["api.example.test", "admin.example.test"]);
@@ -128,5 +129,92 @@ describe("apps:scratch:start --mount-cwd / --share-global-storage flag mapping",
     expect(parseScratchStartArgv(["--fork"]).cwdMountTarget).toBeUndefined();
     expect(parseScratchStartArgv(["--fork", "--share-global-storage"]).shareGlobalStorage).toBe(true);
     expect(parseScratchStartArgv(["--fork"]).shareGlobalStorage).toBeUndefined();
+  });
+});
+
+describe("apps:scratch:start --trust", () => {
+  // Records what the command hands the scratch service, then stops before any runtime work.
+  const acquireInputFor = async (input: unknown): Promise<ScratchAcquireInput | undefined> => {
+    let captured: ScratchAcquireInput | undefined;
+    const service = ScratchAppService.of({
+      kind: "scratch",
+      root: Effect.die("unexpected root"),
+      ensureRoot: Effect.die("unexpected ensureRoot"),
+      synthesizeId: () => Effect.die("unexpected synthesizeId"),
+      paths: () => Effect.die("unexpected paths"),
+      acquire: (acquireInput) => {
+        captured = acquireInput;
+        return Effect.fail(new ScratchAppError({ message: "stop", remediation: "None." }));
+      },
+      resolveById: () => Effect.die("unexpected resolveById"),
+      info: () => Effect.die("unexpected info"),
+      list: () => Effect.die("unexpected list"),
+      start: () => Effect.die("unexpected start"),
+      stop: () => Effect.die("unexpected stop"),
+      destroy: () => Effect.die("unexpected destroy"),
+      gc: () => Effect.die("unexpected gc"),
+    });
+    await Effect.runPromise(
+      (appsScratchStartSpec.run(input) as Effect.Effect<unknown, unknown, ScratchAppService>).pipe(
+        Effect.provideService(ScratchAppService, service),
+        Effect.result,
+      ),
+    );
+    return captured;
+  };
+
+  test("lets the native CLI authorize a local recipe.ts", async () => {
+    const input = compiledCommandInputFromArgv("apps:scratch:start", [
+      "--from",
+      "./tool-runner-ts",
+      "--detach",
+      "--trust",
+    ]);
+    expect((await acquireInputFor(input))?.recipeTsConsent).toBe("granted");
+  });
+
+  test("other native input may ask, and --yes keeps it from asking without granting trust", async () => {
+    const input = compiledCommandInputFromArgv("apps:scratch:start", [
+      "--from",
+      "./tool-runner-ts",
+      "--detach",
+      "--yes",
+    ]);
+    const acquired = await acquireInputFor(input);
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired).toMatchObject({ yes: true, recipeTsConsent: "ask" });
+  });
+
+  test("gives an MCP caller no recipe.ts authority, even with --trust", async () => {
+    const acquired = await acquireInputFor({
+      flags: { from: "./tool-runner-ts", detach: true, trust: true },
+    });
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired).not.toHaveProperty("recipeTsConsent");
+  });
+
+  test("gives a Landofile event step no recipe.ts authority, even with --trust and --interactive", async () => {
+    const input = await Effect.runPromise(
+      validateEventCommandInput(appsScratchStartSpec, {
+        flags: { from: "./tool-runner-ts", detach: true, trust: true, interactive: true },
+        args: {},
+        raw: [],
+      }),
+    );
+    const acquired = await acquireInputFor(input);
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired).not.toHaveProperty("recipeTsConsent");
+  });
+
+  test.each([
+    [
+      "native --trust",
+      compiledCommandInputFromArgv("apps:scratch:run", ["--trust", "--", "true"]),
+      "granted",
+    ],
+    ["native", compiledCommandInputFromArgv("apps:scratch:run", ["--", "true"]), "ask"],
+    ["MCP or event step with --trust", { flags: { trust: true }, args: { command: ["true"] } }, undefined],
+  ] as const)("apps:scratch:run gives %s input the same authority", (_case, input, authority) => {
+    expect(scratchRunOptionsFromInput(input).recipeTsConsent).toBe(authority);
   });
 });

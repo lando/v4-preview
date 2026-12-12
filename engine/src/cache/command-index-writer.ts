@@ -16,7 +16,6 @@ import {
   deriveAppCommandEntriesFingerprint,
   deriveAppCommandToolingFingerprint,
   encodeAppCommandIndex,
-  normalizeAppCommandAliasPolicy,
 } from "./command-index.ts";
 import {
   type CommandIndexScopeOptions,
@@ -31,7 +30,7 @@ import {
   sourceContentHash,
 } from "./command-index-source.ts";
 import { type CommandScriptFingerprint, commandScriptFingerprints } from "./command-script-freshness.ts";
-import { appCommandCachePath, appToolingCompilationCachePath, resolveUserCacheRoot } from "./paths.ts";
+import { appCommandCachePath, appToolingCompilationCachePath } from "./paths.ts";
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
 export {
@@ -46,13 +45,12 @@ export { readDataIdentityFingerprint } from "./command-index-source.ts";
  * Plugin-set changes (install/link/unlink/remove/trust) call this so the next
  * tooling path rebuilds against the current contribution set.
  */
-export const invalidateAppToolingCaches = (
-  options: { readonly cacheRoot?: string } = {},
-): Effect.Effect<void, never> =>
+export const invalidateAppToolingCaches = (options: {
+  readonly cacheRoot: string;
+}): Effect.Effect<void, never> =>
   Effect.tryPromise({
     try: async () => {
-      const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot();
-      const appsRoot = join(cacheRoot, "apps");
+      const appsRoot = join(options.cacheRoot, "apps");
       const entries = await readdir(appsRoot, { withFileTypes: true }).catch((cause) => {
         if (isMissingFile(cause)) return [];
         throw cause;
@@ -160,7 +158,7 @@ const writeAppCommandCacheTask = async (
       : options.provenance.environmentDependencies;
   const sourceEnvironment = { ...dependencies, hash: commandEnvironmentHash(dependencies, options.env) };
   const entriesFingerprint = deriveAppCommandEntriesFingerprint(options.entries);
-  const aliasPolicy = normalizeAppCommandAliasPolicy(options.landofile);
+  const aliasPolicy = options.landofile.commandAliases;
   const versionConstraints = versionConstraintsFor(options.provenance, options.landofile, filePath);
   if (hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION, options.env)) return undefined;
   const sourceLocalIncludePaths = localIncludePathsForLandofile(options.landofile, options.provenance);

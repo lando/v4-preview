@@ -20,6 +20,7 @@ test.each([
   ["    - =value", 0, "environment.empty-name", "KEY=value"],
   ['    "": value', "", "environment.empty-name", "KEY: value"],
   ["    FOO: null", "FOO", "environment.null-value", 'FOO: ""'],
+  ['    "EXAMPLE=": value', "EXAMPLE=", "environment.equals-in-name", "Rename the key without ="],
 ] as const)("merges located environment diagnostics for #2194: %s", async (value, key, reason, fix) => {
   for (const [prefix, path] of [
     ["tooling:\n  task:\n    cmd: echo ok\n    env:", ["tooling", "task", "env"]],
@@ -260,6 +261,11 @@ test.each([
     "services:\n  api:\n    type: nginx\n    mounts:\n      - type: tmpfs\n        target: /data\n        size: 5",
     ["services", "api", "mounts", 0, "size"],
     'Remove the unknown key "size"; it is not part of the canonical Landofile schema.',
+  ],
+  [
+    "services:\n  web:\n    type: nginx\n    artifact: nginx:latest",
+    ["services", "web", "artifact"],
+    'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.',
   ],
 ] as const)("merges suggestions for an unchanged defect from %s", async (yaml, path, suggestion) => {
   // Given

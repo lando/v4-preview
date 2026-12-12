@@ -46,7 +46,7 @@ const runCommand = async (
 describe("app command aliases", () => {
   test("register alias metadata in the native command registry", () => {
     const aliasesById = new Map(
-      builtInCommandEntries.map((entry) => [entry.spec.id, resolveTopLevelAliases(entry.spec)] as const),
+      builtInCommandEntries.map((entry) => [entry.id, resolveTopLevelAliases(entry.meta)] as const),
     );
 
     expect(aliasesById.get("app:start")).toContain("start");
@@ -123,7 +123,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
             landofile: {
               name: "compiled-alias",
               commandAliases: {
-                custom: { start: "app:greet", bun: "app:greet", x: "app:greet" },
+                custom: { version: "app:greet", bun: "app:greet", x: "app:greet" },
               },
             },
             entries: [
@@ -151,7 +151,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         }
 
         const results = await Promise.all(
-          ["start", "bun", "x"].map((alias) => runCommand([binaryPath, alias, "--format=json"], cwd, env)),
+          ["version", "bun", "x"].map((alias) => runCommand([binaryPath, alias, "--format=json"], cwd, env)),
         );
 
         for (const result of results) expect(result.stdout).toContain('"command":"app:greet"');

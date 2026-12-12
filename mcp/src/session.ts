@@ -1,11 +1,12 @@
-import { resolve } from "node:path";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
+import { normalize, resolve } from "node:path";
 import { CORE_VERSION } from "@lando/engine/version";
 import { OperationDiscovery, withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { resolveHostPath } from "@lando/paths/host-directory";
 import { McpToolInputError } from "@lando/sdk/errors";
 import type { McpServeOptions } from "@lando/sdk/schema";
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
-import { Context, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore, Stdio } from "effect";
+import { RuntimeCwd } from "@lando/sdk/services";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore, Stdio } from "effect";
 import * as McpProtocol from "effect/ai/McpProtocol";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
@@ -42,9 +43,18 @@ interface McpSession {
 
 export const serveSession = Effect.fnUntraced(
   function* (session: McpSession) {
-    return yield* withStdioConnection((stdio) =>
+    return yield* withStdioConnection((stdio, inputEnded) =>
       Effect.gen(function* () {
-        const sessionCwd = session.options.cwd ?? session.config.cwd;
+        const cwdAt = (requestedCwd: string, baseCwd: string) =>
+          normalize(
+            resolveHostPath({
+              requestedCwd,
+              baseCwd,
+              platform: process.platform,
+              env: session.config.env,
+            }),
+          );
+        const sessionCwd = cwdAt(session.options.cwd ?? session.config.cwd, session.config.cwd);
         const apps = yield* session.config.apps;
         // Build the session app's generation before the server reads stdin, so the first
         // tools/list already holds its plugin tools. A session app whose plugins fail to build
@@ -53,6 +63,8 @@ export const serveSession = Effect.fnUntraced(
         const sessionGeneration = yield* Effect.exit(
           withAppDiscovery(sessionCwd, Scope.provide(apps.acquire(sessionCwd), startup)),
         );
+        // Closing stdin asks every call that runs until stopped to return its result.
+        const stop = { requested: Deferred.await(inputEnded) };
         const semaphore = yield* Semaphore.make(session.options.maxConcurrent ?? DEFAULT_MCP_MAX_CONCURRENT);
         let outstanding = 0;
         const detach = attachMemoryPressureListener(session.handleMemoryPressure);
@@ -62,6 +74,8 @@ export const serveSession = Effect.fnUntraced(
             name: "lando",
             version: session.config.version ?? CORE_VERSION,
             protocols: [McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05],
+            // Answer every request read before stdin closes; the guard bounds the drain.
+            onStdinEnd: "drain",
           }).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio))),
         ).pipe(Effect.forkScoped, Effect.flatMap(Fiber.join));
         const server = Context.get(context, McpServer.McpServer);
@@ -105,10 +119,10 @@ export const serveSession = Effect.fnUntraced(
                   message,
                 });
               });
-              const currentEntry = selectMcpOwners([
-                session.deps.registry.get(toolId),
-                catalog.toolingOwner(toolId),
-              ])[0];
+              const currentEntry = selectMcpOwners(
+                [session.deps.registry.get(toolId), catalog.toolingOwner(toolId)],
+                catalog.ownership(),
+              )[0];
               const registry =
                 currentEntry === undefined
                   ? session.deps.registry
@@ -134,6 +148,7 @@ export const serveSession = Effect.fnUntraced(
               const prompt = yield* confirmationPrompt(
                 { toolId, app: appPath ?? sessionCwd },
                 session.redactor,
+                inputEnded,
               );
               const output = makeStreamFrameSink(
                 notify,
@@ -143,11 +158,13 @@ export const serveSession = Effect.fnUntraced(
               );
               const target: McpCallTarget = {
                 toolId,
-                cwd: appPath === undefined ? sessionCwd : resolve(sessionCwd, appPath),
+                cwd: appPath === undefined ? sessionCwd : cwdAt(appPath, sessionCwd),
+                hostEnvironment: session.config.env,
                 explicit: appPath !== undefined,
                 advertised,
                 scope: yield* Effect.scope,
                 prompt,
+                stop,
                 output,
                 published: (appPath, publication) => {
                   notice = { appPath, ...publication };
@@ -209,6 +226,8 @@ export const serveSession = Effect.fnUntraced(
           policy: session.policy,
           entries: session.entries,
           unavailable: session.options.tooling === true ? (session.config.toolingUnavailable ?? []) : [],
+          toolingClaims: session.options.tooling === true ? (session.config.toolingClaims ?? []) : [],
+          builtInCommands: session.config.builtInCommands,
           handle,
           sessionKey: Exit.isSuccess(sessionGeneration) ? sessionGeneration.value.key : resolve(sessionCwd),
           redactor: session.redactor,

@@ -18,15 +18,12 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
   PromptValidationError,
-  RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
-  RecipeRunNotAllowedError,
   causeMessage,
 } from "@lando/sdk/errors";
 import type {
@@ -52,7 +49,6 @@ import { Cause, type Context, Effect, Layer, Option, Redacted, Semaphore } from 
 
 import { suspendCommandProgress } from "../cli/command-progress.ts";
 import {
-  type ChoicesCommandRunner,
   type CollectPromptsOptions,
   type PromptAnswers as EnginePromptAnswers,
   PromptCancelledError,
@@ -102,14 +98,12 @@ export interface InteractionServiceDeps {
   readonly stdin?: NodeJS.ReadableStream;
   readonly stdout?: NodeJS.WritableStream;
   readonly stderr?: NodeJS.WritableStream;
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly resolveDriver?: ResolveInteractionDriver;
   readonly id?: string;
   readonly defaultMode?: PromptMode;
 }
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly chrome?: CollectPromptsOptions["chrome"];
 };
 
@@ -153,25 +147,6 @@ const mapInteractionError = (cause: unknown, serviceId: string): InteractionErro
       promptName: cause.promptName,
       promptType: cause.promptType,
       issue: cause.issue,
-      remediation: cause.remediation,
-    });
-  }
-  if (cause instanceof RecipeChoicesError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.promptName,
-      command: cause.command,
-      kind: cause.kind,
-      remediation: cause.remediation,
-      ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
-    });
-  }
-  if (cause instanceof RecipeRunNotAllowedError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.commandId,
-      command: cause.commandId,
-      kind: "command-failed",
       remediation: cause.remediation,
     });
   }
@@ -230,9 +205,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     isTtyStdin(stdin) && "isTTY" in stderr && stderr.isTTY === true;
   const id = deps.id ?? STDIO_INTERACTION_ID;
   const defaultMode: PromptMode = deps.defaultMode ?? "auto";
-  // One reader per service instance: buffered-ahead stdin survives across batches.
+  // One reader per service instance; it hands unread input back to stdin after every read.
   const lineReader: PromptLineReader = createLineReader(stdin);
-  // Serialize batches: the shared reader and its buffer are mutable single-stream state.
+  // Serialize batches: every batch reads the one stdin stream.
   const promptLock = Semaphore.makeUnsafe(1);
 
   const buildIo = (
@@ -285,6 +260,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
                   ...collect,
                   interactiveDriver: {
                     readRaw: (request) => driver.readRaw(request, signal),
+                    ...(driver.declines === undefined ? {} : { declines: driver.declines }),
                   },
                 };
           let settled = false;
@@ -355,7 +331,6 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     const answersFilePath =
       options?.answersFile === undefined ? undefined : resolve(cwd, options.answersFile);
     const internal = options as InternalPromptBatchOptions | undefined;
-    const choicesRunner = internal?.choicesRunner ?? deps.choicesRunner;
     const chrome = internal?.chrome;
     const fromFile =
       answersFilePath === undefined
@@ -383,8 +358,6 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       yes: gate.yes,
       nonInteractive: gate.nonInteractive,
       cwd,
-      ...(options?.runs === undefined ? {} : { runs: options.runs }),
-      ...(choicesRunner === undefined ? {} : { choicesRunner }),
       ...(chrome === undefined ? {} : { chrome }),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };

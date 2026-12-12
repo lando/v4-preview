@@ -1,93 +1,9 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { emitLandofileYamlEither } from "@lando/sdk/landofile";
-import {
-  type ValidationIssue,
-  type ValidationIssuePath,
-  formatValidationIssuePath,
-  validationIssue,
-} from "@lando/sdk/schema";
-import { Predicate, Result, Schema } from "effect";
-import { type SegmentMismatch, parsePathSegments, resolveSelector, segmentMismatch } from "./dot-path";
+import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 import { type ValueType, parseTypedValue } from "./value-parse";
 
 export type { ValueType } from "./value-parse";
-
-const pathRemediation =
-  'Use dots for bare keys, `[n]` for array indices, and `["key.with.dots"]` for literal keys.';
-
-export const parseConfigPath = (
-  key: string,
-  file: string,
-): Result.Result<ValidationIssuePath, LandofileWriteValidationError> => {
-  const segments = parsePathSegments(key);
-  if (segments === undefined) {
-    return Result.fail(
-      new LandofileWriteValidationError({
-        message: `\`${key}\` is not a valid config path.`,
-        file,
-        path: key,
-        issues: [validationIssue([], `Malformed path: \`${key}\``)],
-        remediation: pathRemediation,
-      }),
-    );
-  }
-  return Result.succeed(segments);
-};
-
-const mismatchRefusal = (
-  mismatch: SegmentMismatch,
-  parent: ValidationIssuePath,
-): { readonly met: string; readonly by: string; readonly expected: string; readonly remediation: string } => {
-  switch (mismatch.met) {
-    case "list":
-      return {
-        met: "a list",
-        by: "key",
-        expected: "Expected a list index.",
-        remediation: `Address list items by index, for example \`${formatValidationIssuePath([...parent, 0])}\`.`,
-      };
-    case "map":
-      return {
-        met: "a map",
-        by: "index",
-        expected: "Expected a map key.",
-        remediation: `Address map entries by key, for example \`${formatValidationIssuePath([...parent, "NAME"])}\`.`,
-      };
-    case "scalar": {
-      const container = mismatch.by === "key" ? "map" : "list";
-      return {
-        met: `a ${mismatch.scalar}`,
-        by: mismatch.by,
-        expected: `Expected a ${container}.`,
-        remediation: `Set \`${formatValidationIssuePath(parent)}\` itself to replace the ${mismatch.scalar} with a ${container}.`,
-      };
-    }
-  }
-};
-
-/** The selector's segments for this document; a segment cannot change the kind of an existing value it meets. */
-export const resolveConfigPath = (
-  tree: unknown,
-  key: string,
-  file: string,
-): Result.Result<ValidationIssuePath, LandofileWriteValidationError> => {
-  const path = resolveSelector(tree, key);
-  if (path === undefined) return parseConfigPath(key, file);
-  const mismatch = segmentMismatch(tree, path);
-  if (mismatch === undefined) return Result.succeed(path);
-  const parent = path.slice(0, mismatch.position);
-  const refusal = mismatchRefusal(mismatch, parent);
-  const named = parent.length === 0 ? "The config root" : `\`${formatValidationIssuePath(parent)}\``;
-  return Result.fail(
-    new LandofileWriteValidationError({
-      message: `${named} is ${refusal.met}, so \`${key}\` cannot address it by ${refusal.by}.`,
-      file,
-      path: key,
-      issues: [validationIssue(path.slice(0, mismatch.position + 1), refusal.expected)],
-      remediation: refusal.remediation,
-    }),
-  );
-};
 
 export const parseConfigValue = (
   raw: string,
@@ -122,31 +38,6 @@ export const writeValidationErrorFromIssues = (input: {
     remediation:
       input.remediation ?? "Fix the reported issue(s), then retry the write. The file was left unchanged.",
   });
-
-export const emitConfigYaml = (input: {
-  readonly file: string;
-  readonly value: unknown;
-  readonly path?: string;
-}): Result.Result<string, LandofileWriteValidationError> => {
-  if (!Predicate.isObject(input.value)) {
-    return Result.fail(
-      writeValidationErrorFromIssues({
-        file: input.file,
-        issues: [validationIssue([], "The resulting config root must be a YAML map.")],
-        ...(input.path === undefined ? {} : { path: input.path }),
-      }),
-    );
-  }
-  const emitted = emitLandofileYamlEither(input.value);
-  if (Result.isSuccess(emitted)) return Result.succeed(emitted.success);
-  return Result.fail(
-    writeValidationErrorFromIssues({
-      file: input.file,
-      issues: [validationIssue([], emitted.failure.message)],
-      ...(input.path === undefined ? {} : { path: input.path }),
-    }),
-  );
-};
 
 export const ConfigWriteResultFields = {
   subcommand: Schema.optionalKey(Schema.String),

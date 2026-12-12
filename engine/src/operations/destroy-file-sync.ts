@@ -1,7 +1,7 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { FileSyncStopError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncQuiesceResult,
   type FileSyncSessionInfo,
   fileSyncDisposalCommitted,
@@ -38,7 +38,7 @@ type DestroyFileSync = {
 export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFileSync")(function* (
   target: ResolvedAppTarget,
   provider: RuntimeProviderShape,
-  savedPlan?: AppPlan,
+  savedPlan?: AppPlanBase,
 ): Effect.fn.Return<DestroyFileSync, FileSyncError | ProviderError, StateStore> {
   const { plan, app } = target;
   const bundle = yield* fileSyncBundle(plan);

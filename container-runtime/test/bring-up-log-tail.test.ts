@@ -8,22 +8,22 @@ import {
   AppId,
   type AppPlan,
   type ListenerAuthority,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import { Cause, DateTime, Deferred, Duration, Effect, Exit, Fiber, Stream } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
-
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { StartFailureLogRedactor } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -40,46 +40,29 @@ const authority = (setting: string): ListenerAuthority => ({
   port: 5432,
   setting,
 });
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-10T00:00:00Z"),
-  source: "container-runtime/bring-up-log-tail.test.ts",
-  runtime: 4 as const,
-};
 const textEncoder = new TextEncoder();
 
 const servicePlan = (
   name: ServicePlan["name"],
   overrides: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {},
-): ServicePlan => ({
-  name,
-  type: "generic",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "debian:12.11-slim" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...overrides,
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name,
+    type: "generic",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "debian:12.11-slim" },
+    ...overrides,
+  });
 
-const standalonePlan = (): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "Bring Up Log Tail App",
-  slug,
-  root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
-  provider: providerId,
-  services: { [webName]: servicePlan(webName) },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const standalonePlan = (): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    name: "Bring Up Log Tail App",
+    slug,
+    root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
+    provider: providerId,
+    services: { [webName]: servicePlan(webName) },
+  });
 
 const dependentPlan = (): AppPlan => {
   const db = servicePlan(dbName, {
@@ -94,20 +77,15 @@ const dependentPlan = (): AppPlan => {
   const web = servicePlan(webName, {
     dependsOn: [{ service: dbName, condition: "service_healthy", required: true }],
   });
-  return {
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Bring Up Log Tail App",
     slug,
     root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
     provider: providerId,
     services: { [web.name]: web, [db.name]: db },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const rawConsole = (line: string): Uint8Array => textEncoder.encode(`2026-10-10T00:00:00Z ${line}\n`);
@@ -267,7 +245,6 @@ const makeApi = (options: {
       return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, requests };
 };
@@ -287,7 +264,7 @@ describe("bringUp start-failure log tail", () => {
   test("preserves dependency data version evidence through provider redaction even when the display cap drops the line", async () => {
     const shutdown = Array.from({ length: 60 }, (_, index) => `shutdown step ${index}`);
     const original = dependentPlan();
-    const plan = {
+    const plan = makeAppPlanFixture({
       ...original,
       services: {
         [dbName]: servicePlan(dbName, {
@@ -297,7 +274,8 @@ describe("bringUp start-failure log tail", () => {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
-    } satisfies AppPlan;
+      primaryService: original.primaryService,
+    });
     const { api, requests } = makeApi({
       completionExitCode: 1,
       logsFor: {
@@ -333,7 +311,7 @@ describe("bringUp start-failure log tail", () => {
     const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
     const cleanup = Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`);
     const original = dependentPlan();
-    const plan = {
+    const plan = makeAppPlanFixture({
       ...original,
       services: {
         [dbName]: servicePlan(dbName),
@@ -341,7 +319,8 @@ describe("bringUp start-failure log tail", () => {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
-    } satisfies AppPlan;
+      primaryService: original.primaryService,
+    });
     const { api, requests } = makeApi({
       completionExitCode: 1,
       honorTail: true,
@@ -390,6 +369,34 @@ describe("bringUp start-failure log tail", () => {
       expect(query.get("tail")).toBe(tail);
       expect(error.logTail?.lines.includes(refusal)).toBe(since !== null);
       expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+    },
+  );
+
+  test.each([
+    { name: "a service that can be parked", overrides: {}, offered: true },
+    {
+      name: "a database service",
+      overrides: {
+        connection: {
+          family: "postgres" as const,
+          port: PortNumber.make(5432),
+          creds: { user: "lando", database: "app", password: "fixture-password" },
+        },
+      },
+      offered: false,
+    },
+  ])(
+    "a user service whose command exits on start offers parking only for $name",
+    async ({ overrides, offered }) => {
+      // Given
+      const plan = { ...standalonePlan(), services: { [webName]: servicePlan(webName, overrides) } };
+      const { api } = makeApi({ stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 } });
+      // When
+      const error = expectServiceStartError(await flipBringUp(plan, api));
+      // Then
+      expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
+      // Callers that can park it themselves tell this failure apart by its details.
+      expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
     },
   );
 
@@ -570,7 +577,7 @@ describe("bringUp start-failure log tail", () => {
   test("retains a pinned-port refusal after log enrichment and provider redaction", async () => {
     const base = standalonePlan();
     const web = serviceContainerName(base, webName);
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
         [webName]: servicePlan(webName, {
@@ -585,7 +592,8 @@ describe("bringUp start-failure log tail", () => {
           ],
         }),
       },
-    };
+      primaryService: base.primaryService,
+    });
     const { api } = makeApi({
       failedStarts: [web],
       startFailureBody: JSON.stringify({

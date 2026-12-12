@@ -1,19 +1,18 @@
 /**
  * `@lando/core/testing` — deterministic Effect service test fixtures.
  */
-import { isAbsolute, relative, resolve } from "node:path";
 import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
 import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
-import { makeLandoPaths } from "@lando/paths";
+import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  CurrentExecutableAppPlan,
+  type CurrentExecutableAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
@@ -22,7 +21,7 @@ import {
   type PlanMetadata,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  type ServicePlan,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -78,7 +77,12 @@ import {
   planScratchRegistryWrite,
 } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 type TestBootstrapLevel = "minimal" | "provider" | "global" | "scratch" | "app";
@@ -260,18 +264,11 @@ const serviceNotRegistered = (id: string): PluginLoadError =>
   });
 
 const makeServicePlan = (providerId: ProviderId): ServicePlan =>
-  ServicePlan.make({
+  makeServicePlanFixture({
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 
 const makeAppPlan = (input: {
@@ -280,8 +277,7 @@ const makeAppPlan = (input: {
   readonly providerId: ProviderId;
 }): CurrentExecutableAppPlan => {
   const service = makeServicePlan(input.providerId);
-  return CurrentExecutableAppPlan.make({
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: AppId.make(slugFromName(input.name)),
     name: input.name,
     slug: slugFromName(input.name),
@@ -289,11 +285,7 @@ const makeAppPlan = (input: {
     provider: input.providerId,
     primaryService: service.name,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 };
 
@@ -310,13 +302,6 @@ const appRefForScratch = (id: string, root: AbsolutePath) => ({
   id,
   root,
 });
-
-const matchesTrustedRoot = (trustedRoot: string, candidate: string): boolean => {
-  const resolvedRoot = resolve(trustedRoot);
-  const resolvedCandidate = resolve(candidate);
-  const relativePath = relative(resolvedRoot, resolvedCandidate);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
-};
 
 const makeScratchId = (base: string): string => {
   const normalized = slugFromName(base).replace(/^scratch-+/u, "");
@@ -459,9 +444,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
         };
       }),
     isAuthoringRootTrusted: (path) =>
-      Effect.sync(() =>
-        pluginTrustState.trustedAuthoringRoots.some((root) => matchesTrustedRoot(root, path)),
-      ),
+      Effect.sync(() => pluginTrustState.trustedAuthoringRoots.some((root) => isPathWithin(root, path))),
     trustAuthoringRoot: (path) =>
       Effect.sync(() => {
         pluginTrustState = {
@@ -668,7 +651,6 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
 
   const runtimeProviderRegistryService = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(runtimeProvider.capabilities),
     select: (target) =>
       Effect.succeed(
         outputRegisteredTestProvider(runtimeProvider, typeof target === "object" ? target : undefined),

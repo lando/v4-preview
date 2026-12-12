@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { ServiceExecError } from "@lando/sdk/errors";
-import { AppPlan, type HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Result, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, type AppPlan, type HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -15,42 +16,32 @@ const probe = {
 } as const;
 const ctx = { providerId: "test", remediation: "retry", env: {} };
 const planWith = (readiness: HealthcheckPlan) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "readiness-delegate",
+  makeExecutableAppPlanFixture({
+    id: AppId.make("readiness-delegate"),
     name: "readiness-delegate",
     slug: "readiness-delegate",
-    provider: "test",
-    root: "/tmp/readiness-delegate",
-    valueModel: 1,
+    root: AbsolutePath.make("/tmp/readiness-delegate"),
     services: Object.fromEntries(
       ["db", "web"].map((name) => [
         name,
-        {
-          name,
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
           type: "test",
-          provider: "test",
           artifact: { kind: "ref", ref: "test" },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          hostAliases: [],
-          extensions: {},
-          dependsOn: name === "web" ? [{ service: "db", condition: "service_healthy", required: true }] : [],
+          dependsOn:
+            name === "web"
+              ? [{ service: ServiceName.make("db"), condition: "service_healthy", required: true }]
+              : [],
           ...(name === "db" ? { healthcheck: probe, readiness } : {}),
-          metadata: { source: "test", runtime: 4, resolvedAt: "2026-10-01T00:00:00Z" },
-        },
+        }),
       ]),
     ),
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { source: "test", runtime: 4, resolvedAt: "2026-10-01T00:00:00Z" },
   });
 
+/** db runs and web is stopped, so apply starts web behind its healthy gate. */
 const fixture = (plan: AppPlan) => {
   const requests: EngineHttpRequest[] = [];
+  const running = new Set(["db"]);
   const api: EngineHttpApi = {
     request: (request) => {
       requests.push(request);
@@ -71,6 +62,10 @@ const fixture = (plan: AppPlan) => {
           };
         if (request.path.startsWith("/exec/")) return { status: 200, body: '{"ExitCode":0}' };
         if (request.path.endsWith("/exec")) return { status: 201, body: '{"Id":"readiness-exec"}' };
+        const started = Object.values(plan.services).find(
+          (service) => request.method === "POST" && request.path.endsWith(`-${service.name}/start`),
+        );
+        if (started !== undefined) running.add(started.name);
         const service = Object.values(plan.services).find((service) =>
           request.path.endsWith(`-${service.name}/json`),
         );
@@ -79,7 +74,9 @@ const fixture = (plan: AppPlan) => {
             status: 200,
             body: JSON.stringify({
               Id: `native-${service.name}`,
-              State: { Status: "running", Running: true },
+              State: running.has(service.name)
+                ? { Status: "running", Running: true }
+                : { Status: "exited", Running: false, ExitCode: 0 },
               Config: { Labels: commonContainerLabels(plan, service) },
             }),
           };
@@ -127,6 +124,25 @@ test("direct provider rejects host readiness before any API action", async () =>
   expect(requests).toEqual([]);
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) expect(result.failure._tag).toBe("HealthcheckTargetUnsupportedError");
+});
+
+test("direct provider refuses a sub-millisecond native healthcheck interval before any API action", async () => {
+  // Given a healthcheck the Engine API cannot hold: positive but below 1 ms.
+  const original = planWith(probe);
+  const db = original.services[ServiceName.make("db")];
+  if (db === undefined) throw new TypeError("Missing fixture service");
+  const plan = {
+    ...original,
+    services: { ...original.services, db: { ...db, healthcheck: { ...probe, intervalSeconds: 0.0005 } } },
+  };
+  const { api, requests } = fixture(plan);
+  // When
+  const result = await Effect.runPromise(Effect.result(bringUp(plan, { api, ctx })));
+  // Then
+  expect(requests).toEqual([]);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result))
+    expect(result.failure).toMatchObject({ _tag: "ProviderConfigError", operation: "healthcheck.preflight" });
 });
 
 test.each([true, false])(

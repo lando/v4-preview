@@ -235,7 +235,11 @@ describe("database extraArgs launchers", () => {
     });
     const { mysqlServiceFeature } = await import("../src/services/mysql.ts");
     await Effect.runPromise(mysqlServiceFeature.apply(ctx));
-    expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual(["mysqld", "--port=3306"]);
+    expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual([
+      "mysqld",
+      "--port=3306",
+      "--socket=/var/run/mysqld/mysqld.sock",
+    ]);
     const extraArgs = setCommandOptions(calls);
     expect(extraArgs(["--max-connections=77"])).toBeUndefined();
     expect(extraArgs(["--defaults-file=/tmp/x"])).toMatchObject({ index: 0 });

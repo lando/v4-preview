@@ -6,7 +6,13 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
-import { AbsolutePath, type AppPlan, PluginManifest, ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppliedAppPlan,
+  PluginManifest,
+  ProviderId,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import {
   BuildOrchestrator,
   PathsService,
@@ -30,7 +36,7 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
   // Match the planner's platform-default CA id (`mkcert`) so apply can issue certificates
   // in memory without a host tool.
   const certificateAuthority = makeMintingCertificateAuthority({ id: "mkcert" });
-  let applied: AppPlan | undefined;
+  let applied: AppliedAppPlan | undefined;
   const providerId = ProviderId.make(scratchProvider.id);
   const provider: RuntimeProviderShape = {
     ...scratchProvider,
@@ -41,7 +47,7 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
           expect(plan.root).toBe(AbsolutePath.make(join(makeLandoPaths().roots.userDataRoot, "global")));
           expect(plan.provider).toBe(providerId);
           expect(Object.keys(plan.services)).toEqual(["traefik"]);
-          applied = options?.recordedPlan ?? plan;
+          applied = appliedPlanRecord(options?.recordedPlan ?? plan);
           return { changed: true };
         });
       return Effect.sync(() => {
@@ -114,7 +120,6 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
         ),
       appliedPlansFor: (root) => Effect.sync(() => (applied?.root === root ? [applied] : [])),
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

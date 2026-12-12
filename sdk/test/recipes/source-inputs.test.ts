@@ -8,24 +8,22 @@ const source = {
   description: "Inputs",
   version: "1.0.0",
   config: {},
-  postInit: [{ type: "bun", verb: "script", script: "setup.bun.sh" }],
 } as const;
 const context = { sourceKind: "local", packageName: "example", assets: [] } as const;
 const firstDigest = `sha256:${"a".repeat(64)}`;
 const secondDigest = `sha256:${"b".repeat(64)}`;
 
-test("includes non-output script digests in identity without publishing script assets", () => {
+test("includes non-output evidence in identity without publishing assets", () => {
   // Given
   const before = Result.getOrThrow(
-    compileRecipeSource(source, { ...context, inputs: { "postInit.0": firstDigest } }),
+    compileRecipeSource(source, { ...context, inputs: { "input.0": firstDigest } }),
   );
   // When
-  const after = compileRecipeSource(source, { ...context, inputs: { "postInit.0": secondDigest } });
+  const after = compileRecipeSource(source, { ...context, inputs: { "input.0": secondDigest } });
   // Then
   const manifest = Result.getOrThrow(after);
   expect(manifest.snapshot.identity.contentDigest).not.toBe(before.snapshot.identity.contentDigest);
   expect(manifest.snapshot.assets).toEqual([]);
-  expect(manifest.postInit).toEqual(source.postInit);
 });
 
 test("canonicalizes input evidence independently of record insertion order", () => {
@@ -33,13 +31,13 @@ test("canonicalizes input evidence independently of record insertion order", () 
   const before = Result.getOrThrow(
     compileRecipeSource(source, {
       ...context,
-      inputs: { "postInit.0": firstDigest, "postInit.1": secondDigest },
+      inputs: { "input.0": firstDigest, "input.1": secondDigest },
     }),
   );
   // When
   const after = compileRecipeSource(source, {
     ...context,
-    inputs: { "postInit.1": secondDigest, "postInit.0": firstDigest },
+    inputs: { "input.1": secondDigest, "input.0": firstDigest },
   });
   // Then
   expect(Result.getOrThrow(after).snapshot.identity).toEqual(before.snapshot.identity);

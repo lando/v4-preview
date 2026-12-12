@@ -8,7 +8,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { ConfigError } from "@lando/sdk/errors";
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap.ts";
 import type { DoctorReport } from "../../src/cli/commands/doctor-contract.ts";
 import { DoctorReportSchema } from "../../src/cli/commands/doctor-contract.ts";
@@ -109,7 +109,7 @@ describe("doctor safe mode", () => {
       const bootstrapSelf = report.checks.find((check) => check.section === "global-config");
       expect(bootstrapSelf).toMatchObject({ status: "fail", severity: "error" });
       expect(bootstrapSelf?.details !== undefined && "remediation" in bootstrapSelf.details).toBe(true);
-      expect(bootstrapSelf?.context.message).toContain(detail);
+      expect(renderDoctorReport(report)).toContain(detail);
       expect(bootstrapSelf?.solutions.some((solution) => solution.command === "lando config validate")).toBe(
         true,
       );

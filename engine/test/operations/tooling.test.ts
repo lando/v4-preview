@@ -9,7 +9,6 @@ import {
   type LoadScopedLandofile,
   PortNumber,
   PortablePath,
-  ProviderId,
   ServiceName,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
@@ -22,9 +21,14 @@ import {
   RuntimeProviderRegistry,
   ShellRunner,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { type RunToolingOptions, runTooling } from "../../src/operations/tooling.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -45,26 +49,11 @@ const fixture = (
   }[] = [];
   const selections: number[] = [];
   let discovery = compileTestLandofile({ name: "tooling-test", tooling: { custom: task } });
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-    source: "tooling.test",
-    runtime: 4 as const,
-  };
-  const service = {
+  const service = makeServicePlanFixture({
     name: ServiceName.make("worker"),
     type: "node",
-    provider: ProviderId.make("test"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  let plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  });
+  let plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("tooling-test"),
     name: "tooling-test",
     slug: "tooling-test",
@@ -76,19 +65,14 @@ const fixture = (
       ...(database === undefined
         ? {}
         : {
-            [ServiceName.make("database")]: {
+            [ServiceName.make("database")]: makeServicePlanFixture({
               ...service,
               name: ServiceName.make("database"),
               connection: database,
-            },
+            }),
           }),
     },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const provider = {
     ...TestRuntimeProvider,
     execStream: (target: ExecTarget, spec: CommandSpec) => {
@@ -127,7 +111,6 @@ const fixture = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([service.provider]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () =>
           Effect.sync(() => {
             selections.push(1);

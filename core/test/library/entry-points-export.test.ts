@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-
+import { buildConfig } from "../../build.config.ts";
 import corePackage from "../../package.json";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -18,7 +18,8 @@ const publicEntryPoints = [
     specifier: "@lando/core/bundled-plugins",
     exportKey: "./bundled-plugins",
     target: "./src/runtime/bundled-plugins.ts",
-    assertSymbol: (mod: Record<string, unknown>) => expect(mod.BUNDLED_PLUGIN_MODULES).toHaveLength(16),
+    assertSymbol: (mod: Record<string, unknown>) =>
+      expect(mod.BUNDLED_PLUGIN_MODULES).toHaveLength(buildConfig.bundledPlugins.length),
   },
   {
     specifier: "@lando/core/schema",
@@ -236,7 +237,7 @@ describe("@lando/core removed package entry points", () => {
   });
 
   test("the native command spec contract remains available by source path without a class base", async () => {
-    const mod = await import("../../src/cli/spec/command-base.ts");
+    const mod = await import("../../src/cli/spec/command-spec.ts");
     expect(mod.EmptyResultSchema).toBeDefined();
     expect(Reflect.has(mod, "LandoCommandBase")).toBe(false);
   });

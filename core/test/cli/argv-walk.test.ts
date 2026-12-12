@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { findArgvFlag } from "../../src/cli/argv-walk.ts";
+import { findArgvFlag } from "../../src/cli/invocation-parse.ts";
 
 describe("findArgvFlag", () => {
   test("returns the first hit even when it is falsy", () => {

@@ -15,7 +15,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ArtifactBuildRequest, ProviderArtifactRef, RuntimeProviderShape } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Option, Schema } from "effect";
 
 /** Output emitted by the Dockerfile step that fails the build. */
 export const BUILD_FAILURE_MARKER = "build-step-output-marker";
@@ -31,11 +32,6 @@ const SECOND_STEP = `RUN printf 'second-step-%s-marker\\n' output`;
 
 const BASE_IMAGE = "busybox:1.37";
 const SERVICE_NAME = ServiceName.make("web");
-const PLAN_METADATA = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-11T00:00:00Z"),
-  source: "container-runtime/build-output-contract",
-  runtime: 4 as const,
-};
 
 type OutputSink = NonNullable<ArtifactBuildRequest["onOutput"]>;
 
@@ -100,7 +96,7 @@ const buildFixture = async (
 
   const appId = AppId.make(`build-output-${String(input.providerId)}-${crypto.randomUUID()}`);
   // The unique value survives build-key filtering, so parallel runs cannot share an image tag.
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: SERVICE_NAME,
     type: "busybox",
     provider: input.providerId,
@@ -110,31 +106,20 @@ const buildFixture = async (
       spec: PortablePath.make("Dockerfile"),
     },
     environment: { BUILD_OUTPUT_RUN: crypto.randomUUID() },
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: PLAN_METADATA,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [{ id: "derived", phase: "build", command: "true" }],
       },
     },
-  };
-  const plan: AppPlan = {
+  });
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: "Build Output Contract",
     slug: "build-output-contract",
     root: AbsolutePath.make(context),
     provider: input.providerId,
     services: { [SERVICE_NAME]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: PLAN_METADATA,
-    extensions: {},
-  };
+  });
 
   return {
     plan,

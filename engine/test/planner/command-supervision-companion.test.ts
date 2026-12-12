@@ -8,7 +8,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { createDependencyEnvironments } from "../../src/planner/dependency-environments.ts";
 import type { PlannedServiceDraft } from "../../src/planner/service-types.ts";
 import type { AppFeatureServiceDraft } from "../../src/services/app-feature-types.ts";
@@ -68,21 +68,15 @@ test("a dependency-environment job is never supervised", () => {
     providerCapabilities: TestRuntimeProvider.capabilities,
     plannedServiceDrafts: [draft],
   });
-  const consumer: ServicePlan = {
+  const consumer: ServicePlan = makeServicePlanFixture({
     name: web,
     type: "node",
     provider: "lando" as never,
     artifact: { kind: "ref", ref: "node:22" },
     command: "node server.mjs",
-    environment: {},
     mounts: [appMount],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "test" } as never,
     extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
-  };
+  });
   const prepared = environments.prepare(consumer, draft);
   if (prepared instanceof LandofileValidationError) throw prepared;
   environments.consumers.set(web, prepared);

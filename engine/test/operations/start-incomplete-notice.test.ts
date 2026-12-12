@@ -21,7 +21,12 @@ import {
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import {
@@ -37,21 +42,14 @@ const metadata = {
   source: "start-incomplete-notice.test",
   runtime: 4 as const,
 };
-const service = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
-const plan: AppPlan = {
+const service = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+  });
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("notice"),
   name: "notice",
   slug: "notice",
@@ -60,12 +58,9 @@ const plan: AppPlan = {
   services: Object.fromEntries(
     ["web", "db", "worker", "cache", "gone"].map((name) => [ServiceName.make(name), service(name)]),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 type Observed = (Partial<ServiceRuntimeFields> & ServiceRunObservation) | "fails" | "hangs" | "defects";
 

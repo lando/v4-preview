@@ -15,7 +15,7 @@ import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type PluginManifest,
   ProviderId,
@@ -274,9 +274,9 @@ export const makeRuntimeProviderRegistry = (
         return {
           contribution: {
             ...contribution,
-            appliedStateInventory: (ctx) =>
+            appliedStateInventory: (ctx, scope?) =>
               contribution
-                .appliedStateInventory(ctx)
+                .appliedStateInventory(ctx, scope)
                 .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
             readAppliedPlanStrict: (ctx, appId) =>
               contribution
@@ -321,7 +321,7 @@ export const makeRuntimeProviderRegistry = (
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 
-      const providerFor = (providerId: ProviderId, desired?: AppPlan) =>
+      const providerFor = (providerId: ProviderId, desired?: AppPlanBase) =>
         contributionFor(providerId).pipe(Effect.flatMap((descriptor) => makeProvider(descriptor, desired)));
 
       const activeProvider = Effect.flatMap(configuredProviderId, providerFor);
@@ -427,9 +427,10 @@ export const makeRuntimeProviderRegistry = (
         ),
         appliedPlansFor: Effect.fn("RuntimeProviderRegistry.appliedPlansFor")(function* (
           root: AbsolutePath,
-          options?: { readonly providerId?: ProviderId; readonly observe?: true },
+          options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
         ) {
           const providerId = options?.providerId;
+          const scope = options?.appId === undefined ? undefined : { appId: options.appId };
           const ids = providerId === undefined ? yield* providerIds : [providerId];
           const recordedSlots = yield* Effect.cached(journalSlots(root));
           const plans = yield* Effect.forEach(
@@ -437,10 +438,13 @@ export const makeRuntimeProviderRegistry = (
             Effect.fnUntraced(function* (id) {
               const { contribution, context } = yield* contributionFor(id);
               const inventory = yield* contribution
-                .appliedStateInventory(context)
+                .appliedStateInventory(context, scope)
                 .pipe(Effect.provideService(PathsService, paths));
               const matching = inventory.plans.filter(
-                (plan) => plan.provider === id && plan.identity?.appRoot === root,
+                (plan) =>
+                  plan.provider === id &&
+                  plan.identity?.appRoot === root &&
+                  (scope === undefined || plan.id === scope.appId),
               );
               if (options?.observe === true || inventory.unreadable.length === 0) return matching;
               const ownership = yield* contribution.resourceOwnership?.(context, root) ??
@@ -468,8 +472,7 @@ export const makeRuntimeProviderRegistry = (
           );
           return plans.flat();
         }),
-        capabilities: Effect.map(activeProvider, (provider) => provider.capabilities),
-        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlan | ProviderId) {
+        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlanBase | ProviderId) {
           if (target === undefined) return yield* activeProvider;
           if (typeof target === "string") return yield* providerFor(target);
           return yield* providerFor(target.provider, target);

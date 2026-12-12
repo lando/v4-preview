@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
 import { bringDown, bringUp, layer as makeProviderLayer, pullImage } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
-  CurrentExecutableAppPlan,
+  type CurrentExecutableAppPlan,
   LandofileShape,
   ProviderId,
   type ServiceConfig,
@@ -17,6 +18,7 @@ import {
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider, type ServiceType } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
 
 import { apacheServiceType } from "../../src/services/apache.ts";
@@ -233,24 +235,20 @@ export const startErrorPageStack = async ({
   }
   const [first] = services;
   if (first === undefined) throw new Error(`${server} stack has no services`);
-  const plan = CurrentExecutableAppPlan.make({
-    valueModel: 1,
+  const plan = makeExecutableAppPlanFixture({
     id: AppId.make(slug),
     name: slug,
     slug,
     root: AbsolutePath.make(root),
     provider: providerId,
     services: Object.fromEntries(services.map((service) => [service.name, service])),
-    routes: [],
     networking: landoNetworkingPlan({
       slug,
       serviceNames: services.map((service) => service.name),
       sharedCrossAppNetwork: false,
     }),
-    stores: [],
-    fileSync: [],
+    primaryService: undefined,
     metadata: first.metadata,
-    extensions: {},
   });
   const api = makeLiveBuildApi(socketPath);
   const baseUrl = `http://127.0.0.1:${HOST_PORTS[server]}`;
@@ -281,18 +279,14 @@ export const startErrorPageStack = async ({
     const derived: Array<ServicePlan> = [];
     for (const service of services) {
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
-      const artifact = await Effect.runPromise(
-        Effect.scoped(
-          provider.buildArtifact({
-            labels: liveBuildLabels(),
-            app: plan.id,
-            service: service.name,
-            plan,
-            buildKey,
-            ref: `lando-build-test-${crypto.randomUUID()}-${service.name}`,
-          }),
-        ),
-      );
+      const artifact = await buildArtifactWithSources(provider, {
+        labels: liveBuildLabels(),
+        app: plan.id,
+        service: service.name,
+        plan,
+        buildKey,
+        ref: `lando-build-test-${crypto.randomUUID()}-${service.name}`,
+      });
       derived.push({ ...service, artifact: { kind: "ref", ref: artifact.ref } });
     }
     activePlan = {

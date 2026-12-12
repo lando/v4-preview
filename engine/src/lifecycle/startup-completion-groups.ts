@@ -1,8 +1,9 @@
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
-import { publishGlobalRoutes } from "../operations/global-routes.ts";
+import { publishGlobalRoutes, routerBackingServices } from "../global-app/routing.ts";
 import { globalServiceGroupError, serviceGroups } from "../operations/global-service-groups.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
+import { reconcileRouterAppNetworks } from "./router-networks.ts";
 import type { GlobalGroups } from "./startup-completion.ts";
 
 export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(function* <E>(
@@ -44,7 +45,15 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     request.operation,
     completed,
   );
-  if (error !== undefined) return yield* Effect.fail(error);
+  // A started or rebuilt router container may be a new one that joined no app network yet.
+  const backing = routerBackingServices(outcome.builtPlan, request.router.id);
+  const reconcileNetworks = outcome.services.some((service) => backing.includes(service.name))
+    ? reconcileRouterAppNetworks(request.router, { owner: "global" })
+    : Effect.void;
+  if (error !== undefined) {
+    yield* reconcileNetworks;
+    return yield* Effect.fail(error);
+  }
   yield* publishGlobalRoutes(
     request.router,
     provider,
@@ -55,5 +64,6 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     },
     request.beforeRoutes,
   );
+  yield* reconcileNetworks;
   return completed;
 });

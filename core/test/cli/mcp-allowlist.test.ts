@@ -11,10 +11,11 @@ import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { McpAllowlistConflictError } from "@lando/sdk/errors";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:check",
@@ -31,6 +32,8 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",
+  "github-actions:list",
+  "github-actions:plan",
   "meta:doctor",
   "meta:recipes:describe",
   "meta:recipes:list",
@@ -40,15 +43,15 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
 ];
 
 const specFor = (id: string): LandoCommandSpec => {
-  const spec = builtInCommandEntries.find((entry) => entry.spec.id === id)?.spec;
+  const spec = loadedBuiltIns.find((entry) => entry.spec.id === id)?.spec;
   if (spec === undefined) throw new Error(`No landoSpec for command id ${id}`);
   return spec;
 };
 
 const mcpSpecFor = (id: string): Pick<McpCommandSpec, "id" | "mcpAllowed"> => {
   const spec =
-    mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.find((entry) => entry.spec.id === id)
-      ?.spec ?? BUNDLED_COMMAND_DESCRIPTORS.find((entry) => entry.id === id);
+    mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.find((entry) => entry.spec.id === id)?.spec ??
+    BUNDLED_COMMAND_DESCRIPTORS.find((entry) => entry.id === id);
   if (spec === undefined) throw new Error(`No MCP registry spec for tool id ${id}`);
   return spec;
 };
@@ -77,6 +80,7 @@ describe("MCP allowlist forbidden-id guard", () => {
       computeMcpDefaultAllowlist([{ id, mcpAllowed: true, flags: { yes: { type: "boolean" } } }]),
     ).toEqual([]);
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: [],
       effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
     });
@@ -142,8 +146,9 @@ describe("MCP default allowlist derivation", () => {
   test.each(["meta:global:disable", "meta:global:reconcile"])(
     "explicitly allowed %s reports destructive cleanup with invocation-only acknowledgement",
     (id) => {
-      const registry = mcpRegistryFromBuiltIns(builtInCommandEntries);
+      const registry = mcpRegistryFromBuiltIns(loadedBuiltIns);
       const catalog = buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
         commandEntries: registry.commandEntries,
         effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST, allow: [id] }),
       });
@@ -167,7 +172,7 @@ describe("MCP default allowlist derivation", () => {
 
   test("derives exactly the shipped opt-ins, sorted", () => {
     const specs = [
-      ...mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec),
+      ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
       ...BUNDLED_COMMAND_DESCRIPTORS,
     ];
     expect([...computeMcpDefaultAllowlist(specs)]).toEqual([...EXPECTED_DEFAULT_ALLOWLIST]);
@@ -175,7 +180,7 @@ describe("MCP default allowlist derivation", () => {
 
   test("the generated cache matches the live derivation (no drift)", () => {
     const specs = [
-      ...mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec),
+      ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
       ...BUNDLED_COMMAND_DESCRIPTORS,
     ];
     expect([...MCP_DEFAULT_ALLOWLIST]).toEqual([...computeMcpDefaultAllowlist(specs)]);
@@ -192,7 +197,7 @@ describe("MCP default allowlist derivation", () => {
     expect(mcpSpecFor("app:config:get").id).toBe("app:config:get");
     expect(mcpSpecFor("app:config:view").id).toBe("app:config:view");
     expect(
-      mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.filter(
+      mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.filter(
         ({ spec }) => spec.id === "app:config:describe",
       ),
     ).toHaveLength(1);

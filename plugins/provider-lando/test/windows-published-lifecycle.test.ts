@@ -14,9 +14,11 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -27,44 +29,24 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z"),
-  source: "windows-published-lifecycle.test",
-  runtime: 4 as const,
-};
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("traefik");
 const makePlan = (id: string): AppPlan => {
   const appId = AppId.make(id);
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "proxy",
     provider: providerId,
     artifact: { kind: "ref", ref: "nginx:alpine" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: id,
     slug: id,
     root: AbsolutePath.make(`/tmp/${id}`),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 describe("managed Windows published lifecycle", () => {
@@ -80,7 +62,7 @@ describe("managed Windows published lifecycle", () => {
     };
     const options = {
       podmanApi: api,
-      sanitizeAppliedPlan: (plan: AppPlan) => plan,
+      sanitizeAppliedPlan: appliedPlanRecord,
     };
     const windows = await Effect.runPromise(
       rawRuntimeProvider({
@@ -249,13 +231,14 @@ describe("managed Windows published lifecycle", () => {
       const extraName = ServiceName.make("metrics");
       const baseService = stale.services[serviceName];
       if (baseService === undefined) throw new Error("missing global service fixture");
-      const newer: AppPlan = {
+      const newer: AppPlan = makeAppPlanFixture({
         ...stale,
         services: {
           ...stale.services,
-          [extraName]: { ...baseService, name: extraName },
+          [extraName]: makeServicePlanFixture({ ...baseService, name: extraName }),
         },
-      };
+        primaryService: stale.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(stateStore, stale));
       const hold = Effect.runPromise(
         baseState.withLock(

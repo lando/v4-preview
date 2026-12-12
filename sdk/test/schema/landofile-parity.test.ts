@@ -112,6 +112,8 @@ const GAP_CLASS = {
   "compose-port-out-of-range": "out-of-range:services.*.ports[]",
   "invalid-semver-range": "invalid-range:lando",
   "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml": "invalid-interval:services.*.schedule",
+  "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml":
+    "control-character:services.*.schedule",
   "docs/guides/expressions/fixtures/expressions-plan-time-typed-field/.lando.yml":
     "expression-scope:typed-field",
   "docs/guides/expressions/fixtures/expressions-service-port-misuse/.lando.yml":
@@ -142,6 +144,10 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
   [
     "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml",
     "Clock-aligned @every steps and five-field cron are decoder filters the editor schema cannot express.",
+  ],
+  [
+    "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml",
+    "Rejecting control characters in a cron expression is part of the same decoder filter, which JSON Schema does not see.",
   ],
   [
     "docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml",
@@ -203,6 +209,10 @@ const RUNTIME_PUBLISHED_GAPS = new Map<string, string>([
   [
     "docs/guides/schedule/fixtures/schedule-rejected-every/.lando.yml",
     "Clock-aligned @every steps and five-field cron are decoder filters; JSON Schema cannot express either rule.",
+  ],
+  [
+    "docs/guides/schedule/fixtures/schedule-multiline-every/.lando.yml",
+    "Rejecting control characters in a cron expression is part of the same decoder filter, which JSON Schema does not see.",
   ],
   ["notice-removal-not-after-since", "JSON Schema cannot compare the removeIn and since versions."],
 ]);

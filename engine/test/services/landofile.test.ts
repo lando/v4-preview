@@ -933,7 +933,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
           "commandAliases:",
           "  enabled: true",
           "  disabled:",
-          "    - stop",
+          "    - version",
           "  custom:",
           "    hi: app:greet",
           "",
@@ -947,7 +947,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
       // Then
       expect(landofile.commandAliases).toEqual({
         enabled: true,
-        disabled: ["stop"],
+        disabled: ["version"],
         custom: { hi: "app:greet" },
       });
     });

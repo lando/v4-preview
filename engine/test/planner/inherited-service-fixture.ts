@@ -1,10 +1,5 @@
-import {
-  AppPlanner,
-  PluginRegistry,
-  type ServiceType,
-  type ServiceTypeResolution,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType, type ServiceTypeResolution } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Registry from "../../src/plugins/registry.ts";
 import { composeExtendedServiceType } from "../../src/services/extends.ts";
@@ -64,9 +59,8 @@ export const planInherited = (
         database: { type: `derived-${parent}`, ...options },
       },
     });
-    const planner = yield* AppPlanner;
     const registry = yield* PluginRegistry;
-    const plan = yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
+    const plan = yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
     const serviceType = yield* registry.loadServiceType(`derived-${parent}`);
     return { plan, serviceType };
   }).pipe(

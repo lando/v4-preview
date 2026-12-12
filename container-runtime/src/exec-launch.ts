@@ -1,0 +1,142 @@
+import { mapFailures } from "@lando/sdk/command-result";
+import { ServiceExecError } from "@lando/sdk/errors";
+import type { AppPlanBase, ContainerHelperTarget } from "@lando/sdk/schema";
+import type { ExecTarget, ProviderError } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { containerHelperDelivery } from "./container-helper.ts";
+import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
+import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { serviceNotRunning } from "./engine-errors.ts";
+import { terminalSizeArgument } from "./exec-control.ts";
+import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
+import type { ResolveContainerHelper } from "./log-source-binding.ts";
+import { serviceContainerName } from "./plan.ts";
+import { EXEC_UMASK_COMPENSATION, EXEC_UMASK_IF_ZERO_FLAG } from "./podman/exec-umask.ts";
+import { runObservationFromInspectState } from "./run-observation.ts";
+
+/** The helper options every supervised exec needs from its provider assembly. */
+export interface SupervisedTargetOptions {
+  readonly api?: EngineHttpApi;
+  readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
+  readonly helperTarget?: ContainerHelperTarget | undefined;
+}
+
+/** What a failure message names: the provider and the service it tried to exec in. */
+export interface SupervisedScope {
+  readonly ctx: ProviderErrorContext;
+  readonly target: ExecTarget;
+}
+
+export const supervisionFailure = (
+  scope: SupervisedScope,
+  stage: string,
+  cause?: unknown,
+): ServiceExecError =>
+  new ServiceExecError({
+    providerId: scope.ctx.providerId,
+    operation: "exec",
+    service: scope.target.service,
+    message: `Container command supervision failed (${stage}).`,
+    remediation:
+      stage === "helper-mount-missing"
+        ? "Run lando start to recreate the service with its container helper mount, then retry."
+        : "Check the service container and provider connection, then retry.",
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+const Container = Schema.Struct({
+  Id: Schema.NonEmptyString,
+  State: Schema.optionalKey(InspectState),
+  Mounts: Schema.optionalKey(InspectMounts),
+  // A proxy can rewrite the bind source it reports, so the create-time label proves the delivery.
+  Config: Schema.optionalKey(
+    Schema.Struct({ Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+  ),
+});
+
+export interface SupervisedTarget {
+  readonly api: EngineHttpApi;
+  readonly containerId: string;
+  /** The container path of the helper this CLI delivered. */
+  readonly helper: string;
+}
+
+/**
+ * One inspection proves the container is up, is the container its activation handed the command, and
+ * carries this CLI's read-only helper mount. Supervision fails closed on any of the three: a command
+ * that cannot be cancelled must not run.
+ */
+export const inspectSupervisedTarget = (
+  plan: AppPlanBase,
+  scope: SupervisedScope,
+  options: SupervisedTargetOptions,
+): Effect.Effect<SupervisedTarget, ProviderError> =>
+  Effect.gen(function* () {
+    const { api, resolveContainerHelper, helperTarget } = options;
+    const notRunning = (containerState: "absent" | NotRunningState) =>
+      serviceNotRunning(scope.ctx, scope.target.service, containerState);
+    if (
+      api?.request === undefined ||
+      api.stream === undefined ||
+      resolveContainerHelper === undefined ||
+      helperTarget === undefined
+    )
+      return yield* Effect.fail(supervisionFailure(scope, "helper-unavailable"));
+    const response = yield* api.request({
+      method: "GET",
+      path: `/containers/${encodeURIComponent(serviceContainerName(plan, scope.target.service))}/json`,
+    });
+    if (response.status === 404) return yield* Effect.fail(notRunning("absent"));
+    if (response.status < 200 || response.status >= 300)
+      return yield* Effect.fail(supervisionFailure(scope, "container-inspect"));
+    const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Container))(response.body).pipe(
+      mapFailures((cause) => supervisionFailure(scope, "container-inspect", cause)),
+    );
+    if (scope.target.expectedContainerId !== undefined && container.Id !== scope.target.expectedContainerId)
+      return yield* Effect.fail(supervisionFailure(scope, "container-identity-changed"));
+    const stopped = notRunningState(runObservationFromInspectState(container.State).status);
+    if (stopped !== undefined) return yield* Effect.fail(notRunning(stopped));
+    const helper = yield* resolveContainerHelper(helperTarget).pipe(
+      mapFailures(
+        (cause) =>
+          new ServiceExecError({
+            providerId: scope.ctx.providerId,
+            operation: "exec",
+            service: scope.target.service,
+            message: cause.message,
+            remediation: cause.remediation,
+            cause,
+          }),
+      ),
+    );
+    const delivery = containerHelperDelivery(helper);
+    if (
+      !hasContainerHelperMount(
+        { mounts: container.Mounts ?? [], labels: container.Config?.Labels ?? {} },
+        delivery,
+      )
+    )
+      return yield* Effect.fail(supervisionFailure(scope, "helper-mount-missing"));
+    return { api, containerId: container.Id, helper: delivery.executable };
+  });
+
+/**
+ * The payload argv the in-container supervisor runs. A terminal payload is named with its initial
+ * size here; every later resize travels as a frame on the framed stdin channel.
+ */
+export const supervisedCommand = (
+  helper: string,
+  nonce: string,
+  argv: ReadonlyArray<string>,
+  terminal: { readonly columns?: number; readonly rows?: number } | undefined,
+): ReadonlyArray<string> => [
+  helper,
+  "exec-run",
+  "--nonce",
+  nonce,
+  ...(terminal === undefined ? [] : ["--tty", terminalSizeArgument(terminal)]),
+  EXEC_UMASK_IF_ZERO_FLAG,
+  EXEC_UMASK_COMPENSATION,
+  "--",
+  ...argv,
+];

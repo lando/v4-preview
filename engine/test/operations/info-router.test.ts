@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, type PublicationObservation, ServiceInfo, type ServicePlan } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { infoForPlan } from "../../src/operations/info.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
@@ -53,7 +58,6 @@ const infoOf = (
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([planned.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -243,7 +247,7 @@ test.each([
   ["valkey:8", "valkey://[::1]:49152", ["redis://[::1]:49152"]],
 ] as const)("preserves %s client URIs only for its declared listener", async (type, url, alternateUrls) => {
   const { connection: _connection, nonSqlCreds: _nonSqlCreds, sqlite: _sqlite, ...serviceBase } = web;
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     ...serviceBase,
     type,
     environment: { POSTGRES_USER: "wrong-user", POSTGRES_DB: "wrong-db", POSTGRES_PASSWORD: "canary" },
@@ -260,7 +264,7 @@ test.each([
       { kind: "published", protocol: "tcp", port: 15432, primary: true, publication: { bindAddress: "::1" } },
       { kind: "internal", protocol: "tcp", port: 9000 },
     ],
-  };
+  });
   const result = await infoOf(service, {
     publications: {
       status: "present",
@@ -280,3 +284,66 @@ test.each([
   ).toMatchObject({ url: "tcp://[::1]:19000", endpoint: { primary: false, names: [] } });
   expect(JSON.stringify(result)).not.toContain("canary");
 });
+
+test.each([
+  [".", false],
+  ["..", false],
+  ["app", true],
+  ["..app", true],
+  ["a/..", true],
+  ["app\ud800", false],
+] as const)(
+  "reports PostgreSQL database %j by URI only when a WHATWG parser reads back that database",
+  async (database, hasUrl) => {
+    // Given a PostgreSQL listener on the app network and a host publication.
+    const { connection: _connection, nonSqlCreds: _nonSqlCreds, sqlite: _sqlite, ...serviceBase } = web;
+    const service: ServicePlan = makeServicePlanFixture({
+      ...serviceBase,
+      type: "postgres:18",
+      connection: { family: "postgres", port: 5432, creds: { user: "lando", database, password: "canary" } },
+      endpoints: [
+        {
+          kind: "published",
+          protocol: "tcp",
+          port: 5432,
+          primary: true,
+          publication: { bindAddress: "127.0.0.1" },
+        },
+      ],
+    });
+    // When info observes the publication.
+    const result = await infoOf(service, {
+      publications: {
+        status: "present",
+        bindings: [{ port: 5432, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 49152 }],
+      },
+    });
+    const reported = result.services[0];
+    if (reported === undefined) throw new Error("info omitted the service");
+    expect(Schema.decodeUnknownSync(ServiceInfo)(Schema.encodeSync(ServiceInfo)(reported))).toEqual(reported);
+    const connections = reported.connections;
+    // Then each address names the configured database, or carries its exact components instead.
+    expect(
+      connections.map((row) => [row.scope, row.binding, row.host, row.binding === "assigned" && row.port]),
+    ).toEqual([
+      ["app", "assigned", "web", 5432],
+      ["host", "assigned", "localhost", 49152],
+    ]);
+    for (const row of connections) {
+      if (row.binding !== "assigned") throw new Error("expected an assigned connection");
+      if (hasUrl) {
+        const parsed = new URL(row.url ?? "");
+        expect([decodeURIComponent(parsed.username), decodeURIComponent(parsed.pathname)]).toEqual([
+          "lando",
+          `/${database}`,
+        ]);
+        expect(row).not.toHaveProperty("database");
+      } else {
+        expect(row).not.toHaveProperty("url");
+        expect(row).not.toHaveProperty("alternateUrls");
+        expect(row).toMatchObject({ database, user: "lando" });
+      }
+    }
+    expect(JSON.stringify(result)).not.toContain("canary");
+  },
+);

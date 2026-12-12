@@ -146,7 +146,7 @@ database schema of an installed site.
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: drupal`, webroot `/app/web`, the `site` volume at `/app`, your checkout at `/app/web/<type>s/custom/<project>`, Composer `2`, Apache on port `80`, and SIMPLETEST env; depends on `database` and `chrome` |
+| `appserver` | `php:8.4`, webroot `/app/web`, the `site` volume at `/app`, your checkout at `/app/web/<type>s/custom/<project>`, Composer `2`, Apache on port `80`, and SIMPLETEST env; depends on `database` and `chrome` |
 | Events | `post-start` runs `lando drupal-contrib-sync` |
 | `database` | `type: mariadb:11.4` |
 | `chrome` | Selenium standalone Chromium for FunctionalJavascript tests |
@@ -249,7 +249,7 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SIMPLETEST_BASE_URL\":\\s*\"http://edge:\{\{ services\.edge\.port \}\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
     </Step>
   </Scenario>
 
@@ -317,7 +317,7 @@ service, site sync, and tooling. They do not download Drupal:
 
 ## Next
 
-- [Drupal contrib recipe](../../../recipes/drupal-contrib/)
+- [Drupal contrib recipe](../../../recipes/drupal-contrib/README.mdx)
 - [Run the Drupal recipe](./drupal-workflow.mdx)
 - [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx)
 - [Change a Drupal stack after init](./drupal-stack-overrides.mdx)

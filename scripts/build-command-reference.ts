@@ -6,16 +6,20 @@
  * the page documents them once in the preamble instead of repeating them per command.
  */
 import { resolve } from "node:path";
-
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { Effect } from "effect";
-import { argStdioDescription } from "../core/src/cli/arg-stdio.ts";
-import { buildCommandCatalog, commandDescriptorAliases } from "../core/src/cli/command-catalog.ts";
+import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../core/src/cli/built-in-command-meta.ts";
+import { buildCommandCatalog } from "../core/src/cli/command-catalog.ts";
+import { argStdioDescription } from "../core/src/cli/command-input.ts";
 import { loadPluginSpec } from "../core/src/cli/event-command-target.ts";
-import { type AdvertisedFlagDefinition, attachedValueSuffix } from "../core/src/cli/format-flag-metadata.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../core/src/cli/generated/command-registry-manifest.ts";
 import { pluginFlagDefinitions } from "../core/src/cli/plugin-flag-definitions.ts";
+import {
+  type AdvertisedFlagDefinition,
+  attachedValueSuffix,
+  formatFlagDefsForCommand,
+} from "../core/src/cli/spec/format-capabilities.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -46,7 +50,14 @@ interface ManifestCommand {
 }
 
 const manifestCommands = (): ReadonlyArray<ManifestCommand> =>
-  Object.values(COMMAND_REGISTRY_MANIFEST.commands);
+  BUILT_IN_COMMAND_META.map((meta) => ({
+    spec: meta,
+    aliases: resolveTopLevelAliases(meta),
+    ...(meta.args === undefined ? {} : { args: meta.args }),
+    ...(meta.description === undefined ? {} : { description: meta.description }),
+    flags: formatFlagDefsForCommand(meta),
+    hidden: meta.hidden === true,
+  }));
 
 export const bundledPluginCommands = async (
   modules: ReadonlyArray<LandoPluginModule> = BUNDLED_PLUGIN_MODULES,

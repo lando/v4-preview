@@ -8,14 +8,14 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  AppPlan as AppPlanSchema,
+  type AppliedAppPlan,
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
   type PluginManifest,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -31,7 +31,13 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
@@ -42,7 +48,7 @@ import {
   globalEnsureRecord,
   rememberGlobalEnsure,
 } from "../../src/global-app/ensure-cache.ts";
-import { withGlobalMutation } from "../../src/global-app/mutation.ts";
+import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import { renderGlobalDist } from "../../src/global-app/service.ts";
 import { ensureGlobalServicesRunning } from "../../src/operations/ensure-global-services.ts";
 import {
@@ -100,6 +106,7 @@ test.each(["running", "exited"] as const)(
         health: _health,
         healthCheckedAt: _healthCheckedAt,
         exitCode: _exitCode,
+        parked: _parked,
         ...identity
       } = sibling;
       f.runtimes.set("sibling", { ...identity, status });
@@ -178,7 +185,7 @@ const makeFixture = async (directory: string) => {
   const removed: string[] = [];
   let onEvent: ((event: LandoEvent) => Effect.Effect<void>) | undefined;
   let onApply: ((plan: AppPlan) => Effect.Effect<void>) | undefined;
-  let applied: AppPlan | undefined;
+  let applied: AppliedAppPlan | undefined;
   let capabilities = TestRuntimeProvider.capabilities;
   let catalog: ReadonlyArray<PluginManifest> = [];
   let omitOwnership = false;
@@ -219,7 +226,7 @@ const makeFixture = async (directory: string) => {
         if (onApply !== undefined) yield* onApply(plan);
         return yield* Effect.sync(() => {
           calls.apply++;
-          applied = options.recordedPlan ?? plan;
+          applied = options.recordedPlan ?? appliedPlanRecord(plan);
           for (const service of Object.values(plan.services))
             runtimes.set(service.name, {
               app: plan.id,
@@ -262,7 +269,6 @@ const makeFixture = async (directory: string) => {
     appliedPlansFor: () => Effect.succeed(applied === undefined ? [] : [applied]),
     resolveAppliedPlan: () => Effect.succeed(applied),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.sync(() => capabilities),
     select: () => Effect.succeed(provider),
   });
   const state = makeTestStateStore();
@@ -324,30 +330,22 @@ const makeFixture = async (directory: string) => {
         plan: (landofile) =>
           Effect.sync(() => {
             calls.planning++;
-            const planned: AppPlan = {
-              valueModel: 1 as const,
+            return makeExecutableAppPlanFixture({
               id: AppId.make("global"),
               name: "global",
               slug: "global",
               root,
               provider: providerId,
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
               metadata,
+              primaryService: undefined,
               services: Object.fromEntries(
                 Object.entries(landofile.document.services ?? {}).map(([name, service]) => [
                   name,
-                  Schema.decodeUnknownSync(ServicePlan)({
+                  makeServicePlanFixture({
                     name: ServiceName.make(name),
                     type: "compose",
                     provider: providerId,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
-                    environment: {},
-                    mounts: [],
-                    endpoints: [],
-                    routes: [],
                     hostAliases:
                       debuggerHost === undefined
                         ? []
@@ -361,17 +359,16 @@ const makeFixture = async (directory: string) => {
                           }
                         : {
                             ...dependency,
+                            service: ServiceName.make(dependency.service),
                             condition: dependency.condition ?? "service_started",
                             required: dependency.required ?? true,
                           },
                     ),
-                    metadata: { ...metadata, resolvedAt: DateTime.formatIso(metadata.resolvedAt) },
-                    extensions: {},
+                    metadata,
                   }),
                 ]),
               ),
-            };
-            return { ...AppPlanSchema.make(planned), valueModel: 1 as const };
+            });
           }),
       }),
     ),
@@ -540,6 +537,7 @@ for (const change of [
             health: _health,
             healthCheckedAt: _healthCheckedAt,
             exitCode: _exitCode,
+            parked: _parked,
             status: _status,
             ...fields
           } = runtime;

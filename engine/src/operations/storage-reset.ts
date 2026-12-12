@@ -3,7 +3,7 @@ import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/contai
 import { plannedStoreVolumeMatcher } from "@lando/container-runtime/planned-volume-proof";
 import type { NoProviderInstalledError, ServiceStorageResetError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DataStorePlan,
   LANDO_DATA_ROOT_LABEL,
   type VolumeIdentity,
@@ -43,7 +43,7 @@ export interface StorageResetPreflight {
   readonly holderRows: ReadonlySet<ServiceRuntimeInfo>;
 }
 
-const proofRefusal = (plan: AppPlan, entry: SelectedStore, detail: string): ServiceStorageResetError => {
+const proofRefusal = (plan: AppPlanBase, entry: SelectedStore, detail: string): ServiceStorageResetError => {
   const [first] = entry.mounts;
   return unprovenVolume(plan, {
     store: entry.store.name,
@@ -65,7 +65,7 @@ export type VolumeProof =
   | { readonly kind: "unproven"; readonly detail: string };
 
 export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly store: DataStorePlan;
   readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
 }): Effect.fn.Return<VolumeProof, ProviderError> {
@@ -109,8 +109,8 @@ export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
  * must be an owned container of a service the operation may explicitly remove.
  */
 export const preflightStorageReset = Effect.fn("StorageReset.preflight")(function* (input: {
-  readonly plan: AppPlan;
-  readonly applied: AppPlan | undefined;
+  readonly plan: AppPlanBase;
+  readonly applied: AppPlanBase | undefined;
   readonly selection: StorageResetSelection;
   readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "list" | "volumeHolders">;
   readonly admitted?: StorageResetProof;

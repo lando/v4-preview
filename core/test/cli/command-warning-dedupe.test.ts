@@ -55,7 +55,7 @@ const reportQuota = Effect.gen(function* () {
 type BufferedIO = ReturnType<typeof createBufferedRendererIO>;
 
 interface RunOptions<R> {
-  readonly resultFormat: "text" | "json" | "yaml";
+  readonly resultFormat: "text" | "json" | "yaml" | "ndjson";
   readonly streaming?: boolean;
   readonly runtime: Layer.Layer<Exclude<R, Renderer | EventService>, unknown>;
   /** Defaults to the `plain` renderer. */
@@ -108,6 +108,9 @@ test("machine output redacts a warning's registered token and secret-named conte
       message: `Failed with ${secret}.`,
       remediation: `Rotate ${secret}.`,
       context: { password: "hunter2", token: secret },
+      issues: [
+        { path: ["services", "web", "environment", "API_TOKEN"], message: `Invalid value ${secret}.` },
+      ],
     }).pipe(Effect.as({ done: true })),
     {
       runtime: pluginLayer,
@@ -134,6 +137,9 @@ test("machine output redacts a warning's registered token and secret-named conte
       message: "Failed with [redacted].",
       remediation: "Rotate [redacted].",
       context: { password: "[redacted]", token: "[redacted]" },
+      issues: [
+        { path: ["services", "web", "environment", "API_TOKEN"], message: "Invalid value [redacted]." },
+      ],
     },
   ]);
 });
@@ -181,6 +187,59 @@ const stdoutFrames = (output: string): ReadonlyArray<StreamFrame> =>
     .split("\n")
     .filter(Boolean)
     .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
+
+test.each(["yaml", "ndjson"] as const)("structured issues survive %s result output", async (resultFormat) => {
+  const token = "fixture-validation-token";
+  const warning = {
+    code: "FIXTURE_INVALID",
+    message: "Issues remain.",
+    issues: [{ path: ["API_TOKEN"], message: `Invalid value ${token}.` }],
+  } satisfies CommandWarning;
+  const { io } = await run(publishFixtureWarning(warning).pipe(Effect.as({ done: true })), {
+    resultFormat,
+    streaming: true,
+    runtime: pluginLayer,
+    extraRedactionTokens: [token],
+  });
+  const expected = [{ ...warning, issues: [{ path: ["API_TOKEN"], message: "Invalid value [redacted]." }] }];
+  if (resultFormat === "yaml") {
+    expect(Schema.decodeUnknownSync(CommandResultEnvelope)(Bun.YAML.parse(io.stdout())).warnings).toEqual(
+      expected,
+    );
+  } else {
+    const frames = stdoutFrames(io.stdout());
+    expect(frames.find((frame) => frame._tag === "event" && frame.event === "message.warn")).toMatchObject({
+      payload: { issues: expected[0]?.issues },
+    });
+    const result = frames.at(-1);
+    expect(result?._tag === "result" ? result.envelope.warnings : undefined).toEqual(expected);
+  }
+  expect(io.stdout()).not.toContain(token);
+});
+
+test.each(["plain", "lando", "verbose"] as const)(
+  "live %s warnings keep secret-named issue paths readable",
+  async (rendererMode) => {
+    const token = "fixture-narration-token";
+    const { io } = await run(
+      publishFixtureWarning({
+        code: "FIXTURE_INVALID",
+        message: "Issues remain.",
+        issues: [
+          { path: ["services", "web", "environment", "API_TOKEN"], message: `Invalid value ${token}.` },
+        ],
+      }).pipe(Effect.as({ done: true })),
+      {
+        resultFormat: "text",
+        rendererMode,
+        runtime: pluginLayer,
+        extraRedactionTokens: [token],
+      },
+    );
+    expect(io.stderr()).toContain("services.web.environment.API_TOKEN: Invalid value [redacted].");
+    expect(io.stderr()).not.toContain(token);
+  },
+);
 
 test("a warning published three ways is one notice, one frame, and one envelope entry", async () => {
   // Given: the same coded warning reported on the command bus twice and by a retained publisher once
@@ -728,7 +787,13 @@ test("a warning painted after the result is masked with a token registered after
       // Finalizers run in reverse order, so the token is registered after the warning publishes.
       yield* Effect.addFinalizer(() => registerToken(token));
       yield* Effect.addFinalizer(() =>
-        publishFixtureWarning({ code: "FIXTURE_TEARDOWN_TOKEN", message: `Left behind ${token}.` }),
+        publishFixtureWarning({
+          code: "FIXTURE_TEARDOWN_TOKEN",
+          message: "Issues remain.",
+          issues: [
+            { path: ["services", "web", "environment", "API_TOKEN"], message: `Left behind ${token}.` },
+          ],
+        }),
       );
     }),
   ).pipe(Layer.provideMerge(pluginLayer));
@@ -737,7 +802,7 @@ test("a warning painted after the result is masked with a token registered after
   const { io } = await run(Effect.succeed({ done: true }), { resultFormat: "text", runtime });
 
   // Then: the paint masks the value the registry knows now
-  expect(io.stderr()).toBe("⚠ Left behind [redacted].\n");
+  expect(io.stderr()).toBe("⚠ Issues remain.\nservices.web.environment.API_TOKEN: Left behind [redacted].\n");
 });
 
 test.each(["json", "verbose"] as const)(

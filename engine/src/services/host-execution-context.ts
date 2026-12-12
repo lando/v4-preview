@@ -1,9 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { posix, win32 } from "node:path";
+import { resolveHostDirectory } from "@lando/paths/host-directory";
 import { FileIoError } from "@lando/sdk/errors";
-import { HostEnvironment } from "@lando/sdk/services";
-import { Context, Effect } from "effect";
+import { HostEnvironment, RuntimeCwd } from "@lando/sdk/services";
+import { Context, Effect, Option } from "effect";
 
 export const HostExecutionDefaults = Context.Reference<
   | {
@@ -22,20 +22,24 @@ export const resolveScopedHostEnv = Effect.fnUntraced(function* (
   return (yield* HostEnvironment) ?? (yield* HostExecutionDefaults)?.env ?? fallback;
 });
 
+/** The calling command's cwd takes precedence over retained host execution defaults. */
+export const resolveScopedInvocationCwd = Effect.fnUntraced(function* () {
+  const invocation = yield* Effect.serviceOption(RuntimeCwd);
+  return Option.isSome(invocation)
+    ? invocation.value
+    : ((yield* HostExecutionDefaults)?.cwd ?? process.cwd());
+});
+
 export const captureScopedHostExecutionContext = Effect.fnUntraced(function* (
   input: Parameters<typeof captureHostExecutionContext>[0],
 ) {
   const hostDefaults = yield* HostExecutionDefaults;
   const hostEnv = yield* HostEnvironment;
-  const host =
-    hostEnv === undefined
-      ? hostDefaults
-      : {
-          cwd: hostDefaults?.cwd ?? process.cwd(),
-          env: hostEnv,
-          platform: hostDefaults?.platform ?? process.platform,
-          ...(hostDefaults?.stdin === undefined ? {} : { stdin: hostDefaults.stdin }),
-        };
+  const host = {
+    cwd: yield* resolveScopedInvocationCwd(),
+    env: hostEnv ?? hostDefaults?.env ?? process.env,
+    platform: hostDefaults?.platform ?? process.platform,
+  };
   return captureHostExecutionContext(input, host);
 });
 
@@ -65,12 +69,17 @@ export const captureHostExecutionContext = (
     readonly cwd?: string;
     readonly env?: Readonly<Record<string, string>>;
     readonly replaceEnv?: boolean;
+    readonly unsetEnv?: ReadonlyArray<string>;
   },
   host = { cwd: process.cwd(), env: process.env, platform: process.platform },
 ): CapturedHostExecutionContext => {
-  const parent = input.replaceEnv === true ? {} : { ...host.env };
-  const overrides = { ...input.env };
   const keyOf = (key: string) => (host.platform === "win32" ? key.toUpperCase() : key);
+  const unset = new Set(input.unsetEnv?.map(keyOf));
+  const parent =
+    input.replaceEnv === true
+      ? {}
+      : Object.fromEntries(Object.entries(host.env).filter(([key]) => !unset.has(keyOf(key))));
+  const overrides = { ...input.env };
   const env: Record<string, string> = {};
   const spellings = new Map<string, string>();
   for (const source of [parent, overrides]) {
@@ -100,47 +109,12 @@ export const captureHostExecutionContext = (
   };
 };
 
-const directoryIdentity = async (
-  captured: CapturedHostExecutionContext,
-  lookup: (path: string) => Promise<string>,
-): Promise<string> => {
-  if (captured.platform === "win32") {
-    const drive = win32.parse(captured.baseCwd).root;
-    const requested = captured.requestedCwd;
-    const driveRelative = /^[a-z]:[^\\/]/i.test(requested) || /^[a-z]:$/i.test(requested);
-    const qualified = driveRelative
-      ? `${
-          requested.slice(0, 2).toUpperCase() === captured.baseCwd.slice(0, 2).toUpperCase()
-            ? captured.baseCwd
-            : (captured.env[`=${requested.slice(0, 2).toUpperCase()}`] ?? `${requested.slice(0, 2)}\\`)
-        }\\${requested.slice(2)}`
-      : /^[\\/](?![\\/])/.test(requested)
-        ? `${drive}${requested.slice(1)}`
-        : win32.isAbsolute(requested)
-          ? requested
-          : `${captured.baseCwd}\\${requested}`;
-    return lookup(`${qualified}\\`);
-  }
-  const anchored = captured.requestedCwd.startsWith("/")
-    ? captured.requestedCwd
-    : `${captured.baseCwd}/${captured.requestedCwd}`;
-  let prefix = "";
-  // Bun realpath lexically erases '..' before traversing symlinks. Directory-form
-  // lookups validate every erased prefix, including file/.. and missing/.. .
-  for (const component of anchored.split("/").slice(1)) {
-    if (component === "..")
-      prefix = posix.dirname(await lookup(`${prefix}${prefix.endsWith("/") ? "" : "/"}`));
-    else prefix += `/${component}`;
-  }
-  return lookup(`${prefix}${prefix.endsWith("/") ? "" : "/"}`);
-};
-
 export const prepareHostExecutionContext = async (
   captured: CapturedHostExecutionContext,
   lookup: (path: string) => Promise<string> = realpath,
 ): Promise<HostExecutionContext> => {
   try {
-    const cwd = await directoryIdentity(captured, lookup);
+    const cwd = await resolveHostDirectory(captured, lookup);
     return { cwd, env: { ...captured.env, [captured.pwdKey]: captured.explicitPwd ?? cwd } };
   } catch (cause) {
     throw new FileIoError({

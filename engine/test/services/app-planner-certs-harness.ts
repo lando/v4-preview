@@ -1,7 +1,7 @@
 import { makeLandoPaths } from "@lando/paths";
 import type { AppRef, GlobalConfig, LandofileShape } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer } from "effect";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import {
@@ -78,12 +78,10 @@ export const planAppPlannerCertsEffect = (input: AppPlannerCertsPlanInput) => {
     ...(input.graph === undefined ? [] : [Layer.succeed(PluginContributionGraph, input.graph)]),
   );
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
-  return Effect.flatMap(AppPlanner, (service) =>
-    service.plan(
-      literalTestLandofile(input.landofile, input.appRoot),
-      TestRuntimeProvider.capabilities,
-      input.kind === undefined ? undefined : { kind: input.kind },
-    ),
+  return planWithCapabilities(
+    literalTestLandofile(input.landofile, input.appRoot),
+    TestRuntimeProvider.capabilities,
+    input.kind === undefined ? undefined : { kind: input.kind },
   ).pipe(Effect.provide(planner));
 };
 

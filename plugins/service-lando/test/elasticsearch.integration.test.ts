@@ -13,8 +13,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { elasticsearch8ServiceType } from "../src/services/elasticsearch.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -70,20 +70,18 @@ describe("elasticsearch service type — live integration: cluster health endpoi
           serviceName: "search",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Elasticsearch Integration App",
-          slug: "esinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [search.name]: search },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: search.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: appId,
+            name: "Elasticsearch Integration App",
+            slug: "esinttest",
+            root: appRoot,
+            provider: providerId,
+            services: { [search.name]: search },
+            metadata: search.metadata,
+            primaryService: undefined,
+          }),
+        );
 
         const api = makePodmanApiClient(socketPath);
         try {

@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
-
-const cliEntry = resolve(import.meta.dirname, "../../..", "core/bin/lando.ts");
+import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-help.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const EXPECTED_COMMON_PRIMARIES = [
   "start",
@@ -44,20 +43,8 @@ const primaryOf = (line: string): string => {
   return match?.[1] ?? "";
 };
 
-const runCli = async (argv: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    cwd: resolve(import.meta.dirname, "../../.."),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (argv: ReadonlyArray<string>): Promise<RunResult> =>
+  runSource({ root: resolve(import.meta.dirname, "../../..") }, argv);
 
 describe("COMMON help rows", () => {
   test("Given the command catalog, when commonRows is built, then everyday commands appear in display order", () => {
@@ -74,20 +61,20 @@ describe("COMMON help rows", () => {
     );
   });
 
-  test("Given the generated manifest, when COMMON ids are read, then each command is present and visible", () => {
+  test("Given pure command metadata, when COMMON ids are read, then each command is present and visible", () => {
     // Given / When / Then
     for (const id of COMMON_COMMAND_IDS) {
-      const entry = COMMAND_REGISTRY_MANIFEST.commands[id];
+      const entry = BUILT_IN_COMMAND_META_BY_ID[id];
       expect(entry).toBeDefined();
-      expect(entry.hidden).toBe(false);
+      expect(entry?.hidden === true).toBe(false);
     }
   });
 
-  test("Given live command specs, when helpGroup common is declared, then it matches COMMON_COMMAND_IDS", () => {
+  test("Given live command metadata, when helpGroup common is declared, then it matches COMMON_COMMAND_IDS", () => {
     // Given
     const tagged = builtInCommandEntries
-      .filter((entry) => entry.spec.helpGroup === "common")
-      .map((entry) => entry.spec.id)
+      .filter((entry) => entry.meta.helpGroup === "common")
+      .map((entry) => entry.id)
       .toSorted();
 
     // When / Then

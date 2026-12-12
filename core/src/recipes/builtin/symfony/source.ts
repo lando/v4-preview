@@ -31,7 +31,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("symfony"),
+        ...phpAppserver(),
         allowOverride: true,
         port: 80,
         environment: {
@@ -70,7 +70,5 @@ export const source = {
       },
     },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring Symfony up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring Symfony up." }],
 } as const satisfies RecipeSource;

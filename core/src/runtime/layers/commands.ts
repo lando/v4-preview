@@ -6,8 +6,8 @@ import * as EngineLandofileServiceLayer from "@lando/engine/services/landofile-l
 import * as UserAppResolverLayer from "@lando/engine/services/user-app-resolver";
 import { EventService } from "@lando/sdk/services";
 import { Context, Layer } from "effect";
+import { BUILT_IN_COMMAND_IDS } from "../../cli/built-in-command-meta.ts";
 import { commandAliasRegistrationError } from "../../cli/command-alias-policy.ts";
-import { BUILT_IN_COMMAND_IDS } from "../../cli/generated/command-ids.ts";
 import type { MinimalBootstrapLayerInputs } from "./minimal.ts";
 import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 
@@ -15,14 +15,9 @@ export const makeCommandsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
   const pluginsBase = makePluginsBootstrapBaseLayer(inputs);
   const landofileServiceLayer = EngineLandofileServiceLayer.layerDefault.pipe(Layer.provide(pluginsBase));
   const userAppResolverLayer = UserAppResolverLayer.layer.pipe(Layer.provide(landofileServiceLayer));
-  const commandRegistryLayer = CommandRegistryLayer.layerWith((policy, entries, pluginIds) =>
-    commandAliasRegistrationError(
-      policy,
-      entries.map((entry) => entry.id),
-      entries,
-      pluginIds,
-    ),
-  ).pipe(Layer.provide(Layer.mergeAll(landofileServiceLayer, pluginsBase)));
+  const commandRegistryLayer = CommandRegistryLayer.layerWith(commandAliasRegistrationError).pipe(
+    Layer.provide(Layer.mergeAll(landofileServiceLayer, pluginsBase)),
+  );
   return Layer.mergeAll(pluginsBase, landofileServiceLayer, userAppResolverLayer, commandRegistryLayer).pipe(
     Layer.tap((context) => inputs.lifecycle.complete("commands", Context.get(context, EventService))),
   );

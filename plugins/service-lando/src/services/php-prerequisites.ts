@@ -2,10 +2,12 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import {
+  PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
   PHP_COMPOSER_LAUNCHER_SOURCE,
   PHP_COMPOSER_PHAR,
 } from "./php-composer-cache.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_COMPOSER_RELEASES = {
   "2.7.7": {
@@ -97,34 +99,14 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-// Download and verify the pinned phar, install it with the launcher in front of
-// it, then prove the launcher runs Composer.
-const COMPOSER_INSTALL = [
-  "[, $url, $sha256, $phar, $launcher, $source] = $argv;",
-  '$download = "/tmp/composer.phar";',
-  "if (copy($url, $download) !== true) { exit(1); }",
-  '$actual = hash_file("sha256", $download);',
-  'if ($actual === false || !hash_equals($sha256, $actual)) { fwrite(STDERR, "Composer checksum mismatch\\n"); exit(1); }',
-  "if (!is_dir(dirname($phar)) && !mkdir(dirname($phar), 0755, true)) { exit(1); }",
-  "if (!copy($download, $phar) || !unlink($download) || !chmod($phar, 0644)) { exit(1); }",
-  "if (file_put_contents($launcher, $source) === false || !chmod($launcher, 0755)) { exit(1); }",
-  'putenv("COMPOSER_ALLOW_SUPERUSER=1");',
-  'passthru(escapeshellarg($launcher) . " --no-interaction --version", $status);',
-  "exit($status);",
-].join(" ");
-
-export const composerCommandFor = (release: PhpComposerRelease): ReadonlyArray<string> => [
-  "/usr/local/bin/php",
-  "-r",
-  COMPOSER_INSTALL,
-  release.url,
-  release.sha256,
-  PHP_COMPOSER_PHAR,
-  PHP_COMPOSER_LAUNCHER,
+export const PHP_COMPOSER_COMMAND = [
+  "sh",
+  "-ec",
+  `install -d -o 0 -g 0 -m 1777 ${PHP_COMPOSER_CACHE_TARGET}; printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
+  "install-composer",
   PHP_COMPOSER_LAUNCHER_SOURCE,
-];
-
-export const PHP_COMPOSER_COMMAND = composerCommandFor(PHP_COMPOSER);
+  PHP_COMPOSER_LAUNCHER,
+] as const;
 
 export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as const;
 
@@ -202,9 +184,12 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: composerCommandFor(release),
+      command: PHP_COMPOSER_COMMAND,
       user: "root",
-      buildKeyInputs: { composer: release },
+      buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
+      acquisitions: [
+        phpPinnedFileAcquisition({ tool: "composer", ...release, path: PHP_COMPOSER_PHAR, executable: true }),
+      ],
     },
   ];
 };

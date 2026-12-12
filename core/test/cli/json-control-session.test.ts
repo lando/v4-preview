@@ -1,42 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
-import {
-  activeJq,
-  activeJsonControl,
-  setActiveJq,
-  setActiveJsonControl,
-  setActiveResultFormat,
-} from "../../src/cli/compiled-session.ts";
 import { extractFormatFlags, resolveJsonControl } from "../../src/cli/format-flags.ts";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
 
-const JSON_CONTROL_OFF = { mode: "off" } as const;
-
-afterEach(() => {
-  setActiveJsonControl(JSON_CONTROL_OFF);
-  setActiveJq(undefined);
-  setActiveResultFormat("text");
-});
-
-describe("json control session", () => {
+describe("default json control selection", () => {
   test("defaults to off with no jq expression", () => {
-    // Given a fresh compiled session.
-    // When the exported session fields are read.
-    // Then json control is off and jq is unset.
-    expect(activeJsonControl()).toEqual(JSON_CONTROL_OFF);
-    expect(activeJq()).toBeUndefined();
-  });
-
-  test("setActiveJsonControl and setActiveJq update session state", () => {
-    // Given an explicit keys-mode control and a jq expression.
-    const control = { mode: "keys", keys: ["core", "bun"] } as const;
-
-    // When the session setters run.
-    setActiveJsonControl(control);
-    setActiveJq(".core");
-
-    // Then the exported session fields match.
-    expect(activeJsonControl()).toEqual(control);
-    expect(activeJq()).toBe(".core");
+    expect(DEFAULT_CLI_OUTPUT_SELECTION.jsonControl).toEqual({ mode: "off" });
+    expect(DEFAULT_CLI_OUTPUT_SELECTION.jqExpression).toBeUndefined();
   });
 });
 

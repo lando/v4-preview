@@ -1,10 +1,10 @@
 import { includeAvailableDependencies } from "@lando/engine/operations/ensure-global-services";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import type { ToolingExecError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
-export const globalAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
+export const globalAppRef = (plan: Pick<AppPlanBase, "id" | "root">): AppRef => ({
   kind: "global",
   id: plan.id,
   root: plan.root,

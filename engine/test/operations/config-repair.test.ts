@@ -69,6 +69,29 @@ test("rejects an invalid file candidate even when an env override masks it", asy
   expect(await readFile(join(root, "config.yml"), "utf8")).toBe("renderer: plain\n");
 });
 
+test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 80"])(
+  "reports the effective port supplied by %s and directs repair to its anchor",
+  async (member) => {
+    const file = join(root, "config.yml");
+    const document = `router:\n  httpsPort: &port nonsense\n${member}\n`;
+    await writeFile(file, document);
+    const { result } = await run({ subcommand: "validate" });
+    expect(result).toMatchObject({
+      failure: {
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["router", "httpPort"],
+            source: { layer: "config-file", file, path: ["router", "httpPort"] },
+            suggestion: expect.stringContaining("router.httpsPort at line 2"),
+          }),
+        ]),
+      },
+    });
+    await writeFile(file, document.replace("nonsense", "8443"));
+    expect(Result.isSuccess((await run({ subcommand: "validate" })).result)).toBe(true);
+  },
+);
+
 test.each(["env", "config-drop-in", "host"] as const)(
   "validate reports sourced %s issues",
   async (source) => {
@@ -109,6 +132,9 @@ test.each(["unset", "edit", "telemetry"] as const)(
         code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
         message: expect.stringContaining("LANDO_ROUTER_HTTPS_PORT"),
         remediation: expect.stringContaining("Unset LANDO_ROUTER_HTTPS_PORT"),
+        issues: [
+          { path: ["router", "httpsPort"], source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT" } },
+        ],
       },
     ]);
   },
@@ -134,7 +160,7 @@ test.each([
   expect(warnings).toMatchObject([
     {
       code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
-      remediation: expect.stringContaining(variable),
+      issues: [{ reason: "env-conflict", suggestion: expect.stringContaining(variable) }],
     },
   ]);
 });
@@ -164,7 +190,7 @@ test("telemetry off preserves unrelated invalid config and warns", async () => {
   // Then
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toMatchObject([
-    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", message: expect.stringContaining("router.httpPort") },
+    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{ path: ["router", "httpPort"] }] },
   ]);
   expect(await readFile(join(root, "config.yml"), "utf8")).toContain(before);
 });
@@ -184,10 +210,16 @@ test.each([
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-  expect(warnings[0]?.message).toContain("defaultProvidreId");
-  expect(warnings[0]?.message).toContain("tracing.otlp.headers");
-  expect(warnings[0]?.message).not.toContain("router.httpPort");
-  expect(warnings[0]?.message).toContain("lando config unset");
+  expect(warnings[0]?.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ["defaultProvidreId"],
+        suggestion: expect.stringContaining("lando config unset"),
+      }),
+      expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+    ]),
+  );
+  expect(warnings[0]?.issues).toHaveLength(2);
   expect(await readFile(join(root, "config.yml"), "utf8")).toStartWith("# my comment\n");
 });
 

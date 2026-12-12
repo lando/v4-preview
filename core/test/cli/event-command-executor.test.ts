@@ -6,7 +6,6 @@ import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -18,6 +17,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import {
+  CommandStop,
   EnvironmentValueResolver,
   EventService,
   type EventServiceShape,
@@ -26,24 +26,24 @@ import {
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ShellRunner,
   StreamFrameSink,
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, DateTime, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
+import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
-import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
+import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Args, Flags } from "../../src/cli/spec/metadata.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -132,16 +132,12 @@ const entryFor = (
     readonly flags?: NonNullable<LandoCommandSpec["flags"]>;
     readonly args?: NonNullable<LandoCommandSpec["args"]>;
   } = {},
-): BuiltInCommandEntry => {
-  return {
-    spec: {
-      ...spec,
-      flags: metadata.flags ?? {},
-      args: metadata.args ?? {},
-    },
-    status: { kind: "implemented" },
-  };
-};
+): BuiltInCommandEntry =>
+  builtInEntryForSpec({
+    ...spec,
+    flags: metadata.flags ?? {},
+    args: metadata.args ?? {},
+  });
 
 const executorFor = (entry: BuiltInCommandEntry, harness: Harness) =>
   makeEventCommandExecutor(harness.context, [entry]);
@@ -155,19 +151,14 @@ const testSpec = (run: LandoCommandSpec["run"]): LandoCommandSpec => ({
   run,
 });
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("nested-event-command"),
-  name: "nested-event-command",
-  slug: "nested-event-command",
-  root: AbsolutePath.make("/workspace/demo"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("nested-event-command"),
+    name: "nested-event-command",
+    slug: "nested-event-command",
+    root: AbsolutePath.make("/workspace/demo"),
+    services: {},
+  });
 
 describe("EventCommandExecutorLayer.layer", () => {
   test.each(["pre-start", "post-start", "post-rebuild"] as const)(
@@ -223,6 +214,26 @@ describe("EventCommandExecutorLayer.layer", () => {
       }),
     );
     expect(harness.presentation).toContain(`stdout:${terminal.isTTY}:37:${terminal.colorMode}\n`);
+  });
+
+  test("a nested command inherits the stop its caller's host requested", async () => {
+    // Given a nested command whose only end is a stop request, run by a caller whose host requested one.
+    const harness = makeHarness();
+    const spec = testSpec(() =>
+      CommandStop.pipe(
+        Effect.flatMap((stop) => stop.requested),
+        Effect.as("stopped"),
+      ),
+    );
+    const executor = makeEventCommandExecutor(harness.context, [entryFor(spec)]);
+    // When the event step runs it.
+    const result = await Effect.runPromise(
+      executor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" })
+        .pipe(Effect.provideService(CommandStop, { requested: Effect.void })),
+    );
+    // Then the nested command returns its normal result instead of running forever.
+    expect(result.exitCode).toBe(0);
   });
 
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
@@ -372,33 +383,34 @@ describe("EventCommandExecutorLayer.layer", () => {
     ]);
   });
 
-  test("redacts supplied tokens from canonical host shell lifecycle events", async () => {
-    // Given
-    const harness = makeHarness();
-    const secret = "canonical-host-shell-secret";
-    const spec = testSpec(() =>
-      ShellRunner.pipe(Effect.flatMap((shell) => shell.exec(`printf '${secret}'`))),
-    );
-    const input = {
-      command: spec.id,
-      flags: {},
-      args: {},
-      argv: [],
-      cwd: "/workspace/demo",
-      redactionTokens: [secret],
-    } as const;
-
-    // When
-    await Effect.runPromise(executorFor(entryFor(spec), harness).run(input));
-
-    // Then
-    const shellEvents = harness.events.filter(
-      (event) => event._tag === "pre-shell-exec" || event._tag === "post-shell-exec",
-    );
-    const payload = JSON.stringify(shellEvents);
-    expect(shellEvents.map((event) => event._tag)).toEqual(["pre-shell-exec", "post-shell-exec"]);
-    expect(payload).not.toContain(secret);
-    expect(payload).toContain("[redacted]");
+  test("redacts supplied tokens from host shell events and uses the event invocation directory", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "lando-event-shell-cwd-"));
+    try {
+      const harness = makeHarness();
+      const secret = "canonical-host-shell-secret";
+      const spec = testSpec(() =>
+        ShellRunner.pipe(Effect.flatMap((shell) => shell.exec(`printf '${secret}' > event-marker`))),
+      );
+      const input = {
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd,
+        redactionTokens: [secret],
+      } as const;
+      await Effect.runPromise(executorFor(entryFor(spec), harness).run(input));
+      expect(await Bun.file(join(cwd, "event-marker")).text()).toBe(secret);
+      const shellEvents = harness.events.filter(
+        (event) => event._tag === "pre-shell-exec" || event._tag === "post-shell-exec",
+      );
+      const payload = JSON.stringify(shellEvents);
+      expect(shellEvents.map((event) => event._tag)).toEqual(["pre-shell-exec", "post-shell-exec"]);
+      expect(payload).not.toContain(secret);
+      expect(payload).toContain("[redacted]");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   test("preserves a tagged target failure", async () => {
@@ -1393,18 +1405,15 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("rejects deferred canonical commands with the structured not-implemented error", async () => {
     // Given
     const harness = makeHarness();
-    const deferred = {
+    const unavailable = {
       summary: "Deferred test command.",
       remediation: "Use an implemented command.",
     };
     const spec: LandoCommandSpec = {
       ...testSpec(() => Effect.die("deferred command must not run")),
-      deferred,
+      unavailable,
     };
-    const entry: BuiltInCommandEntry = {
-      ...entryFor(spec),
-      status: { kind: "deferred", plan: deferred },
-    };
+    const entry: BuiltInCommandEntry = entryFor(spec);
 
     // When
     const executor = executorFor(entry, harness);
@@ -1426,15 +1435,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("rejects embedding-exempt canonical commands with actionable structured remediation", async () => {
     // Given
     const harness = makeHarness();
-    const spec = testSpec(() => Effect.die("embedding-exempt command must not run"));
-    const entry = {
-      ...entryFor(spec),
-      status: {
-        kind: "embedding-exempt",
+    const spec: LandoCommandSpec = {
+      ...testSpec(() => Effect.die("embedding-exempt command must not run")),
+      embeddingExempt: {
         reason: "This command requires native process ownership.",
         remediation: "Run it through the native Lando CLI.",
       },
-    } as const;
+    };
+    const entry = entryFor(spec);
     const executor = makeEventCommandExecutor(harness.context, [entry]);
     const input = {
       command: spec.id,

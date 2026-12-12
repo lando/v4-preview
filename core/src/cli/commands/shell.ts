@@ -1,5 +1,6 @@
 import { withAgentContextEnv } from "@lando/engine/config/agent-env";
 import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
@@ -19,7 +20,7 @@ import {
   ShellRequiresTtyError,
   type ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
@@ -44,7 +45,6 @@ import {
  */
 import { DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { loadUserLandofile } from "../app-resolution";
 import { serviceLoginShellCommand, withSessionNoHistoryEnv } from "../service-login-shell";
 import { cancellableTerminalStdin } from "./terminal-stdin";
 
@@ -102,8 +102,10 @@ const processShellIO: ShellIO = {
     return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
   },
   onResize: (listener) => {
-    (process as NodeJS.EventEmitter).on("SIGWINCH", listener);
-    return () => (process as NodeJS.EventEmitter).off("SIGWINCH", listener);
+    // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the
+    // new one, as `lando exec` and `lando ssh` already rely on.
+    process.stdout.on("resize", listener);
+    return () => process.stdout.off("resize", listener);
   },
 };
 
@@ -164,7 +166,10 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const resolveService = (serviceName: string, plan: AppPlan): Effect.Effect<ServicePlan, ToolingExecError> => {
+const resolveService = (
+  serviceName: string,
+  plan: AppPlanBase,
+): Effect.Effect<ServicePlan, ToolingExecError> => {
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(
@@ -237,12 +242,10 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   }
 
   const landofileService = yield* LandofileService;
-  const planner = yield* AppPlanner;
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities);
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile));
 
   if (options.service !== undefined && options.service.length > 0) {
     const io =

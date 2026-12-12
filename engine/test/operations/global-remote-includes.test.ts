@@ -10,8 +10,8 @@ import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, type Layer, Schema } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
+import { globalInstall, installAndLoadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
-import { globalInstall, installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
 import { globalEnable, globalReconcile } from "../../src/operations/global-policy.ts";
 import { withReadOnlyLandofile } from "../../src/services/landofile-live.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
@@ -78,8 +78,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
   };
   installEngineComposition({
     bundledPluginModules: [],
-    builtInCommandIds: [],
-    builtInCommandAliases: [],
+    builtInCommands: { ids: [], aliases: [], topics: [] },
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({

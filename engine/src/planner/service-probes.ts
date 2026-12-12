@@ -1,10 +1,12 @@
 import { serviceProbeInputIssue, serviceProbeListener } from "@lando/container-runtime/service-probe";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { type AppPlan, probeTargetError, serviceListenerTarget } from "@lando/sdk/schema";
+import { type AppPlanBase, probeTargetError, serviceListenerTarget } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { bunShellDialectIssues, describeBunShellIssue } from "../services/bun-shell-dialect.ts";
 
-export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes")(function* (plan: AppPlan) {
+export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes")(function* (
+  plan: AppPlanBase,
+) {
   for (const service of Object.values(plan.services)) {
     for (const role of ["healthcheck", "readiness"] as const) {
       const probe = service[role];

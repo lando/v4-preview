@@ -4,7 +4,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-import { AbsolutePath, AppId, type AppPlan, PortNumber, ProviderId, ServiceName } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  PortNumber,
+  ProviderId,
+  ServiceName,
+} from "@lando/core/schema";
 import type { CacheService } from "@lando/core/services";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -55,7 +62,8 @@ const appCommandPayload = {
   ],
 };
 
-const appPlanFixture: AppPlan = {
+const appPlanFixture: CurrentExecutableAppPlan = {
+  events: {},
   valueModel: 1,
   id: AppId.make("fixture-app"),
   name: "fixture-app",
@@ -149,8 +157,11 @@ describe("binary cache encoding policy", () => {
       name: "app-command",
       magic: APP_COMMAND_MAGIC,
       version: COMMAND_INDEX_SCHEMA_VERSION,
-      fixture: "app-command-v18.bin",
+      fixture: "app-command-v21.bin",
       previousFixtures: [
+        "app-command-v20.bin",
+        "app-command-v19.bin",
+        "app-command-v18.bin",
         "app-command-v17.bin",
         "app-command-v16.bin",
         "app-command-v15.bin",

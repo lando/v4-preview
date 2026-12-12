@@ -13,8 +13,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { meilisearch1ServiceType } from "../src/services/meilisearch.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -80,20 +80,18 @@ describe("meilisearch service type — live integration: index create + document
           serviceName: "search",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Meilisearch Integration App",
-          slug: "meilinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [search.name]: search },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: search.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: appId,
+            name: "Meilisearch Integration App",
+            slug: "meilinttest",
+            root: appRoot,
+            provider: providerId,
+            services: { [search.name]: search },
+            metadata: search.metadata,
+            primaryService: undefined,
+          }),
+        );
 
         const api = makePodmanApiClient(socketPath);
         try {

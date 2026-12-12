@@ -7,18 +7,31 @@
  * and explicit plugins plus the app's `.lando/plugins`). Generations are cached by app root and
  * selection fingerprint; a warm call re-reads the fingerprint inputs only. Concurrent first calls
  * share one build, failed or interrupted builds are never cached, and a superseded generation's
- * scope closes after its last lease. Each build gets a fresh layer memo map, so one app never
- * receives another app's already-built planner or registries.
+ * scope closes after its last lease. A call still refreshing a generation that a plugin reload
+ * starts draining releases its lease and selects again. Each build gets a fresh layer memo map, so
+ * one app never receives another app's already-built planner or registries.
  */
 import { resolve } from "node:path";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import type { PluginLoadError, StateStoreError } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
-import { Context, Deferred, Effect, Exit, Layer, Ref, Scope, Semaphore, SynchronizedRef } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Ref,
+  Scope,
+  Semaphore,
+  SynchronizedRef,
+} from "effect";
 import { bundledPluginModules } from "../composition.ts";
 import { canonicalAppRoot } from "../operations/app-mutation-lock.ts";
 import { registerPluginReloadDrain } from "../plugins/module-cache.ts";
+import { pluginLoadError } from "../plugins/plugin-module-path.ts";
 import { type PluginSelection, resolvePluginSelection } from "../plugins/selection.ts";
 
 import { type GenerationBuilderInput, makeGenerationBuilder } from "./generation-build.ts";
@@ -41,6 +54,8 @@ export interface AppGenerations<Record, Failure> {
 interface Slot<Record, Failure> {
   readonly built: Deferred.Deferred<Record, Failure | PluginLoadError>;
   readonly closed: Deferred.Deferred<void>;
+  /** Completed when a plugin reload starts draining this slot. */
+  readonly draining: Deferred.Deferred<void>;
   readonly scope: Scope.Closeable;
   readonly state: Ref.Ref<GenerationSlotState<Record, PluginSelection>>;
 }
@@ -146,6 +161,7 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
         const slot: Slot<Record, Failure> = {
           built: yield* Deferred.make<Record, Failure | PluginLoadError>(),
           closed: yield* Deferred.make<void>(),
+          draining: yield* Deferred.make<void>(),
           scope: yield* Scope.fork(sessionScope),
           state: yield* Ref.make(initialSlotState<Record, PluginSelection>(selection)),
         };
@@ -196,6 +212,7 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
               if (state.record === undefined) continue;
               // A slot stays open until its finalizers finish, even when closing was already claimed.
               if (state.phase === "ready") yield* stepSlot(slot.state, "supersede");
+              yield* Deferred.succeed(slot.draining, undefined);
               matches.push(slot);
             }
             return [matches, current] as const;
@@ -210,21 +227,53 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
   );
   yield* Effect.addFinalizer(() => Effect.sync(unregister));
 
+  /**
+   * Lease the generation and refresh its record. A refresh can import an edited plugin, and that
+   * import waits for this very lease to drain. So once a reload starts draining the generation, the
+   * refresh is abandoned and the lease released, and `None` tells the caller to select again.
+   */
+  const leaseRefreshed = Effect.fnUntraced(function* (
+    key: string,
+    selection: PluginSelection,
+    scope: Scope.Scope,
+  ) {
+    const lease = yield* Scope.fork(scope);
+    const slot = yield* Scope.provide(Effect.acquireRelease(leaseSlot(key, selection), release), lease);
+    const built = yield* Deferred.await(slot.built);
+    const refreshed = yield* Effect.raceFirst(
+      Effect.map(refreshFailedCommands(slot, (yield* Ref.get(slot.state)).record ?? built), Option.some),
+      Effect.as(Deferred.await(slot.draining), Option.none<Record>()),
+    );
+    if (Option.isNone(refreshed)) yield* Scope.close(lease, Exit.void);
+    return refreshed;
+  });
+
   const acquire = Effect.fn("AppGenerations.acquire")(function* (cwd: string) {
     // The caller's operation memo: this call's acquisition and execution share one discovery.
     yield* OperationDiscovery;
     const root = yield* findAppRoot(cwd).pipe(Effect.provide(host));
     const appRoot = root === undefined ? undefined : yield* canonicalAppRoot(root);
     const key = appRoot ?? resolve(cwd);
-    const selection = yield* resolvePluginSelection({
+    const select = resolvePluginSelection({
       policy: input.policy,
       roots: paths,
       modules: bundledPluginModules(),
       appRoot,
     }).pipe(Effect.provide(host));
-    const slot = yield* Effect.acquireRelease(leaseSlot(key, selection), release);
-    const built = yield* Deferred.await(slot.built);
-    return yield* refreshFailedCommands(slot, (yield* Ref.get(slot.state)).record ?? built);
+    const scope = yield* Effect.scope;
+    const first = yield* leaseRefreshed(key, yield* select, scope);
+    if (Option.isSome(first)) return first.value;
+    // A drained lease means a plugin edit landed: select once more, as a build rebuilds once.
+    const retried = yield* leaseRefreshed(key, yield* select, scope);
+    if (Option.isSome(retried)) return retried.value;
+    return yield* Effect.fail(
+      pluginLoadError(
+        "app-generation",
+        "Plugin implementation changed during both generation refreshes",
+        undefined,
+        "Retry after the plugin edit settles.",
+      ),
+    );
   });
 
   return { acquire };

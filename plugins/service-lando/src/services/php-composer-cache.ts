@@ -55,14 +55,15 @@ const LAUNCHER_BODY = String.raw`(static function (): void {
             $words = preg_split('/\s+/', trim(is_string($map) ? $map : ''));
             $own = $root . '/' . $uid . '-' . substr(hash('sha256', implode(' ', $words === false ? [] : $words)), 0, 12);
             if (!is_dir($own)) {
-                @mkdir($own, 0777, true);
+                @mkdir($own, 0700);
             }
             clearstatcache();
             // The root is world-writable, so use the directory only when it is
             // a real directory, not a symlink, that this uid owns.
             $stat = @lstat($own);
             $usable = $stat !== false && ($stat['mode'] & 0170000) === 0040000 && $stat['uid'] === $uid;
-            if ($usable && is_writable($own)) {
+            if ($usable && ($stat['mode'] & 0300) === 0300 && ($stat['mode'] & 0022) === 0
+                && is_writable($own) && is_executable($own)) {
                 $dir = $own;
             }
         }

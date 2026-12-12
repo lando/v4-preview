@@ -6,6 +6,7 @@ import {
   PortablePath,
   ServiceName,
   SnapshotId,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { DataMover, type FileSyncEngineShape, RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -60,7 +61,7 @@ test("a downgrade refuses before file-sync rotation can quiesce or remove the or
 
   expect(error).toMatchObject({ _tag: "ServiceDataVersionError", dataVersion: { direction: "downgrade" } });
   expect(harness.calls).toEqual([]);
-  expect(harness.applied()).toBe(previous);
+  expect(harness.applied()).toEqual(appliedPlanRecord(previous));
 });
 
 test("rotates the complete old session set before init and preserves named volumes without destroy hooks", async () => {
@@ -79,7 +80,7 @@ test("rotates the complete old session set before init and preserves named volum
     "create:worker",
     "apply",
   ]);
-  expect(harness.cleanedPlans).toEqual([oldPlan]);
+  expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
   expect(harness.sessions.map(({ spec }) => spec)).toEqual(
     changedPlan.fileSync.map(({ session }) => session),
   );
@@ -133,7 +134,7 @@ test.each(["includes", "tmpfs", "store", "source", "removed-session"] as const)(
     });
     const harness = await Effect.runPromise(rotationHarness({ desired }));
     await Effect.runPromise(start(harness));
-    expect(harness.cleanedPlans).toEqual([oldPlan]);
+    expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
     expect(harness.sessions.map(({ spec }) => spec)).toEqual(desired.fileSync.map(({ session }) => session));
   },
 );
@@ -146,7 +147,7 @@ test.each(["quiesce", "drain", "conflict"] as const)(
     expect(Exit.isFailure(failed)).toBe(true);
     expect(harness.sessions.map(({ spec }) => spec)).toEqual(oldPlan.fileSync.map(({ session }) => session));
     expect(harness.cleanedPlans).toEqual([]);
-    expect(harness.applied()).toBe(oldPlan);
+    expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
     expect(await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)))).toMatchObject({
       pending: null,
     });
@@ -162,7 +163,7 @@ test.each(["dispose", "targets", "complete"] as const)(
     const failed = await Effect.runPromiseExit(start(harness));
     expect(Exit.isFailure(failed) && Cause.hasInterrupts(failed.cause)).toBe(true);
     expect(harness.phase()).toBe("disposing");
-    expect(harness.applied()).toBe(oldPlan);
+    expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
     harness.calls.splice(0);
     await Effect.runPromise(start(harness));
     expect(harness.calls).not.toContain("drain");
@@ -178,7 +179,7 @@ test("completed disposal with old applied record finishes retirement without res
   expect(Exit.isFailure(failed) && Cause.hasInterrupts(failed.cause)).toBe(true);
   expect(harness.phase()).toBe("completed");
   expect(harness.sessions).toHaveLength(0);
-  expect(harness.applied()).toBe(oldPlan);
+  expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
   harness.calls.splice(0);
   await Effect.runPromise(start(harness));
   expect(harness.calls).toEqual(["retire", "init", "prepare", "create:web", "create:worker", "apply"]);
@@ -312,7 +313,7 @@ test.each(["extraSession", "missingSession"] as const)(
     const harness = await Effect.runPromise(rotationHarness({ [option]: true }));
     expect(Exit.isFailure(await Effect.runPromiseExit(start(harness)))).toBe(true);
     expect(harness.calls).toEqual([]);
-    expect(harness.applied()).toBe(oldPlan);
+    expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
   },
 );
 
@@ -337,14 +338,14 @@ test("ordinary opt-out cannot supersede an unfinished accelerated journal", asyn
   await Effect.runPromise(beginOrResumeAcceleratedStart(oldPlan, app).pipe(Effect.provide(harness.layer)));
   expect(Exit.isFailure(await Effect.runPromiseExit(start(harness)))).toBe(true);
   expect(harness.calls).toEqual([]);
-  expect(harness.applied()).toBe(oldPlan);
+  expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
 });
 
 test("rotates accelerated-to-ordinary through old engine and creates zero sessions", async () => {
   const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan }));
   await Effect.runPromise(start(harness));
   expect(harness.calls.slice(0, 6)).toEqual(["quiesce", "drain", "dispose", "targets", "complete", "retire"]);
-  expect(harness.cleanedPlans).toEqual([oldPlan]);
+  expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
   expect(harness.sessions).toEqual([]);
   expect(harness.applied()?.fileSync).toEqual([]);
   expect(harness.calls.filter((call) => call.startsWith("create:"))).toEqual([]);
@@ -358,7 +359,7 @@ test.each(["quiesce", "drain", "conflict"] as const)(
   async (failAt) => {
     const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan, failAt }));
     expect(Exit.isFailure(await Effect.runPromiseExit(start(harness)))).toBe(true);
-    expect(harness.applied()).toBe(oldPlan);
+    expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
     expect(harness.cleanedPlans).toEqual([]);
     expect(harness.calls).not.toContain("apply");
     await Effect.runPromise(start(harness));
@@ -371,7 +372,7 @@ test.each(["missingSession", "unknownApplied"] as const)(
   async (failure) => {
     const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan, [failure]: true }));
     expect(Exit.isFailure(await Effect.runPromiseExit(start(harness)))).toBe(true);
-    expect(harness.applied()).toBe(oldPlan);
+    expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
     expect(harness.calls).toEqual([]);
   },
 );
@@ -431,7 +432,7 @@ test("matching session specs still rotate when only the engine id changes", asyn
   const harness = await Effect.runPromise(rotationHarness({ desired, alternateEngines: [engineB] }));
   await Effect.runPromise(start(harness));
   expect(harness.calls).toContain("drain");
-  expect(harness.cleanedPlans).toEqual([oldPlan]);
+  expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
   expect(harness.applied()?.fileSync.every((entry) => entry.engineId === "engine-b")).toBe(true);
 });
 
@@ -445,7 +446,7 @@ test("unavailable old engine blocks ordinary opt-out without unsafe apply", asyn
   const failed = await Effect.runPromiseExit(start(harness));
   expect(Exit.isFailure(failed)).toBe(true);
   expect(harness.calls).toEqual([]);
-  expect(harness.applied()).toBe(oldPlan);
+  expect(harness.applied()).toEqual(appliedPlanRecord(oldPlan));
   expect(harness.sessions.every(({ ref }) => ref.startsWith("old-"))).toBe(true);
 });
 
@@ -467,6 +468,6 @@ test.each([true, false])(
     const result = await Effect.runPromiseExit(start(harness));
     expect(Exit.isFailure(result)).toBe(true);
     expect(harness.calls).toEqual([]);
-    expect(harness.applied()).toBe(fresh ? undefined : oldPlan);
+    expect(harness.applied()).toEqual(fresh ? undefined : appliedPlanRecord(oldPlan));
   },
 );

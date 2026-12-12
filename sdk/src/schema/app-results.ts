@@ -8,9 +8,28 @@ import { CheckResult } from "./networking.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
+import { ValidationIssue } from "./validation-issue.ts";
 
 // ==== Lifecycle results
 // Outcomes returned when an App handle changes its services or resources.
+
+const FailedEventStep = Schema.Struct({
+  _tag: Schema.String.annotate({ description: "Machine-readable error tag for the failed step." }),
+  message: Schema.String.annotate({ description: "Redacted explanation of why the step failed." }),
+  remediation: Schema.String.annotate({ description: "Suggested action to address the step failure." }),
+  issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
+    description: "Located validation issues for a step refused before execution.",
+  }),
+}).annotate({ description: "The tagged diagnostic for the failed step." });
+
+const FailedPostEventName = AppLifecycleEventName.pick([
+  "post-init",
+  "post-start",
+  "post-stop",
+  "post-restart",
+  "post-rebuild",
+  "post-destroy",
+]).annotate({ description: "The lifecycle event whose Landofile step failed." });
 
 export const LandofileEventsOutcome = Schema.Union([
   Schema.Struct({
@@ -31,19 +50,11 @@ export const LandofileEventsOutcome = Schema.Union([
     status: Schema.Literal("failed").annotate({
       description: "The operation completed, but a Landofile step for this event failed.",
     }),
-    event: AppLifecycleEventName.pick([
-      "post-init",
-      "post-start",
-      "post-stop",
-      "post-restart",
-      "post-rebuild",
-      "post-destroy",
-    ]).annotate({ description: "The lifecycle event whose Landofile step failed." }),
-    stepFailure: Schema.Struct({
-      _tag: Schema.String.annotate({ description: "Machine-readable error tag for the failed step." }),
-      message: Schema.String.annotate({ description: "Redacted explanation of why the step failed." }),
-      remediation: Schema.String.annotate({ description: "Suggested action to address the step failure." }),
-    }).annotate({ description: "The tagged diagnostic for the failed step." }),
+    event: FailedPostEventName,
+    stepFailure: FailedEventStep,
+    additionalFailures: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ event: FailedPostEventName, stepFailure: FailedEventStep })),
+    ).annotate({ description: "Later post-events whose steps also failed, in order." }),
   }),
 ]).annotate({
   description:
@@ -572,6 +583,12 @@ export const ToolingResult = Schema.Struct({
     Schema.NonEmptyArray(Schema.String).annotate({
       description:
         "Services this command started because a step's container was idle, including prerequisites, in start order. Omitted when the command started nothing.",
+    }),
+  ),
+  parked: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.String).annotate({
+      description:
+        "Services in `started` that this command started parked, because their step resolves `whenStopped: park` or because the person running the command agreed to start the service parked after its own command stopped it: their containers run Lando's holding process in place of the service's own until `lando start` runs it. Omitted when the command parked nothing.",
     }),
   ),
 }).annotate({ description: "Captured output and exit status returned after invoking an app tooling task." });

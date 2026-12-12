@@ -11,7 +11,8 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
-import { DateTime, Effect, Schema } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import {
   type DebuggerHostDiscovery,
   applyDebuggerHost,
@@ -22,41 +23,24 @@ import {
 } from "../../src/subsystems/debugger-host.ts";
 
 const fixture = (consumer = true): AppPlan => {
-  const metadata: AppPlan["metadata"] = {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-    source: "test",
-    runtime: 4,
-  };
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/app/demo"),
     provider: ProviderId.make("lando"),
-    metadata,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
     services: {
-      [ServiceName.make("php")]: {
+      [ServiceName.make("php")]: makeServicePlanFixture({
         name: ServiceName.make("php"),
         type: "lando",
         provider: ProviderId.make("lando"),
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        metadata,
-        extensions: {},
         hostAliases: [
           { hostname: "host.lando.internal", ip: HOST_GATEWAY_TARGET },
           ...(consumer ? [{ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET }] : []),
         ],
-      },
+      }),
     },
-  };
+  });
 };
 const route = (iface = "eth0", gateway = "01301BAC", metric = 0, flags = "0003") =>
   `${iface}\t00000000\t${gateway}\t${flags}\t0\t0\t${metric}\t00000000\t0\t0\t0`;

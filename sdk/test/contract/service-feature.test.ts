@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import { PortablePath } from "@lando/sdk/schema";
 import {
+  ServiceBuildAcquisition,
   ServiceCaFileDescriptor,
   type ServiceFeatureContext,
   type ServiceFeatureDefinition,
@@ -125,5 +126,29 @@ describe("ServiceFeature contract surface", () => {
     // Then
     expect(acceptsDescriptor).toBe(true);
     expect(acceptsUnsafeArchiveName).toBe(false);
+  });
+
+  test("file acquisitions accept only an HTTPS URL, a SHA-256 pin, and an absolute image path", () => {
+    // Given
+    const acquisition = {
+      kind: "file",
+      url: "https://example.test/tool.phar",
+      sha256: "a".repeat(64),
+      contextName: "tool-1.0.0",
+      path: "/usr/local/bin/tool",
+      executable: true,
+    };
+    const accepts = Schema.is(ServiceBuildAcquisition);
+
+    // When
+    const results = {
+      valid: accepts(acquisition),
+      plainHttp: accepts({ ...acquisition, url: "http://example.test/tool.phar" }),
+      shortDigest: accepts({ ...acquisition, sha256: "a".repeat(63) }),
+      relativePath: accepts({ ...acquisition, path: "usr/local/bin/tool" }),
+    };
+
+    // Then
+    expect(results).toEqual({ valid: true, plainHttp: false, shortDigest: false, relativePath: false });
   });
 });

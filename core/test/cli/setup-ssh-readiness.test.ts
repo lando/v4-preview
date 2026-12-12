@@ -22,9 +22,9 @@ import {
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, makeTestSshService } from "@lando/sdk/test";
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
-import { runShellServiceSetupStep } from "../../src/cli/command-specs/meta/setup-service-steps.ts";
-import { makeSetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
+import { runShellServiceSetupStep } from "../../src/cli/commands/setup/setup-service-steps.ts";
+import { makeSetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 import { type SetupReadinessStep, readSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
 import { globalAppForProvider } from "../_support/global-provider.ts";
 import { globalPlanAt } from "../_support/global-teardown-harness.ts";
@@ -115,7 +115,6 @@ test.each([
                 makeTestRuntimeProviderRegistry({
                   resolveAppliedPlan: () => Effect.succeed(plan),
                   list: Effect.succeed([ProviderId.make("lando")]),
-                  capabilities: Effect.succeed(provider.capabilities),
                   select: (plan) =>
                     Effect.sync(() => {
                       selections.push(typeof plan === "string" ? plan : (plan?.provider ?? "default"));

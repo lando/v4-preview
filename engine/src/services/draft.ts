@@ -20,6 +20,7 @@ import type {
   VolumeMountPlan,
 } from "@lando/sdk/schema";
 import type {
+  DataStoreOwnershipIntent,
   LauncherCommandOptions,
   ServiceAppMountIntent,
   ServiceBuildStepIntent,
@@ -29,9 +30,7 @@ import type {
 import { DateTime } from "effect";
 
 /** A feature's ownership declaration for one mounted tree. */
-export type StorageOwnership =
-  | { target: string; owner: "planned-user"; seededOwners: ReadonlyArray<string> }
-  | { target: string; owner: "each-writer" };
+export type StorageOwnership = DataStoreOwnershipIntent & { readonly target: string };
 
 export interface BaseSeed {
   readonly name: ServicePlan["name"];
@@ -83,7 +82,9 @@ type DraftExternalOptionalServicePlanKey =
   | "nonSqlCreds"
   | "sqlite"
   | "projectUser"
-  | "projectUserExplanation";
+  | "projectUserExplanation"
+  // Set by activation on the selected plan, never drafted from a Landofile.
+  | "parked";
 
 type OptionalServicePlanKey = {
   [K in keyof ServicePlan]-?: undefined extends ServicePlan[K] ? K : never;

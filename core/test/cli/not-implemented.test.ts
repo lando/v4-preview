@@ -1,33 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
-import { builtInCommandEntries, deferredBuiltInCommandIds } from "../../src/cli/built-in-command-registry.ts";
+import {
+  builtInCommandEntries,
+  unavailableBuiltInCommandIds,
+} from "../../src/cli/built-in-command-registry.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runCli = async (args: ReadonlyArray<string>): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: repoRoot }, args);
 
 const parseErrorEnvelope = (
   stdout: string,
@@ -42,8 +24,7 @@ type CommandWithArgs = {
 };
 
 const invocationArgs = (commandId: string): ReadonlyArray<string> => {
-  const command: CommandWithArgs =
-    builtInCommandEntries.find((entry) => entry.spec.id === commandId)?.spec ?? {};
+  const command: CommandWithArgs = builtInCommandEntries.find((entry) => entry.id === commandId)?.meta ?? {};
   const flags = Object.entries(command.flags ?? {})
     .filter(([, flag]) => flag.required === true)
     .map(([name]) => `--${name}=placeholder`);
@@ -55,9 +36,9 @@ const invocationArgs = (commandId: string): ReadonlyArray<string> => {
 
 describe("deferred OCLIF commands", () => {
   test("exit with a structured NotImplementedError", async () => {
-    expect(deferredBuiltInCommandIds.length).toBeGreaterThan(0);
+    expect(unavailableBuiltInCommandIds.length).toBeGreaterThan(0);
 
-    for (const commandId of deferredBuiltInCommandIds) {
+    for (const commandId of unavailableBuiltInCommandIds) {
       const result = await runCli([commandId, ...invocationArgs(commandId)]);
 
       expect(result.exitCode, commandId).not.toBe(0);

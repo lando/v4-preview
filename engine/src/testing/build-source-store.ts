@@ -1,7 +1,8 @@
+import type { ArtifactBuildRequest, RuntimeProviderShape } from "@lando/sdk/services";
 import { makeSourceStore } from "@lando/source-acquisition";
 import { withTestSources } from "@lando/source-acquisition/testing";
-import { type Effect, Option, Schema } from "effect";
-import type { acquireBuildTrees } from "../services/build-source-store.ts";
+import { Effect, Option, Schema } from "effect";
+import { acquireBuildInputs } from "../services/build-source-store.ts";
 import { httpJsonFetch } from "../services/json-fetch.ts";
 
 const registry = "https://registry.npmjs.org";
@@ -19,7 +20,7 @@ const Packument = Schema.Struct({
 });
 
 export const withRegistryBuildSources = <A, E>(
-  body: (store: Parameters<typeof acquireBuildTrees>[1]) => Effect.Effect<A, E>,
+  body: (store: Parameters<typeof acquireBuildInputs>[1]) => Effect.Effect<A, E>,
 ) =>
   withTestSources({}, ({ stateStore }) =>
     body(
@@ -27,6 +28,17 @@ export const withRegistryBuildSources = <A, E>(
         makeSourceStore({
           stateStore,
           transports: {
+            archive: {
+              fetch: async (url, options) => {
+                const response = await httpJsonFetch(url, {
+                  ...(options?.signal === undefined ? {} : { signal: options.signal }),
+                  timeoutMs: 120_000,
+                });
+                if (response.status !== 200)
+                  throw new Error(`Download responded with HTTP ${response.status}.`);
+                return response.bytes;
+              },
+            },
             npmRegistry: {
               registryFor: () => registry,
               packument: async (name, options) => {
@@ -54,5 +66,27 @@ export const withRegistryBuildSources = <A, E>(
           },
         }),
       ),
+    ),
+  );
+
+/**
+ * Builds through a live provider the way the engine does: the service's pinned inputs are acquired
+ * on the host first and handed to the provider as verified context trees and files.
+ */
+export const buildArtifactWithSources = (
+  provider: RuntimeProviderShape,
+  request: Omit<ArtifactBuildRequest, "contextTrees" | "contextFiles">,
+) =>
+  withRegistryBuildSources((store) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = request.plan.services[request.service];
+        if (service === undefined) return yield* Effect.die(`Service ${request.service} is not in the plan.`);
+        const { trees, files } = yield* acquireBuildInputs(service, store, {
+          providerId: provider.id,
+          redact: (text) => text,
+        });
+        return yield* provider.buildArtifact({ ...request, contextTrees: trees, contextFiles: files });
+      }),
     ),
   );

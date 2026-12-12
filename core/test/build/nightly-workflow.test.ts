@@ -40,16 +40,16 @@ const firstDerivedConsumer: Readonly<Record<string, readonly [name: string, comm
     "Run file-sync contract matrix (windows-x64)",
     "bun run test:selection nightly-file-sync",
   ],
-  "provider-lando-e2e-linux-x64": ["Build Linux x64 binary", "build:manifest"],
-  "service-listeners-linux-x64": ["Compile current listener CLI", "build:manifest"],
-  "service-listener-matrix-linux-x64": ["Compile current matrix CLI", "build:manifest"],
-  "published-manifest-setup-linux-x64": ["Build Linux x64 binary", "build:manifest"],
-  "mysql-arm-client-linux-arm64": ["Build Linux arm64 binary", "build:manifest"],
-  "source-store-acceptance-linux-x64": ["Build command registry manifest", "build:manifest"],
-  "source-store-acceptance-darwin-arm64": ["Build command registry manifest", "build:manifest"],
-  "source-store-acceptance-windows-x64": ["Build command registry manifest", "build:manifest"],
+  "provider-lando-e2e-linux-x64": ["Build Linux x64 binary", "build-compiled-binary.ts"],
+  "service-listeners-linux-x64": ["Compile current listener CLI", "build-compiled-binary.ts"],
+  "service-listener-matrix-linux-x64": ["Compile current matrix CLI", "build-compiled-binary.ts"],
+  "published-manifest-setup-linux-x64": ["Build Linux x64 binary", "build-compiled-binary.ts"],
+  "mysql-arm-client-linux-arm64": ["Build Linux arm64 binary", "build-compiled-binary.ts"],
+  "source-store-acceptance-linux-x64": ["Build linux-x64 binary", "build-compiled-binary.ts"],
+  "source-store-acceptance-darwin-arm64": ["Build darwin-arm64 binary", "build-compiled-binary.ts"],
+  "source-store-acceptance-windows-x64": ["Build windows-x64 binary", "build-compiled-binary.ts"],
   "nightly-tier-unit-tests-linux-x64": ["Run nightly-tier unit tests", "bun run test:selection nightly-tier"],
-  "distribution-rehearsal-linux-x64": ["Build command registry manifest", "build:manifest"],
+  "distribution-rehearsal-linux-x64": ["Compile all platform binaries", "build-compiled-binary.ts"],
 };
 
 test("nightly jobs regenerate derived sources after frozen install and before their first consumer", async () => {
@@ -344,7 +344,6 @@ test("source-store acceptance jobs compile the platform binary and run the suite
     const steps = job.steps;
     const download = steps.findIndex((step) => step.name === "Download container helper");
     const restore = steps.findIndex((step) => step.name === "Restore container helper permissions");
-    const manifest = steps.findIndex((step) => step.name === "Build command registry manifest");
     const compile = steps.findIndex(
       (step) => step.name === `Build ${id.replace("source-store-acceptance-", "")} binary`,
     );
@@ -356,8 +355,7 @@ test("source-store acceptance jobs compile the platform binary and run the suite
     expect(download).toBeGreaterThanOrEqual(0);
     expect(restore).toBeGreaterThan(download);
     expect(git).toBeGreaterThan(restore);
-    expect(manifest).toBeGreaterThan(git);
-    expect(compile).toBeGreaterThan(manifest);
+    expect(compile).toBeGreaterThan(git);
     expect(suite).toBeGreaterThan(compile);
 
     const compileRun = steps[compile]?.run;
@@ -367,7 +365,6 @@ test("source-store acceptance jobs compile the platform binary and run the suite
     expect(compileRun).toContain(`--target ${want.bunTarget}`);
     expect(compileRun).toContain(`--outfile ./dist/${want.binary}`);
     expect(compileRun).toContain("build-compiled-binary.ts");
-    expect(compileRun).toContain("sanitize-compiled-binary.ts");
     expect(compileRun).toContain("bun install --frozen-lockfile --os='*' --cpu='*'");
 
     const suiteStep = steps[suite];

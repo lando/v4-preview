@@ -89,14 +89,17 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 
 | Capability | Spec | Status | Notes |
 | --- | --- | --- | --- |
+| Parked services | §6.2.6, §5.3, §8.6 | Done | `lando start -s <service> --park`, `StartAppOptions.park`, and tooling `whenStopped: park` run Lando's holder in place of a service's own process on every bundled container provider. The Node manager wrappers and the `jekyll` recipe's tooling declare `park`; no other bundled tooling does. |
 | HTTP scanner verdicts | §10.5.2 | Done | The HTTP scanner classifies redirects by origin, distinguishes router and server failures, and reports idle application listeners as neutral `expected`. |
 | Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`, and `app:check` reruns those HTTP checks through the URL scanner (opt-out `scanner: false`); the Landofile `checks` replacement, rules, and `command` and `tcp` kinds are not implemented. |
 | Programmable execution | §22 | Not started | The §22 contracts are on `main`, so nothing blocks implementation. Build in dependency order: contracts and retained runtime; configuration-backed scratch and admission; environment, process, and artifact integration; public access, guides, and performance proof. Each slice includes its tests. |
 | Templates and `lando create` | §23 | Partial | The whole-file engine, private include editor, run journal, reviewed-index decoder, and consent decisions are implemented. Still missing: the `lando create` command, source locator and index lookup, step execution, consent prompts and persistence, and run snapshots and rollback. Container steps depend on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. The Drupal site recipes still use their first-start scaffold helpers (§8.8.10, §8.8.16). |
-| Recipes that run nothing; one source locator for `init` | §8.8, §23.3 | Not started | Recipes still accept `postInit` actions and `init` still uses `--source` flags. |
+| Recipes that run nothing | §8.8 | Partial | Recipes declare `messages` instead of actions, render support files by template suffix, and need consent before a local `recipe.ts` runs. The `mean`, `node-postgres`, and `hugo` recipes still ship starter code as support files until bundled templates take it (#2512). |
+| Dynamic prompt choices (`ChoicesFrom`) | §8.10 | Not started | Command-backed choices are removed; prompts offer static `choices` only. Expression and plugin choice sources, with `ChoicesUnavailableError`, arrive with template questions (#2507). |
+| One source locator for `init` | §23.3 | Not started | `init` still uses `--source` flags. Tracked in #2503. |
 | `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Partial | The core engine and bundled Mustache run in the compiled CLI. Handlebars is no longer bundled. The project-template file consumer is tracked separately below. |
 | Project host approval | §7.9 | Not started | Tracked in #2498. |
-| Git over HTTPS without host git | §12.8 | Not started | Source acquisition spawns host `git`. |
+| Git over HTTPS without host git | §12.8 | Built | HTTP(S) recipes, `extends:` parents, includes, and build sources use the bundled Git implementation; SSH and local sources use host Git. Template run snapshots and `gitInit` use it when `lando create` steps land (#2469). |
 | Readiness scheduler extraction | §5.3, §10.5.1 | Not started | Providers still run readiness attempts inline. |
 | Durable readiness last-proof storage | §6.10 | Not started | Needs an identity and invalidation design first. |
 | Full Bun config-source isolation for child processes | §9.6 | Not started | Network and CA projection are built. |

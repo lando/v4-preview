@@ -63,7 +63,6 @@ describe("backdrop decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "backdrop",
           uploadDirs: ["files"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
@@ -136,9 +135,9 @@ describe("backdrop decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(2);
+    expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

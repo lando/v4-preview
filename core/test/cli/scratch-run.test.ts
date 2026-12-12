@@ -61,8 +61,9 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
 );
 
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { FinishCommandProgress } from "../../src/cli/command-progress.ts";
-import { appsScratchRunSpec } from "../../src/cli/command-specs/apps/scratch/run.ts";
+import { appsScratchRunSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { scratchList } from "../../src/cli/commands/scratch.ts";
 import {
   type ScratchRunResult,
@@ -70,7 +71,6 @@ import {
   scratchRun,
   scratchRunOptionsFromInput,
 } from "../../src/cli/commands/scratch-run.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
@@ -286,7 +286,6 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -822,7 +821,7 @@ describe("scratchRun", () => {
     });
   });
 
-  test("acquire input carries the recipe source, answers, cwd mount, and foreground lifetime", async () => {
+  test("acquire input carries the recipe source, answers, recipe.ts trust, cwd mount, and foreground lifetime", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const captured: ScratchAcquireInput[] = [];
@@ -834,6 +833,8 @@ describe("scratchRun", () => {
             mount: true,
             keep: false,
             answers: { name: "toolbox" },
+            recipeTsConsent: "granted",
+            nonInteractive: true,
           },
           {
             ...defaultScratchRunDeps,
@@ -850,6 +851,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.detached).toBe(false);
       expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
+      expect(captured[0]).toMatchObject({ recipeTsConsent: "granted", nonInteractive: true });
     });
   });
 

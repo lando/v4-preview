@@ -1,4 +1,4 @@
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import {
   recordGlobalResourceCleanup,
   recordGlobalRouteCleanup,

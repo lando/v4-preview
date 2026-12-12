@@ -1,6 +1,6 @@
 import type { ServiceStorageResetError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DataStorePlan,
   type ServiceName,
   type ServicePlan,
@@ -32,8 +32,10 @@ import { notMounted, notResettable, nothingToReset, selectionRequired } from "./
 // recreated, which are kept and why, and which extra services mount a reset store. Selection is a
 // function of the desired plan alone; live evidence may refuse it later but never change it.
 
+export type { ServiceStorageResetError } from "@lando/sdk/errors";
 export type {
   KeptStore,
+  PlannedStorageReset,
   SelectedStore,
   StorageResetScope,
   StorageResetSelection,
@@ -43,7 +45,7 @@ export type {
 const PROTECTION_ORDER: ReadonlyArray<ProtectedReason> = ["cache", "global", "subpath", "home", "shared"];
 
 /** Every store a named service mounts is either reset or kept for a protection reason. */
-export const classifyServiceStorageReset = (plan: AppPlan, named: ReadonlySet<ServiceName>) => {
+export const classifyServiceStorageReset = (plan: AppPlanBase, named: ReadonlySet<ServiceName>) => {
   const kept: Extract<KeptStore, { readonly disposition: "protected" }>[] = [];
   const reset: SelectedStore[] = [];
   for (const store of plan.stores) {
@@ -74,22 +76,33 @@ const unresettableMount = (
   entry: { readonly service: ServicePlan; readonly mount: ServicePlan["mounts"][number] },
   stores: ReadonlyMap<string, DataStorePlan>,
 ): string | undefined => {
-  if (entry.mount.type === "bind") return "a bind mount of a host folder";
-  if (entry.mount.type === "tmpfs") return "a memory-backed tmpfs mount";
-  if (entry.mount.subpath !== undefined) return "a subpath of a data store";
-  const store = stores.get(entry.mount.store);
+  const { mount } = entry;
+  switch (mount.type) {
+    case "bind":
+      return "a bind mount of a host folder";
+    case "tmpfs":
+      return "a memory-backed tmpfs mount";
+    case "inline":
+      return "a read-only file Lando writes from the plan";
+    case "volume":
+      break;
+    default:
+      return mount satisfies never;
+  }
+  if (mount.subpath !== undefined) return "a subpath of a data store";
+  const store = stores.get(mount.store);
   if (store === undefined) return "a mount of a store the plan does not declare";
   if (store.kind === "cache") return "a shared cache store";
   if (store.scope === "global") return "a `scope: global` store";
   return undefined;
 };
 
-const targetSelection = (input: {
-  readonly plan: AppPlan;
+const targetSelection = <P extends AppPlanBase>(input: {
+  readonly plan: P;
   readonly named: ReadonlySet<ServiceName>;
   readonly services: ReadonlyArray<ServiceName>;
   readonly targets: readonly [string, ...string[]];
-}): Result.Result<PlannedStorageReset, ServiceStorageResetError> => {
+}): Result.Result<PlannedStorageReset<P>, ServiceStorageResetError> => {
   const { plan, named } = input;
   const mounts = namedMounts(plan, named);
   const volumeTargets = [
@@ -176,10 +189,10 @@ const targetSelection = (input: {
  * same selection, which is what lets a reviewer's approval be compared under the app lock. The
  * caller validates that every named service exists before asking.
  */
-export const selectStorageReset = (
-  plan: AppPlan,
+export const selectStorageReset = <P extends AppPlanBase>(
+  plan: P,
   request: { readonly services: ReadonlyArray<ServiceName>; readonly scope: StorageResetScope },
-): Result.Result<PlannedStorageReset, ServiceStorageResetError> => {
+): Result.Result<PlannedStorageReset<P>, ServiceStorageResetError> => {
   if (request.services.length === 0) return Result.fail(selectionRequired(plan));
   const named = new Set(request.services);
   switch (request.scope.kind) {
@@ -210,7 +223,7 @@ export const selectStorageReset = (
 export const rowMayHold = (
   row: ServiceRuntimeInfo,
   rows: ReadonlyArray<ServiceRuntimeInfo>,
-  applied: AppPlan | undefined,
+  applied: AppPlanBase | undefined,
   stores: ReadonlySet<string>,
 ): "holds" | "clear" | "unverified" => {
   if (row.mounts?.status === "present") {

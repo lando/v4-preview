@@ -13,7 +13,7 @@ import {
 } from "./include-context.ts";
 import { hasIncludeCycle } from "./include-graph.ts";
 import { assertUnderRoot, includeError } from "./include-guard.ts";
-import { readText } from "./include-local.ts";
+import { readFragment } from "./include-local.ts";
 import { lockValue } from "./include-lockfile.ts";
 import { reserveIncludeSelector, selectorLabel } from "./include-selector.ts";
 
@@ -55,6 +55,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "git":
           return snapshot.key.commit;
         case "archive":
+        case "file":
           return fallback ?? "";
         default: {
           const exhaustive: never = snapshot.key;
@@ -66,6 +67,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "npm":
           return snapshot.pin.version;
         case "archive":
+        case "file":
         case "git":
           return fallback ?? "";
         default: {
@@ -93,14 +95,13 @@ const fragmentFromSnapshot = async (
     entry.source,
     "remote source",
   );
-  const content = await readText(filePath, entry.source);
   return {
     sourceId: layout.sourceId,
     inventoryId: layout.sourceId,
     authoredSource: entry.source,
     resolved,
     ...(layout.version === undefined ? {} : { version: layout.version }),
-    content,
+    ...(await readFragment(filePath, entry.source)),
     filePath,
     root: dirname(filePath),
     snapshotRoot: contentRoot,

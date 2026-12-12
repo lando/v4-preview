@@ -7,7 +7,7 @@ import {
 } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import type {
-  AppPlan,
+  AppPlanBase,
   EventsPlan,
   HostEvents,
   LandofileShape,
@@ -28,11 +28,11 @@ const KEY = "@lando/core/invocation-authority";
 const Authority = Schema.Struct({
   sites: InvocationProgram,
 });
-export const invocationAuthorityForPlan = (plan: AppPlan) => {
+export const invocationAuthorityForPlan = (plan: AppPlanBase) => {
   const value = plan.extensions[KEY];
   return value === undefined ? undefined : Schema.decodeUnknownSync(Authority)(value);
 };
-export const attachInvocationAuthority = <Plan extends AppPlan>(
+export const attachInvocationAuthority = <Plan extends AppPlanBase>(
   plan: Plan,
   authority: typeof Authority.Type,
 ): Plan => ({
@@ -67,7 +67,7 @@ export const compilePlanInvocationSites = Effect.fnUntraced(function* (input: {
   return [...input.sites, ...hostSites];
 });
 
-export const attachCompiledInvocationPlan = <Plan extends AppPlan>(
+export const attachCompiledInvocationPlan = <Plan extends AppPlanBase>(
   plan: Plan,
   sites: InvocationProgram,
   events: EventsPlan,
@@ -110,7 +110,7 @@ export const effectiveInvocationSites = (input: {
 
 export const invocationToolingForPlan = Effect.fnUntraced(function* (
   compiled: ServiceScopedLandofile,
-  plan: AppPlan,
+  plan: AppPlanBase,
   defaultDomain: string,
 ) {
   const landofile = compiled.document;

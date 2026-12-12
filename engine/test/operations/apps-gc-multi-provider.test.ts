@@ -3,16 +3,18 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
   assertDestroyCommandsPairProviders,
+  makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
   printedDestroyCommands,
 } from "@lando/sdk/test";
@@ -26,10 +28,11 @@ const dockerId = ProviderId.make("docker");
 const podmanId = ProviderId.make("podman");
 const engine = (fingerprint: string, endpoint: string) => ({ fingerprint, endpoint });
 
-const at = (name: string, provider: ProviderId = dockerId): AppPlan => {
+const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
   const root = AbsolutePath.make(`/missing/apps-gc-multi-${name}`);
-  return {
-    ...plan,
+  const recordedBase = appliedPlanRecord(plan);
+  return makeAppliedAppPlanFixture({
+    ...recordedBase,
     id: AppId.make(name),
     name,
     root,
@@ -38,7 +41,8 @@ const at = (name: string, provider: ProviderId = dockerId): AppPlan => {
     services: {},
     routes: [],
     fileSync: [],
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 /**
@@ -120,7 +124,6 @@ const fixture = (docker: "mixed" | "unavailable") => {
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([dockerId, podmanId]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
     select: (target) => {
       const id = target === undefined || typeof target === "string" ? target : target.provider;
       const provider = providers.get(ProviderId.make(String(id ?? dockerId)));

@@ -17,6 +17,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  type AppliedAppPlan,
   type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
@@ -24,6 +25,7 @@ import {
   ServiceName,
   type SnapshotInfo,
   appIdentityKey,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -35,12 +37,18 @@ import {
   type OwnedResourcesCleanupOptions,
   PathsService,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ScratchAppService,
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
@@ -51,7 +59,6 @@ import {
   type ForgetEngineRecordsInput,
   type ForgottenEngineRecords,
 } from "../../src/providers/engine-records.ts";
-import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { SCRATCH_DESIRED_PLAN_VERSION } from "../../src/scratch-app/plan.ts";
 import {
@@ -147,24 +154,15 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   const id = AppId.make("scratch-demo-123456");
   const instanceRoot = AbsolutePath.make(join(root, "scratch", id));
   const planRoot = AbsolutePath.make(options.cwd ? join(root, "source-app") : join(instanceRoot, "root"));
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id,
     name: id,
     slug: id,
     provider: ProviderId.make("lando"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-      source: "scratch",
-      runtime: 4,
-    },
-    extensions: {},
     root: planRoot,
     identity: planAppIdentity({ root: planRoot }),
-  };
+  });
   const calls: string[] = [];
   let routeFailures =
     options.routeFail === "once" ? 1 : options.routeFail === true ? Number.POSITIVE_INFINITY : 0;
@@ -300,8 +298,8 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       ),
   };
   // The applied receipt a forgetting bring-down removes.
-  let applied = options.appliedPlan
-    ? {
+  let applied: AppliedAppPlan | undefined = options.appliedPlan
+    ? appliedPlanRecord({
         ...plan,
         ...(options.appliedPlan === "other-engine"
           ? { engineIdentity: { fingerprint: "old", endpoint: "tcp://secret@old.example:2375" } }
@@ -309,7 +307,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         extensions: {
           [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
         },
-      }
+      })
     : undefined;
   const unreadable =
     options.offlineNewerReceipt === undefined
@@ -377,7 +375,6 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       listResourceOwnership: (provider) =>
         Effect.sync(() => ownership.filter((hints) => hints.providerId === provider)),
       list: Effect.succeed([ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

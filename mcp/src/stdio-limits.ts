@@ -11,6 +11,7 @@ export const MAX_OUTSTANDING_REQUESTS = 256;
 export const MAX_OUTBOUND_QUEUED_BYTES = 8_388_608;
 export const TOOL_NOTICE_BYTES = 64 * 1024;
 export const OUTBOUND_WRITE_DEADLINE = Duration.seconds(5);
+export const EOF_DRAIN_DEADLINE = "30 minutes" as const;
 
 export const stdioTransportError = (
   message: string,

@@ -9,6 +9,7 @@ import { renderNightlyWorkflow } from "../../../scripts/build-nightly-workflow.t
 import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
 import { renderReleaseWorkflow } from "../../../scripts/build-release-workflow.ts";
 import { renderRuntimeBundleWorkflow } from "../../../scripts/build-runtime-bundle-workflow.ts";
+import { serviceTypeVersionMatrices } from "../../../scripts/build-service-type-reference.ts";
 import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms";
 import { e2eCommandArgvs } from "../../../scripts/guides/coverage-lint-input.ts";
 import { parseGuideScenarioAst } from "../../../scripts/guides/parser.ts";
@@ -90,18 +91,78 @@ describe("ci workflow codegen", () => {
   test("pre-pulls the versions selected by each database guide lane", async () => {
     const nightly = prepulledImages(renderNightlyWorkflow(), "provider-lando-e2e-linux-x64");
     const smoke = prepulledImages(renderCiWorkflow(), "guide-e2e-linux-x64-runner");
+    const matrices = new Map(serviceTypeVersionMatrices().map((matrix) => [matrix.family, matrix.artifacts]));
+    const fixtureLandofile = Schema.Struct({
+      services: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            type: Schema.optionalKey(Schema.String),
+            image: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    });
+    const imageForServiceType = (ref: string): string | undefined => {
+      const separator = ref.indexOf(":");
+      if (separator <= 0) return undefined;
+      const artifact = matrices.get(ref.slice(0, separator))?.[ref.slice(separator + 1)];
+      return artifact === undefined ? undefined : canonicalImageReference(artifact);
+    };
     const missing: string[] = [];
+    const check = (label: string, image: string, isSmoke: boolean) => {
+      if (!nightly.has(image)) missing.push(`nightly: ${label}: ${image}`);
+      if (isSmoke && !smoke.has(image)) missing.push(`smoke: ${label}: ${image}`);
+    };
     for (const name of ["mariadb", "mysql", "mongodb", "postgres"]) {
       const path = `docs/guides/services/${name}.mdx`;
       const guide = parseGuideScenarioAst(path, await Bun.file(resolve(repoRoot, path)).text());
+      const scenariosById = new Map(guide.scenarios.map((scenario) => [scenario.id, scenario]));
       for (const scenario of guide.scenarios) {
-        const isSmoke = scenario.tags?.includes("@smoke") || guide.frontmatter.tags?.includes("@smoke");
+        const isSmoke = Boolean(
+          scenario.tags?.includes("@smoke") || guide.frontmatter.tags?.includes("@smoke"),
+        );
         for (const [lando, command, key, ref] of e2eCommandArgvs({ ...guide, scenarios: [scenario] })) {
           if (lando !== "lando" || command !== "app:config:set" || ref === undefined) continue;
           if (key !== "services.db.type" && key !== "services.db.image") continue;
-          const image = canonicalImageReference(ref);
-          if (!nightly.has(image)) missing.push(`nightly: ${name}/${scenario.id}: ${image}`);
-          if (isSmoke && !smoke.has(image)) missing.push(`smoke: ${name}/${scenario.id}: ${image}`);
+          const image = key === "services.db.image" ? canonicalImageReference(ref) : imageForServiceType(ref);
+          if (image !== undefined) check(`${name}/${scenario.id}`, image, isSmoke);
+        }
+      }
+      for (const { scenarioId, resolved } of guide.cells) {
+        const scenario = scenariosById.get(scenarioId);
+        if (scenario === undefined) continue;
+        const isE2e = (scenario.layer ?? guide.frontmatter.defaultLayer) === "e2e";
+        if (!isE2e || resolved.variant?.skip !== undefined || resolved.skipOnly) continue;
+        const isSmoke = Boolean(
+          scenario.tags?.includes("@smoke") ||
+            guide.frontmatter.tags?.includes("@smoke") ||
+            resolved.variant?.tags?.includes("@smoke"),
+        );
+        for (const step of resolved.steps) {
+          for (const component of step.components) {
+            if (component.kind !== "UseFixture") continue;
+            const fixturePath = resolve(
+              repoRoot,
+              `docs/guides/${guide.frontmatter.id}/fixtures/${component.props.name}/.lando.yml`,
+            );
+            const fixtureFile = Bun.file(fixturePath);
+            if (!(await fixtureFile.exists())) continue;
+            const parsed = Schema.decodeUnknownSync(fixtureLandofile)(
+              Bun.YAML.parse(await fixtureFile.text()),
+            );
+            for (const service of Object.values(parsed.services ?? {})) {
+              const image =
+                service.image !== undefined
+                  ? canonicalImageReference(service.image)
+                  : service.type === undefined
+                    ? undefined
+                    : imageForServiceType(service.type);
+              if (image !== undefined) {
+                check(`${name}/${scenarioId}/${component.props.name}`, image, isSmoke);
+              }
+            }
+          }
         }
       }
     }
@@ -510,18 +571,11 @@ describe("ci workflow codegen", () => {
       const commands = job.steps.flatMap((step) => (step.run === undefined ? [] : [step.run]));
       expect(commands.filter((command) => command.startsWith("bun run test:selection"))).toEqual([
         "bun run test:selection process-signals",
-        "bun run test:selection exec-umask",
         "bun run test:selection loopback-forwarder-darwin",
       ]);
       expect(commands).toContain("bun install --frozen-lockfile");
       expect(commands.indexOf("bun run codegen")).toBeLessThan(
         commands.indexOf("bun run test:selection process-signals"),
-      );
-      expect(commands.indexOf("bun run test:selection process-signals")).toBeLessThan(
-        commands.indexOf("bun run test:selection exec-umask"),
-      );
-      expect(job.steps.find((step) => step.name === "Test exec umask behavior")?.run).toBe(
-        "bun run test:selection exec-umask",
       );
       expect(job.steps.find((step) => step.name === "Isolate Lando roots")?.run).toContain(
         "LANDO_USER_CONF_ROOT=$RUNNER_TEMP/lando-conf",
@@ -640,10 +694,11 @@ describe("ci workflow codegen", () => {
           "        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**",
         ].join("\n"),
       );
+      expect(workflow).toContain("run: bun run test:selection guide-fixtures");
       expect(workflow).toContain("name: lando-linux-x64");
       expect(workflow).toContain('LANDO_GUIDE_E2E: "1"');
       expect(workflow).toContain(
-        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
+        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3',
       );
       expect(workflow).toContain(
         "name: guide-scenario-transcripts-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip",

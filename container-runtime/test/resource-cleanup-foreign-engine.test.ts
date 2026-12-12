@@ -9,53 +9,39 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
+import {
+  assertDestroyCommandsPairProviders,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { makeOwnedResourcesCleanup } from "../src/resource-cleanup.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 
 const root = AbsolutePath.make("/apps/foreign");
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 const engineA: EngineIdentity = { fingerprint: "a".repeat(64), endpoint: "unix:///a.sock" };
 const engineB: EngineIdentity = { fingerprint: "b".repeat(64), endpoint: "unix:///b.sock" };
 
-const plan = (id: string, appRoot: AbsolutePath = root, provider: ProviderId = providerId): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root: appRoot,
-  identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-  provider,
-  services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
-      type: "compose",
-      provider,
-      artifact: { kind: "ref", ref: "alpine:3.20" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+const plan = (id: string, appRoot: AbsolutePath = root, provider: ProviderId = providerId): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root: appRoot,
+    identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+    provider,
+    services: {
+      [ServiceName.make("web")]: makeServicePlanFixture({
+        type: "compose",
+        provider,
+        artifact: { kind: "ref", ref: "alpine:3.20" },
+      }),
     },
-  },
-  stores: [],
-  routes: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+  });
 
 const fixture = async () => {
   const state = makeTestStateStore();

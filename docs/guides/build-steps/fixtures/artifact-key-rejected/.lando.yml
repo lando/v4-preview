@@ -1,0 +1,6 @@
+# lando-lint: expect-invalid service-level artifact is not an authored key
+name: artifact-key-rejected
+services:
+  web:
+    type: nginx
+    artifact: nginx:latest

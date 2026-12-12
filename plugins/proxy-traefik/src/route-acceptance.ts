@@ -3,7 +3,7 @@ import { ProxyApplyError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AppId, AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
 import { Duration, Effect } from "effect";
-import { readLiveRouteSnapshot } from "./live-route-snapshot.ts";
+import { observeLiveRoutes } from "./live-route-snapshot.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { type RouteSnapshot, matchesLiveRoute } from "./route-evidence-match.ts";
@@ -87,14 +87,21 @@ export const awaitRouteAcceptance = Effect.fn("TraefikRouter.awaitRouteAcceptanc
       classify: { success: (accepted) => (accepted ? "green" : "yellow"), failure: () => "yellow" },
     },
     Effect.gen(function* () {
-      const snapshot = yield* readLiveRouteSnapshot(dependencies, ["http"]);
-      if (snapshot === undefined || !acceptsAllRoutes(snapshot, owner, routes, input.backendTransports)) {
+      const observed = yield* observeLiveRoutes(
+        dependencies,
+        ["http"],
+        input.servedTls === undefined ? [] : ["https"],
+      );
+      if (
+        observed === undefined ||
+        !acceptsAllRoutes(observed.snapshot, owner, routes, input.backendTransports)
+      ) {
         classification = "graph-mismatch";
         return false;
       }
       const accepted =
         input.servedTls === undefined ||
-        (yield* proveServedTls(dependencies, routes, input.servedTls).pipe(
+        (yield* proveServedTls(dependencies, routes, input.servedTls, observed).pipe(
           Effect.catch(() => Effect.succeed(false)),
         ));
       classification = accepted ? "accepted" : "tls-not-current";

@@ -161,14 +161,18 @@ describe("shared Node package cache ownership", () => {
       ),
     );
     const web = requireWeb(app);
-    const prepare = (
-      Schema.decodeUnknownSync(BuildSteps)(web.extensions["@lando/core/service-features"]).buildSteps ?? []
-    ).find((step) => step.id === "lando.storage:own-data-trees");
-    const script = Array.isArray(prepare?.command) ? String(prepare.command.at(-1)) : "";
+    const steps =
+      Schema.decodeUnknownSync(BuildSteps)(web.extensions["@lando/core/service-features"]).buildSteps ?? [];
 
     expect(web.projectUser).toEqual({ name: "1000", uid: 1000, gid: 1000 });
-    expect(script).toContain(`chmod 1777 '${NODE_PACKAGE_CACHE_TARGET}'`);
-    expect(script).not.toContain(`chown -R '1000:1000' '${NODE_PACKAGE_CACHE_TARGET}'`);
+    expect(cacheStep(web)?.command).toContainEqual(
+      expect.stringContaining(`install -d -o 0 -g 0 -m 1777 ${NODE_PACKAGE_CACHE_TARGET}`),
+    );
+    const prepare = steps.find((step) => step.id === "lando.storage:own-data-trees");
+    expect(prepare?.command).toContainEqual(
+      expect.stringContaining("chown -R '1000:1000' '/app/node_modules'"),
+    );
+    expect(prepare?.command).not.toContainEqual(expect.stringContaining(NODE_PACKAGE_CACHE_TARGET));
   });
 });
 
@@ -289,7 +293,9 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
 
     expect(cache).toStartWith(`${box.root}/${OWNER}-`);
     expect(cache).toEndWith("/npm");
-    expect(fs.statSync(cache ?? "").isDirectory()).toBe(true);
+    for (const dir of [cache ?? "", dirname(cache ?? "")]) {
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    }
   });
 
   test("shares one directory between writers with the same uid and namespace", () => {
@@ -345,10 +351,25 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
     const own = npmCache() ?? "";
     const writer = dirname(own);
     fs.rmSync(writer, { recursive: true });
-    fs.mkdirSync(join(box.base, "elsewhere", "npm"), { recursive: true });
+    fs.mkdirSync(join(box.base, "elsewhere"));
     fs.symlinkSync(join(box.base, "elsewhere"), writer);
 
     expect(npmCache()).toBeUndefined();
+    expect(fs.readdirSync(join(box.base, "elsewhere"))).toEqual([]);
+  });
+
+  test.each([0o600, 0o770, 0o707])("rejects unsafe writer mode %i before creating npm", (mode) => {
+    const cache = npmCache() ?? "";
+    const writer = dirname(cache);
+    fs.rmdirSync(cache);
+    fs.chmodSync(writer, mode);
+    try {
+      expect(npmCache()).toBeUndefined();
+      expect(stderr).toContain("npm cannot use the shared package cache");
+    } finally {
+      fs.chmodSync(writer, 0o700);
+    }
+    expect(fs.readdirSync(writer)).toEqual([]);
   });
 
   test("drops a cache inherited from a writer it cannot use", () => {
@@ -356,6 +377,17 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
 
     expect(npmCache({ uid: OTHER, env: { npm_config_cache: parent } })).toBeUndefined();
     expect(npmCache({ uidMap: KEEP_ID_NS, env: { npm_config_cache: parent } })).not.toBe(parent);
+  });
+
+  test("rejects a writable npm cache below a read-only writer directory", () => {
+    const writer = dirname(npmCache() ?? "");
+    fs.chmodSync(writer, 0o555);
+    try {
+      expect(npmCache()).toBeUndefined();
+      expect(stderr).toContain("npm cannot use the shared package cache");
+    } finally {
+      fs.chmodSync(writer, 0o700);
+    }
   });
 
   test.skipIf(OWNER === 0)("keeps the manager default when its directory or the root is not writable", () => {
@@ -389,7 +421,7 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
 
   const pinStore = (directory: string, version: string, text: (store: string) => string): string => {
     const store = `${box.root}/${OWNER}-0123456789ab/pnpm`;
-    fs.mkdirSync(store, { recursive: true });
+    fs.mkdirSync(store, { recursive: true, mode: 0o700 });
     touch(join(directory, "node_modules", ".modules.yaml"));
     fs.writeFileSync(join(directory, "node_modules", ".modules.yaml"), text(`${store}/${version}`));
     return store;

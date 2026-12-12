@@ -14,8 +14,8 @@ project-local instructions for using Lando tooling. The command writes
 
 The commands below install, update, and remove the pack. Choose the action you
 need rather than running all three: the last command removes the owned file.
-Update refreshes the file only while Lando still owns it; a file you adopted
-or wrote by hand stays put.
+Install and update leave a skill file you adopted or wrote by hand untouched.
+If you delete that file, either command creates a new Lando-managed copy.
 
 ```sh
 lando agent:skills:install
@@ -45,6 +45,17 @@ pass `--agent-skills` to `lando init`; installation is off by default.
       <Run command="lando agent:skills:update" />
       <Verify command="lando agent:skills:update --format=json" expect={{ stdout: { regex: "skip-unchanged" } }} />
     </Step>
+    <Hidden reason="Check that adoption protects the file until it is deleted">
+      <Step name="reinstall-after-adoption">
+        <Run command={`lando bun -e 'await Bun.write(".agents/skills/lando/SKILL.md", "My own skill\\n")'`} />
+        <Verify command="lando agent:skills:update --format=json" expect={{ stdout: { regex: "adopt-detected" } }} />
+        <Verify command="lando agent:skills:update --format=json" expect={{ stdout: { regex: "skip-adopted" } }} />
+        <Verify file="project-skills-app/.agents/skills/lando/SKILL.md" expect={"My own skill\n"} />
+        <Run command={`lando bun -e 'await Bun.file(".agents/skills/lando/SKILL.md").delete()'`} />
+        <Verify command="lando agent:skills:install --format=json" expect={{ stdout: { regex: "\"action\":\\s*\"create\"" } }} />
+        <Verify file="project-skills-app/.agents/skills/lando/SKILL.md" expect={{ regex: "lando-generated:lando:agent-skills:skill" }} />
+      </Step>
+    </Hidden>
     <Step name="remove">
       <Run command="lando agent:skills:remove" />
       <Verify command="lando agent:skills:remove --format=json" expect={{ stdout: { regex: "\"entries\":\\s*\\[\\]" } }} />

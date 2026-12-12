@@ -2,12 +2,10 @@ package main
 
 import (
 	"bytes"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -18,30 +16,22 @@ type execSignalTarget struct {
 	signal        syscall.Signal
 }
 
-func execNonceValid(nonce string) bool {
-	decoded, err := hex.DecodeString(nonce)
-	return err == nil && len(decoded) == 16 && strings.ToLower(nonce) == nonce
-}
-
+// execSignalMatches accepts exactly the supervisor command line the host
+// starts, in either exec mode, through the one shared grammar.
 func execSignalMatches(cmdline []byte, helper string, nonce string) bool {
-	args := bytes.Split(cmdline, []byte{0})
-	if len(args) < 7 || len(args[len(args)-1]) != 0 {
+	fields := bytes.Split(cmdline, []byte{0})
+	if len(fields) < 2 || len(fields[len(fields)-1]) != 0 {
 		return false
 	}
-	if string(args[0]) != helper || string(args[1]) != "exec-run" || string(args[2]) != "--nonce" || string(args[3]) != nonce {
+	argv := make([]string, len(fields)-1)
+	for index, field := range fields[:len(fields)-1] {
+		argv[index] = string(field)
+	}
+	if len(argv) < 2 || argv[0] != helper || argv[1] != "exec-run" {
 		return false
 	}
-	i := 4
-	if string(args[i]) == "--umask" {
-		if len(args) < 9 {
-			return false
-		}
-		if _, err := strconv.ParseUint(string(args[i+1]), 8, 9); err != nil || len(args[i+1]) != 4 {
-			return false
-		}
-		i += 2
-	}
-	return string(args[i]) == "--" && len(args[i+1]) > 0
+	spec, ok := parseExecSupervisorArgs(argv[2:])
+	return ok && spec.nonce == nonce
 }
 
 func runExecSignal(helper string, args []string) int {

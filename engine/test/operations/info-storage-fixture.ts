@@ -5,41 +5,31 @@ import {
   type BindMountPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { infoForPlan } from "../../src/operations/info.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "info-storage", runtime: 4 as const };
-export const service: ServicePlan = {
-  name: ServiceName.make("web"),
+export const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make("podman"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-export const plan: AppPlan = {
+});
+export const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("storage-info"),
   name: "storage-info",
   slug: "storage-info",
   root: AbsolutePath.make("/host/app"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 /** Full resolved app-source bind; used as ServiceInfo.appMount projection shape and plan fixture. */
 export const appMount = {
   type: "bind" as const,
@@ -53,10 +43,11 @@ export const appMount = {
 };
 
 /** ServicePlan with the app bind in the one mounts list. */
-export const withAppMount = (base: ServicePlan = service, bind: BindMountPlan = appMount): ServicePlan => ({
-  ...base,
-  mounts: [...base.mounts.filter((m) => !(m.type === "bind" && m.role === "app")), bind],
-});
+export const withAppMount = (base: ServicePlan = service, bind: BindMountPlan = appMount): ServicePlan =>
+  makeServicePlanFixture({
+    ...base,
+    mounts: [...base.mounts.filter((m) => !(m.type === "bind" && m.role === "app")), bind],
+  });
 
 export const runInfo = async (
   selected: ServicePlan,
@@ -87,7 +78,6 @@ export const runInfo = async (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([selectedPlan.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () =>
         Effect.sync(() => {
           calls.push("select");

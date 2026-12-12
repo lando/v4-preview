@@ -1,6 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   ObservedPublication,
   type PublicationObservation,
   type ServicePlan,
@@ -21,10 +21,12 @@ import { redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import {
   type EngineContainerState,
   containerStartedAt,
+  parkedRunObservation,
   runObservationFromInspectState,
 } from "../run-observation.ts";
 import { inspectContainerLabels } from "./bring-up-recreate.ts";
 import { mountObservationFromInspect } from "./inspect-mounts.ts";
+import { stopObservationFromInspect } from "./inspect-stop.ts";
 
 interface ContainerInspect {
   readonly Id?: string;
@@ -48,6 +50,7 @@ const PublicationInspect = Schema.Struct({
 });
 
 export { mountObservationFromInspect } from "./inspect-mounts.ts";
+export { stopObservationFromInspect } from "./inspect-stop.ts";
 
 export const publicationObservationFromInspect = (inspect: unknown): PublicationObservation => {
   const decoded = Schema.decodeUnknownOption(PublicationInspect)(inspect);
@@ -81,7 +84,7 @@ export interface InspectOptions {
   readonly ctx: ProviderErrorContext;
 }
 
-const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
+const containerName = (plan: AppPlanBase, service: ServicePlan) => serviceContainerName(plan, service.name);
 
 const request = (
   deps: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
@@ -91,7 +94,7 @@ const request = (
   deps.api.request === undefined ? Effect.fail(missingApi(deps.ctx, operation)) : deps.api.request(input);
 
 export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ServiceSelector,
   options: InspectOptions,
 ): Effect.fn.Return<ServiceRuntimeInfo, ProviderError> {
@@ -160,8 +163,9 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
       labels,
     };
   }
-  const run = runObservationFromInspectState(decoded.State);
+  const run = parkedRunObservation(runObservationFromInspectState(decoded.State), labels);
   const startedAt = containerStartedAt(decoded.State);
+  const stop = stopObservationFromInspect(decoded);
   return {
     app: plan.id,
     appRoot: plan.root,
@@ -174,6 +178,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
       : {}),
     publications: publicationObservationFromInspect(decoded),
     mounts: mountObservationFromInspect(decoded),
+    ...(stop === undefined ? {} : { stop }),
     ...(startedAt === undefined ? {} : { lastStartedAt: DateTime.toDate(startedAt) }),
     labels,
   };

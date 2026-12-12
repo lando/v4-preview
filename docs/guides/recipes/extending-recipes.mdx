@@ -8,7 +8,7 @@ tags: [docs, recipes]
 
 # Extend a bundled recipe
 
-Put `extends: lamp` in a child `recipe.yml` and declare only what differs. The child inherits the parent's `options`, `config`, `files`, and `postInit`, and `lando init --recipe=./lamp-child` writes the combined result. You don't copy the parent's Landofile and you don't declare a snapshot.
+Put `extends: lamp` in a child `recipe.yml` and declare only what differs. The child inherits the parent's `options`, `config`, `files`, and `messages`, and `lando init --recipe=./lamp-child` writes the combined result. You don't copy the parent's Landofile and you don't declare a snapshot.
 
 ## Write the child recipe.yml
 
@@ -37,9 +37,8 @@ config:
 files:
   - src: extra.txt
     dest: extra.txt
-postInit:
-  - type: message
-    text: Run lando start inside the new app directory.
+messages:
+  - text: Run lando start inside the new app directory.
 ```
 
 Save `extra.txt` next to `recipe.yml` so the `files:` entry is real. The parent's `database`, `composer`, and `webroot` options come along unchanged.
@@ -49,10 +48,10 @@ How the pieces combine:
 - `options` merge by name. A child option with the same name replaces the parent's declaration. `php: { drop: true }` would remove an inherited option, but only one the parent's `config` no longer references.
 - `config` layers on top of the parent's actual config using the Landofile merge rules, so `services.appserver.webroot: web` replaces the `{{ recipe.webroot }}` value on the appserver `lamp` defines while the rest of that service stays. Parent `variants` apply before the child's base config and variants.
 - `files` merge by `dest`; the child wins. `- dest: <path>` with `drop: true` removes an inherited file. An inherited file is still read from the recipe that declared it, so a bundled parent's file comes from the bundle and `extra.txt` comes from this directory.
-- `postInit` is the parent's actions, then the child's.
+- `messages` prints the parent's next steps before the child's. A message doesn't run a command.
 - Scalar metadata (`title`, `description`, `version`, and the rest) comes from the child.
 
-`extends` accepts a bundled id, a relative path to another local recipe, or a remote reference like `github:acme/lando-recipes/drupal@v2.1.0`. A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A `recipe.ts` can be a local parent; a remote parent is always `recipe.yml`.
+`extends` accepts a bundled id, a relative path to another local recipe, or a remote reference like `github:acme/lando-recipes/drupal@v2.1.0`. A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A local parent may use `recipe.ts`. Lando asks before it evaluates that TypeScript on your host. A remote parent must use `recipe.yml`. If a remote parent on a branch or tag can't be refreshed because of a temporary network failure, Lando uses the commit it cached earlier and reports warning `LANDO_RECIPE_SOURCE_STALE`.
 
 ## Describe the combined recipe
 
@@ -122,6 +121,9 @@ lando init --recipe=./ --name=demo-app --yes
       <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"parent",\\s*"file":\\s*"[^"]*parent[\\\\/]+recipe\\.yml"' }} />
     </Step>
+    <Step name="locate-condition-in-parent-yaml">
+      <Verify command={`lando meta recipes validate ./child --format=json --jq '.error.issues[] | select(.source.recipe == "parent" and .path == ["variants",0,"when"]) | [.line,.column]'`} expectExit={1} expect={{ stdout: "[12,5]\n" }} />
+    </Step>
   </Scenario>
 
   <Scenario id="parent-decode-failure-has-no-source" render={false} reason="A parent that fails to decode is reported before compilation, without a recipe source.">
@@ -166,7 +168,7 @@ Validate it from that directory:
 lando meta recipes validate ./ --format=json
 ```
 
-The command exits `1` with `RecipeManifestValidationError`. Each issue's `source.layer` is `recipe` and `source.recipe` is `lamp`, and `source.path` points at the reference inside `lamp`'s own source, not at your child. There's no `source.file` because `lamp` is bundled. An issue from a local parent also carries `source.file`, the absolute path of that parent's `recipe.yml` or `recipe.ts`, and an issue in your own recipe names your recipe the same way. Remove the `php` drop and validation passes again.
+The command exits `1` with `RecipeManifestValidationError`. Each issue's `source.layer` is `recipe` and `source.recipe` is `lamp`, and `source.path` points at the reference inside `lamp`'s own source, not at your child. There's no `source.file` because `lamp` is bundled. For a local parent, `source.file` names its `recipe.yml` or `recipe.ts`. When Lando can locate the key in `recipe.yml`, the issue's `line` and `column` point to it in that file, counting from one. Remove the `php` drop and validation passes again.
 
 ## Next
 

@@ -6,9 +6,9 @@
  * acquisition fingerprint selects publication. Doctor requires startup confirmation. `localhost`
  * normalizes to `127.0.0.1` before Docker publish.
  */
-import { isIP } from "node:net";
 import { coldSettings } from "@lando/paths/config-sources";
 import { envOverlayWithVariables } from "@lando/paths/overlay";
+import { canonicalBindAddress } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -34,7 +34,7 @@ export const routerBindAddressFromEnv = (
 export const normalizeRouterBindAddress = (value: string): string => {
   const address = stripBrackets(value.trim()).toLowerCase();
   if (address === "localhost") return DEFAULT_ROUTER_BIND_ADDRESS;
-  return isIP(address) === 6 ? new URL(`http://[${address}]`).hostname.slice(1, -1) : address;
+  return canonicalBindAddress(address);
 };
 
 export const routerProbeHost = (bindAddress: string): string => {

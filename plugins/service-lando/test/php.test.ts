@@ -237,8 +237,8 @@ describe("php:8.2 ServiceType", () => {
     expect(plan.environment.LANDO_PROJECT).toBe("anotherapp");
   });
 
-  test("does not infer a webroot or AllowOverride policy from framework=drupal", async () => {
-    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "drupal" });
+  test("accepts framework=none without enabling AllowOverride", async () => {
+    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "none" });
 
     expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app");
@@ -246,6 +246,15 @@ describe("php:8.2 ServiceType", () => {
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).not.toContain("AllowOverride All");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ allowOverride: false, webroot: "/app" });
   });
+
+  test.each(["drupal", "laravel", "wordpres"])(
+    "rejects unsupported PHP framework %s with remediation",
+    async (framework) => {
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toThrow(
+        new RegExp(`Unsupported PHP framework "${framework}"\\.`),
+      );
+    },
+  );
 
   test("framework=wordpress keeps the app root as webroot", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "wordpress" });
@@ -470,6 +479,7 @@ describe("php serving modes (via:)", () => {
       "ServerName localhost",
       `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
       'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       "Listen 8080",
       "<VirtualHost *:8080>",
       "ServerName localhost:80",
@@ -508,6 +518,7 @@ describe("php serving modes (via:)", () => {
       "ServerName localhost",
       `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
       'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       'DocumentRoot "/app"',
       '<Directory "/app">',
       "Options -Indexes +FollowSymLinks",
@@ -574,8 +585,8 @@ describe("php serving modes (via:)", () => {
         type: "php:8.3",
         mounts: [
           {
-            source: "./.lando/php/drupal-cms.ini",
-            target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+            source: "./.lando/php/custom.ini",
+            target: "/usr/local/etc/php/conf.d/zz-custom.ini",
             readOnly: true,
           },
         ],
@@ -586,8 +597,8 @@ describe("php serving modes (via:)", () => {
     expect(plan.mounts.filter((mount) => mount.type === "bind" && mount.role !== "app")).toHaveLength(1);
     expect(plan.mounts.find((mount) => mount.type === "bind" && mount.role !== "app")).toMatchObject({
       type: "bind",
-      source: `${appRoot}\\.lando\\php\\drupal-cms.ini`,
-      target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+      source: `${appRoot}\\.lando\\php\\custom.ini`,
+      target: "/usr/local/etc/php/conf.d/zz-custom.ini",
       readOnly: true,
       realization: "passthrough",
     });

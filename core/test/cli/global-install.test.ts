@@ -6,8 +6,8 @@ import { makeLandoPaths } from "@lando/core/paths";
 import { AbsolutePath, LandofileShape, PluginManifest, ProviderId, ServiceName } from "@lando/core/schema";
 import { PathsService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { globalInstall } from "@lando/engine/global-app/catalog";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
-import { globalInstall } from "@lando/engine/operations/global-install";
 import { globalEnable } from "@lando/engine/operations/global-policy";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -78,7 +78,6 @@ const layerWithFakeGlobalService = (modulePath: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -265,7 +264,6 @@ describe("global configuration reconciliation", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-            capabilities: Effect.succeed(dockerProvider.capabilities),
             select: (plan) => {
               const id = typeof plan === "string" ? plan : plan?.provider;
               selected.push(id);

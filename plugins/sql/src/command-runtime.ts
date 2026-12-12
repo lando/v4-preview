@@ -1,14 +1,16 @@
-import { realpath } from "node:fs/promises";
+import { resolveInvocationDirectory } from "@lando/paths/host-directory";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
-import { PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath, ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
 import {
   AppPlanner,
   DataMover,
   EnvironmentValueResolver,
   EventService,
+  HostEnvironment,
   InteractionService,
   PathsService,
+  RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
   ServiceReadiness,
@@ -30,6 +32,17 @@ import { failedSeedResetTarget } from "./volume-target.ts";
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
   yield* validateExportCompression(input);
+  const cwd = yield* RuntimeCwd;
+  const hostEnvironment = (yield* HostEnvironment) ?? {};
+  const invocationDirectory = Effect.tryPromise({
+    try: () => resolveInvocationDirectory(cwd),
+    catch: () =>
+      new FileIoError({
+        message: `Cannot resolve invocation directory ${cwd}.`,
+        path: cwd,
+        remediation: "Use an existing, accessible working directory and retry.",
+      }),
+  }).pipe(Effect.map(AbsolutePath.make));
   const userApps = yield* UserAppResolver;
   const environmentResolver = yield* EnvironmentValueResolver;
   const registry = yield* RuntimeProviderRegistry;
@@ -73,14 +86,13 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const planner = yield* Effect.serviceOption(AppPlanner);
   const desiredPlan = Option.isNone(planner)
     ? undefined
-    : () =>
-        registry.capabilities.pipe(
-          Effect.flatMap((capabilities) => planner.value.plan(landofile, capabilities)),
-        );
+    : () => planner.value.plan(landofile).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
   return yield* executeDbCommand(
     {
       landofile: authored,
       plan,
+      invocationDirectory,
+      hostEnvironment,
       environmentResolver,
       transfer: (spec) => Effect.scoped(mover.transfer(spec)),
       read: (from) => mover.read(from),
@@ -117,7 +129,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       inspectSource: (target) => provider.inspect(target),
       canonicalizeSourcePath: (path) =>
         Effect.tryPromise({
-          try: () => realpath(path),
+          try: () => resolveInvocationDirectory(path),
           catch: () =>
             new SqlRecoveryUnavailableError({
               message: `Cannot resolve source path ${path}.`,

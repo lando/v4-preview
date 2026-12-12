@@ -1,14 +1,14 @@
 import { raceJoined } from "@lando/sdk/command-result";
 import { HealthcheckTargetUnsupportedError, ProviderConfigError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HealthcheckPlan,
   type ServiceName,
   effectiveReadiness,
   probeTargetError,
 } from "@lando/sdk/schema";
 import type { ApplyOptions } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const unsupportedHealthcheckTarget = (
@@ -29,7 +29,7 @@ export const validateProbeTarget = (probe: HealthcheckPlan, service: ServiceName
 };
 
 export const validateHealthcheckExecution = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   executeReadinessAttempt?: ApplyOptions["executeReadinessAttempt"],
 ) {
   for (const service of Object.values(plan.services)) {
@@ -50,23 +50,21 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
         );
     }
     for (const role of ["healthcheck", "readiness"] as const) {
+      if (role === "healthcheck" && service.parked === true) continue;
       const probe = service[role];
       if (probe === undefined) continue;
       const invalid = probeTargetError(probe, service.name, role);
       if (invalid !== undefined) return yield* Effect.fail(invalid);
       if (probe.kind !== "none" && probe.executionTarget === "host" && executeReadinessAttempt === undefined)
         return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe));
-      if (probe.executionTarget !== "host")
-        yield* Effect.try({
-          try: () => compileServiceProbe(probe, plan, service),
-          catch: (cause) =>
-            new ProviderConfigError({
-              providerId: String(plan.provider),
-              operation: "readiness.preflight",
-              message: `Service ${service.name} has an invalid ${role} probe.`,
-              remediation:
-                cause instanceof Error ? cause.message : `Review the service's ${role} configuration.`,
-            }),
+      if (probe.executionTarget === "host") continue;
+      const compiled = compileServiceProbe(probe, plan, service);
+      if (Result.isFailure(compiled))
+        return yield* new ProviderConfigError({
+          providerId: String(plan.provider),
+          operation: "readiness.preflight",
+          message: `Service ${service.name} has an invalid ${role} probe.`,
+          remediation: compiled.failure.message,
         });
     }
   }

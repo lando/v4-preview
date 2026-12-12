@@ -282,9 +282,16 @@ test.each(["text", "json"] as const)(
       } else {
         const warnings = JSON.parse(result.stdout).warnings;
         expect(warnings).toEqual([expect.objectContaining({ code: "LANDO_CONFIG_PREEXISTING_ISSUES" })]);
-        expect(warnings[0].message.match(/defaultProvidreId:/g)).toHaveLength(1);
-        expect(warnings[0].message.match(/tracing\.otlp\.headers:/g)).toHaveLength(1);
-        expect(warnings[0].message).toContain("lando config unset");
+        expect(warnings[0].issues).toHaveLength(2);
+        expect(warnings[0].issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["defaultProvidreId"],
+              suggestion: expect.stringContaining("lando config unset"),
+            }),
+            expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+          ]),
+        );
         expect(result.stderr).not.toContain("Pre-existing issues remain");
       }
     } finally {

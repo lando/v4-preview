@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { NotImplementedError } from "@lando/sdk/errors";
-import { CurrentExecutableAppPlan } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { planDesiredApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { plan as observedPlan } from "../subsystems/gpg-agent/fixture.ts";
 
-const plan = CurrentExecutableAppPlan.make({ ...observedPlan, valueModel: 1 });
+const plan = makeExecutableAppPlanFixture({ ...observedPlan, primaryService: observedPlan.primaryService });
 const landofile = literalTestLandofile({ name: "desired", services: {} });
 const failure = new NotImplementedError({
   message: "planning failed",
@@ -23,47 +22,40 @@ const registry = Layer.succeed(
   }),
 );
 
-test("resolves a user target when the desired Landofile is planned", async () => {
+test.each([
+  ["live", { capabilities: "live" }],
+  ["available", {}],
+] as const)("resolves a user target planned with %s capabilities", async (source, marked) => {
   // Given
   const calls: string[] = [];
   const layer = Layer.mergeAll(
+    registry,
     Layer.succeed(LandofileService, {
       discover: Effect.sync(() => {
         calls.push("load");
         return landofile;
       }),
     }),
-    Layer.succeed(
-      RuntimeProviderRegistry,
-      makeTestRuntimeProviderRegistry({
-        list: Effect.succeed([plan.provider]),
-        capabilities: Effect.sync(() => {
-          calls.push("capabilities");
-          return TestRuntimeProvider.capabilities;
-        }),
-        select: () => Effect.die("Unexpected selection"),
-      }),
-    ),
     Layer.succeed(AppPlanner, {
-      plan: (input, capabilities) =>
+      plan: (input, options) =>
         Effect.sync(() => {
           expect(input).toBe(landofile);
-          expect(capabilities).toBe(TestRuntimeProvider.capabilities);
-          calls.push("plan");
+          calls.push(`plan:${String(options?.capabilities)}`);
           return plan;
         }),
     }),
   );
   // When
-  const target = await Effect.runPromise(resolveDesiredAppTarget.pipe(Effect.provide(layer)));
-  // Then
+  const target = await Effect.runPromise(resolveDesiredAppTarget(source).pipe(Effect.provide(layer)));
+  // Then: only a live plan is marked as one activation can trust
   expect(target).toEqual({
     plan,
     root: plan.root,
     app: { kind: "user", id: plan.id, root: plan.root },
     landofile,
+    ...marked,
   });
-  expect(calls).toEqual(["load", "capabilities", "plan"]);
+  expect(calls).toEqual(["load", `plan:${source}`]);
 });
 
 test("preserves the planner failure when desired planning fails", async () => {
@@ -74,7 +66,9 @@ test("preserves the planner failure when desired planning fails", async () => {
     Layer.succeed(AppPlanner, { plan: () => Effect.fail(failure) }),
   );
   // When
-  const result = await Effect.runPromise(resolveDesiredAppTarget.pipe(Effect.provide(layer), Effect.result));
+  const result = await Effect.runPromise(
+    resolveDesiredAppTarget("live").pipe(Effect.provide(layer), Effect.result),
+  );
   // Then
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) expect(result.failure).toBe(failure);
@@ -82,13 +76,21 @@ test("preserves the planner failure when desired planning fails", async () => {
 
 test("returns only the plan and Landofile when planning without a target", async () => {
   // Given
+  const planned: unknown[] = [];
   const layer = Layer.mergeAll(
     registry,
     Layer.succeed(LandofileService, { discover: Effect.succeed(landofile) }),
-    Layer.succeed(AppPlanner, { plan: () => Effect.succeed(plan) }),
+    Layer.succeed(AppPlanner, {
+      plan: (_input, options) =>
+        Effect.sync(() => {
+          planned.push(options?.capabilities);
+          return plan;
+        }),
+    }),
   );
   // When
   const result = await Effect.runPromise(planDesiredApp.pipe(Effect.provide(layer)));
   // Then
   expect(result).toEqual({ plan, landofile });
+  expect(planned).toEqual(["available"]);
 });

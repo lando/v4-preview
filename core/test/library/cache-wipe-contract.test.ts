@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { openLandoRuntime } from "@lando/core";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/core/schema";
+import { AbsolutePath, type AppliedAppPlan, ProviderId, appliedPlanRecord } from "@lando/core/schema";
 import {
   PrivilegeService,
   RouterService,
@@ -30,13 +30,15 @@ afterEach(async () => {
 });
 
 const providerLayers = () => {
-  const plans = new Map<AbsolutePath, AppPlan>();
+  const plans = new Map<AbsolutePath, AppliedAppPlan>();
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,
     appliedPlans: Effect.sync(() => [...plans.values()]),
     apply: (plan, options) =>
       TestRuntimeProvider.apply(plan, options).pipe(
-        Effect.tap(() => Effect.sync(() => void plans.set(plan.root, options?.recordedPlan ?? plan))),
+        Effect.tap(() =>
+          Effect.sync(() => void plans.set(plan.root, appliedPlanRecord(options?.recordedPlan ?? plan))),
+        ),
       ),
     bringDown: (target, options) =>
       TestRuntimeProvider.bringDown(target, options).pipe(
@@ -102,7 +104,6 @@ const providerLayers = () => {
             return plan === undefined ? [] : [plan];
           }),
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

@@ -135,7 +135,7 @@ describe("restart lifecycle brackets", () => {
     const plannedApp = eventPlan();
     // Then only the restart fixture carries those hooks
     expect(effectiveEventsForPlan(plannedApp)?.["pre-start"]).toEqual(["{{ event._tag }}"]);
-    expect(effectiveEventsForPlan(plan)).toBeUndefined();
+    expect(effectiveEventsForPlan(plan)).toEqual({});
   });
 
   test("restart brackets retain the inner stop and start event order", async () => {

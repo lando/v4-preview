@@ -48,14 +48,13 @@ import type {
   UserLandofileError,
 } from "@lando/sdk/services";
 import type { Effect } from "effect";
+import type { LoadGlobalPlanError, globalInstall } from "../../src/global-app/catalog.ts";
 import type { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
 import type { EnsureGlobalServicesError } from "../../src/operations/ensure-global-services.ts";
-import type { globalInstall } from "../../src/operations/global-install.ts";
-import type { LoadGlobalPlanError } from "../../src/operations/global-plan.ts";
 import type { OrphanTeardownError } from "../../src/operations/orphan-teardown.ts";
 import type { RemoteSyncCommandError } from "../../src/operations/remote.ts";
 import type { ShareListCommandError } from "../../src/operations/share.ts";
-import type { planApp } from "../../src/planner/assemble.ts";
+import type { planApp, planResolvedApp } from "../../src/planner/assemble.ts";
 import type { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -226,9 +225,9 @@ describe("Engine plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("planApp retains its pre-refactor error members", () => {
-    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, LegacyPlanAppChannel>>(true);
-    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, AppPlannerError>>(true);
+  test("planApp adds only provider selection to the planner members", () => {
+    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, LegacyPlanAppChannel | ProviderSelectionError>>(true);
+    assertType<Equal<ErrOf<ReturnType<typeof planResolvedApp>>, AppPlannerError>>(true);
     expect(true).toBe(true);
   });
 

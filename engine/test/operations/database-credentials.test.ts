@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk } from "@lando/sdk/services";
 import { EnvironmentValueResolver } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import {
@@ -42,25 +42,28 @@ const mariadbConnection = (
   },
 });
 
-const service = (connection: DatabaseConnection | undefined): ServicePlan => ({
-  name: ServiceName.make("db"),
-  type: "mariadb",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: plan.metadata,
-  ...(connection === undefined ? {} : { connection }),
-});
+const service = (connection: DatabaseConnection | undefined): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("db"),
+    type: "mariadb",
+    provider: ProviderId.make("lando"),
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    extensions: {},
+    metadata: plan.metadata,
+    ...(connection === undefined ? {} : { connection }),
+  });
 
-const withDatabase = (database: ServicePlan): AppPlan => ({
-  ...plan,
-  services: { [database.name]: database },
-});
+const withDatabase = (database: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [database.name]: database },
+    primaryService: plan.primaryService,
+  });
 
 type Terminal = { readonly exitCode: number };
 type Chunk = ExecChunk | Terminal;
@@ -452,7 +455,7 @@ test("classifies the raw log tail before redaction removes a password-shaped sig
         {
           service: ServiceName.make("db"),
           stream: "stderr" as const,
-          line: "Login failed for user 'sa'. Reason: Password did not match that for the login provided.",
+          line: "2026-11-15 12:14:27.98 Logon       Login failed for user 'sa'. Reason: Password did not match that for the login provided. [CLIENT: 127.0.0.1]",
         },
       ]),
   };
@@ -544,8 +547,14 @@ test("checks distinct services concurrently", async () => {
     port: PortNumber.make(5432),
     creds: { user: "lando", password: "original", database: "appdb" },
   };
-  const first: ServicePlan = { ...service(connection), name: ServiceName.make("first") };
-  const second: ServicePlan = { ...service(connection), name: ServiceName.make("second") };
+  const first: ServicePlan = makeServicePlanFixture({
+    ...service(connection),
+    name: ServiceName.make("first"),
+  });
+  const second: ServicePlan = makeServicePlanFixture({
+    ...service(connection),
+    name: ServiceName.make("second"),
+  });
   const plan = { ...withDatabase(first), services: { first, second } };
   // When
   const outcomes = await run(

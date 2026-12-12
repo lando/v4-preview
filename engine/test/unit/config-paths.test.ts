@@ -178,9 +178,19 @@ describe("config.yml userDataRoot layer", () => {
     expect(() => resolveUserDataRoot()).toThrow(InvalidConfigRoot);
   });
 
-  test("unsupported flow syntax cannot select a data directory", () => {
+  test("a list userDataRoot cannot select a data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot: [unsupported]\n");
+
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigRoot);
+    expect(() => resolveUserDataRoot()).toThrow(/Expected a non-empty path string/);
+    process.env.LANDO_USER_DATA_ROOT = "/explicit";
+    expect(resolveUserDataRoot()).toBe("/explicit");
+  });
+
+  test("an unterminated flow list cannot select a data directory", () => {
+    setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
+    writeConfig("userDataRoot: [unsupported\n");
 
     expect(() => resolveUserDataRoot()).toThrow(InvalidConfigFile);
     expect(() => resolveUserDataRoot()).toThrow(/line 1, column 15/);
@@ -190,7 +200,7 @@ describe("config.yml userDataRoot layer", () => {
 
   test("standalone plugin discovery rejects an unreadable root through its failure channel", async () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
-    writeConfig("notes: |\n  not a root\n");
+    writeConfig("notes:\n\tinvalid: not a root\n");
 
     const result = await Effect.runPromise(
       Effect.flatMap(PluginRegistry, (registry) => registry.list).pipe(

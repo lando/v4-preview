@@ -4,7 +4,7 @@ import {
   appliedStateVersionError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { type AppPlan, type ProviderId, isActiveRunStatus, isIdleRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type ProviderId, isActiveRunStatus, isIdleRunStatus } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
@@ -51,7 +51,7 @@ export const resolveGlobalConsumerImpact = (input: {
   readonly selectedIds: ReadonlyArray<string>;
   /** `undefined` when no router is selectable, so an unrecorded router identity is unknown. */
   readonly routerId: string | undefined;
-  readonly plans: ReadonlyArray<AppPlan>;
+  readonly plans: ReadonlyArray<AppPlanBase>;
   readonly services: ReadonlyArray<ServiceRuntimeInfo>;
 }): Omit<GlobalConsumerImpact, "appliedStateIssues"> => {
   const selected = new Set(input.selectedIds);

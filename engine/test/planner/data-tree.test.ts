@@ -21,6 +21,13 @@ const intent = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("resolveDataTreeOwnership", () => {
+  test.each(["first", "last"])("each-writer declared %s supersedes an unknown principal", (position) => {
+    const shared = { target: "/var/solr", owner: "each-writer" } as const;
+    const planned = intent().trees;
+    const trees = position === "first" ? [shared, ...planned] : [...planned, shared];
+    expect(resolveDataTreeOwnership({ ...intent(), trees, plannedUser: "unknown" })).toEqual([]);
+  });
+
   test.each(["constructor", "toString", "__proto__", "hasOwnProperty:staff"])(
     "refuses inherited object principal %s",
     (plannedUser) => {
@@ -98,6 +105,20 @@ describe("resolveDataTreeOwnership", () => {
 });
 
 describe("dataTreeOwnershipStep", () => {
+  test("restores shared root ownership after a recursive chown of its parent", () => {
+    const step = dataTreeOwnershipStep(
+      [{ target: "/data", owner: "1000" }],
+      [{ target: "/data/cache", owner: "each-writer", seededRoot: true }],
+    );
+    expect(step?.command).toEqual([
+      "sh",
+      "-c",
+      expect.stringMatching(
+        /chown -R '1000' '\/data'.*chown 0:0 '\/data\/cache'.*chmod 1777 '\/data\/cache'/,
+      ),
+    ]);
+  });
+
   test("Given resolved trees, When a step is built, Then it runs as root during the derived image build and prepares every tree once", () => {
     const step = dataTreeOwnershipStep([
       { target: "/var/solr", owner: "10001" },

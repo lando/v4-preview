@@ -17,7 +17,12 @@ import {
   SecretStore,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { infoForPlan } from "../../src/operations/info.ts";
@@ -34,29 +39,30 @@ const metadata = {
 const makeService = (
   environment: Readonly<Record<string, string>>,
   connection?: DatabaseConnection,
-): ServicePlan => ({
-  name: ServiceName.make("postgres"),
-  type: "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "postgres:16-alpine" },
-  command: ["postgres"],
-  environment,
-  ...(connection === undefined ? {} : { connection }),
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("postgres"),
+    type: "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "postgres:16-alpine" },
+    command: ["postgres"],
+    environment,
+    ...(connection === undefined ? {} : { connection }),
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const makePlan = (
   environment: Readonly<Record<string, string>>,
   connection?: DatabaseConnection,
 ): AppPlan => {
   const service = makeService(environment, connection);
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("info-creds-app"),
     name: "info-creds-app",
     slug: "info-creds-app",
@@ -64,12 +70,7 @@ const makePlan = (
     provider: providerId,
     services: { [service.name]: service },
     primaryService: service.name,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"] = { status: "unknown" }) => {
@@ -89,7 +90,6 @@ const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"]
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -130,14 +130,14 @@ describe("infoForPlan creds from connection facts", () => {
         },
       };
       const base = makePlan(environment);
-      const service: ServicePlan = {
+      const service: ServicePlan = makeServicePlanFixture({
         ...makeService(environment, hasFacts ? facts : undefined),
         endpoints: [
           { kind: "published", protocol: "tcp", port: 5544, publication: { hostPort: 6543 } },
           { kind: "published", protocol: "tcp", port: 7777, publication: { hostPort: 5544 } },
           { kind: "published", protocol: "udp", port: 5544, publication: { hostPort: 6544 } },
         ],
-      };
+      });
       const plan = { ...base, services: { postgres: service } };
       const storeCalls: string[] = [];
       const store = Layer.succeed(
@@ -180,7 +180,7 @@ describe("infoForPlan creds from connection facts", () => {
       );
       // Then only the matching container listener receives canonical, password-free facts.
       const urls = result.services[0]?.connections.flatMap((row) =>
-        row.binding === "assigned" ? [row.url, ...row.alternateUrls] : [],
+        row.binding === "assigned" && row.url !== undefined ? [row.url, ...row.alternateUrls] : [],
       );
       expect(urls).toEqual([
         hasFacts ? "postgresql://canonical%20user@postgres:5544/canonical%2Fdb" : "tcp://postgres:5544",
@@ -319,22 +319,14 @@ describe("infoForPlan creds from connection facts", () => {
     ["lando", "lando"],
     ["sekret-not-default", REDACTED],
   ] as const)("projects Redis nonSqlCreds password %s as %s", async (password, expected) => {
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       name: ServiceName.make("redis"),
       type: "redis",
       provider: providerId,
       artifact: { kind: "ref", ref: "redis:7" },
       command: ["redis-server"],
-      environment: {},
       nonSqlCreds: { user: "default", password, database: "0" },
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    };
+    });
     const plan = { ...makePlan({}), services: { redis: service }, primaryService: service.name };
     const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
 
@@ -349,12 +341,12 @@ describe("infoForPlan creds from connection facts", () => {
 
   test("shows sqlite engine and path instead of empty server credentials", async () => {
     const { connection: _connection, nonSqlCreds: _nonSqlCreds, ...base } = makeService({});
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...base,
       name: ServiceName.make("appserver"),
       type: "php:8.3",
       sqlite: { path: "data/site.sqlite" },
-    };
+    });
     const plan = { ...makePlan({}), services: { appserver: service }, primaryService: service.name };
     const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
 

@@ -2,15 +2,30 @@ import { describe, expect, test } from "bun:test";
 import { ToolingInputRevision } from "@lando/sdk/schema";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "../../src/cli/cli-help.ts";
-import { commandStructureExample } from "../../src/cli/compiled-argv.ts";
+import {
+  type CommandHelpOptions,
+  type CommandHelpSpec,
+  type ToolingHelpEntry,
+  renderCommandHelp,
+  renderToolingHelp,
+} from "../../src/cli/cli-help.ts";
+import { builtInCommandNames } from "../../src/cli/cold-help.ts";
+import { commandStructureExample } from "../../src/cli/command-input.ts";
 import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
+
+/** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
+const renderHelp = (spec: CommandHelpSpec, options?: CommandHelpOptions) =>
+  renderCommandHelp(spec, builtInCommandNames(spec.id), options);
+
+/** Help for a task reached by its own name and its canonical id. */
+const renderTask = (entry: ToolingHelpEntry) =>
+  renderToolingHelp(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } });
 
 const requireBuiltIn = (token: string) => {
   const entry = resolveBuiltInCommand(token);
   if (entry === undefined) throw new Error(`expected built-in command ${token}`);
-  return entry;
+  return entry.meta;
 };
 
 const sectionBody = (text: string, heading: string): string => {
@@ -34,19 +49,16 @@ const flagRows = (text: string): ReadonlyArray<string> =>
 
 describe("renderCommandHelp", () => {
   test("renders value syntax, aliases, descriptions, and descriptionless choices from flag metadata", () => {
-    const help = renderCommandHelp({
-      spec: {
-        id: "app:example",
-        summary: "Example command.",
-        flags: {
-          enabled: Flags.boolean({ char: "e", description: "Enable processing." }),
-          count: Flags.integer({ description: "Number of results." }),
-          target: Flags.string({ char: "t", description: "Target name." }),
-          mode: Flags.string({ options: ["local", "remote"] }),
-          label: Flags.string({ multiple: true, description: "Repeat for each label." }),
-        },
+    const help = renderHelp({
+      id: "app:example",
+      summary: "Example command.",
+      flags: {
+        enabled: Flags.boolean({ char: "e", description: "Enable processing." }),
+        count: Flags.integer({ description: "Number of results." }),
+        target: Flags.string({ char: "t", description: "Target name." }),
+        mode: Flags.string({ options: ["local", "remote"] }),
+        label: Flags.string({ multiple: true, description: "Repeat for each label." }),
       },
-      status: { kind: "implemented" },
     });
 
     expect(flagRows(help)).toEqual([
@@ -61,11 +73,12 @@ describe("renderCommandHelp", () => {
   });
 
   test("advertises the registered logs flag types and aliases", () => {
-    const help = renderCommandHelp(requireBuiltIn("logs"));
+    const help = renderHelp(requireBuiltIn("logs"));
     const rows = flagRows(help);
 
     expect(rows).toContain("--follow, -f Stream new log lines until interrupted.");
-    expect(rows).toContain("--service, -s <value> Filter logs to a single planned service.");
+    expect(rows).toContain("--service, -s <value> Filter logs to a specific planned service (repeatable).");
+    expect(rows).toContain("--timestamps, -t Show each line's timestamp in text output.");
     expect(rows).toContain("--tail <integer> Show last N lines per service.");
     expect(rows).toContain(
       "--since <value> Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -73,7 +86,7 @@ describe("renderCommandHelp", () => {
   });
 
   test("advertises the attached bind syntax for scratch", () => {
-    const help = renderCommandHelp(requireBuiltIn("apps:scratch:start"));
+    const help = renderHelp(requireBuiltIn("apps:scratch:start"));
 
     expect(flagRows(help).map((row) => row.split(" ")[0])).toContain("--mount-cwd=<container-path>");
   });
@@ -83,7 +96,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the usage line is a typeable invocation without a shell prompt
     expect(help).toContain("lando start");
@@ -96,19 +109,21 @@ describe("renderCommandHelp", () => {
     expect(commandStructureExample("app:exec")).toBe(
       "lando exec [--service SERVICE | SERVICE] -- [COMMAND...]",
     );
-    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE]");
+    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE] [--park]");
     expect(commandStructureExample("app:stop")).toBe("lando stop [--service SERVICE]");
   });
 
-  test("exec attaches stdin only through an explicit interactive flag", () => {
+  test("exec declares an explicit keyboard attach and its opt-out", () => {
     // Given
     const entry = requireBuiltIn("app:exec");
 
     // When
-    const interactive = entry.spec.flags?.interactive;
+    const interactive = entry.flags?.interactive;
+    const noInteractive = entry.flags?.["no-interactive"];
 
-    // Then
-    expect(interactive).toMatchObject({ type: "boolean", char: "i", default: false });
+    // Then `-i` stays an explicit attach, and the terminal default has its own opt-out.
+    expect(interactive).toMatchObject({ type: "boolean", char: "i" });
+    expect(noInteractive).toMatchObject({ type: "boolean" });
   });
 
   test("uses the typeable name in USAGE instead of the canonical id", () => {
@@ -116,7 +131,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("app:start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then USAGE names the alias you type
     expect(sectionBody(help, "USAGE")).toContain("lando start");
@@ -130,7 +145,7 @@ describe("renderCommandHelp", () => {
       const entry = requireBuiltIn(`app:config:${verb}`);
 
       // When
-      const help = renderCommandHelp(entry);
+      const help = renderHelp(entry);
 
       // Then
       expect(sectionBody(help, "USAGE")).toContain(`lando app:config:${verb}`);
@@ -143,7 +158,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then ALIASES does not repeat the USAGE name
     const aliases = sectionBody(help, "ALIASES")
@@ -159,7 +174,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("plugin:add");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then FLAGS lists command flags only
     const rows = flagRows(help);
@@ -177,7 +192,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the locked footer lists every Lando flag and this command's formats.
     // app:start streams, so it advertises ndjson.
@@ -202,7 +217,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("exec");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the footer's example places Lando's flags before the command to run
     expect(help).toContain("lando exec --format=json <command>");
@@ -213,7 +228,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("bun");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the footer's example places Lando's flags only before the command name
     expect(help).toContain("lando --format=json bun <args...>");
@@ -221,7 +236,7 @@ describe("renderCommandHelp", () => {
 
   test("a reserved spelling a command authors gets no placement line", () => {
     // Given logs, which authors --tail; Lando's own --tail is reserved, not a feature
-    const help = renderCommandHelp(requireBuiltIn("logs"));
+    const help = renderHelp(requireBuiltIn("logs"));
 
     // Then help lists the flag and emits no placement example for a Lando flag
     expect(help).toContain("--tail <integer>");
@@ -230,7 +245,7 @@ describe("renderCommandHelp", () => {
 
   test("the footer omits the shared-spelling line when nothing is shared", () => {
     // Given info, which authors no Lando spelling
-    const help = renderCommandHelp(requireBuiltIn("info"));
+    const help = renderHelp(requireBuiltIn("info"));
 
     // Then no command-owned line appears
     expect(help).not.toContain("as in `lando");
@@ -238,18 +253,14 @@ describe("renderCommandHelp", () => {
 
   test("renders spec.examples when the command declares them", () => {
     // Given a command help source that includes examples
-    const entry = {
-      spec: {
-        id: "app:example",
-        summary: "Example command.",
-        topLevelAlias: true,
-        examples: ["lando example --watch", "lando example ./src"] as const,
-      },
-      status: { kind: "implemented" as const },
+    const entry: CommandHelpSpec = {
+      id: "app:example",
+      summary: "Example command.",
+      examples: ["lando example --watch", "lando example ./src"] as const,
     };
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then each example appears under EXAMPLES
     const examples = sectionBody(help, "EXAMPLES");
@@ -262,7 +273,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("exec");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then USAGE and EXAMPLES document positional service plus `--`
     expect(sectionBody(help, "USAGE")).toContain("lando exec [--service SERVICE | SERVICE] -- [COMMAND...]");
@@ -276,10 +287,10 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("meta:events:follow");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then STATUS carries the deferral summary
-    const summary = entry.spec.deferred?.summary;
+    const summary = entry.unavailable?.summary;
     if (summary === undefined) throw new Error("expected meta:events:follow to carry a deferral plan");
     expect(sectionBody(help, "STATUS")).toContain(summary);
   });
@@ -289,7 +300,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then there is no STATUS heading
     expect(help).not.toContain("\nSTATUS\n");
@@ -324,7 +335,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the page uses the typeable name and names the service
     expect(help).toContain("Echo hello");
@@ -344,29 +355,10 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the service sentence is absent
     expect(help).not.toContain("Runs in service");
-  });
-
-  test("uses a custom alias as the typeable usage name", () => {
-    // Given a tooling id remapped by commandAliases.custom
-    const entry = {
-      id: "app:greet",
-      summary: "Echo hello",
-      availability: { _tag: "Ready" as const, input: rawToolingInput },
-    };
-
-    // When tooling help is rendered with that policy
-    const help = renderToolingHelp(entry, { aliasPolicy: { custom: { hi: "app:greet" } } });
-
-    // Then USAGE shows the custom token and extras keep the other names
-    expect(sectionBody(help, "USAGE")).toContain("lando hi [args...]");
-    const aliases = sectionBody(help, "ALIASES");
-    expect(aliases).toContain("greet");
-    expect(aliases).toContain("app:greet");
-    expect(aliases.split(",").map((token) => token.trim())).not.toContain("hi");
   });
 
   test("renders FLAGS with name, alias, description, default, and choices when input is present", () => {
@@ -397,7 +389,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then FLAGS lists the flag token, alias, description, default, and choices
     const rows = flagRows(help);
@@ -433,7 +425,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the boolean flag token has no value placeholder
     const row = flagRows(help).find((line) => line.startsWith("--verbose"));
@@ -469,7 +461,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the FLAGS row carries the required marker
     const row = flagRows(help).find((line) => line.startsWith("--name"));
@@ -511,7 +503,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then ARGUMENTS lists them in order with choices and the required marker
     const body = sectionBody(help, "ARGUMENTS");
@@ -544,7 +536,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then USAGE names the positionals instead of a generic args placeholder
     expect(sectionBody(help, "USAGE")).toContain("lando deploy [flags] <TARGET> [TAG]");
@@ -559,7 +551,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the page matches today's shape with no FLAGS or ARGUMENTS sections
     expect(help).not.toContain("\nFLAGS\n");
@@ -574,7 +566,7 @@ describe("command help color", () => {
     const entry = requireBuiltIn("start");
 
     // When the helper renders a styled page
-    const help = renderCommandHelp(entry, { styled: true });
+    const help = renderHelp(entry, { styled: true });
 
     // Then the returned string carries CSI bytes around headings or tokens
     expect(help).toContain("\x1b[");
@@ -586,7 +578,7 @@ describe("command help color", () => {
     const entry = requireBuiltIn("start");
 
     // When the helper renders an unstyled page
-    const help = renderCommandHelp(entry, { styled: false });
+    const help = renderHelp(entry, { styled: false });
 
     // Then the page is plain text
     expect(help).not.toContain("\x1b[");
@@ -601,7 +593,7 @@ describe("command help color", () => {
     });
 
     // When command help uses that decision
-    const help = renderCommandHelp(requireBuiltIn("start"), { styled });
+    const help = renderHelp(requireBuiltIn("start"), { styled });
 
     // Then NO_COLOR suppresses CSI
     expect(styled).toBe(false);
@@ -629,7 +621,7 @@ describe("tooling ownership hints", () => {
     }) satisfies ToolingHelpEntry;
 
   test("a wrapper's hint shows where Lando's flags go and how to reach this page", () => {
-    const help = renderToolingHelp({
+    const help = renderTask({
       id: "app:wrap",
       summary: "Wrap a CLI",
       availability: { _tag: "Ready" as const, input: rawToolingInput, wrapper: true },
@@ -639,12 +631,12 @@ describe("tooling ownership hints", () => {
   });
 
   test("a declared flag Lando also has gets the before-the-name placement", () => {
-    const help = renderToolingHelp(declaring("app:build", [{ name: "verbose", boolean: true }]));
+    const help = renderTask(declaring("app:build", [{ name: "verbose", boolean: true }]));
     expect(help.match(/`[^`]+`/g)).toEqual(["`--verbose`", "`build`", "`lando --verbose build`"]);
   });
 
   test("the placement example gives a value-taking Lando flag a value", () => {
-    const help = renderToolingHelp(
+    const help = renderTask(
       declaring("app:report", [
         { name: "format", boolean: false },
         { name: "jobs", alias: "j", boolean: false },
@@ -659,7 +651,7 @@ describe("tooling ownership hints", () => {
   });
 
   test("a reserved renderer flag and an unrelated flag get no placement hint", () => {
-    const help = renderToolingHelp(
+    const help = renderTask(
       declaring("app:follow", [
         { name: "tail", boolean: true },
         { name: "loud", boolean: true },

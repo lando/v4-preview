@@ -27,7 +27,7 @@ lando sqlcmd -d master -Q "SELECT name, state_desc FROM sys.databases"
 
 Lando runs the catalog image's stock entrypoint. During `lando start`, Lando applies `creds` and creates the configured database if it confirms the database is absent. In the query results, look for your database with state `ONLINE`. The default name is the app's data name (the name the folder's data was first created under). When that name is `master`, `model`, `msdb`, or `tempdb` in any letter case, the default gets a `_db` suffix, such as `model_db`.
 
-An image outside the catalog, or an override of the build or startup process, is responsible for its own database initialization. The catalog healthcheck probes `master`: a successful query or a login rejection for `sa` means the server is up. It does not prove the application database exists or the password works.
+An image outside the catalog, or an override of the build or startup process, is responsible for its own database initialization. The catalog healthcheck probes `master`: a successful query means the server is up. A login rejection for `sa` means the server is up only once this boot's error log shows recovery complete, because SQL Server refuses the same login while it is still starting. It still does not prove the password or the application database.
 
 After a restart, Lando retries the login for a limited time while SQL Server opens the configured database, even if `master` already answers. A service that requires SQL Server with `condition: service_healthy` starts only after Lando verifies that its configured credentials can open that database. With `required: false`, a failed check doesn't block the waiting service. If nothing requires the database to be healthy, start can still finish, but it reports the database service as `unhealthy` and explains the credential failure. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
 
@@ -55,6 +55,33 @@ After a restart, Lando retries the login for a limited time while SQL Server ope
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"model_db\"" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="declared-architecture-refusal-asks-provider" render={false} reason="On a non-amd64 host the provider's offline declaration refuses architecture emulation, so refresh asks the provider, which emulates; lint reads only the declaration and reports a capability finding">
+    <Step name="plan-on-arm64">
+      <Run runtime="library" code={`yield* context.fixtures.use("mssql-demo");
+const arch = Object.getOwnPropertyDescriptor(process, "arch") ?? { value: process.arch, configurable: true };
+// Plan as an arm64 host, whatever CPU runs this scenario.
+const [refreshed, linted] = yield* Effect.acquireUseRelease(
+  Effect.sync(() => Object.defineProperty(process, "arch", { ...arch, value: "arm64" })),
+  () => Effect.all([
+    context.runCli("lando app:cache:refresh --format=json"),
+    context.runCli("lando app:config:lint --format=json"),
+  ]),
+  () => Effect.sync(() => Object.defineProperty(process, "arch", arch)),
+);
+expect(refreshed.exitCode).toBe(0);
+expect(JSON.parse(refreshed.stdout).result.services).toContainEqual(expect.objectContaining({ service: "database", type: "mssql" }));
+expect(JSON.parse(linted.stdout).result.violations).toContainEqual(expect.objectContaining({
+  rule: "landofile.capability",
+  path: ["services", "database", "type"],
+  message: "Upstream SQL Server images are amd64-only.",
+  suggestion: "Use an amd64 host or a provider with architecture emulation.",
+}));
+`} displayCode="lando app:cache:refresh --format=json" />
+    </Step>
+    <Step name="cleanup-arm64">
       <Cleanup />
     </Step>
   </Scenario>
@@ -146,4 +173,6 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Plan on amd64
 
-Upstream SQL Server images are amd64-only. On a non-amd64 host the type fails at plan time unless the provider declares architecture emulation. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure.
+Upstream SQL Server images are amd64-only. On a non-amd64 host, planning fails with a `CapabilityError` naming `architectureEmulation` unless the provider can emulate amd64. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure, so `lando start` refuses before it pulls the image.
+
+`lando app:cache:refresh` checks the provider's offline declaration first. When that declaration has no emulation, refresh asks the provider itself and plans with what it reports. It fails with the same error only when the provider refuses too or Lando can't reach it. `lando app:config:lint` reads only the declaration and reports a `landofile.capability` finding at `services.<name>.type`.

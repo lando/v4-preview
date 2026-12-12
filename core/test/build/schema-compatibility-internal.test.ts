@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { compareArtifactSets } from "../../../scripts/check-schema-compatibility.ts";
-import { parseCompatibilityExceptions } from "../../../scripts/schema-compatibility/exceptions.ts";
+import {
+  liveExceptions,
+  reviewedExceptions,
+} from "../../../scripts/schema-compatibility/exception-liveness.ts";
+import { parseExceptionFile } from "../../../scripts/schema-compatibility/exceptions.ts";
 import { INTERNAL_PERSISTED_STORES } from "../../../scripts/schema-compatibility/internal-stores.ts";
 import { loadBasePersistedStoreVersions } from "../../../scripts/schema-compatibility/store-versions.ts";
 import {
@@ -45,18 +49,21 @@ test.each([false, true])(
   (recorded) => {
     const before = new Map([[surface, artifact(["running", "stopping"], 1)]]);
     const after = new Map([[surface, artifact(["running"], 2)]]);
-    const exceptions = parseCompatibilityExceptions(
-      JSON.stringify([
-        {
-          fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint,
-          changeKind: "enum-narrowed",
-          locations: [{ surface, path: "$.items.status" }],
-          justification: "Version 2 migrates historical stopping entries to running.",
-          persistedState: { store: "scratch-registry", version: 2 },
-        },
-      ]),
-      "fixture",
+    const file = parseExceptionFile(
+      JSON.stringify({
+        justification: "Version 2 migrates historical stopping entries to running.",
+        changes: [
+          {
+            fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint,
+            changeKind: "enum-narrowed",
+            locations: [{ surface, path: "$.items.status" }],
+            persistedState: { store: "scratch-registry", version: 2 },
+          },
+        ],
+      }),
+      "fixture.json",
     );
+    const exceptions = reviewedExceptions(liveExceptions([file], []));
 
     const findings = compareArtifactSets(before, after, { exceptions: recorded ? exceptions : [] });
 

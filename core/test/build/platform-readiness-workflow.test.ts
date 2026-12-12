@@ -218,12 +218,10 @@ describe("platform-readiness workflow", () => {
       const job = jobBlock(workflow, id);
       const install = job.indexOf("bun install --frozen-lockfile");
       const codegen = job.indexOf("bun run codegen");
-      const manifest = job.indexOf("bun run --filter='@lando/core' build:manifest");
       const compile = job.indexOf(`Build ${id} binary`);
       expect(install).toBeGreaterThan(-1);
       expect(codegen).toBeGreaterThan(install);
-      expect(manifest).toBeGreaterThan(codegen);
-      expect(compile).toBeGreaterThan(manifest);
+      expect(compile).toBeGreaterThan(codegen);
     }
   });
 

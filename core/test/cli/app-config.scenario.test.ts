@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   type AppConfigResult,
   AppConfigResultSchema,
@@ -12,22 +12,16 @@ import { LandofileService } from "@lando/core/services";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { ServiceName } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
 import { fixtureProvenance } from "../provenance-support.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const containerNameRemediation = composeServiceDispositions.container_name?.remediation;
 if (containerNameRemediation === undefined) {
   throw new Error("container_name must declare Compose rejection remediation");
-}
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
 }
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
@@ -45,22 +39,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 describe("lando app:config", () => {
   test("returns the discovered Landofile name, recipe, and service list", async () => {
@@ -85,6 +65,7 @@ describe("lando app:config", () => {
       appConfig().pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 
@@ -138,6 +119,7 @@ describe("lando app:config", () => {
           appConfig({ cwd: dir }).pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -193,6 +175,7 @@ describe("lando app:config", () => {
           appConfig().pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -239,6 +222,7 @@ describe("lando app:config", () => {
       appConfig({ subcommand: "get", key: "services.web.type" }).pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 
@@ -278,7 +262,7 @@ describe("lando app:config", () => {
   });
 
   test("event input rejects an undeclared app config verb before app resolution", async () => {
-    const { appConfigSpec } = await import("../../src/cli/command-specs/app/config/index.ts");
+    const { appConfigSpec } = await import("../../src/cli/command-specs/app-config.ts");
     const { validateEventCommandInput } = await import("../../src/cli/event-command-input.ts");
     const error = await Effect.runPromise(
       Effect.flip(

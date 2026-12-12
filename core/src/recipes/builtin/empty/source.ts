@@ -8,5 +8,5 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["starter"],
   config: { runtime: 4 },
-  postInit: [{ type: "message", text: "Edit the generated .lando.yml to declare services for your stack." }],
+  messages: [{ text: "Edit the generated .lando.yml to declare services for your stack." }],
 } as const satisfies RecipeSource;

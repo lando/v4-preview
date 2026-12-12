@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import type { EngineDialect } from "../src/dialect.ts";
 import { realizePodmanComposeKnobs } from "../src/podman/compose-knobs.ts";
 import {
@@ -15,39 +15,25 @@ interface InvalidCall {
   readonly details: Record<string, unknown>;
 }
 
-const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "web",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "/app/.lando.yml", runtime: 4 },
-  extensions: compose === undefined ? {} : { compose },
-});
-
-const rejectInvalid = (message: string, details: Record<string, unknown>): never => {
-  throw new Error(`unexpected onInvalid: ${message} ${JSON.stringify(details)}`);
-};
+const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    type: "web",
+    provider: ProviderId.make("lando"),
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const realize = (compose: Record<string, unknown>, dialect: EngineDialect = "libpod"): KnobRealization =>
-  realizePodmanComposeKnobs(serviceWithCompose(compose), { onInvalid: rejectInvalid, dialect });
+  Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(compose), dialect));
 
 const captureInvalid = (
   compose: Record<string, unknown>,
   dialect: EngineDialect = "libpod",
 ): ReadonlyArray<InvalidCall> => {
-  const calls: InvalidCall[] = [];
-  const onInvalid = (message: string, details: Record<string, unknown>): never => {
-    calls.push({ message, details });
-    throw new Error(message);
-  };
-
-  expect(() => realizePodmanComposeKnobs(serviceWithCompose(compose), { onInvalid, dialect })).toThrow();
-  return calls;
+  const realized = realizePodmanComposeKnobs(serviceWithCompose(compose), dialect);
+  expect(Result.isFailure(realized)).toBe(true);
+  return Result.isFailure(realized)
+    ? [{ message: realized.failure.message, details: realized.failure.details ?? {} }]
+    : [];
 };
 
 /** Issue paths the untyped-extensions guard reports, e.g. "deploy.resources.limits.cpus". */
@@ -81,7 +67,7 @@ describe("podman Compose runtime knob realization", () => {
   }
 
   test("Given a service without Compose extensions, when realized, then every fragment is empty", () => {
-    expect(realizePodmanComposeKnobs(serviceWithCompose(), { onInvalid: rejectInvalid })).toEqual(
+    expect(Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(), "libpod"))).toEqual(
       EMPTY_REALIZATION,
     );
   });

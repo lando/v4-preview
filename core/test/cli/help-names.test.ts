@@ -1,97 +1,70 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Spelling } from "@lando/engine/commands/ownership";
+import { Effect } from "effect";
+import { commandNames } from "../../src/cli/cold-help.ts";
+import { builtInHelpNames } from "../../src/cli/help-dispatch.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
-import { typeableName } from "../../src/cli/help-names.ts";
+describe("commandNames", () => {
+  const spellings: ReadonlyArray<Spelling> = [
+    { token: "app:greet", kind: "canonical" },
+    { token: "hi", kind: "custom" },
+    { token: "greet", kind: "name" },
+  ];
 
-describe("typeableName", () => {
   test.each([
-    {
-      name: "nested tooling keeps its canonical token",
-      input: { canonicalId: "app:db:wait", builtInAliases: [], implicitNamespaceStrip: true },
-      primary: "app:db:wait",
-      extras: [] as const,
-    },
-    {
-      name: "custom alias for nested tooling remains callable",
-      input: {
-        canonicalId: "app:db:wait",
-        builtInAliases: [],
-        implicitNamespaceStrip: true,
-        aliasPolicy: { custom: { wait: "app:db:wait" } },
-      },
-      primary: "wait",
-      extras: ["app:db:wait"],
-    },
-    {
-      name: "implicit start from app:start",
-      input: { canonicalId: "app:start", builtInAliases: ["start"] },
-      primary: "start",
-      extras: ["app:start"],
-    },
-    {
-      name: "custom hi -> app:greet",
-      input: {
-        canonicalId: "app:greet",
-        builtInAliases: ["greet"],
-        aliasPolicy: { custom: { hi: "app:greet" } },
-      },
-      primary: "hi",
-      extras: ["greet", "app:greet"],
-    },
-    {
-      name: "disabled start falls back to app:start",
-      input: {
-        canonicalId: "app:start",
-        builtInAliases: ["start"],
-        aliasPolicy: { disabled: ["start"] },
-      },
-      primary: "app:start",
-      extras: [] as const,
-    },
-    {
-      name: "collision where custom remaps start away from app:start",
-      input: {
-        canonicalId: "app:start",
-        builtInAliases: ["start"],
-        aliasPolicy: { custom: { start: "app:greet" } },
-      },
-      primary: "app:start",
-      extras: [] as const,
-    },
-  ])("selects $name", ({ input, primary, extras }) => {
-    // Given a command id, its built-in aliases, and an optional alias policy
-    // When the display name is resolved
-    const result = typeableName(input);
-
-    // Then the primary token follows custom > implicit > canonical
-    expect(result.primary).toBe(primary);
-    expect(result.extras).toEqual([...extras]);
-  });
-
-  test("returns implicit name when aliasPolicy is undefined", () => {
-    // Given a namespaced id with no policy object
-    const input = { canonicalId: "app:start", builtInAliases: ["start"] };
-
-    // When the display name is resolved
-    const result = typeableName(input);
-
-    // Then aliases stay enabled and the stripped token wins
-    expect(result.primary).toBe("start");
-    expect(result.extras).toEqual(["app:start"]);
-  });
-
-  test("does not advertise a namespace-stripped name that is not registered", () => {
-    const result = typeableName({ canonicalId: "app:greet", builtInAliases: [] });
-    expect(result.primary).toBe("app:greet");
-    expect(result.extras).toEqual([]);
-  });
-
-  test("returns the canonical id when aliases are disabled", () => {
-    const result = typeableName({
-      canonicalId: "app:start",
-      builtInAliases: ["start"],
-      aliasPolicy: { enabled: false },
+    { taskName: true, primary: "hi", extras: ["greet", "app:greet"] },
+    { taskName: false, primary: "hi", extras: ["app:greet"] },
+  ])("orders custom bindings, then the task's name when shown ($taskName), then the id", (row) => {
+    expect(commandNames("app:greet", spellings, { taskName: row.taskName })).toEqual({
+      primary: row.primary,
+      extras: row.extras,
     });
-    expect(result.primary).toBe("app:start");
-    expect(result.extras).toEqual([]);
   });
+
+  test("never prints a flag spelling", () => {
+    const names = commandNames(
+      "meta:version",
+      [
+        { token: "meta:version", kind: "canonical" },
+        { token: "-v", kind: "alias" },
+        { token: "version", kind: "alias" },
+      ],
+      { taskName: false },
+    );
+    expect(names).toEqual({ primary: "version", extras: ["meta:version"] });
+  });
+
+  test("leaves out a canonical id the command does not hold", () => {
+    expect(commandNames("app:greet", [{ token: "hi", kind: "custom" }], { taskName: true })).toEqual({
+      primary: "hi",
+      extras: [],
+    });
+  });
+});
+
+test("help for a built-in that owns a reserved name never evaluates the cwd app", async () => {
+  // Given an app whose TypeScript Landofile records each evaluation and binds a custom alias
+  const root = await mkdtemp(join(tmpdir(), "lando-help-reserved-"));
+  try {
+    const marker = join(root, "evaluated");
+    await writeFile(
+      join(root, ".lando.ts"),
+      `await Bun.write(${JSON.stringify(marker)}, "yes");\nexport default { name: "help-reserved", commandAliases: { custom: { sc: "apps:scratch:start" } } };\n`,
+    );
+    // When
+    const names = await Effect.runPromise(
+      builtInHelpNames("apps:scratch:start", undefined, undefined).pipe(
+        Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: root }),
+      ),
+    );
+    // Then its reserved name names it, and the app was never read
+    expect(names.primary).toBe("scratch");
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

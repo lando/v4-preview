@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type EventService,
   PathsService,
@@ -35,7 +35,7 @@ import { artifactBuildStepsFor } from "./build-key.ts";
 import { BuildOwner } from "./build-owner.ts";
 import type { BuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
-import { type BuildSourceStore, acquireBuildTrees } from "./build-source-store.ts";
+import { type BuildSourceStore, acquireBuildInputs } from "./build-source-store.ts";
 import { openBuildStepOutput } from "./build-step-output.ts";
 import type { BuildTaskProgress } from "./build-task-progress.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
@@ -44,7 +44,7 @@ import { resolveSourceArtifact } from "./source-artifact.ts";
 const timestamp = DateTime.now;
 const encoder = new TextEncoder();
 
-const transcriptPathFor = (userDataRoot: string, plan: AppPlan, step: ArtifactBuildStep) =>
+const transcriptPathFor = (userDataRoot: string, plan: AppPlanBase, step: ArtifactBuildStep) =>
   makeBuildTranscriptPath({
     userDataRoot,
     owner: BuildOwner.fromPlan(plan),
@@ -59,7 +59,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   readonly provider: RuntimeProviderShape;
   readonly refresh: boolean;
   readonly progress: BuildTaskProgress;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly redaction: BuildRedaction;
   readonly service: ServicePlan;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;
@@ -155,6 +155,14 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         redaction,
       });
       yield* progress.startTask(service, transcriptPath);
+      // Flush and record a failure in the advertised transcript before the error propagates. The
+      // failure stays primary when the transcript itself cannot be written.
+      const noteFailure = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.tapError((failure) =>
+            output.end.pipe(Effect.andThen(output.note(`Error: ${failure.message}`)), Effect.ignore),
+          ),
+        );
 
       yield* events.publish({
         _tag: "pre-build",
@@ -165,12 +173,12 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         timestamp: yield* timestamp,
       });
 
-      const contextTrees = builds
-        ? yield* acquireBuildTrees(resolvedService, input.sourceStore, {
+      const inputs = builds
+        ? yield* acquireBuildInputs(resolvedService, input.sourceStore, {
             providerId: provider.id,
             redact: (text) => redaction.redactor.redactString(text),
-          })
-        : [];
+          }).pipe(noteFailure)
+        : { trees: [], files: [] };
       if (builds) yield* recording.dispatch;
       const artifact = yield* runProviderBuild({
         labels: { [BUILT_ARTIFACT_STORE_LABEL]: input.storeKey },
@@ -179,7 +187,8 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         service: resolvedService,
         buildKey: step.buildKey,
         ref,
-        ...(contextTrees.length === 0 ? {} : { contextTrees }),
+        ...(inputs.trees.length === 0 ? {} : { contextTrees: inputs.trees }),
+        ...(inputs.files.length === 0 ? {} : { contextFiles: inputs.files }),
         ...(sourceArtifact === undefined ? {} : { resolvedSource: sourceArtifact }),
         onOutput: (text) =>
           output.write("stdout", encoder.encode(text)).pipe(
@@ -197,11 +206,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
             ),
           ),
       }).pipe(
-        // Flush and record the failure before the error is rebuilt. The build failure stays primary
-        // when the transcript itself cannot be written.
-        Effect.tapError((failure) =>
-          output.end.pipe(Effect.andThen(output.note(`Error: ${failure.message}`)), Effect.ignore),
-        ),
+        noteFailure,
         mapFailures((failure) =>
           artifactBuildFailure(failure, {
             redactor: redaction.redactor,

@@ -3,6 +3,9 @@ import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } fr
 import {
   AbsolutePath,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
@@ -10,6 +13,7 @@ import {
   ServiceName,
   type ServicePlan,
   type ServiceRunObservation,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
@@ -19,7 +23,7 @@ import type {
   UrlScannerShape,
 } from "@lando/sdk/services";
 import { RouterService, UrlScanner } from "@lando/sdk/services";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit } from "effect";
 
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -29,7 +33,7 @@ import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const redis: ServicePlan = {
+const redis: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
@@ -43,15 +47,15 @@ const redis: ServicePlan = {
       publication: {},
     },
   ],
-};
+});
 
-const worker: ServicePlan = {
+const worker: ServicePlan = makeServicePlanFixture({
   ...redis,
   name: ServiceName.make("worker"),
   type: "worker",
   command: ["node", "worker.js"],
   endpoints: [],
-};
+});
 
 const route = {
   hostname: "web.test",
@@ -61,29 +65,35 @@ const route = {
   backend: { service: web.name, port: 3000, protocol: "http" as const },
 };
 
-const twoServicePlan = (): AppPlan => ({
-  ...plan,
-  routes: [route],
-  services: {
-    [web.name]: { ...web, routes: [{ index: 0 }] },
-    [redis.name]: redis,
-  },
-});
+const twoServicePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    routes: [route],
+    services: { [web.name]: makeServicePlanFixture({ ...web, routes: [{ index: 0 }] }), [redis.name]: redis },
+    primaryService: plan.primaryService,
+  });
 
-const api: ServicePlan = {
+const api: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("api"),
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
   ],
-};
-
-const twoHttpPlan = (): AppPlan => ({ ...plan, services: { [web.name]: web, [api.name]: api } });
-
-const threeServicePlan = (): AppPlan => ({
-  ...plan,
-  services: { [web.name]: web, [redis.name]: redis, [worker.name]: worker },
 });
+
+const twoHttpPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: web, [api.name]: api },
+    primaryService: plan.primaryService,
+  });
+
+const threeServicePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: web, [redis.name]: redis, [worker.name]: worker },
+    primaryService: plan.primaryService,
+  });
 
 const runtimeFor = (
   plannedApp: AppPlan,
@@ -116,13 +126,13 @@ const runSelected = (
     readonly services?: ReadonlyArray<ServiceName>;
     readonly signal?: AbortSignal;
     readonly afterApply?: (applied: AppPlan, runtimes: Map<string, ServiceRuntimeInfo>) => void;
-    readonly buildResult?: (selected: AppPlan) => AppPlan;
+    readonly buildResult?: <P extends AppPlanBase>(selected: P) => P;
     readonly containerChanges?: (applied: AppPlan) => Readonly<Record<string, ServiceContainerChange>>;
   } = {},
 ) => {
   const applyCalls: Array<{ readonly plan: AppPlan; readonly options: ApplyOptions }> = [];
-  const buildCalls: Array<{ readonly plan: AppPlan; readonly refresh?: boolean }> = [];
-  const appBuildCalls: Array<{ readonly plan: AppPlan; readonly force: boolean | undefined }> = [];
+  const buildCalls: Array<{ readonly plan: AppPlanBase; readonly refresh?: boolean }> = [];
+  const appBuildCalls: Array<{ readonly plan: AppPlanBase; readonly force: boolean | undefined }> = [];
   const stopCalls: ServiceName[] = [];
   const calls: string[] = [];
   const applyRoutes: string[] = [];
@@ -375,8 +385,9 @@ describe("selected service restart", () => {
     };
     const plannedApp = withAcceleratedBind(twoServicePlan(), redis.name, mount);
     const previous = withAcceleratedBind(twoServicePlan(), redis.name, mount);
-    const applied: AppPlan = {
-      ...previous,
+    const recordedPrevious = appliedPlanRecord(previous);
+    const applied: AppliedAppPlan = {
+      ...recordedPrevious,
       fileSync: previous.fileSync.map((entry) => ({ ...entry, engineId: "other-engine" })),
     };
     const selected = runSelected(plannedApp, {
@@ -508,15 +519,49 @@ describe("selected service restart", () => {
     expect(selected.applyCalls).toEqual([]);
   });
 
+  test("refuses a parked dependency outside the selection before stopping anything", async () => {
+    // Given worker requires redis, which runs parked outside the selection.
+    const plannedApp: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: {
+        [redis.name]: redis,
+        [worker.name]: makeServicePlanFixture({
+          ...worker,
+          dependsOn: [{ service: redis.name, condition: "service_started", required: true }],
+        }),
+      },
+      primaryService: plan.primaryService,
+    });
+    const selected = runSelected(plannedApp, { services: [worker.name] });
+    selected.runtimes.set(
+      String(redis.name),
+      runtimeFor(plannedApp, redis.name, { status: "running", parked: true }),
+    );
+    // When only worker relaunches.
+    const error = await Effect.runPromise(Effect.flip(selected.operation));
+    // Then it refuses as the provider's dependency gate would, and worker keeps running.
+    expect(error).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "worker",
+      remediation:
+        "Run `lando start -s redis` to start dependency redis, or `lando start` to start the whole app, then retry.",
+      details: { dependencyStopped: { service: "redis", parked: true } },
+    });
+    expect(selected.stopCalls).toEqual([]);
+    expect(selected.applyCalls).toEqual([]);
+    expect(byTag(selected.harness.events, "pre-service-stop")).toEqual([]);
+  });
+
   test.each(["restart", "rebuild"] as const)(
     "publishes the composed route table after apply and records it on a selected %s",
     async (operation) => {
       // Given an applied record with web on web.test and a desired plan that moved web to web-new.test.
       const previous = twoServicePlan();
-      const plannedApp: AppPlan = {
-        ...twoServicePlan(),
+      const plannedApp = makeAppPlanFixture({
+        ...previous,
         routes: [{ ...route, hostname: "web-new.test" }],
-      };
+        primaryService: previous.primaryService,
+      });
       // When only redis is selected, web's unapplied route edit must not publish.
       const selected = runSelected(plannedApp, {
         operation,
@@ -541,10 +586,11 @@ describe("selected service restart", () => {
   test("publishes a selected service's changed route instead of its applied one", async () => {
     // Given an applied record with web on web.test and a desired plan that moved it.
     const previous = twoServicePlan();
-    const plannedApp: AppPlan = {
-      ...twoServicePlan(),
+    const plannedApp = makeAppPlanFixture({
+      ...previous,
       routes: [{ ...route, hostname: "web-new.test" }],
-    };
+      primaryService: previous.primaryService,
+    });
     // When web itself is selected.
     const selected = runSelected(plannedApp, {
       services: [web.name],
@@ -823,6 +869,75 @@ describe("selected service restart", () => {
       );
     },
   );
+});
+
+describe.each(["restart", "rebuild"] as const)("selected %s of a service with build.prepare", (operation) => {
+  test("settles its paused file-sync session before the job can run, and flushes after", async () => {
+    // Given an accelerated web whose build.prepare job writes through its sync volume, and a paused session.
+    const accelerated = withAcceleratedBind(plan, web.name, {
+      type: "bind",
+      source: plan.root,
+      target: PortablePath.make("/app"),
+      readOnly: false,
+      realization: "accelerated",
+      mountKey: "app-mount",
+      excludes: [],
+    });
+    const stamped = accelerated.services[web.name];
+    if (stamped === undefined) throw new Error("Expected web");
+    const plannedApp: AppPlan = makeAppPlanFixture({
+      ...accelerated,
+      services: {
+        [web.name]: makeServicePlanFixture({
+          ...stamped,
+          extensions: {
+            ...stamped.extensions,
+            [BUILD_PREPARE_EXTENSION_KEY]: { job: "web-prepare", digest: "d".repeat(64) },
+          },
+        }),
+      },
+      primaryService: accelerated.primaryService,
+    });
+    const order: string[] = [];
+    let status: FileSyncSessionInfo["status"] = "paused";
+    const selected = runSelected(plannedApp, {
+      operation,
+      services: [web.name],
+      appliedFileSyncState: "accelerated",
+      onStop: () => void order.push("stop"),
+      onApply: () => void order.push("apply"),
+      fileSync: {
+        ...TestFileSyncEngine,
+        id: "mutagen",
+        isAvailable: Effect.succeed(true),
+        listSessions: () =>
+          Effect.sync(() =>
+            plannedApp.fileSync.map(({ session }) => ({
+              ref: FileSyncSessionRef.make("sess-web"),
+              app: session.app,
+              service: session.service,
+              mountKey: session.mountKey,
+              spec: session,
+              status,
+              lastUpdatedAt: DateTime.makeUnsafe("2026-05-28T00:00:00Z"),
+            })),
+          ),
+        createSession: () => Effect.die("Selected relaunch must preserve existing sessions"),
+        resumeSession: () =>
+          Effect.sync(() => {
+            status = "running";
+            order.push("resume");
+          }),
+        flushSession: () => Effect.sync(() => void order.push("flush")),
+      },
+    });
+
+    // When
+    await Effect.runPromise(selected.operation);
+
+    // Then the session is running and settled before web stops and the job's apply, and flushed after.
+    expect(order).toEqual(["resume", "flush", "stop", "apply", "flush"]);
+  });
 });
 
 /** A scanner that answers every URL it is given with one verdict and records what it probed. */

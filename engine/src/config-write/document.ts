@@ -1,38 +1,107 @@
+import { dirname } from "node:path";
+import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import { parseLandofile } from "@lando/sdk/landofile";
+import {
+  type CommandWarning,
+  type ValidationIssue,
+  type ValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
+import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
+import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
+import { blockingIssues } from "./write-issues";
 
-export interface ConfigDocument<
+export interface DocumentSyntax<E, R> {
+  readonly policy: YamlReadPolicy;
+  readonly parse: (text: string) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, E, R>;
+}
+
+export const configYamlSyntax = { policy: PLAIN_YAML_POLICY, parse: parseMinimalYaml };
+export const landofileSyntax = (file: string, cwd = dirname(file)) => ({
+  policy: LANDOFILE_YAML_POLICY,
+  parse: (content: string) => parseLandofile({ file, cwd, content }),
+});
+
+type Validation<D, E, R> =
+  | { readonly validateText: (text: string) => D | Effect.Effect<D, E, R> }
+  | {
+      readonly validateText?: undefined;
+      readonly decode: (tree: unknown) => D | Effect.Effect<D, E, R>;
+      /** Compare pre-existing issues without reporting other sources' warnings. */
+      readonly decodeBaseline?: (tree: unknown) => D | Effect.Effect<D, E, R>;
+    };
+
+export type ConfigDocument<
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
   ERead,
   EWrite,
   EAfter = never,
   R = never,
   EParse = never,
-> {
+> = Validation<D, EAfter | EParse, R> & {
   readonly file: string;
   /** Persisted text, never the seeded editor buffer. An absent file reads as empty text. */
   readonly readText: Effect.Effect<string, ERead, R>;
-  readonly parse: (
-    text: string,
-  ) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, EParse, R>;
-  readonly editCommand: string;
-  readonly decode: (next: unknown) => D | Effect.Effect<D, EAfter, R>;
-  /** Decodes the unchanged file for comparison; must not record warnings. Defaults to `decode`. */
-  readonly decodeBaseline?: ((current: unknown) => D | Effect.Effect<D, EAfter, R>) | undefined;
-  /** Validates exact editor bytes when tree decoding alone cannot preserve document semantics. */
-  readonly validateText?: ((text: string) => D | Effect.Effect<D, EAfter | EParse, R>) | undefined;
+  readonly syntax: DocumentSyntax<EParse, R>;
+  /** The command namespace for this document, such as `lando app:config`; refusals name its verbs. */
+  readonly configCommand: string;
   readonly afterDecode?: (decoded: D) => EAfter | undefined;
   /** Schema that describes this document's keys; set failures name what the written key takes. */
   readonly schema?: ConfigSchemaName | undefined;
   readonly writeText: (file: string, text: string) => Effect.Effect<void, EWrite, R>;
-}
+};
 
 export const resolveDocumentEffect = <A, E, R>(value: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.isEffect(value) ? value : Effect.succeed(value);
+
+type Revision = { readonly text: string; readonly tree: unknown };
+
+const validateRevision = <D, E, R>(
+  validation: Validation<D, E, R>,
+  revision: Revision,
+  role: "candidate" | "baseline",
+) =>
+  Effect.suspend(() => {
+    if (validation.validateText) return resolveDocumentEffect(validation.validateText(revision.text));
+    const decode = role === "baseline" ? (validation.decodeBaseline ?? validation.decode) : validation.decode;
+    return resolveDocumentEffect(decode(revision.tree));
+  });
+
+export const validateWrite = Effect.fnUntraced(function* <
+  D extends Result.Result<unknown, readonly ValidationIssue[]>,
+  E,
+  R,
+>(
+  document: Validation<D, E, R>,
+  change: {
+    readonly original: Revision;
+    readonly candidate: Revision;
+    readonly paths: readonly ValidationIssuePath[];
+  },
+  baseline?: readonly ValidationIssue[],
+) {
+  const evaluated = yield* captureCommandWarnings(validateRevision(document, change.candidate, "candidate"));
+  const decoded = evaluated.value;
+  const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
+  let existing = baseline;
+  if (Result.isFailure(decoded) && existing === undefined) {
+    const { value } = yield* captureCommandWarnings(validateRevision(document, change.original, "baseline"));
+    existing = Result.isFailure(value) ? value.failure : [];
+  }
+  return {
+    decoded,
+    remainingIssues,
+    baseline: existing,
+    blocking: blockingIssues(remainingIssues, existing ?? [], change.paths),
+    warnings: evaluated.warnings,
+    omitted: evaluated.omitted,
+  };
+});
 
 export const persistMutation = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,

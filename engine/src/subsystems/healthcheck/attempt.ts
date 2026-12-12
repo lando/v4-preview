@@ -1,7 +1,12 @@
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HealthcheckError, HealthcheckTargetUnsupportedError, ServiceExecError } from "@lando/sdk/errors";
-import { type AppPlan, type HealthcheckPlan, type ServiceName, probeTargetError } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type HealthcheckPlan,
+  type ServiceName,
+  probeTargetError,
+} from "@lando/sdk/schema";
 import {
   type ProcessResult,
   ProcessRunner,
@@ -9,7 +14,7 @@ import {
   type RuntimeProviderShape,
   ShellRunner,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { scratchProjectRoot } from "../../scratch-app/identity.ts";
 import { bunShellDialectIssues, describeBunShellIssue } from "../../services/bun-shell-dialect.ts";
 
@@ -47,7 +52,7 @@ export const validateProbeTarget = (probe: HealthcheckPlan, service: ServiceName
 };
 
 export const validateHealthcheckExecution = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   runners: HostProbeRunners,
 ) {
   for (const service of Object.values(plan.services)) {
@@ -68,9 +73,9 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
 
 export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
   readonly probe: HealthcheckPlan;
-  readonly app: AppPlan["id"];
+  readonly app: AppPlanBase["id"];
   readonly service: ServiceName;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
   readonly exec: RuntimeProviderShape["exec"];
   readonly runners?: HostProbeRunners;
   readonly signal?: AbortSignal;
@@ -134,16 +139,17 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
       ),
     };
   }
-  const compiled = yield* Effect.try({
-    try: () => compileServiceProbe(probe, input.plan, input.plan?.services[service]),
-    catch: (cause) =>
-      new HealthcheckError({
-        service: String(service),
-        message: "The service probe could not be compiled.",
-        remediation:
-          cause instanceof Error ? cause.message : "Review the service probe and application plan.",
-      }),
-  });
+  const compiled = yield* Effect.fromResult(
+    Result.mapError(
+      compileServiceProbe(probe, input.plan, input.plan?.services[service]),
+      (issue) =>
+        new HealthcheckError({
+          service: String(service),
+          message: "The service probe could not be compiled.",
+          remediation: issue.message,
+        }),
+    ),
+  );
   if (compiled === undefined) return yield* Effect.fail(unsupportedHealthcheckTarget(service, probe));
   return {
     rendered: probe.kind === "http" ? "HTTP probe" : compiled.join(" "),

@@ -36,11 +36,12 @@ type AppStepReceipt = { readonly durationMs: number } & (
 
 export const makeAppBuildReceipts = (input: AppBuildInput) => {
   const bucket = openAppBuildResults(input.stateStore, BuildOwner.fromPlan(input.plan));
+  /** Records the step's result; `false` when a failed step's result could not be recorded and only warned. */
   const record = Effect.fnUntraced(function* (
     appStep: AppStep,
     attempt: AppBuildAttempt,
     receipt: AppStepReceipt,
-  ): Effect.fn.Return<void, BuildAppError> {
+  ): Effect.fn.Return<boolean, BuildAppError> {
     const { step } = appStep;
     const exitCode = receipt.outcome === "complete" ? receipt.exitCode : receipt.failure?.exitCode;
     const wrapStorageFailure = (cause: StateStoreError) =>
@@ -96,16 +97,16 @@ export const makeAppBuildReceipts = (input: AppBuildInput) => {
     );
     switch (receipt.outcome) {
       case "complete":
-        return yield* persist;
+        yield* persist;
+        return true;
       case "fail":
         return yield* persist.pipe(
-          Effect.catchCause((cause): Effect.Effect<void, BuildAppError> => {
+          Effect.as(true),
+          Effect.catchCause((cause): Effect.Effect<boolean, BuildAppError> => {
             if (!cause.reasons.every(Cause.isFailReason)) return Effect.failCause(cause);
-            return Effect.gen(function* () {
-              yield* publishCommandWarnings([appBuildResultWarning(input, appStep, cause)], {
-                events: input.events,
-              });
-            });
+            return publishCommandWarnings([appBuildResultWarning(input, appStep, cause)], {
+              events: input.events,
+            }).pipe(Effect.as(false));
           }),
           Effect.catchCause((cause) => {
             // An already-failed body is merged by onExit; only a returned command failure needs a primary here.

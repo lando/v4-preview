@@ -1,25 +1,29 @@
 import { describe, expect, test } from "bun:test";
 
-import { MinimalYamlError, parseMinimalYaml, parseScalar } from "../src/yaml-min.ts";
+import { MinimalYamlError, parseMinimalYaml } from "../src/yaml-min.ts";
 
-describe("parseScalar", () => {
+describe("config flow values", () => {
   test("parses an inline flow array into a real array", () => {
-    expect(parseScalar("[1,2]")).toEqual([1, 2]);
+    expect(parseMinimalYaml("items: [1,2]")).toEqual({ items: [1, 2] });
   });
 
-  test("parses an inline flow object into a real object", () => {
-    expect(parseScalar('{"a":1}')).toEqual({ a: 1 });
-  });
-
-  test("locates both keys when reading a standalone multiline JSON scalar", () => {
-    expect(() => parseScalar('{"a":1,\n "a":2}', { line: 4, column: 6 })).toThrow(
-      expect.objectContaining({ first: { line: 4, column: 7 }, repeated: { line: 5, column: 2 } }),
+  test("rejects a populated flow mapping without exposing its contents", () => {
+    const parse = () => parseMinimalYaml('meta: {"a":"private-value"}');
+    expect(parse).toThrow(
+      expect.objectContaining({
+        message: expect.not.stringContaining("private-value"),
+        column: 7,
+        remediation: expect.stringContaining("block mapping"),
+      }),
+    );
+    expect(parse).toThrow(
+      expect.objectContaining({ remediation: expect.not.stringContaining("private-value") }),
     );
   });
 
-  test("still rejects a flow-looking value that is not valid JSON", () => {
-    expect(() => parseScalar("[this is not valid yaml subset")).toThrow(
-      expect.objectContaining({ constructor: MinimalYamlError, line: undefined, column: undefined }),
+  test("rejects an unterminated sequence", () => {
+    expect(() => parseMinimalYaml("items: [this is not valid yaml subset")).toThrow(
+      expect.objectContaining({ constructor: MinimalYamlError, line: 1, column: 8 }),
     );
   });
 });
@@ -50,17 +54,15 @@ describe("parseMinimalYaml", () => {
 
   test.each([
     ['# settings\r\n\r\na:\r\n  role: secret-first\r\n  "role": secret-last', "role", [4, 3], [5, 3]],
-    ["steps:\n  -   cmd: secret-first\n    cmd: secret-last", "cmd", [2, 7], [3, 5]],
+    ["steps:\n  -   cmd: secret-first\n      cmd: secret-last", "cmd", [2, 7], [3, 7]],
     [
-      'userDataRoot: /chosen\nhostEvents:\n  before-start:\n    -   cmd: {"value":"secret-first # literal"} # comment\n        cmd: secret-last',
+      'userDataRoot: /chosen\nhostEvents:\n  before-start:\n    -   cmd: "secret-first # literal" # comment\n        cmd: secret-last',
       "cmd",
       [4, 9],
       [5, 9],
     ],
     ["steps:\n  - cmd: ok\n    x: secret-first\n    x: secret-last", "x", [3, 5], [4, 5]],
-    ['steps:\n  -   cmd:   [{"x":1,"\\u0078":2}]', "x", [2, 16], [2, 22]],
-    ['steps:\n  -   [{"x":1,"x":2}]', "x", [2, 9], [2, 15]],
-    ['meta:  {"a":{"x":1,"x":2}}', "x", [1, 14], [1, 20]],
+    ['steps:\n  -   cmd:\n        x: 1\n        "\\u0078": 2', "x", [3, 9], [4, 9]],
   ] as const)("rejects repeated explicit keys in %s", (yaml, key, first, repeated) => {
     expect(() => parseMinimalYaml(yaml)).toThrow(
       expect.objectContaining({
@@ -86,9 +88,32 @@ describe("parseMinimalYaml", () => {
     );
   });
 
-  test("scopes key identity to one mapping and ignores punctuation inside JSON strings", () => {
+  test("rejects a continuation aligned to the marker rather than its padded first field", () => {
+    expect(() => parseMinimalYaml("steps:\n  -   cmd: echo hi\n    shell: bash")).toThrow(
+      "Malformed YAML indentation at line 3, column 5",
+    );
+  });
+
+  test("reads a nested list-entry field with a next-line flow list", () => {
     expect(
-      parseMinimalYaml('a:\n  role: A\nb:\n  role: B\nitems: [{"role":"{\\"x\\":1}"},{"role":"B"}]'),
+      parseMinimalYaml('steps:\n  -   options:\n        flags:\n          ["a","b"]\n      name: first'),
+    ).toEqual({
+      steps: [{ options: { flags: ["a", "b"] }, name: "first" }],
+    });
+  });
+
+  test("limits input bytes before parsing and includes flow collections in the depth limit", () => {
+    expect(() => parseMinimalYaml(`#${"é".repeat(524288)}`)).toThrow(
+      "config.yml exceeds the maximum input size: 1048577 bytes > 1048576 bytes",
+    );
+    expect(() => parseMinimalYaml(`x: ${"[".repeat(64)}${"]".repeat(64)}`)).toThrow(
+      "config.yml nesting depth exceeds the maximum depth of 64 at line 1, column 67",
+    );
+  });
+
+  test("scopes key identity to one mapping and ignores punctuation inside strings", () => {
+    expect(
+      parseMinimalYaml('a:\n  role: A\nb:\n  role: B\nitems:\n  - role: "{\\"x\\":1}"\n  - role: B'),
     ).toEqual({
       a: { role: "A" },
       b: { role: "B" },
@@ -115,8 +140,8 @@ describe("parseMinimalYaml", () => {
     expect(parseMinimalYaml('plugins: ["foo","bar"]')).toEqual({ plugins: ["foo", "bar"] });
   });
 
-  test("round-trips a config value written as an inline flow object", () => {
-    expect(parseMinimalYaml('meta: {"a":1}')).toEqual({ meta: { a: 1 } });
+  test("reads an empty flow mapping", () => {
+    expect(parseMinimalYaml("meta: {}")).toEqual({ meta: {} });
   });
 
   test("keeps a hash that sits inside a double-quoted command", () => {
@@ -125,7 +150,7 @@ describe("parseMinimalYaml", () => {
 
   test("preserves quoted hashes in flow values before a trailing comment", () => {
     // Given
-    const yaml = 'appEnv: {"MESSAGE":"ready # now"} # comment\nplugins: ["a # b"] # comment';
+    const yaml = 'appEnv:\n  MESSAGE: "ready # now" # comment\nplugins: ["a # b"] # comment';
     // When
     const config = parseMinimalYaml(yaml);
     // Then
@@ -152,17 +177,22 @@ describe("parseMinimalYaml", () => {
     expect(parseMinimalYaml("cmd: x#y")).toEqual({ cmd: "x#y" });
   });
 
+  test.each(["\u00a0", "\u3000"])("keeps a hash after non-YAML whitespace %j", (separator) => {
+    const value = `word${separator}#42`;
+    expect(parseMinimalYaml(`cmd: ${value} # comment`)).toEqual({ cmd: value });
+  });
+
   test("keeps a URL fragment and strips the trailing comment", () => {
     expect(parseMinimalYaml("url: http://h/#frag # c")).toEqual({ url: "http://h/#frag" });
   });
 
   test("unescapes backslash quotes inside a double-quoted value", () => {
-    expect(parseScalar('"echo \\"hi\\""')).toBe('echo "hi"');
+    expect(parseMinimalYaml('cmd: "echo \\"hi\\""')).toEqual({ cmd: 'echo "hi"' });
     expect(parseMinimalYaml('cmd: "foo \\"bar\\" # inside" # c')).toEqual({ cmd: 'foo "bar" # inside' });
   });
 
   test("unescapes doubled apostrophes inside a single-quoted value", () => {
-    expect(parseScalar("'Bob''s laptop'")).toBe("Bob's laptop");
+    expect(parseMinimalYaml("name: 'Bob''s laptop'")).toEqual({ name: "Bob's laptop" });
   });
 
   test("rejects an unterminated quoted value", () => {
@@ -170,11 +200,19 @@ describe("parseMinimalYaml", () => {
   });
 });
 
-test.each(["|", ">", "|2", ">-2"])("rejects block scalar header %s before reading its body", (header) => {
-  expect(() => parseMinimalYaml(`notes: ${header}\n  userDataRoot: /fake`)).toThrow(
-    expect.objectContaining({ message: "Block scalars are not supported in config.yml at line 1, column 8" }),
-  );
-});
+test.each(["|2", ">-2"])(
+  "rejects block scalar indentation indicator %s before reading its body",
+  (header) => {
+    expect(() => parseMinimalYaml(`notes: ${header}\n  userDataRoot: /fake`)).toThrow(
+      expect.objectContaining({
+        constructor: MinimalYamlError,
+        line: 1,
+        column: 8,
+        remediation: expect.stringContaining("indentation digit"),
+      }),
+    );
+  },
+);
 
 test("decodes YAML escapes in quoted keys and values", () => {
   expect(

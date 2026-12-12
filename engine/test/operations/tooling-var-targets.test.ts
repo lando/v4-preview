@@ -5,12 +5,16 @@ import {
   AppId,
   type CurrentExecutableAppPlan,
   PortablePath,
-  ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
 import { type CommandSpec, type ExecTarget, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 import { makeDynamicToolingVarResolver } from "../../src/operations/tooling-dynamic-vars.ts";
 import { admitToolingTask } from "../../src/operations/tooling-input-admission.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
@@ -20,30 +24,16 @@ import { testEnvironmentResolverLayer } from "../environment-values.ts";
 test.each([":host", "worker"])(
   "explicit container var resets placement from %s in a subdirectory",
   async (service) => {
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"),
-      source: "test",
-      runtime: 4 as const,
-    };
-    const plan: CurrentExecutableAppPlan = {
-      valueModel: 1,
+    const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("targets"),
       name: "targets",
       slug: "targets",
       root: AbsolutePath.make("/project"),
-      provider: ProviderId.make("test"),
-      routes: [],
-      fileSync: [],
-      stores: [],
-      extensions: {},
-      metadata,
       primaryService: ServiceName.make("worker"),
       services: {
-        [ServiceName.make("worker")]: {
+        [ServiceName.make("worker")]: makeServicePlanFixture({
           name: ServiceName.make("worker"),
           type: "node",
-          provider: ProviderId.make("test"),
-          environment: {},
           mounts: [
             {
               type: "bind",
@@ -54,15 +44,9 @@ test.each([":host", "worker"])(
               realization: "passthrough",
             },
           ],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata,
-        },
+        }),
       },
-    };
+    });
     const calls: { readonly target: ExecTarget; readonly spec: CommandSpec }[] = [];
     const provider = {
       ...TestRuntimeProvider,
@@ -82,7 +66,6 @@ test.each([":host", "worker"])(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([plan.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

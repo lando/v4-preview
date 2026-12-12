@@ -44,8 +44,24 @@ export const CONFIG_LINT_RULES = {
     stages: ["script"],
     severities: ["error"],
     summary:
-      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, and duplicate canonical ids.",
+      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, duplicate canonical ids, and script names Lando keeps, which fail the app's command index.",
     examplePaths: [".lando/scripts/deploy.bun.sh", ".lando/scripts/deploy.bun.sh:flags.verbose"],
+    reasons: [
+      {
+        id: "built-in-command-id",
+        summary: "A built-in command owns the script's `app:<name>` id. Only renaming the script fixes it.",
+      },
+      {
+        id: "built-in-alias",
+        summary:
+          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.disabled`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The script's name is `help` or a flag spelling, which Lando reads itself. Only renaming fixes it.",
+      },
+    ],
   },
   "script.host-shell": {
     stages: ["script"],
@@ -67,20 +83,43 @@ export const CONFIG_LINT_RULES = {
         id: "environment.reserved-name",
         summary: "An environment map key or assignment name is `__proto__`.",
       },
+      {
+        id: "environment.equals-in-name",
+        summary:
+          "An environment map key contains `=`, which the container would read as the end of the name.",
+      },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
-      {
-        id: "build.mixed-families",
-        summary: "The build object combines Compose image-build and Lando build-script keys.",
-      },
       {
         id: "build.dockerfile-conflict",
         summary: "The build object sets both `dockerfile` and `dockerfile_inline`.",
       },
       { id: "build.empty", summary: "The build object has no keys." },
       {
+        id: "build.git-locator",
+        summary:
+          "A build.artifact git source is not a URL scheme host Git fetches, an scp-style host:path, or an absolute path, or it has surrounding spaces, hidden characters, a query, or a fragment.",
+      },
+      {
+        id: "build.git-credentials",
+        summary: "A build.artifact git source carries a user name, password, or token in its locator.",
+      },
+      {
+        id: "build.git-relative-path",
+        summary: "A build.artifact git source names a local repository by a relative path.",
+      },
+      {
         id: "key.renamed",
         summary: "An authored key uses a removed spelling; the suggestion names the canonical key.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings map such as `ini` has a key that is not a directive name of the target file.",
+      },
+      {
+        id: "settings.nested-map",
+        summary:
+          "A settings map such as `ini` nests a map under a key. Directive names are flat: write `date.timezone` as one key.",
       },
     ],
   },
@@ -107,12 +146,50 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
-    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints", "primary"],
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` or `ini` on a type without support, settings a service type cannot render, and endpoint declarations.",
+    examplePaths: [
+      "services.db.environment.PGPORT",
+      "services.web.endpoints",
+      "primary",
+      "services.appserver.ini",
+    ],
     reasons: [
       {
         id: "unknown-primary-service",
         summary: "The app primary names a service the effective app does not define.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings key the service type's file format cannot hold as a directive name.",
+      },
+      {
+        id: "settings.value",
+        summary:
+          "A settings value the directive cannot take, such as an `error_reporting` string that is not a constant expression, or an empty list.",
+      },
+      {
+        id: "settings.unrepresentable",
+        summary:
+          "A settings value or key the file format cannot write literally, such as text with a control character, or PHP text with both a single quote and `${`.",
+      },
+      {
+        id: "settings.not-repeatable",
+        summary:
+          "A list for a directive that takes one value; for PHP only `extension` and `zend_extension` repeat.",
+      },
+      {
+        id: "settings.managed-key",
+        summary:
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+      },
+      {
+        id: "settings.reserved-mount",
+        summary: "An authored mount would replace or hide the file Lando writes the service's settings to.",
+      },
+      {
+        id: "settings.unproven-runtime",
+        summary:
+          "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
       },
     ],
   },
@@ -220,8 +297,20 @@ export const CONFIG_LINT_RULES = {
   "landofile.healthcheck": {
     stages: ["resolve", "planning"],
     severities: ["error"],
-    summary: "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command.",
-    examplePaths: ["services.web.healthcheck.url", "services.web.healthcheck.port"],
+    summary:
+      "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command, or a duration a container engine cannot take.",
+    examplePaths: [
+      "services.web.healthcheck.url",
+      "services.web.healthcheck.port",
+      "services.web.healthcheck.interval",
+    ],
+    reasons: [
+      {
+        id: "duration-out-of-range",
+        summary:
+          "A native `interval`, `timeout`, `start_period`, or `start_interval` (or its `...Seconds` spelling) is positive but under 1 ms, or past the nanosecond range a container engine accepts. 0 is allowed.",
+      },
+    ],
   },
   "landofile.readiness": {
     stages: ["resolve", "planning"],
@@ -231,27 +320,69 @@ export const CONFIG_LINT_RULES = {
   },
   "landofile.event": {
     stages: ["resolve", "planning"],
-    severities: ["error"],
+    severities: ["error", "warning"],
     summary:
-      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task.",
-    examplePaths: ["events.pre-buidl"],
+      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down.",
+    examplePaths: ["events.pre-buidl", "events.pre-start[0]"],
+    reasons: [
+      {
+        id: "container-step-unavailable",
+        summary:
+          'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. In `pre-start` or `post-stop`, set `ephemeral: true` to run it in a one-off container of the service. Otherwise move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',
+      },
+    ],
   },
   "landofile.tooling": {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, or a `scratch:*` name, which belong to scratch apps, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that a built-in command shadows is a warning naming that command: one whose `app:<name>` id a built-in owns, or whose bare name an active built-in top-level alias takes. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
         id: "built-in-command-id",
         summary:
-          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no `commandAliases` setting reaches the task.",
+          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no spelling or `commandAliases` setting reaches the task.",
       },
       {
         id: "built-in-alias",
         summary:
           "An active built-in top-level alias takes the task's bare name; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "built-in-command-name",
+        summary:
+          "The task's bare name is a built-in command id, such as `apps:list`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The task's bare name is `help` or a flag spelling, which Lando reads itself; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "namespace-head",
+        summary:
+          "The task's bare name is a Lando command namespace or help topic, such as `global` or `sources`, or starts with `app:`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "plugin-command-id",
+        summary:
+          "An installed plugin's command id equals the task's bare name, such as `db:export`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "custom-alias",
+        summary:
+          "The app's `commandAliases.custom` binds the task's bare name to another command; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-alias",
+        summary:
+          "A `commandAliases.custom` key or `commandAliases.disabled` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+      },
+      {
+        id: "fixed-alias",
+        summary:
+          "A `commandAliases.custom` key or `commandAliases.disabled` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
       },
     ],
   },

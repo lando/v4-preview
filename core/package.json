@@ -10,7 +10,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "bin": {
     "lando": "./bin/lando.ts"
@@ -120,14 +120,13 @@
     "@lando/sql": "workspace:*"
   },
   "scripts": {
-    "build": "bun run build:manifest && bun run build:compile",
+    "build": "bun run build:compile",
     "build:bin": "bun build ./bin/lando.ts --outdir ./dist --target bun",
     "build:container-helper": "bun run ../scripts/build-container-helper.ts",
-    "build:manifest": "bun run ../scripts/build-command-registry-manifest.ts",
-    "build:compile": "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external && bun run ../scripts/sanitize-compiled-binary.ts ./dist/lando",
+    "build:compile": "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./core/test",
     "typecheck": "tsc -b",
-    "prepack": "bun run build:manifest && bun run ../scripts/check-compiled-binary-notices.ts --core-dist"
+    "prepack": "bun run ../scripts/check-compiled-binary-notices.ts --core-dist"
   }
 }

@@ -1,5 +1,5 @@
 import { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, InfoAppliedStateIssue } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, InfoAppliedStateIssue } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 
@@ -20,14 +20,21 @@ export const isSameInfoAppliedStateFailure = (
       hasStatePath(failure.details) &&
       failure.details.path === issue.path;
 
-export const observeInfoAppliedState = Effect.fnUntraced(function* (plan: AppPlan, kind: AppRef["kind"]) {
+export const observeInfoAppliedState = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  kind: AppRef["kind"],
+  resolvedApplied?: AppPlanBase | null,
+) {
   const registry = yield* RuntimeProviderRegistry;
   const root = plan.identity?.appRoot ?? plan.root;
   const strict = yield* Effect.result(
     registry.readAppliedPlanStrict({ id: plan.id, provider: plan.provider }),
   );
   if (Result.isSuccess(strict)) {
-    const observed = yield* registry.resolveAppliedPlan(root, { kind, id: plan.id }, "exact");
+    const observed =
+      resolvedApplied === undefined
+        ? yield* registry.resolveAppliedPlan(root, { kind, id: plan.id }, "exact")
+        : (resolvedApplied ?? undefined);
     const applied = strict.success ?? observed;
     return {
       applied: (applied?.identity?.appRoot ?? applied?.root) === root ? applied : undefined,

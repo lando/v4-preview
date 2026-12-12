@@ -28,7 +28,7 @@ authors no `appMount` entries for it.
 
 ## Generated services
 
-- `appserver`: `php:<8.1-8.6>`, `framework: laravel`, app-relative webroot `public`.
+- `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
 - `database`: `mariadb:11.4` or `postgres:16` (prompt: `database`).
 - With `database=sqlite`, no database service is generated. `appserver` declares
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer

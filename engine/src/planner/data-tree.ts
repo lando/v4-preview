@@ -9,8 +9,7 @@
  * and gives it to the planned user, and the runtime carries that onto the
  * volume the first time it is created.
  *
- * The step is only emitted when the planned user is not already an owner the
- * image seeds, so a default or root plan gains no build step and no rebuild.
+ * Shared roots need preparation even when the image runs as root.
  * When the planner cannot know that the planned user exists inside the image,
  * planning fails before any provider action rather than shipping an image
  * whose build would fail, or a container that would exit on its own launcher.
@@ -95,8 +94,9 @@ export const resolveDataTreeOwnership = (input: {
   if (ROOT_PRINCIPALS.has(principal)) return [];
 
   const prepared: Array<DataTreeOwnership> = [];
+  const sharedRoots = eachWriterRoots(input.trees);
   for (const tree of input.trees) {
-    if (tree.owner === "each-writer") continue;
+    if (tree.owner === "each-writer" || sharedRoots.has(tree.target)) continue;
     // Catalog ownership doesn't describe a custom image.
     if (!input.hasCustomImage && tree.seededOwners.includes(principal)) continue;
     if (NUMERIC_PRINCIPAL.test(principal)) {
@@ -140,8 +140,15 @@ export const resolveDataTreeOwnership = (input: {
   return prepared;
 };
 
-const eachWriterTargets = (declared: ReadonlyArray<DataTreeIntent> = []): ReadonlyArray<string> =>
-  declared.flatMap((tree) => (tree.owner === "each-writer" ? [tree.target] : []));
+const eachWriterRoots = (declared: ReadonlyArray<DataTreeIntent> = []) => {
+  const seeded = new Map<string, boolean>();
+  for (const tree of declared) {
+    if (tree.owner === "each-writer") {
+      seeded.set(tree.target, tree.seededRoot === true || seeded.get(tree.target) === true);
+    }
+  }
+  return seeded;
+};
 
 const nestedTarget = (tree: string, target: string): string | undefined => {
   const parent = parseContainerDestination(tree);
@@ -168,9 +175,10 @@ export const projectUserVolumeTrees = (input: {
   if (projectUser === undefined) return [];
   const owner = `${projectUser.uid}:${projectUser.gid}`;
   const appMount = serviceAppMount(input);
+  const sharedRoots = eachWriterRoots(input.declaredOwnership);
   return mounts.flatMap((mount) => {
     if (mount.type !== "volume" || mount.readOnly || mount.store === homeStore) return [];
-    if (eachWriterTargets(input.declaredOwnership).includes(mount.target)) return [];
+    if (sharedRoots.has(mount.target)) return [];
     const enclosesApp =
       mount.origin === "authored" &&
       appMount !== undefined &&
@@ -203,10 +211,8 @@ export const projectUserVolumeTrees = (input: {
 export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as const;
 
 /**
- * The single root build step that prepares every resolved tree, plus the root
- * of each store whose writers each keep a directory of their own: root-owned,
- * mode `1777`, so any writer can create its directory and none can remove
- * another's.
+ * Prepare resolved trees and any shared roots the feature has not seeded
+ * or whose ownership a recursive chown would overwrite.
  *
  * It runs during the image build, not as PID 1, so the planned user never
  * needs write permission anywhere to get it. Both the path and the principal
@@ -220,8 +226,8 @@ export const dataTreeOwnershipStep = (
   trees: ReadonlyArray<DataTreeOwnership>,
   declaredOwnership: ReadonlyArray<DataTreeIntent> = [],
 ): ServiceBuildStepIntent | undefined => {
-  const sharedRoots = eachWriterTargets(declaredOwnership);
-  if (trees.length === 0 && sharedRoots.length === 0) return undefined;
+  const sharedRoots = eachWriterRoots(declaredOwnership);
+  if (trees.length === 0 && sharedRoots.size === 0) return undefined;
   // A feature and project-user intent can claim the same target. The first
   // owner wins, but its mkdir still needs the project-user mount parents.
   const parentsByTarget = new Map(
@@ -229,13 +235,9 @@ export const dataTreeOwnershipStep = (
       tree.mountParents === undefined ? [] : [[tree.target, tree.mountParents] as const],
     ),
   );
-  const seen = new Set<string>(sharedRoots);
-  const shared = [...seen].flatMap((target) => {
-    const quoted = quoteShellPath(target);
-    return [`mkdir -p ${quoted}`, `chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`];
-  });
+  const seen = new Set<string>();
   const commands = trees.flatMap((tree) => {
-    if (seen.has(tree.target)) return [];
+    if (sharedRoots.has(tree.target) || seen.has(tree.target)) return [];
     seen.add(tree.target);
     const target = quoteShellPath(tree.target);
     const parents = (parentsByTarget.get(tree.target) ?? []).filter((parent) => parent !== tree.target);
@@ -246,10 +248,16 @@ export const dataTreeOwnershipStep = (
       `chmod ${tree.shared === true ? "0775" : "0770"} ${target}`,
     ];
   });
+  for (const [target, seeded] of sharedRoots) {
+    if (seeded && ![...seen].some((parent) => nestedTarget(parent, target) !== undefined)) continue;
+    const quoted = quoteShellPath(target);
+    commands.push(`mkdir -p ${quoted}`, `chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`);
+  }
+  if (commands.length === 0) return undefined;
   return {
     id: DATA_TREE_OWNERSHIP_STEP_ID,
     phase: "build",
     user: "root",
-    command: ["sh", "-c", ["set -eu", ...shared, ...commands].join("; ")],
+    command: ["sh", "-c", ["set -eu", ...commands].join("; ")],
   };
 };

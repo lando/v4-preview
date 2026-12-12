@@ -1,4 +1,4 @@
-import { type AppPlan, type ServicePlan, sameImageReference } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServicePlan, sameImageReference } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { openArtifactBuildResults } from "../../services/build-artifact-results.ts";
@@ -8,7 +8,7 @@ import { catalogMount } from "./target.ts";
 export const catalogDatabaseKey = "@lando/core/catalog-database";
 
 interface CatalogDatabaseInput {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly retained?: readonly ServicePlan[];
   readonly expectedSource?: { readonly ref: string; readonly digest?: string };

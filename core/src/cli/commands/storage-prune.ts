@@ -1,8 +1,8 @@
 import type { previewStoragePrune } from "@lando/engine/operations/storage-prune";
 import type { StoragePruneResult } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { DateTime, type Effect } from "effect";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import { heldAdvice, leftoverContainers } from "./storage";
 
 type Preview = Effect.Success<ReturnType<typeof previewStoragePrune>>;

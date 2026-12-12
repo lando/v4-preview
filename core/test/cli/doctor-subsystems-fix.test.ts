@@ -22,7 +22,7 @@ import {
 } from "@lando/sdk/test";
 // allow: SIZE_OK — Existing cross-subsystem recovery suite; keep its shared fixtures intact for this SSH-only change.
 import { Effect, Layer } from "effect";
-import { inputDoctorOptions } from "../../src/cli/command-specs/meta/doctor.ts";
+import { inputDoctorOptions } from "../../src/cli/command-specs/meta-doctor.ts";
 import type { DoctorSectionResult } from "../../src/cli/commands/doctor-contract.ts";
 import { HostDnsResolver } from "../../src/cli/commands/doctor-host-dns.ts";
 import type { DoctorSectionRun } from "../../src/cli/commands/doctor-host-fix.ts";
@@ -46,7 +46,6 @@ test("doctor --fix skips idle global router and sidecar readiness", async () => 
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: () => Effect.die("not requested"),
           resolveAppliedPlan: () => Effect.die("not requested"),
           resolveTeardownEvidence: () => Effect.die("not requested"),
@@ -94,7 +93,6 @@ for (const fix of [false, true])
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              capabilities: Effect.succeed(provider.capabilities),
               appliedPlansFor: () => Effect.die("not requested"),
               resolveAppliedPlan: () => Effect.die("not requested"),
               resolveTeardownEvidence: () => Effect.die("not requested"),

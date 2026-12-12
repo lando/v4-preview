@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { buildKeyForService } from "@lando/engine/services/build-key";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import type { ServiceType } from "@lando/sdk/services";
-import { Schema } from "effect";
+import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import {
   PHP_APT_PACKAGE_PINS,
+  PHP_BASELINE_STEP_ID,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_COMMAND,
   PHP_FEATURE_ID,
   PHP_PREREQUISITES_COMMAND,
   php82ServiceType,
@@ -32,6 +34,7 @@ const BuildSteps = Schema.Struct({
         command: Schema.Unknown,
         user: Schema.optionalKey(Schema.String),
         buildKeyInputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+        acquisitions: Schema.optionalKey(Schema.Array(ServiceBuildAcquisition)),
       }),
     ),
   ),
@@ -64,6 +67,11 @@ const composePhpPlan = (
 
 const buildStepsFor = (plan: ServicePlan) =>
   Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [];
+
+const composerIdentity = (release: { readonly version: string; readonly sha256: string }) => ({
+  version: release.version,
+  sha256: release.sha256,
+});
 
 const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
   let rejected = false;
@@ -102,36 +110,36 @@ describe("stock PHP prerequisite plan", () => {
     // Then: the executable is verified before installation and keyed by release.
     expect(wpCli?.user).toBe("root");
     expect(wpCli?.buildKeyInputs).toEqual({
-      wpCli: PHP_WP_CLI,
-      wordpressIni: {
-        path: "/usr/local/etc/php/conf.d/50-lando-wordpress.ini",
-        content: "memory_limit = 512M\n",
-      },
+      wpCli: { version: PHP_WP_CLI.version, sha256: PHP_WP_CLI.sha256 },
     });
-    expect(wpCli?.command).toContain(PHP_WP_CLI.url);
-    expect(wpCli?.command).toContain(`hash_equals("${PHP_WP_CLI.sha256}"`);
-    expect(wpCli?.command).toContain("install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp");
+    expect(wpCli?.acquisitions).toMatchObject([
+      {
+        kind: "file",
+        url: PHP_WP_CLI.url,
+        sha256: PHP_WP_CLI.sha256,
+        path: "/usr/local/bin/wp",
+        executable: true,
+      },
+    ]);
     expect(plan.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app");
   });
 
-  for (const via of ["apache", "fpm", "cli"]) {
-    test(`provisions overridable WordPress memory defaults when serving via ${via}`, async () => {
-      // Given / When: compose stock PHP 8.4 for each WordPress serving mode.
-      const plan = await composePhpPlan({ framework: "wordpress", via }, php84ServiceType);
-      const wpCli = buildStepsFor(plan).find((step) => step.id === "service-lando.php:wp-cli");
+  test("leaves WordPress PHP settings to the stock baseline instead of a framework ini", async () => {
+    // Given / When: compose stock PHP with the WordPress framework.
+    const steps = buildStepsFor(await composePhpPlan({ framework: "wordpress" }, php84ServiceType));
+    const wpCli = steps.find((step) => step.id === "service-lando.php:wp-cli");
 
-      // Then: PHP receives a newline-terminated drop-in before user zz-custom.ini files.
-      expect(wpCli?.command).not.toMatch(/[\r\n\p{Cc}]/u);
-      expect(wpCli?.command).toContain(
-        "printf '%s\\n' 'memory_limit = 512M' > /usr/local/etc/php/conf.d/50-lando-wordpress.ini",
-      );
-    });
-  }
+    // Then: the WP-CLI step writes no ini drop-in; the framework-neutral baseline still applies.
+    expect(JSON.stringify(wpCli?.command)).not.toContain("conf.d");
+    expect(steps.some((step) => step.id === PHP_BASELINE_STEP_ID)).toBe(true);
+  });
 
   for (const overrides of [
     {},
-    { framework: "joomla" },
+    { framework: "none" },
     { framework: "wordpress", image: "custom/php:8.2" },
+    { framework: "wordpress", build: { context: "." } },
   ]) {
     test(`omits WP-CLI provisioning when config is ${JSON.stringify(overrides)}`, async () => {
       // Given / When: PHP without stock WordPress provisioning.
@@ -169,8 +177,16 @@ describe("stock PHP prerequisite plan", () => {
     expect(steps[2]?.command).toBe(PHP_PREREQUISITES_COMMAND);
     expect(steps[2]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
-    expect(steps[3]?.buildKeyInputs).toEqual({ composer: PHP_COMPOSER });
-    expect(steps[3]?.command).toEqual(PHP_COMPOSER_COMMAND);
+    expect(steps[3]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
+    expect(steps[3]?.acquisitions).toMatchObject([
+      {
+        kind: "file",
+        url: PHP_COMPOSER.url,
+        sha256: PHP_COMPOSER.sha256,
+        path: "/usr/local/lib/lando/composer/composer.phar",
+        executable: true,
+      },
+    ]);
     expect(steps[3]?.user).toBe("root");
     expect("privileged" in (rawComposer ?? {})).toBe(false);
   });
@@ -199,17 +215,15 @@ describe("stock PHP prerequisite plan", () => {
     const composerStep = steps.find((step) => step.id === "service-lando.php:composer");
     const release = PHP_COMPOSER_RELEASES["2.7.7"];
 
-    expect(composerStep?.buildKeyInputs).toEqual({ composer: release });
-    expect(String(composerStep?.command)).toContain(release.url);
-    expect(String(composerStep?.command)).toContain(release.sha256);
-    expect(composerStep?.buildKeyInputs).not.toEqual({ composer: PHP_COMPOSER });
+    expect(composerStep?.buildKeyInputs).toEqual({ composer: composerIdentity(release) });
+    expect(composerStep?.acquisitions).toMatchObject([{ url: release.url, sha256: release.sha256 }]);
   });
 
   test("maps composer major 2 to the pinned bundled release", async () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: "2" }));
     const composerStep = steps.find((step) => step.id === "service-lando.php:composer");
 
-    expect(composerStep?.buildKeyInputs).toEqual({ composer: PHP_COMPOSER });
+    expect(composerStep?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
   });
 
   test("rejects an unknown Composer version with remediation", async () => {
@@ -241,7 +255,7 @@ describe("PHP Composer compatibility", () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: "2" }, php85ServiceType));
     const composerStep = steps.find((step) => step.id === "service-lando.php:composer");
 
-    expect(composerStep?.buildKeyInputs).toEqual({ composer: PHP_COMPOSER });
+    expect(composerStep?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
   });
 
   test("keeps authored composer 2.10.2 pin when php is 8.5", async () => {
@@ -267,7 +281,9 @@ describe("PHP Composer compatibility", () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: "2.7.7" }, php84ServiceType));
     const composerStep = steps.find((step) => step.id === "service-lando.php:composer");
 
-    expect(composerStep?.buildKeyInputs).toEqual({ composer: PHP_COMPOSER_RELEASES["2.7.7"] });
+    expect(composerStep?.buildKeyInputs).toEqual({
+      composer: composerIdentity(PHP_COMPOSER_RELEASES["2.7.7"]),
+    });
   });
 });
 
@@ -281,5 +297,46 @@ describe("PHP prerequisites build key", () => {
       aptPackages: PHP_APT_PACKAGE_PINS,
       extensions: PHP_COMMON_EXTENSIONS,
     });
+  });
+});
+
+describe("PHP build downloads and the build key", () => {
+  test("moving every pinned download to a mirror URL leaves the service build key unchanged", async () => {
+    // Given a stock WordPress service with Composer, WP-CLI, and Xdebug downloads,
+    const plan = await composePhpPlan({ framework: "wordpress", xdebug: true }, php84ServiceType);
+    const urls = buildStepsFor(plan).flatMap((step) =>
+      (step.acquisitions ?? []).flatMap((acquisition) =>
+        acquisition.kind === "file" ? [acquisition.url] : [],
+      ),
+    );
+    const features = plan.extensions["@lando/core/service-features"] as {
+      readonly buildSteps: ReadonlyArray<unknown>;
+    };
+    const mirrored: ServicePlan = makeServicePlanFixture({
+      ...plan,
+      extensions: {
+        ...plan.extensions,
+        "@lando/core/service-features": {
+          ...features,
+          buildSteps: features.buildSteps.map((step) =>
+            JSON.parse(
+              urls.reduce(
+                (text, url) => text.replaceAll(url, `https://mirror.test/${encodeURIComponent(url)}`),
+                JSON.stringify(step),
+              ),
+            ),
+          ),
+        },
+      },
+    });
+
+    // When both plans are keyed,
+    const [original, moved] = await Promise.all(
+      [plan, mirrored].map((service) => Effect.runPromise(buildKeyForService(TestRuntimeProvider, service))),
+    );
+
+    // Then only the URLs changed, and the key did not.
+    expect(urls).toHaveLength(3);
+    expect(moved).toBe(original);
   });
 });

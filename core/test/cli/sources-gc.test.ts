@@ -6,7 +6,7 @@ import {
   failOnFailedEntries,
   metaSourcesGcSpec,
   sourceGcOptionsFromInput,
-} from "../../src/cli/command-specs/meta/sources/gc";
+} from "../../src/cli/command-specs/meta-basic";
 import { renderSourceGcReport } from "../../src/cli/commands/sources-gc";
 
 const emptyReport = (overrides: Partial<SourceGcReport> = {}): SourceGcReport => ({

@@ -8,6 +8,10 @@ const fixtureShimAssets = async (): Promise<readonly [string, string]> => [
   "/fixture/x64.gz",
   "/fixture/arm64.gz",
 ];
+const fixtureKitAssets = async (): Promise<readonly [string, string]> => [
+  "/fixture/kit.descriptor.gz",
+  "/fixture/kit.tar.gz",
+];
 
 describe("compiled Windows branding", () => {
   test.each(["windows-x64", "windows-arm64"])("embeds the icon for %s on a Windows host", async (target) => {
@@ -18,12 +22,15 @@ describe("compiled Windows branding", () => {
     // When: the binary is compiled on a Windows host.
     await buildCompiledBinary(
       { target, outfile, version: "4.0.0-dev.1" },
-      async (config) => {
-        received = config;
-        return { success: true, logs: [], outputs: [] };
+      {
+        build: async (config) => {
+          received = config;
+          return { success: true, logs: [], outputs: [] };
+        },
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: target,
       },
-      fixtureShimAssets,
-      target,
     );
     // Then: Bun receives all Lando metadata with a numeric PE version.
     expect(received?.compile).toEqual({
@@ -33,7 +40,7 @@ describe("compiled Windows branding", () => {
       autoloadDotenv: false,
       autoloadBunfig: false,
       autoloadTsconfig: false,
-      execArgv: ["--disallow-code-generation-from-strings=strict"],
+      execArgv: ["--disallow-code-generation-from-strings"],
       windows: {
         icon,
         title: "Lando",
@@ -82,9 +89,12 @@ describe("compiled Windows branding", () => {
       // When: a single build runs through the public builder.
       await buildCompiledBinary(
         { target, outfile: "./dist/lando", version: "4.0.0-dev.1" },
-        async () => ({ success: true, logs: [], outputs: [] }),
-        fixtureShimAssets,
-        host,
+        {
+          build: async () => ({ success: true, logs: [], outputs: [] }),
+          prepareHelperAssets: fixtureShimAssets,
+          prepareAuthoringKit: fixtureKitAssets,
+          host,
+        },
       );
       // Then: only a Windows cross-compile reports unbranded output, exactly once.
       expect<unknown>(warning.mock.calls).toEqual(expectedCalls);

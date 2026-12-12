@@ -7,7 +7,7 @@ import {
   logBuildConflictFromInput,
   logLinesToStreamFrames,
   redactLogLineStreams,
-} from "../../../src/cli/command-specs/logs-input";
+} from "../../../src/cli/command-specs/shared";
 
 test("preserves stream and source when projecting log lines to frames", () => {
   const service = ServiceName.make("web");

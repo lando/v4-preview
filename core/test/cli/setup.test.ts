@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -19,6 +19,7 @@ import {
   SshService,
 } from "@lando/core/services";
 import { TestRuntimeProvider, makeTestDownloader, makeTestInteractionService } from "@lando/core/testing";
+import { inspectShellenvBlocks } from "@lando/engine/host/shell-profile";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import * as LandoConfigService from "@lando/engine/services/config";
@@ -49,14 +50,17 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   GlobalConfig,
   HostChangeId,
   ProviderId,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type CaSetupOptions, FileSystem, type HostChangeProposal, PathsService } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,
+  makeAppPlanFixture,
   makeTestCertificateAuthority,
   makeTestPrivilegeService,
   makeTestRouterService,
@@ -64,11 +68,15 @@ import {
   makeTestSshService,
   testCaPem,
 } from "@lando/sdk/test";
-import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
+import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
+import { validateUnknownCliFlags } from "../../src/cli/command-input.ts";
+import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import {
   RootOwnedLandoFilesError,
   SetupResultSchema,
@@ -76,10 +84,10 @@ import {
   ShellProfileIntegrationError,
   maybeSelectSetupProvider,
   setupSpec,
-} from "../../src/cli/command-specs/meta/setup.ts";
-import type { SetupResult } from "../../src/cli/command-specs/meta/setup-inputs.ts";
-import { systemRuntimeUnavailableError } from "../../src/cli/command-specs/meta/setup-provider-selection.ts";
-import { caInjectionNote } from "../../src/cli/command-specs/meta/setup-summary.ts";
+} from "../../src/cli/command-specs/meta-setup.ts";
+import type { SetupResult } from "../../src/cli/commands/setup/setup-inputs.ts";
+import { systemRuntimeUnavailableError } from "../../src/cli/commands/setup/setup-provider-selection.ts";
+import { caInjectionNote } from "../../src/cli/commands/setup/setup-summary.ts";
 import {
   type ResolvedSetupNetworkTrust,
   SetupNetworkTrustError,
@@ -87,8 +95,6 @@ import {
   defaultSetupNetworkTrustProbe,
 } from "../../src/cli/commands/setup-network-trust.ts";
 import { readSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
-import { validateUnknownCliFlags } from "../../src/cli/flag-value-validation.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
@@ -264,8 +270,15 @@ describe("meta:setup command", () => {
     LANDO_NETWORK_CA_CERTS: process.env.LANDO_NETWORK_CA_CERTS,
   };
 
+  // Each test gets its own shell profile, as one user with one data root has; a shared one would
+  // hold an earlier test's block for another data root.
+  const sharedShellProfile = process.env.LANDO_SHELL_PROFILE;
+  let shellProfileDir: string | undefined;
+
   beforeEach(() => {
     for (const key of Object.keys(originalNetworkEnv)) Reflect.deleteProperty(process.env, key);
+    shellProfileDir = mkdtempSync(join(tmpdir(), "lando-setup-test-profile-"));
+    process.env.LANDO_SHELL_PROFILE = join(shellProfileDir, "profile");
   });
 
   afterEach(() => {
@@ -273,11 +286,14 @@ describe("meta:setup command", () => {
       if (value === undefined) Reflect.deleteProperty(process.env, key);
       else process.env[key] = value;
     }
+    if (sharedShellProfile === undefined) Reflect.deleteProperty(process.env, "LANDO_SHELL_PROFILE");
+    else process.env.LANDO_SHELL_PROFILE = sharedShellProfile;
+    if (shellProfileDir !== undefined) rmSync(shellProfileDir, { recursive: true, force: true });
   });
 
   test("is registered at the provider bootstrap level with the top-level setup alias", () => {
     expect(setupSpec.bootstrap).toBe("provider");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.spec.bootstrap).toBe("provider");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.bootstrap).toBe("provider");
     expect(resolveTopLevelAliases(setupSpec)).toContain("setup");
     expect(setupSpec.summary).toContain("CA, router");
     expect(setupSpec.description).toContain("CA, router");
@@ -342,12 +358,11 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
     expect(Object.keys(setupSpec.flags ?? {})).toContain("no-interactive");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.flags["no-interactive"]?.type).toBe("boolean");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.flags?.["no-interactive"]?.type).toBe("boolean");
     const input = compiledCommandInputFromArgv("meta:setup", ["--yes", "--no-interactive"]);
     expect(input.flags.yes).toBe(true);
     expect(input.flags["no-interactive"]).toBe(true);
@@ -375,7 +390,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -404,7 +418,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     const denied = new PrivilegeCredentialsRequiredError({
@@ -461,7 +474,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     try {
@@ -506,9 +518,13 @@ describe("meta:setup command", () => {
           readonly report?: (userDataRoot: string) => string;
         } = {},
       ) => {
-        const base = await mkdtemp(join(tmpdir(), "lando-setup-repair-"));
+        const base = await realpath(await mkdtemp(join(tmpdir(), "lando-setup-repair-")));
+        await chmod(base, 0o700);
         const userDataRoot = join(base, "data");
-        await mkdir(join(userDataRoot, "setup"), { recursive: true });
+        for (const directory of [userDataRoot, join(userDataRoot, "setup")]) {
+          await mkdir(directory);
+          await chmod(directory, 0o755);
+        }
         const rootOwned = new Set([join(userDataRoot, "setup")]);
         const hardLink = join(userDataRoot, "linked");
         if (options.hardLink === true) await writeFile(hardLink, "");
@@ -523,10 +539,11 @@ describe("meta:setup command", () => {
             Effect.map(real.lstat(path), (stat) => {
               if (options.hardLink === true && path === hardLink) return { ...stat, uid: 0, nlink: 2 };
               if (rootOwned.has(path)) return { ...stat, uid: 0 };
-              // The host's temp tree may be group-writable (its umask is not 022), which the walker
-              // would refuse; the fixture's own roots are the user's, as they are on a 022 host.
-              return path === base || path.startsWith(`${base}/`)
-                ? { ...stat, mode: (stat.mode ?? 0) & ~0o022 }
+              // The planner checks every directory from `/` down to a root. The fixture owns `base`
+              // and below; the directories above it are the host's ($TMPDIR and its parents, which
+              // may be writable by a group), so setup sees them as on a stock host.
+              return path === "/" || base.startsWith(`${path}/`)
+                ? { ...stat, uid: 0, mode: (stat.mode ?? 0) & ~0o022 }
                 : stat;
             }),
         });
@@ -549,7 +566,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
         const run = (flags: Readonly<Record<string, unknown>>) =>
@@ -680,7 +696,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -723,7 +738,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -753,7 +767,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -826,7 +839,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -867,7 +879,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     const ca = { ...makeTestCertificateAuthority(), setup: () => Effect.succeed({ trustStores }) };
@@ -922,7 +933,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -991,7 +1001,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(providerId)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const events = EventService.of({
@@ -1090,7 +1099,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1164,7 +1172,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1229,7 +1236,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1271,7 +1277,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1324,7 +1329,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -1374,7 +1378,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const proxy = {
@@ -1443,7 +1446,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const ambiguous = new AmbiguousCertificateAuthoritiesError({
@@ -1504,7 +1506,7 @@ describe("meta:setup command", () => {
     async (source) => {
       const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-command-"));
       const root = AbsolutePath.make(join(userDataRoot, "global"));
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         id: AppId.make("global"),
         name: "global",
         slug: "global",
@@ -1512,24 +1514,20 @@ describe("meta:setup command", () => {
         identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
         provider: ProviderId.make("podman"),
         services: {},
-        routes: [],
-        stores: [],
-        fileSync: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-      };
-      const userPlan: AppPlan = {
+      });
+      const userPlan: AppPlan = makeAppPlanFixture({
         ...globalPlan,
         id: AppId.make("left-behind"),
         root: AbsolutePath.make(join(userDataRoot, "user")),
         identity: { appRoot: AbsolutePath.make(join(userDataRoot, "user")), ownerKey: "user" },
-      };
+        primaryService: globalPlan.primaryService,
+      });
       const calls: string[] = [];
       let globalApplied = true;
       const oldProvider = {
         ...TestRuntimeProvider,
         id: "podman",
-        appliedPlans: Effect.succeed([globalPlan, userPlan]),
+        appliedPlans: Effect.succeed([globalPlan, userPlan].map(appliedPlanRecord)),
         list: () => Effect.succeed([]),
         bringDown: () =>
           Effect.sync(() => {
@@ -1540,7 +1538,7 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-        appliedPlansFor: () => Effect.succeed(globalApplied ? [globalPlan] : []),
+        appliedPlansFor: () => Effect.succeed(globalApplied ? [appliedPlanRecord(globalPlan)] : []),
         readAppliedPlanStrict: ({ provider }) =>
           provider !== globalPlan.provider || !globalApplied
             ? Effect.succeed(undefined)
@@ -1553,13 +1551,13 @@ describe("meta:setup command", () => {
                     remediation: "Restore the previous applied receipt.",
                   }),
                 )
-              : Effect.succeed(globalPlan),
+              : Effect.succeed(appliedPlanRecord(globalPlan)),
         appliedStateInventory: (provider) =>
           Effect.succeed({
-            plans: provider === globalPlan.provider ? [globalPlan, userPlan] : [],
+            plans: provider === globalPlan.provider ? [globalPlan, userPlan].map(appliedPlanRecord) : [],
             unreadable: [],
           }),
-        select: (target?: AppPlan | ProviderId) =>
+        select: (target?: AppPlanBase | ProviderId) =>
           Effect.succeed(
             (typeof target === "string" ? target : target?.provider) === "podman"
               ? oldProvider
@@ -1676,11 +1674,9 @@ describe("meta:setup command", () => {
     expect(commands.length).toBe(2);
     for (const command of commands) {
       const [name, ...argv] = command.split(" ");
-      const spec = Object.values(COMMAND_REGISTRY_MANIFEST.commands).find(
-        (entry) => entry.spec.id === `app:${name}`,
-      )?.spec;
-      expect(spec).toBeDefined();
-      const definitions = spec !== undefined && "flags" in spec ? spec.flags : {};
+      const meta = BUILT_IN_COMMAND_META_BY_ID[`app:${name}`];
+      expect(meta).toBeDefined();
+      const definitions = meta?.flags ?? {};
       expect(validateUnknownCliFlags(argv, definitions)).toBeUndefined();
     }
   });
@@ -1735,7 +1731,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const failingProxy = {
@@ -1826,7 +1821,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const ca = CertificateAuthority.of({
@@ -1873,6 +1867,304 @@ describe("meta:setup command", () => {
     },
   );
 
+  /** Runs setup for `userDataRoot` as a user whose home and login shell are `home` and `shell`. */
+  const runSetupAsShellUser = async (
+    userDataRoot: string,
+    home: string,
+    shell: string,
+    env: Readonly<Record<string, string>> = {},
+  ): Promise<ReadonlyArray<MessageWarnEvent>> => {
+    const provider = { ...TestRuntimeProvider, id: "lando", setup: () => Effect.void };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([ProviderId.make("lando")]),
+      select: () => Effect.succeed(provider),
+    });
+    const privilege = makeTestPrivilegeService({
+      elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+    });
+    const warnings: MessageWarnEvent[] = [];
+    const events = EventService.of({
+      publish: (event) =>
+        Effect.sync(() => {
+          if (Schema.is(MessageWarnEvent)(event)) warnings.push(event);
+        }),
+      subscribe: () => Stream.empty,
+      subscribeQueue: Effect.die("unused subscription queue"),
+      waitFor: () => Effect.die("unused event wait"),
+      subscribeWithHistory: () => Effect.never,
+      waitForAny: () => Effect.die("unused event wait"),
+      query: () => Effect.succeed([]),
+    });
+    await Effect.runPromise(
+      setupSpec.run({ installDir: "/opt/lando" }).pipe(
+        Effect.provide(buildSetupLayersWithPrivilege(registry, privilege, { userDataRoot })),
+        Effect.provideService(EventService, events),
+        Effect.provideService(CliInvocation, {
+          ...processInvocationDefaults,
+          env: {
+            ...process.env,
+            LANDO_SHELL_PROFILE: "",
+            XDG_CONFIG_HOME: "",
+            HOME: home,
+            SHELL: shell,
+            ...env,
+          },
+        }),
+      ),
+    );
+    return warnings.filter((warning) => warning.code === "LANDO_SHELL_PROFILE_NOT_WRITTEN");
+  };
+
+  test.skipIf(process.platform === "win32").each([
+    ["/usr/bin/fish", ".config/fish/config.fish", "set -gx LANDO_USER_DATA_ROOT '"],
+    ["/bin/tcsh", ".cshrc", "setenv LANDO_USER_DATA_ROOT '"],
+    ["/bin/ksh", ".kshrc", "export LANDO_USER_DATA_ROOT='"],
+  ] as const)(
+    "a %s user gets the PATH block in the file that shell reads, in its syntax",
+    async (shell, profile, assignment) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-shell-profile-"));
+      const userDataRoot = join(root, "data");
+      const home = join(root, "home");
+      try {
+        await mkdir(userDataRoot);
+        await mkdir(home);
+
+        await runSetupAsShellUser(userDataRoot, home, shell);
+
+        // Then that shell's own startup file holds the block, and uninstall can attribute it.
+        const content = await readFile(join(home, profile), "utf-8");
+        expect(content).toContain(`${assignment}${userDataRoot}'`);
+        expect(inspectShellenvBlocks(content, (decoded) => decoded === userDataRoot)).toMatchObject({
+          content: "\n",
+          stripped: true,
+        });
+        expect(existsSync(join(home, ".profile"))).toBe(false);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "replaces a stale PATH block in place instead of adding a second one",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-stale-profile-"));
+      const userDataRoot = join(root, "data");
+      const home = join(root, "home");
+      const profile = join(home, ".zshrc");
+      try {
+        // Given a profile whose block for this data root an older Lando wrote.
+        await mkdir(userDataRoot);
+        await mkdir(home);
+        const stale = [
+          "# >>> LANDO4 shellenv >>>",
+          `export LANDO_USER_DATA_ROOT='${userDataRoot}'`,
+          'export PATH="/retired/lando/bin:$PATH"',
+          "# <<< LANDO4 shellenv <<<",
+        ].join("\n");
+        await writeFile(profile, `alias before=true\n${stale}\nalias after=true\n`);
+
+        // When setup runs twice.
+        await runSetupAsShellUser(userDataRoot, home, "/bin/zsh");
+        const refreshed = await readFile(profile, "utf-8");
+        await runSetupAsShellUser(userDataRoot, home, "/bin/zsh");
+
+        // Then the one block is current where the stale one stood, and the user's lines survive.
+        expect(refreshed).toStartWith("alias before=true\n# >>> LANDO4 shellenv >>>\n");
+        expect(refreshed).toEndWith("# <<< LANDO4 shellenv <<<\nalias after=true\n");
+        expect(refreshed).toContain(join(userDataRoot, "bin"));
+        expect(refreshed).not.toContain("/retired/lando/bin");
+        expect(refreshed.split("# >>> LANDO4 shellenv >>>")).toHaveLength(2);
+        expect(await readFile(profile, "utf-8")).toBe(refreshed);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  /** An installer-managed copy under `root`: its executable and the install record proving it. */
+  const seedInstallRecord = async (root: string, userDataRoot: string) => {
+    const binary = join(root, "bin", "lando");
+    const record = makeLandoPaths({ userDataRoot }).installRecordFile;
+    await mkdir(dirname(binary), { recursive: true });
+    await mkdir(dirname(record), { recursive: true });
+    await writeFile(binary, "lando executable", { mode: 0o755 });
+    const sha256 = createHash("sha256").update("lando executable").digest("hex");
+    await writeFile(
+      record,
+      JSON.stringify({
+        version: 1,
+        data: {
+          executable: { path: binary, sha256, size: 16, channel: "stable", platform: "linux-x64" },
+          shellProfiles: [],
+        },
+      }),
+    );
+    return record;
+  };
+
+  test.skipIf(process.platform === "win32").each([
+    [
+      "only another data root's block",
+      "export LANDO_USER_DATA_ROOT='/opt/other lando'",
+      "another Lando data root",
+      "foreign",
+    ],
+    [
+      "a block with no readable data root",
+      'export LANDO_USER_DATA_ROOT="$HOME/lando"',
+      "no data root Lando can read",
+      "unrecognized",
+    ],
+  ] as const)("setup records no profile that holds %s", async (_case, assignment, evidence, reason) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-setup-unrecorded-profile-"));
+    const userDataRoot = join(root, "data");
+    const home = join(root, "home");
+    const profile = join(home, ".zshrc");
+    try {
+      const record = await seedInstallRecord(root, userDataRoot);
+      await mkdir(home);
+      const original = `alias l=ls\n# >>> LANDO4 shellenv >>>\n${assignment}\n# <<< LANDO4 shellenv <<<\n`;
+      await writeFile(profile, original);
+
+      const warnings = await runSetupAsShellUser(userDataRoot, home, "/bin/zsh");
+
+      // Then the profile is unchanged, the record lists nothing, and readiness and a warning say why.
+      expect(await readFile(profile, "utf-8")).toBe(original);
+      expect(JSON.parse(await readFile(record, "utf-8")).data.shellProfiles).toEqual([]);
+      const readiness = await Effect.runPromise(readSetupReadiness(userDataRoot));
+      expect(readiness?.steps).toContainEqual(
+        expect.objectContaining({
+          id: "shell-profile",
+          status: "unavailable",
+          evidence: expect.stringContaining(evidence),
+        }),
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.body).toContain(evidence);
+      expect(warnings[0]).toMatchObject({ context: { path: profile, reason } });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32").each([
+    ["~/.profile", ".profile", "/usr/bin/fish", "export LANDO_USER_DATA_ROOT='"],
+    ["~/.config/fish/config.fish", ".config/fish/config.fish", "/bin/zsh", "set -gx LANDO_USER_DATA_ROOT '"],
+    ["~/.tcshrc", ".tcshrc", "/bin/bash", "setenv LANDO_USER_DATA_ROOT '"],
+    ["~/.login", ".login", "/usr/bin/fish", "setenv LANDO_USER_DATA_ROOT '"],
+    ["~/lando.sh", "lando.sh", "/bin/tcsh", "export LANDO_USER_DATA_ROOT='"],
+  ] as const)(
+    "LANDO_SHELL_PROFILE=%s gets the syntax its file name implies, not $SHELL's",
+    async (_name, profile, shell, assignment) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-override-syntax-"));
+      const userDataRoot = join(root, "data");
+      const home = join(root, "home");
+      try {
+        await mkdir(userDataRoot);
+        await mkdir(home);
+
+        await runSetupAsShellUser(userDataRoot, home, shell, { LANDO_SHELL_PROFILE: join(home, profile) });
+
+        expect(await readFile(join(home, profile), "utf-8")).toContain(`${assignment}${userDataRoot}'`);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "setup never rewrites its block into another syntax",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-other-syntax-"));
+      const userDataRoot = join(root, "data");
+      const home = join(root, "home");
+      const profile = join(home, ".profile");
+      try {
+        // Given ~/.profile holding this data root's block in fish syntax.
+        await mkdir(userDataRoot);
+        await mkdir(home);
+        const original = [
+          "alias l=ls",
+          "# >>> LANDO4 shellenv >>>",
+          `set -gx LANDO_USER_DATA_ROOT '${userDataRoot}'`,
+          "# <<< LANDO4 shellenv <<<",
+          "",
+        ].join("\n");
+        await writeFile(profile, original);
+
+        // When setup runs with that file as the override, which takes POSIX syntax.
+        const warnings = await runSetupAsShellUser(userDataRoot, home, "/usr/bin/fish", {
+          LANDO_SHELL_PROFILE: profile,
+        });
+
+        // Then the file is unchanged, and setup says why it added no block.
+        expect(await readFile(profile, "utf-8")).toBe(original);
+        expect(warnings).toEqual([
+          expect.objectContaining({ context: { path: profile, reason: "other-syntax" } }),
+        ]);
+        const readiness = await Effect.runPromise(readSetupReadiness(userDataRoot));
+        expect(readiness?.steps).toContainEqual(
+          expect.objectContaining({ id: "shell-profile", status: "unavailable" }),
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "uninstall finds every block setup wrote after the user's shell changes",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-recorded-profiles-"));
+      const userDataRoot = join(root, "data");
+      const home = join(root, "home");
+      const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+      try {
+        // Given an installer-managed copy: its executable and the install record that proves it.
+        const record = await seedInstallRecord(root, userDataRoot);
+        await mkdir(home);
+
+        // When a tcsh user runs setup twice, adds a ~/.tcshrc, and runs setup again.
+        await runSetupAsShellUser(userDataRoot, home, "/bin/tcsh");
+        await runSetupAsShellUser(userDataRoot, home, "/bin/tcsh");
+        await writeFile(join(home, ".tcshrc"), "alias ll ls -l\n");
+        await runSetupAsShellUser(userDataRoot, home, "/bin/tcsh");
+
+        // Then the record lists each file setup wrote once, with the block it holds.
+        const cshrc = await readFile(join(home, ".cshrc"), "utf-8");
+        const tcshrc = await readFile(join(home, ".tcshrc"), "utf-8");
+        expect(cshrc).toStartWith("\n# >>> LANDO4 shellenv >>>\n");
+        expect(tcshrc).toStartWith("alias ll ls -l\n\n# >>> LANDO4 shellenv >>>\n");
+        expect(JSON.parse(await readFile(record, "utf-8")).data.shellProfiles).toEqual([
+          { path: join(home, ".cshrc"), blockSha256: sha256(cshrc.slice(1, -1)) },
+          { path: join(home, ".tcshrc"), blockSha256: sha256(tcshrc.slice("alias ll ls -l\n\n".length, -1)) },
+        ]);
+
+        // And a purge that now selects a fish profile still strips both, keeping the user's lines.
+        const result = await Effect.runPromise(
+          metaUninstallSpec
+            .run({
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: join(root, "cache"),
+              _userConfRoot: join(root, "conf"),
+              _shellProfilePath: join(home, ".config", "fish", "config.fish"),
+              _listDiscoveredApps: async () => [],
+            })
+            .pipe(Effect.provide(PrivateFileAccessService.layer)),
+        );
+        expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
+          outcome: "completed",
+        });
+        expect(await readFile(join(home, ".cshrc"), "utf-8")).toBe("\n");
+        expect(await readFile(join(home, ".tcshrc"), "utf-8")).toBe("alias ll ls -l\n\n");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   test.each([
     ["skip-shell-integration", { "skip-shell-integration": true }],
     ["unattended setup", { "no-interactive": true }],
@@ -1894,7 +2186,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -1932,7 +2223,6 @@ describe("meta:setup command", () => {
         const provider = { ...TestRuntimeProvider, id: "lando", setup: () => Effect.void };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
         let elevations = 0;
@@ -1963,7 +2253,7 @@ describe("meta:setup command", () => {
           }>;
         };
         // Then it reports a typed failure naming the path, never elevates, and never writes the file.
-        const shellSteps = readiness.steps.filter((step) => step.id === "shell");
+        const shellSteps = readiness.steps.filter((step) => step.id === "shell-profile");
         expect(elevations).toBe(0);
         expect(await readFile(locked, "utf-8")).toBe("keep\n");
         expect(Exit.isFailure(exit)).toBe(true);
@@ -1978,6 +2268,10 @@ describe("meta:setup command", () => {
         expect(shellSteps[0]).toEqual(
           expect.objectContaining({ status: "failed", evidence: expect.stringContaining(detail) }),
         );
+        // The SSH agent sidecar's own `shell` result survives the profile failure.
+        const sidecar = readiness.steps.filter((step) => step.id === "shell");
+        expect(sidecar).toHaveLength(1);
+        expect(sidecar[0]?.evidence).not.toContain(detail);
       } finally {
         await rm(userDataRoot, { recursive: true, force: true });
       }
@@ -2019,7 +2313,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2106,7 +2399,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2155,7 +2447,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2222,7 +2513,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2353,7 +2643,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2491,7 +2780,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2531,7 +2819,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2675,7 +2962,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2730,7 +3016,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2784,7 +3069,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2825,7 +3109,6 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
 
@@ -2905,7 +3188,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2942,7 +3224,6 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -2969,7 +3250,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3011,7 +3291,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3038,7 +3317,6 @@ describe("meta:setup command", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make(id)]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         });
 
@@ -3067,8 +3345,7 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-      capabilities: Effect.succeed(provider.capabilities),
-      select: (plan?: AppPlan | ProviderId) => {
+      select: (plan?: AppPlanBase | ProviderId) => {
         selectedProvider = typeof plan === "string" ? plan : plan?.provider;
         return Effect.succeed(provider);
       },
@@ -3110,7 +3387,6 @@ describe("meta:setup command", () => {
     );
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -3187,7 +3463,6 @@ describe("meta:setup command", () => {
     );
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
 
@@ -3527,8 +3802,7 @@ describe("meta:setup command", () => {
           ProviderId.make("docker"),
           ProviderId.make("podman"),
         ]),
-        capabilities: Effect.succeed(provider.capabilities),
-        select: (plan?: AppPlan | ProviderId) => {
+        select: (plan?: AppPlanBase | ProviderId) => {
           observed.providerId = typeof plan === "string" ? plan : plan?.provider;
           return Effect.succeed(provider);
         },
