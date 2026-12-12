@@ -182,12 +182,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: preparedMounts }),
       );
-    const volumeTargets = new Set<string>(
-      preparedMounts.servicePlan.mounts
-        .filter((mount) => mount.type === "volume")
-        .map((mount) => mount.target),
-    );
-    const storageOwnership = (draft.storageOwnership ?? []).filter((tree) => volumeTargets.has(tree.target));
+    const { storageOwnership } = preparedMounts;
     const redirectSteps = redirectLogSourceBuildSteps({ logSources, base: draft.base });
     const appMount = serviceAppMount(preparedMounts.servicePlan);
     const artifactIntent = resolveServiceArtifact(preparedMounts.servicePlan, entry, input.manifests);
@@ -349,7 +344,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         serviceType: homeIntent.serviceType,
         identity: homeIntent.identity,
         hasCustomImage: false,
-        trees: [{ target: home.target, seededOwners: [] }],
+        trees: [{ target: home.target, owner: "planned-user", seededOwners: [] }],
         plannedUser: home.user,
       });
       if (preparedHome instanceof DataTreeOwnershipCapabilityError) return yield* Effect.fail(preparedHome);
@@ -365,6 +360,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           mounts: homePlan.mounts,
           cacheStores,
           dependencyEnvironmentStores: environments.stores,
+          declaredOwnership: storageOwnership,
           ...(projectUserResolution.projectUser === undefined
             ? {}
             : { projectUser: projectUserResolution.projectUser }),
@@ -372,7 +368,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         }),
       );
     }
-    const ownershipStep = dataTreeOwnershipStep(ownershipTrees);
+    const ownershipStep = dataTreeOwnershipStep(ownershipTrees, storageOwnership);
     // Features seed the image trees before ownership is prepared for authored build steps.
     const firstAuthoredStep = draft.buildSteps.findIndex(isAuthoredBuildStep);
     const ownershipIndex = firstAuthoredStep === -1 ? draft.buildSteps.length : firstAuthoredStep;

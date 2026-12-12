@@ -183,7 +183,7 @@ describe("stock PHP prerequisite plan", () => {
         kind: "file",
         url: PHP_COMPOSER.url,
         sha256: PHP_COMPOSER.sha256,
-        path: "/usr/local/bin/composer",
+        path: "/usr/local/lib/lando/composer/composer.phar",
         executable: true,
       },
     ]);

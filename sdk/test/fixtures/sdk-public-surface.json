@@ -2437,6 +2437,7 @@
       "ConfigTranslatorRegistry",
       "ContainerHelperAssets",
       "DataMover",
+      "DataStoreOwnershipIntent",
       "DatabaseCredentialConvergence",
       "DatabaseCredentialConvergenceResult",
       "Dataset",

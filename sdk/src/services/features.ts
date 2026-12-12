@@ -80,18 +80,21 @@ export const ServiceBuildStepAdvisory = Schema.Struct({
 export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
 
 /**
- * A build step a feature declares. `ServicePlan` carries no build-step slot;
- * the draft retains build-step intent for the build-orchestration
- * consumer. Provider-neutral: a feature never names a provider here.
+ * Who owns a mounted data tree. Filesystem-free: it names principals, never
+ * paths on the host.
+ *
+ * - `planned-user`: the planned service user owns the tree. `seededOwners`
+ *   names the principals the type's own image already gives the target to,
+ *   which a fresh volume inherits and which therefore need no preparation.
+ * - `each-writer`: the feature provides the image directory as `0:0`, mode
+ *   `1777`, so each writer can create its own directory. The planner restores
+ *   the root only after recursively changing ownership of an enclosing tree.
  */
-/**
- * A declaration that the planned service user must own a mounted data tree.
- * Filesystem-free: it names principals, never paths on the host.
- */
-export interface DataStoreOwnershipIntent {
-  /** Principals the service type's own image already gives the target to. */
-  readonly seededOwners: ReadonlyArray<string>;
-}
+export const DataStoreOwnershipIntent = Schema.Union([
+  Schema.Struct({ owner: Schema.Literal("planned-user"), seededOwners: Schema.Array(Schema.String) }),
+  Schema.Struct({ owner: Schema.Literal("each-writer") }),
+]);
+export type DataStoreOwnershipIntent = typeof DataStoreOwnershipIntent.Type;
 
 /** Image directories created without executing image binaries or changing its user. */
 export const ServiceBuildDirectoryCommand = Schema.Struct({
@@ -174,6 +177,7 @@ export const ServiceBuildAcquisition = Schema.Union([
 ]);
 export type ServiceBuildAcquisition = typeof ServiceBuildAcquisition.Type;
 
+/** Provider-neutral build intent retained on the feature draft for build orchestration. */
 export interface ServiceBuildStepIntent {
   /** Optional stable id for ordering/dedup by the build orchestrator. */
   readonly id?: string;
@@ -258,14 +262,11 @@ export interface ServiceFeatureContext {
   /** Add or overwrite a provider-neutral service plan extension. */
   addExtension(key: string, value: unknown): void;
   /**
-   * Add a data-store mount, optionally declaring that the planned service user
-   * has to own the mounted tree.
+   * Add a data-store mount, optionally declaring who owns the mounted tree.
    *
-   * A feature states the requirement; planning decides whether the planned user
-   * can be given that ownership and refuses before any provider action when it
-   * cannot. `seededOwners` names the principals the type's own image already
-   * gives the target to, which a fresh volume inherits and which therefore need
-   * no preparation.
+   * For `each-writer`, the feature prepares the shared root in its image.
+   * For `planned-user`, planning decides whether the planned user can be given
+   * that ownership and refuses before any provider action when it cannot.
    */
   addStorage(storage: Omit<VolumeMountPlan, "type" | "origin">, ownership?: DataStoreOwnershipIntent): void;
   /** Add a service dependency. */

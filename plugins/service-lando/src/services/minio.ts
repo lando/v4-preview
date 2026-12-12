@@ -114,7 +114,7 @@ const applyMinioFeature = (ctx: ServiceFeatureContext): void => {
       target: DATA_TARGET,
       readOnly: false,
     },
-    { seededOwners: [] },
+    { owner: "planned-user", seededOwners: [] },
   );
   ctx.setHealthcheck(commandHealthcheck(["mc", "ready", "local"], 30));
 

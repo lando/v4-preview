@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError } from "@lando/sdk/errors";
+import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
   type ServiceConfig,
   type ServicePlan,
@@ -253,6 +253,16 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
               },
             },
           };
+    // App-feature drafts carry original declarations, not synthesized publications.
+    const draft = toAppFeatureDraft({
+      name,
+      servicePlan: { ...servicePlan, endpoints: composition.endpointContributions },
+      serviceResolution: resolution,
+      featureIds: composition.featureIds,
+      primary: prepared.facts.base.primary,
+    });
+    if (draft instanceof ServiceFeatureError)
+      return yield* servicePlanError({ appRoot, serviceName: name, cause: draft });
     plannedServiceDrafts.push({
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
@@ -281,17 +291,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
         identity: serviceType.identity,
         pinnedArtifactTag: resolvedArtifactTag,
       }),
-      // App-feature drafts carry original declarations, not synthesized publications.
-      draft: {
-        ...toAppFeatureDraft({
-          name,
-          servicePlan: { ...servicePlan, endpoints: composition.endpointContributions },
-          serviceResolution: resolution,
-          featureIds: composition.featureIds,
-          primary: prepared.facts.base.primary,
-        }),
-        launcherProjectUser: composition.launcherProjectUser,
-      },
+      draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },
       logSources,
       plannedPort,
       ...(dotenv === undefined ? {} : { dotenv }),

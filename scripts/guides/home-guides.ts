@@ -380,6 +380,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-composer-cache",
+    guide: "docs/guides/tooling/php-composer-workflows.mdx",
+    sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
+  },
+  {
     feature: "php-settings",
     guide: "docs/guides/services/php-settings.mdx",
     sources: [

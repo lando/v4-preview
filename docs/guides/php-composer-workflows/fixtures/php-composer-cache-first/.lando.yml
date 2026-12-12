@@ -1,0 +1,5 @@
+name: php-composer-cache-first
+primary: appserver
+services:
+  appserver:
+    type: "php:8.4"
