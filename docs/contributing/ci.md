@@ -101,6 +101,20 @@ Only the reporter receives `issues: write` (with `actions: read` to quote job lo
 
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
 
+## Request live guides before review
+
+You can run the [live guide shards](#guide-e2e-smoke-subset) early on an open draft from this repository targeting `main`. The draft needs the repository’s `setup-ci` and `setup-linux-provider` actions and `scripts/ci-prepull-images.ts`. If your branch predates them, update it from `main` first. Sign in to GitHub CLI with write access. In a trusted checkout of Lando 4, replace `123` with your draft number and run the command below.
+
+```bash
+bun run ci-defer 123
+```
+
+The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests and eligible changed guides. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+
+Follow **View Live guides in PR checks** and open **Check optional CI request** for the run link. Checking the box again links to the original run while its request artifact is retained. To retry a failed or canceled run, keep the box checked and choose **Re-run all jobs** on the original run. Both the original requester and the person retrying need write access.
+
+Unchecking a box leaves an active run alone. To stop it, cancel the optional run in Actions. After a push, run the command again to refresh the commit and clear the box. If you changed the generated text, remove the section including its surrounding HTML comments and run the command again.
+
 ## Static checks
 
 CI pins Bun via `.bun-version`. The Bun floor is `engines.bun` in the root and every workspace `package.json`, and it equals `>=` plus that pinned version. Update `.bun-version` first when validating a new Bun release. Workflows read that file rather than embedding a compiler version.
