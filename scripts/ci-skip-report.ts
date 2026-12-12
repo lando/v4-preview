@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { appendFile } from "node:fs/promises";
+import { changedLinesSince, onChangedLines } from "./ci-skip-report-changes.ts";
 import { DEFAULT_WINDOW_DAYS, type ReportScope, skipReportHasFindings } from "./ci-skip-report-data.ts";
-import { GITHUB_ISSUE_BODY_LIMIT, renderSkipReport } from "./ci-skip-report-render.ts";
+import { GITHUB_ISSUE_BODY_LIMIT, renderSkipReport, skipAnnotations } from "./ci-skip-report-render.ts";
 import { type CiSkipReport, buildCiSkipReport } from "./ci-skip-report-source.ts";
 import { CiTimingReportError } from "./ci-timing-source.ts";
 import { gh, githubGet } from "./github-cli.ts";
@@ -9,7 +10,7 @@ import { managedIssueListArgs, ownedReportIssues } from "./managed-report-issue.
 
 const issueIdentity = { title: "CI skip report", marker: "<!-- lando-ci-skip-report:v1 -->" } as const;
 const usage =
-  "Usage: bun run scripts/ci-skip-report.ts [--window-days <n> | --run <run id>] [--print] [--json <path>]";
+  "Usage: bun run scripts/ci-skip-report.ts [--window-days <n> | --run <run id> | --results <dir>] [--changed-since <rev>] [--print] [--json <path>]";
 
 const positiveInteger = (value: string | undefined, option: string): number => {
   const number = Number(value);
@@ -18,27 +19,37 @@ const positiveInteger = (value: string | undefined, option: string): number => {
   return number;
 };
 
+const SCOPES = ["--window-days", "--run", "--results"];
+
 const optionsFrom = (args: readonly string[]) => {
   let scope: ReportScope = { windowDays: DEFAULT_WINDOW_DAYS };
   let print = false;
   let json: string | undefined;
+  let changedSince: string | undefined;
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index++) {
     const option = args[index] ?? "";
     if (seen.has(option)) throw new CiTimingReportError(usage);
     seen.add(option);
+    if (SCOPES.filter((flag) => seen.has(flag)).length > 1) throw new CiTimingReportError(usage);
     if (option === "--print") print = true;
-    else if (option === "--window-days" && !seen.has("--run"))
-      scope = { windowDays: positiveInteger(args[++index], option) };
-    else if (option === "--run" && !seen.has("--window-days"))
-      scope = { runId: positiveInteger(args[++index], option) };
-    else if (option === "--json") {
-      json = args[++index];
-      if (!json) throw new CiTimingReportError(usage);
+    else if (option === "--window-days") scope = { windowDays: positiveInteger(args[++index], option) };
+    else if (option === "--run") scope = { runId: positiveInteger(args[++index], option) };
+    else if (option === "--results" || option === "--json" || option === "--changed-since") {
+      const value = args[++index];
+      if (!value) throw new CiTimingReportError(usage);
+      if (option === "--results") scope = { resultsDir: value };
+      else if (option === "--json") json = value;
+      else changedSince = value;
     } else throw new CiTimingReportError(usage);
   }
-  // One run's results describe that run, not main, so they never reach the managed issue.
-  return { scope, print: print || "runId" in scope, json };
+  // Anything narrower than main's daily window describes one change, so it never reaches the managed issue.
+  return {
+    scope,
+    print: print || !("windowDays" in scope) || changedSince !== undefined,
+    json,
+    changedSince,
+  };
 };
 
 const publishCiSkipReport = async (
@@ -75,7 +86,7 @@ const publishCiSkipReport = async (
 };
 
 if (import.meta.main) {
-  const { scope, print, json } = optionsFrom(Bun.argv.slice(2));
+  const { scope, print, json, changedSince } = optionsFrom(Bun.argv.slice(2));
   const repo = process.env.GH_REPO ?? process.env.GITHUB_REPOSITORY;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     throw new CiTimingReportError("GH_REPO or GITHUB_REPOSITORY must identify owner/repository.");
@@ -84,8 +95,12 @@ if (import.meta.main) {
   if (!print && !summary) throw new CiTimingReportError("GITHUB_STEP_SUMMARY is required without --print.");
   const asOfMs = Math.floor(Date.now() / 1_000) * 1_000;
   const built = await buildCiSkipReport(repo, asOfMs, scope);
+  const model =
+    changedSince === undefined
+      ? built.model
+      : onChangedLines(built.model, await changedLinesSince(changedSince));
   const render = (mode: "summary" | "issue" | "counts") =>
-    renderSkipReport(built.model, mode, { repo, asOfMs, scope, notes: built.notes });
+    renderSkipReport(model, mode, { repo, asOfMs, scope, notes: built.notes, changedSince });
   if (json !== undefined)
     await Bun.write(
       json,
@@ -93,6 +108,7 @@ if (import.meta.main) {
         {
           asOf: new Date(asOfMs).toISOString(),
           ...scope,
+          ...(changedSince === undefined ? {} : { changedSince }),
           complete: built.complete,
           runs: built.runs.map(({ workflow, id, createdAtMs, headSha }) => ({
             workflow,
@@ -101,17 +117,23 @@ if (import.meta.main) {
             headSha,
           })),
           notes: built.notes,
-          ...built.model,
+          ...model,
         },
         null,
         2,
       )}\n`,
     );
-  if (summary === undefined) {
-    console.log(render("summary"));
-    const { stopped, neverRan, unknown, staleAllowlist } = built.model;
+  if (summary !== undefined) await publishCiSkipReport(repo, summary, { ...built, model }, render);
+  else {
+    const report = render("summary");
+    console.log(report);
+    if (changedSince !== undefined && process.env.GITHUB_ACTIONS === "true") {
+      for (const annotation of skipAnnotations(model)) console.log(annotation);
+      if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
+    }
+    const { stopped, neverRan, unknown, staleAllowlist } = model;
     console.error(
       `stopped=${stopped.length} never-ran=${neverRan.length} new=${neverRan.filter((test) => test.isNew).length} unknown-files=${unknown.length} stale=${staleAllowlist.length} runs=${built.runs.length} reports=${built.reports} complete=${built.complete}`,
     );
-  } else await publishCiSkipReport(repo, summary, built, render);
+  }
 }
