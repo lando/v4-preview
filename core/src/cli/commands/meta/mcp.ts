@@ -33,10 +33,9 @@ import { serviceLayer } from "../../../mcp-command-executor";
 import { resources } from "../../../mcp-resources";
 import { CliInvocation, type CliInvocationContext } from "../../../runtime/invocation-context";
 import type { LandoGenerationRuntime } from "../../../runtime/layer";
-import type { RendererMode } from "../../bug-report";
 import { BuiltInCommandCatalog } from "../../built-in-command-catalog-service";
 import type { CliInvocationSnapshot } from "../../command-lifecycle";
-import type { ResultFormat } from "../../format-flags";
+import type { CliOutputSelection } from "../../invocation-selections";
 import { runWithRendererHandling } from "../../renderer-boundary";
 import type { McpAppGenerations } from "./mcp-app-generations";
 import { type McpListResult, McpListResultSchema, renderMcpListResult } from "./mcp-list";
@@ -200,8 +199,7 @@ export const dispatchMcpCommand = async (params: {
   >;
   /** The retained host runtime and the per-app generation factory every tool call builds from. */
   readonly sessionRuntime: Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>;
-  readonly rendererMode: RendererMode;
-  readonly resultFormat: ResultFormat;
+  readonly selections: CliOutputSelection;
   readonly invocation: CliInvocationSnapshot;
   readonly formatError: (
     failure: import("@lando/sdk/command-result").ProjectedFailure,
@@ -213,26 +211,22 @@ export const dispatchMcpCommand = async (params: {
     exitCode = code;
     params.context.setExitCode(code);
   };
+  const { rendererMode, resultFormat, projectResultKeys, jqExpression } = params.selections;
   if (params.flags.list === true) {
     const listEffect = Effect.gen(function* () {
       const catalog = yield* BuiltInCommandCatalog;
-      const builtIns = mcpRegistryFromBuiltIns(catalog.entries);
+      const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
       const tooling = yield* toolingEnabled(params.flags);
       const session = yield* openMcpSession(params.sessionRuntime);
       const registry = yield* sessionAppRegistry(builtIns, session, tooling);
       return yield* mcpListResult(registry, params.flags);
     }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
-    // Lazy on purpose: a static import would pull compiled-session (and its
-    // renderer plugin graph) into every consumer of this command module.
-    const { activeJq, activeProjectResultKeys } = await import("../../compiled-session");
-    const projectResultKeys = activeProjectResultKeys();
-    const jqExpression = activeJq();
     return runWithRendererHandling(listEffect, {
       setExitCode,
       context: params.context,
       runtime: params.commandRuntime,
-      rendererMode: params.rendererMode,
-      resultFormat: params.resultFormat,
+      rendererMode,
+      resultFormat,
       ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
       ...(jqExpression === undefined ? {} : { jqExpression }),
       command: "meta:mcp",
@@ -244,12 +238,12 @@ export const dispatchMcpCommand = async (params: {
     });
   }
 
-  const startupError = mcpServeStartupError(params.resultFormat);
+  const startupError = mcpServeStartupError(resultFormat);
   const serveEffect =
     startupError === undefined
       ? Effect.gen(function* () {
           const catalog = yield* BuiltInCommandCatalog;
-          const builtIns = mcpRegistryFromBuiltIns(catalog.entries);
+          const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
           const tooling = yield* toolingEnabled(params.flags);
           const session = yield* openMcpSession(params.sessionRuntime);
           // A session app that cannot build still serves built-ins; its calls report the failure.
@@ -280,7 +274,7 @@ export const dispatchMcpCommand = async (params: {
     setExitCode,
     context: params.context,
     runtime: params.commandRuntime,
-    rendererMode: params.rendererMode,
+    rendererMode,
     resultFormat: "text",
     command: "meta:mcp",
     invocation: params.invocation,

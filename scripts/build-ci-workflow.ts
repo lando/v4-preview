@@ -245,9 +245,6 @@ ${codegenStep}
 
 ${containerHelperDownloadStep}
 
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build ${platform.id} binary
         run: |
           mkdir -p dist
@@ -1115,9 +1112,7 @@ ${codegenStep}
         run: bun run check:schema-compatibility
 
       - name: Regenerate command reference
-        run: |
-          bun run codegen:command-registry-manifest
-          bun run codegen:command-reference
+        run: bun run codegen:command-reference
 
       - name: Verify command reference is current
         run: git diff --exit-code -- docs/reference/commands.mdx

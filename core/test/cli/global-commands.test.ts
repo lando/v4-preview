@@ -90,7 +90,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
-import { globalConfigOptionsFromInput } from "../../src/cli/command-specs/meta/global/config.ts";
+import { globalConfigOptionsFromInput } from "../../src/cli/command-specs/meta-global.ts";
 import { globalConfig } from "../../src/cli/commands/meta/global-config.ts";
 import { renderGlobalDestroyResult } from "../../src/cli/commands/meta/global-destroy.ts";
 import { globalInfo } from "../../src/cli/commands/meta/global-info.ts";
@@ -3738,7 +3738,7 @@ describe("meta:global command effects", () => {
   });
 
   test("event input rejects an undeclared global config verb before global app resolution", async () => {
-    const { metaGlobalConfigSpec } = await import("../../src/cli/command-specs/meta/global/config.ts");
+    const { metaGlobalConfigSpec } = await import("../../src/cli/command-specs/meta-global.ts");
     const { validateEventCommandInput } = await import("../../src/cli/event-command-input.ts");
     const error = await Effect.runPromise(
       Effect.flip(

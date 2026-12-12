@@ -31,7 +31,6 @@ import * as TelemetryLayer from "@lando/telemetry/service";
 import { Context, Layer } from "effect";
 import { suspendCommandProgress } from "../../cli/command-progress.ts";
 import { makeProcessShellReplIO } from "../../cli/host-shell-terminal.ts";
-import { hostHasPromptTerminal } from "../../cli/prompt-terminal.ts";
 import * as InteractionServiceLayer from "../../interaction/service.ts";
 import { makeNoneBootstrapLayer } from "./none.ts";
 
@@ -88,7 +87,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     ),
     HostPrivilegeService.layer({
       handoff: { suspend: suspendCommandProgress },
-      hasTerminal: hostHasPromptTerminal,
+      hasTerminal: () => process.stdin.isTTY === true && process.stderr.isTTY === true,
     }).pipe(Layer.provide(BunProcessRunner.layer)),
     secretStoreLayer,
     StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(

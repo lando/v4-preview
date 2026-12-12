@@ -3,8 +3,7 @@ import { resolve } from "node:path";
 import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { HelpCatalogResult } from "../../src/cli/help-catalog.ts";
-import { HelpTargetResult } from "../../src/cli/help-target.ts";
+import { HelpCatalogResult, HelpTargetResult } from "../../src/cli/help-catalog.ts";
 
 test("schema-only cli:help publishes both machine help shapes without registering an executable", async () => {
   const root = resolve(import.meta.dirname, "../../..");
@@ -15,5 +14,5 @@ test("schema-only cli:help publishes both machine help shapes without registerin
     getJsonSchemaWithDeprecations(Schema.Union([HelpCatalogResult, HelpTargetResult])),
   );
   expect(await Bun.file(resolve(root, "core/dist/command-schemas/cli-help.json")).json()).toEqual(artifact);
-  expect(builtInCommandEntries.some(({ spec }) => spec.id === "cli:help")).toBe(false);
+  expect(builtInCommandEntries.some(({ id }) => id === "cli:help")).toBe(false);
 });

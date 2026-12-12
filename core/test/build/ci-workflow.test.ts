@@ -228,7 +228,6 @@ describe("ci workflow", () => {
     expect(providerContracts).toContain("      - name: Regenerate derived sources");
     expect(providerContracts).toContain("        run: bun run codegen");
     expect(providerContracts).toContain("      - name: Build Linux x64 binary for managed Lando provider");
-    expect(providerContracts).toContain("          bun run --filter='@lando/core' build:manifest");
     expect(providerContracts).not.toContain("build:log-file-helper");
     expect(providerContracts).not.toContain("dist/log-file-access");
     expect(providerContracts).not.toContain("build:host-proxy-shim");
@@ -485,7 +484,6 @@ describe("ci workflow", () => {
     expect(rehearsal).toContain(`        uses: ${pinnedAction("oven-sh/setup-bun")}`);
     expect(rehearsal).toContain("          bun-version-file: .bun-version");
     expect(rehearsal).toContain("        run: bun install --frozen-lockfile");
-    expect(rehearsal).toContain("        run: bun run --filter='@lando/core' build:manifest");
 
     expect(rehearsal).toContain("      - name: Compile all platform binaries");
     expect(rehearsal).toContain("          mkdir -p dist/bundle");
@@ -854,7 +852,6 @@ ${command}`;
       "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinux).toContain("    runs-on: ubuntu-24.04");
-    expect(buildLinux).toContain("        run: bun run --filter='@lando/core' build:manifest");
     expect(buildLinux).not.toContain("build:host-proxy-shim");
     expect(buildLinux).not.toContain("build:log-file-helper");
     expect(buildLinux).not.toContain("dist/host-proxy");
@@ -895,7 +892,6 @@ ${command}`;
       "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15");
-    expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
@@ -937,7 +933,6 @@ ${command}`;
     expect(buildWindows).not.toContain("build:log-file-helper");
     expect(buildWindows).not.toContain("dist/host-proxy");
     expect(buildWindows).not.toContain("dist/log-file-access");
-    expect(buildWindows).toContain("        run: bun run --filter='@lando/core' build:manifest");
     expect(buildWindows).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-windows-x64 --outfile ./dist/lando-windows-x64.exe --version "$VERSION" --minify --sourcemap=external',
     );
@@ -975,7 +970,6 @@ ${command}`;
       "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15-intel");
-    expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
     expect(buildDarwin).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-darwin-x64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );
@@ -1011,7 +1005,6 @@ ${command}`;
       "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinuxArm).toContain("    runs-on: ubuntu-24.04-arm");
-    expect(buildLinuxArm).toContain("        run: bun run --filter='@lando/core' build:manifest");
     expect(buildLinuxArm).toContain(
       '          bun run scripts/build-compiled-binary.ts --target bun-linux-arm64 --outfile ./dist/lando --version "$VERSION" --minify --sourcemap=external',
     );

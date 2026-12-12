@@ -15,7 +15,7 @@ import { Effect, Layer } from "effect";
 import {
   type SetupReadinessRecorder,
   runFileSyncSetupStep,
-} from "../../src/cli/command-specs/meta/setup-steps.ts";
+} from "../../src/cli/commands/setup/setup-steps.ts";
 import type { ResolvedSetupNetworkTrust } from "../../src/cli/commands/setup-network-trust.ts";
 import type { SetupReadinessStep } from "../../src/cli/commands/setup-readiness.ts";
 

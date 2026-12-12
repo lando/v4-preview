@@ -44,9 +44,6 @@ ${setupBunSteps}
 
 ${containerHelperDownloadStep}
 
-      - name: Build command registry manifest
-        run: bun run --filter='@lando/core' build:manifest
-
       - name: Build ${cell.id} binary
         run: |
           mkdir -p dist

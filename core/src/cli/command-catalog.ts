@@ -10,9 +10,8 @@ import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-
 import type { ManifestDiagnostic } from "@lando/engine/plugins/manifest-selection";
 import type { CommandContribution } from "@lando/sdk/schema";
 import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
-import type { DeferredCommandPlan } from "./deferred-commands";
-import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-import { commandNames } from "./help-names";
+import { BUILT_IN_COMMAND_META_BY_ID, type BuiltInUnavailablePlan } from "./built-in-command-meta";
+import { commandNames } from "./cold-help";
 import type { PluginCommandRow } from "./plugin-command-catalog";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import { type ToolingAvailability, toolingAvailability } from "./tooling-route";
@@ -26,7 +25,7 @@ interface CommandCatalogIdentity {
   readonly extras: readonly string[];
   readonly plugin?: PluginCommandRow;
   readonly mcpAllowed?: boolean;
-  readonly deferred?: DeferredCommandPlan;
+  readonly unavailable?: BuiltInUnavailablePlan;
 }
 export type CommandCatalogEntry = CommandCatalogIdentity &
   (
@@ -59,20 +58,7 @@ export const commandDescriptorNotice = (descriptor: CommandContribution, token: 
   const alias = aliases.find((entry) => typeof entry !== "string" && entry.name === token);
   return typeof alias === "object" ? alias.deprecated : undefined;
 };
-const builtIns: Readonly<
-  Record<
-    string,
-    {
-      readonly spec: {
-        readonly id: string;
-        readonly summary: string;
-        readonly mcpAllowed?: boolean;
-        readonly deferred?: DeferredCommandPlan;
-      };
-      readonly hidden: boolean;
-    }
-  >
-> = COMMAND_REGISTRY_MANIFEST.commands;
+const builtIns = BUILT_IN_COMMAND_META_BY_ID;
 
 /**
  * An app's indexed commands with the effective alias policy: the index holds only the app's own
@@ -163,11 +149,11 @@ export const buildCommandCatalog = (
         if (entry === undefined) return undefined;
         return {
           ...identity,
-          summary: entry.spec.summary,
+          summary: entry.summary,
           source: "built-in",
           hidden: entry.hidden === true,
-          ...(entry.spec.mcpAllowed === undefined ? {} : { mcpAllowed: entry.spec.mcpAllowed }),
-          ...(entry.spec.deferred === undefined ? {} : { deferred: entry.spec.deferred }),
+          ...(entry.mcpAllowed === undefined ? {} : { mcpAllowed: entry.mcpAllowed }),
+          ...(entry.unavailable === undefined ? {} : { unavailable: entry.unavailable }),
         };
       }
       case "tooling": {

@@ -678,7 +678,6 @@ bun run --filter='@lando/container-runtime' build
 bun run --filter='@lando/state-store' build
 bun run --filter='@lando/landofile' build
 bun run --filter='@lando/core' typecheck
-bun run --filter='@lando/core' build:manifest
 ```
 
 Packaging plan: `@lando/sdk`, `@lando/container-runtime`, `@lando/state-store`, `@lando/landofile`, `@lando/core`, and each bundled plugin package are published to the npm `dev` tag at the same `4.0.0-dev.N` version. The manual orchestrator rewrites temporary checkout `workspace:*` dependency ranges to that exact dev version before the dry-run and real publish.

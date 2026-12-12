@@ -32,9 +32,7 @@ describe("native CLI dispatch unification", () => {
 
     // Then implemented commands use one generic catalog-entry executor.
     expect(source).toContain('import { runBuiltInCommand } from "./run-built-in-command"');
-    expect(executableSource).toMatch(
-      /\brunBuiltInCommand\s*\(\s*\w+\s*,\s*\w+\s*,\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)/,
-    );
+    expect(executableSource).toMatch(/\brunBuiltInCommand\s*\(\s*\w+\s*,\s*\w+\s*,\s*\{/);
     expect(source).not.toContain('from "./dispatch-app"');
     expect(source).not.toContain('from "./dispatch-apps"');
     expect(source).not.toContain('from "./dispatch-meta"');

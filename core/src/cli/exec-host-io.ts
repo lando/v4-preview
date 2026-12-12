@@ -1,14 +1,13 @@
+import { activeColorMode } from "@lando/engine/runtime/cli-options";
 import { envColorMode } from "@lando/renderer/color";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import type { ExecAppOptions } from "@lando/sdk/app";
 import type { ColorMode, HostTerminal } from "@lando/sdk/schema";
 import type { ToolingInvocation } from "@lando/sdk/services";
 import { Effect, Queue, Stream } from "effect";
-
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { invocationColorMode } from "./color-selection";
 import { cancellableTerminalStdin } from "./commands/terminal-stdin";
-import { activeColorMode } from "./renderer-mode-state";
 
 type ExecAppSignalOptions = ExecAppOptions & { readonly signal?: AbortSignal };
 

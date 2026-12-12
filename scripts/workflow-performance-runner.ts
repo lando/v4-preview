@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { FileSyncStatus } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
+import type { FileSyncStatus } from "../core/src/cli/commands/setup/setup-inputs.ts";
 import type {
   WorkflowPerformanceCommand,
   WorkflowPerformanceCommandResult,

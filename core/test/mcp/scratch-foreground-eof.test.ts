@@ -5,10 +5,10 @@ import { RedactionService } from "@lando/redaction/service";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { ScratchAppService } from "@lando/sdk/services";
 import { Deferred, Effect, Exit, Fiber, Layer } from "effect";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const startId = "apps:scratch:start";
 const id = "scratch-eof";
@@ -48,9 +48,7 @@ test("closing stdin ends a foreground scratch start with its result after the sc
           destroy: () => unexpected,
           gc: () => unexpected,
         });
-        const registry = mcpRegistryFromBuiltIns(
-          builtInCommandEntries.filter(({ spec }) => spec.id === startId),
-        );
+        const registry = mcpRegistryFromBuiltIns(loadedBuiltIns.filter(({ spec }) => spec.id === startId));
         const services = serviceLayer.pipe(
           Layer.provide(
             Layer.succeed(McpRuntimeConfig, {

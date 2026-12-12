@@ -13,8 +13,8 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Queue, Stream } from "effect";
 
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -58,14 +58,12 @@ const makeHarness = () => {
   };
 };
 
-const entryFor = (spec: typeof metaXSpec): BuiltInCommandEntry => ({
-  spec: {
+const entryFor = (spec: typeof metaXSpec): BuiltInCommandEntry =>
+  builtInEntryForSpec({
     ...spec,
     flags: spec.flags ?? {},
     args: spec.args ?? {},
-  },
-  status: { kind: "implemented" },
-});
+  });
 
 describe("meta:x event executor", () => {
   test("preserves structured args and returns nonzero without mutating host exitCode", async () => {

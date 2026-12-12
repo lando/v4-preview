@@ -8,12 +8,12 @@ import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { formatBugReport } from "./bug-report.ts";
-import { renderUpdateResult } from "./command-specs/meta/update.ts";
+import { renderUpdateResult } from "./command-specs/meta-basic.ts";
 import { readConfigCliGlobals } from "./config-cli-globals.ts";
-import { staticCommandTailSplit } from "./failure-payload-stdout";
+import { staticCommandTailSplit } from "./failure-output.ts";
 import { extractFormatFlags, resolveResultFormat, supportsResultFormat } from "./format-flags.ts";
 import { runWithRendererHandling } from "./renderer-boundary.ts";
-import { resolveCliRendererMode } from "./renderer-mode-resolution.ts";
+import { resolveCliRendererMode } from "./renderer-selection.ts";
 
 export const surfaceDeferredUpdateReceipts = async (
   argv: ReadonlyArray<string>,

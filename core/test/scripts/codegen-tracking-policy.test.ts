@@ -43,14 +43,14 @@ const derivedTypeScriptPolicies = [
     trackingPath: "docs/reference/warning-codes.mdx",
   },
   {
-    ids: ["command-registry-manifest", "setup-plugin-flags"],
-    ignoreProbe: "core/src/cli/generated/command-ids.ts",
+    ids: ["setup-plugin-flags", "bundled-command-descriptors"],
+    ignoreProbe: "core/src/cli/generated/setup-plugin-flags.ts",
     trackingPath: "core/src/cli/generated",
   },
   {
-    ids: ["mcp-allowlist", "host-proxy-allowlist"],
+    ids: ["mcp-allowlist"],
     ignoreProbe: "mcp/src/generated/mcp-allowlist.ts",
-    trackingPath: "core/src/cli/generated",
+    trackingPath: "mcp/src/generated",
   },
   {
     ids: ["provider-images"],

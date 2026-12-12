@@ -6,9 +6,9 @@ import type { ProxyConfig } from "@lando/sdk/schema";
 import { RouterService, type RouterServiceShape } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
-import { runProxySetupStep } from "../../src/cli/command-specs/meta/setup-service-steps.ts";
-import { makeSetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { runProxySetupStep } from "../../src/cli/commands/setup/setup-service-steps.ts";
+import { makeSetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 
 const noHostChanges = makeHostChangeApplier({ proposals: [], approved: new Set(), redact: String }).applier;
 

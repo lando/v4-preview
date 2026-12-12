@@ -1,16 +1,14 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import { type CommandHelpOptions, type CommandHelpSpec, renderCommandHelp } from "./cli-help";
+import { typeableName } from "./cold-help";
 import {
-  type CommandHelpEntry,
-  type CommandHelpOptions,
-  type CommandHelpSpec,
-  renderCommandHelp,
-} from "./cli-help";
-import type { CommandTokens } from "./command-tokens";
-import { bindCommandPositionals, parseCommandTokens, setParsedFlag } from "./compiled-argv";
-import { specTailKind } from "./flag-claims";
-import { validateCommandCliFlags } from "./flag-value-validation";
+  bindCommandPositionals,
+  parseCommandTokens,
+  setParsedFlag,
+  validateCommandCliFlags,
+} from "./command-input";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
-import { typeableName } from "./help-names";
+import { type CommandTokens, specTailKind } from "./invocation-parse";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
 export const pluginOwnedCliFlagError = (
@@ -72,17 +70,14 @@ export const renderPluginOwnedCommandHelp = (
     ]),
   );
   const advertisedFormats = advertisedOptInFormats(spec);
-  const entry: CommandHelpEntry = {
-    spec: {
-      id: spec.id,
-      summary: spec.summary ?? "",
-      args,
-      flags: pluginFlagDefinitions(spec),
-      ...(spec.strict === undefined ? {} : { strict: spec.strict }),
-      ...(advertisedFormats.length === 0 ? {} : { advertisedFormats }),
-    },
-    status: { kind: "implemented" },
+  const helpSpec: CommandHelpSpec = {
+    id: spec.id,
+    summary: spec.summary ?? "",
+    args,
+    flags: pluginFlagDefinitions(spec),
+    ...(spec.strict === undefined ? {} : { strict: spec.strict }),
+    ...(advertisedFormats.length === 0 ? {} : { advertisedFormats }),
   };
   const names = typeableName({ canonicalId: spec.id, builtInAliases: options?.aliases ?? [] });
-  return renderCommandHelp(entry, names, options);
+  return renderCommandHelp(helpSpec, names, options);
 };

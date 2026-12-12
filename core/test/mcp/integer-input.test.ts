@@ -5,15 +5,13 @@ import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { McpToolInputError } from "@lando/sdk/errors";
 import { Effect, Layer, Result, Schema } from "effect";
-import { logsSpec as typedLogsSpec } from "../../src/cli/command-specs/app/logs";
-import { openSpec as typedOpenSpec } from "../../src/cli/command-specs/app/open";
-import { metaSourcesGcSpec } from "../../src/cli/command-specs/meta/sources/gc";
-import { splitCommandTokens } from "../../src/cli/command-tokens";
+import { parseFlagValue, validateCliFlagValues } from "../../src/cli/command-input";
+import { logsSpec as typedLogsSpec } from "../../src/cli/command-specs/app-exec";
+import { openSpec as typedOpenSpec } from "../../src/cli/command-specs/app-lifecycle";
+import { metaSourcesGcSpec } from "../../src/cli/command-specs/meta-basic";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
-import { parseFlagValue } from "../../src/cli/compiled-argv";
 import { validateEventCommandInput } from "../../src/cli/event-command-input";
-import { specOwnerPolicy } from "../../src/cli/flag-claims";
-import { validateCliFlagValues } from "../../src/cli/flag-value-validation";
+import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse";
 import {
   pluginFlagDefinitions,
   pluginOwnedCliFlagError,

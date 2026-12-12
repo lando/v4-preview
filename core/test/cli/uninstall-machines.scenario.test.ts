@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { classifyManagedProviderMachine } from "@lando/engine/runtime/managed-provider-machine";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
-import { metaUninstallSpec as declarativeUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
+import { metaUninstallSpec as declarativeUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 
 const metaUninstallSpec = {
   ...declarativeUninstallSpec,

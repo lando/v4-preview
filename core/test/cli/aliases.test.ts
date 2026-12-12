@@ -46,7 +46,7 @@ const runCommand = async (
 describe("app command aliases", () => {
   test("register alias metadata in the native command registry", () => {
     const aliasesById = new Map(
-      builtInCommandEntries.map((entry) => [entry.spec.id, resolveTopLevelAliases(entry.spec)] as const),
+      builtInCommandEntries.map((entry) => [entry.id, resolveTopLevelAliases(entry.meta)] as const),
     );
 
     expect(aliasesById.get("app:start")).toContain("start");

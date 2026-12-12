@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  type OclifFlagDefinition,
-  parseFlagsAndPositionals,
-  parseStringFlag,
-} from "../../src/cli/compiled-argv.ts";
+import { parseFlagsAndPositionals, parseStringFlag } from "../../src/cli/command-input.ts";
+import type { CliFlagDefinition } from "../../src/cli/spec/metadata.ts";
 
-const definitions: Readonly<Record<string, OclifFlagDefinition>> = {
+const definitions: Readonly<Record<string, CliFlagDefinition>> = {
   service: { type: "option", char: "s", multiple: true },
   tail: { type: "option", valueType: "integer" },
   verbose: { type: "boolean", char: "v" },

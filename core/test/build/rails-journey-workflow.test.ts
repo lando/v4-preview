@@ -226,17 +226,15 @@ describe("rails-journey workflow", () => {
     const workflow = await readWorkflow();
 
     // When: every cell's build prelude is inspected.
-    // Then: codegen and build:manifest run after bun install and before the binary build.
+    // Then: codegen runs after bun install and before the binary build.
     for (const id of PLATFORM_IDS) {
       const job = jobBlock(workflow, id);
       const install = job.indexOf("bun install --frozen-lockfile");
       const codegen = job.indexOf("bun run codegen");
-      const manifest = job.indexOf("bun run --filter='@lando/core' build:manifest");
       const compile = job.indexOf(`Build ${id} binary`);
       expect(install).toBeGreaterThan(-1);
       expect(codegen).toBeGreaterThan(install);
-      expect(manifest).toBeGreaterThan(codegen);
-      expect(compile).toBeGreaterThan(manifest);
+      expect(compile).toBeGreaterThan(codegen);
     }
   });
 

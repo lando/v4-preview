@@ -9,14 +9,13 @@ const stripComments = (source: string): string =>
 
 const compiledRuntimeAssetModules = [
   "core/src/cli/run.ts",
-  "core/src/cli/compiled-argv.ts",
-  "core/src/cli/compiled-normalize.ts",
+  "core/src/cli/run-built-in-command.ts",
+  "core/src/cli/invocation-parse.ts",
+  "core/src/cli/command-input.ts",
   "core/src/cli/compiled-runtime.ts",
-  "core/src/cli/compiled-input.ts",
   "core/src/cli/cli-help.ts",
-  "core/src/cli/cli-adapters/app-lifecycle.ts",
-  "core/src/cli/cli-adapters/meta-plugin.ts",
-  "core/src/cli/generated/command-registry-manifest.ts",
+  "core/src/cli/built-in-command-meta.ts",
+  "core/src/cli/built-in-command-registry.ts",
   "scaffold/src/bundled-recipes.ts",
   "sdk/src/schema/json-schema.ts",
 ] as const;

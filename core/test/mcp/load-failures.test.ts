@@ -7,9 +7,9 @@ import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { AbsolutePath, CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, Fiber, Layer, Schema } from "effect";
-import { appConfigMcpSpecs } from "../../src/cli/command-specs/app/config/index.ts";
+import { appConfigMcpSpecs } from "../../src/cli/command-specs/app-config.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { serviceLayer } from "../../src/mcp-command-executor.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 

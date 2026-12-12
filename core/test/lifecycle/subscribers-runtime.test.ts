@@ -15,7 +15,7 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService, PluginRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Stdio } from "effect";
 import { runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
-import { versionSpec as typedVersionSpec } from "../../src/cli/command-specs/meta/version.ts";
+import { versionSpec as typedVersionSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
