@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { addedLines, onChangedLines } from "../../../scripts/ci-skip-report-changes.ts";
+import { addedLines, changedLinesSince, onChangedLines } from "../../../scripts/ci-skip-report-changes.ts";
 import type { NeverRanTest, SkipReportModel } from "../../../scripts/ci-skip-report-data.ts";
 import { skipAnnotations } from "../../../scripts/ci-skip-report-render.ts";
 
@@ -20,26 +20,38 @@ const repo = async () => {
   return root;
 };
 
-test("reads the lines each file gained from a real unified=0 diff", async () => {
+test("counts lines the working tree added since the merge base, including untracked files", async () => {
   const root = await repo();
+  const cwd = process.cwd();
   try {
     await writeFile(join(root, "a.test.ts"), "one\ntwo\nthree\n");
     await writeFile(join(root, "gone.test.ts"), "x\n");
     git(root, "add", ".");
     git(root, "commit", "-qm", "base");
+    git(root, "config", "diff.noprefix", "true");
     await writeFile(join(root, "a.test.ts"), "one\nTWO\nthree\nfour\nfive\n");
     await rm(join(root, "gone.test.ts"));
     await mkdir(join(root, "dir with space"));
-    await writeFile(join(root, "dir with space", "new.test.ts"), "a\nb\n");
-    git(root, "add", "-N", ".");
-    const added = addedLines(git(root, "diff", "--unified=0", "--no-color", "HEAD"));
+    await writeFile(join(root, "dir with space", "new.test.ts"), "a\nb");
+    process.chdir(root);
+    const added = await changedLinesSince("HEAD");
     expect(Object.fromEntries([...added].map(([file, lines]) => [file, [...lines]]))).toEqual({
       "a.test.ts": [2, 4, 5],
       "dir with space/new.test.ts": [1, 2],
     });
   } finally {
+    process.chdir(cwd);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a header git had to quote does not credit its hunks to the previous file", () => {
+  const diff = ["+++ b/a.test.ts", "@@ -1,0 +2 @@", '+++ "b/odd\\tname.test.ts"', "@@ -1,0 +7,2 @@"].join(
+    "\n",
+  );
+  expect(Object.fromEntries([...addedLines(diff)].map(([file, lines]) => [file, [...lines]]))).toEqual({
+    "a.test.ts": [2],
+  });
 });
 
 const neverRan = (name: string, line: number | undefined): NeverRanTest => ({
