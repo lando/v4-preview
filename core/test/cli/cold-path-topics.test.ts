@@ -33,6 +33,8 @@ const expectedTopics = {
   global: { description: "Manage the host-level global Lando app." },
   "meta:plugin": { description: "Plugin install, remove, and authoring commands." },
   plugin: { description: "Plugin install, remove, and authoring commands." },
+  "meta:templates": { description: "Inspect project templates." },
+  templates: { description: "Inspect project templates." },
   "meta:recipes": { description: "Inspect canonical recipes shipped with Lando." },
   recipes: { description: "Inspect canonical recipes shipped with Lando." },
 } as const;

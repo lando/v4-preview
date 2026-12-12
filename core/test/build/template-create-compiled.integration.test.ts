@@ -1,0 +1,327 @@
+import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { runCaptured } from "./fixtures/host-execution-process.ts";
+
+const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "lando-create-"));
+  const starter = join(root, "starter");
+  const files = join(starter, "files");
+  await mkdir(files, { recursive: true });
+  const destination = join(root, "site-news");
+  const env = {
+    ...process.env,
+    LANDO_PROVIDER: "no-such-provider",
+    LANDO_USER_CACHE_ROOT: join(root, "cache"),
+    LANDO_USER_CONF_ROOT: join(root, "conf"),
+    LANDO_USER_DATA_ROOT: join(root, "data"),
+  };
+  return {
+    destination,
+    file: (name: string, text: string) => writeFile(join(files, name), text),
+    removeFile: (name: string) => rm(join(files, name)),
+    manifest: (text: string) =>
+      writeFile(
+        join(starter, "template.yml"),
+        `id: starter
+title: Starter
+description: Create a site
+version: 1.0.0
+${text}`,
+      ),
+    run: async (exit: number, command: string, ...args: string[]) => {
+      const result = await runCaptured(
+        [resolve(suppliedBinary ?? ""), command, "./starter", ...args, "--format=json"],
+        root,
+        env,
+      );
+      expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
+      return JSON.parse(result.stdout);
+    },
+    [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("refuses ambiguous or lossy JSON in planned files before publication", async () => {
+    await using site = await fixture();
+    await site.manifest(`merges:
+  - path: package.json
+    format: json
+    set:
+      enabled: true
+`);
+    await site.file("README", "publish together");
+    for (const data of ['{"externalId":9007199254740993}', '{"config":{"name":1,"name":2}}']) {
+      await site.file("package.json", data);
+      for (const args of [["--dry-run"], []]) {
+        const body = await site.run(1, "create", "site-news", "--yes", ...args);
+        expect(body.error).toMatchObject({ _tag: "TemplateConflictError", path: "package.json" });
+        await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+  }, 60_000);
+
+  test("checks prior YAML numbers before comparing merge additions", async () => {
+    await using site = await fixture();
+    await site.file("README", "publish together");
+    await site.manifest(`merges:
+  - path: site.yml
+    format: yaml
+    set:
+      externalId: 9007199254740992
+      enabled: true
+`);
+    for (const prior of [
+      "# keep\nexternalId: 9007199254740993 # exact identifier\n",
+      "# keep\nsource: &id 9007199254740993\nexternalId: *id # exact identifier\n",
+    ]) {
+      await site.file("site.yml", prior);
+      for (const args of [["--dry-run"], []]) {
+        const body = await site.run(1, "create", "site-news", "--yes", ...args);
+        expect(body.error).toMatchObject({ _tag: "TemplateConflictError", path: "site.yml" });
+        await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+    const prior =
+      "# keep\nsource: &id 9007199254740992 # exact identifier\nexternalId: *id\nordinary: 0001.2500\n";
+    await site.file("site.yml", prior);
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(await readFile(join(site.destination, "site.yml"), "utf8")).toBe(`${prior}enabled: true\n`);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
+  }, 60_000);
+
+  // On ordinary Linux/macOS filesystems the valid source name fits, but its stage suffix does not.
+  test.skipIf(process.platform === "win32")(
+    "keeps an absent destination absent on a staging failure",
+    async () => {
+      await using site = await fixture();
+      await site.manifest("");
+      await site.file("README", "publish together");
+      const longName = "z".repeat(240);
+      await site.file(longName, "too long to stage");
+      await site.run(0, "create", "site-news", "--yes", "--dry-run");
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      const body = await site.run(1, "create", "site-news", "--yes");
+      expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      await site.removeFile(longName);
+      await site.run(0, "create", "site-news", "--yes");
+      expect(await readdir(site.destination)).toEqual(["README"]);
+      expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
+    },
+    60_000,
+  );
+
+  test.each([true, false])(
+    "checks authored JSON numbers before publication (prior JSON: %s)",
+    async (prior) => {
+      await using site = await fixture();
+      await site.file("README", "publish together");
+      if (prior) await site.file("package.json", '{"keep":true}');
+      const merge = `merges:
+  - path: package.json
+    format: json
+    set:
+`;
+      for (const manifest of [
+        `${merge}      externalId: 9007199254740993\n`,
+        `${merge}      nested: [0.1234567890123456789]\n`,
+        `questions:
+  - name: count
+    type: number
+    message: Count?
+    default: &count 9007199254740993
+` +
+          merge +
+          "      externalId: *count\n",
+      ]) {
+        await site.manifest(manifest);
+        for (const [command, ...flags] of [
+          ["templates:validate"],
+          ["create", "--dry-run"],
+          ["create"],
+        ] as const) {
+          const body = await site.run(1, command, "site-news", "--yes", ...flags);
+          expect(body.error).toMatchObject({ _tag: "TemplateManifestError" });
+          expect(body.error.message).toContain("cannot be represented without loss");
+          await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+        }
+      }
+      await site.manifest(
+        merge +
+          `      externalId: "9007199254740993"
+      amount: &amount 0001.2500
+      nested: [*amount, -0001.500, 0.1]
+`,
+      );
+      const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      const applied = await site.run(0, "create", "site-news", "--yes");
+      expect(applied.result.files).toEqual(preview.result.files);
+      expect(await Bun.file(join(site.destination, "package.json")).json()).toEqual({
+        ...(prior ? { keep: true } : {}),
+        externalId: "9007199254740993",
+        amount: 1.25,
+        nested: [1.25, -1.5, 0.1],
+      });
+      expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
+    },
+    60_000,
+  );
+
+  test("checks the destination before questions and refuses add even for an empty directory", async () => {
+    await using site = await fixture();
+    await site.manifest(`target: either
+questions:
+  - name: required
+    type: text
+    message: Required?
+`);
+    await site.file("README", "new");
+    expect((await site.run(1, "templates:validate", "site-news", "--add", "--yes")).error._tag).toBe(
+      "TemplateTargetError",
+    );
+    expect((await site.run(1, "create", "site-news", "--add", "--yes")).error._tag).toBe(
+      "TemplateTargetError",
+    );
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    await mkdir(site.destination);
+    expect((await site.run(1, "create", "site-news", "--add", "--yes")).error._tag).toBe(
+      "TemplateTargetError",
+    );
+    const file = join(site.destination, "package.json");
+    const original = '{"externalId":9007199254740993}';
+    await writeFile(file, original);
+    for (const command of ["templates:validate", "create"]) {
+      expect((await site.run(1, command, "site-news", "--yes")).error._tag).toBe("TemplateConflictError");
+    }
+    await site.manifest(`target: new
+merges:
+  - path: package.json
+    format: json
+    set:
+      enabled: true
+`);
+    expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateConflictError");
+    expect(await readdir(site.destination)).toEqual(["package.json"]);
+    expect(await readFile(file, "utf8")).toBe(original);
+  }, 60_000);
+
+  test("keeps independent rule overrides and merges in order", async () => {
+    await using site = await fixture();
+    await site.manifest(`rules:
+  - match: hidden.tmpl
+    when: "{{ false }}"
+  - match: "*.tmpl"
+    render: false
+  - match: README.tmpl
+    replace: true
+  - match: README.tmpl
+    render: lando
+  - match: literal.tmpl
+    replace: true
+merges:
+  - path: package.json
+    format: json
+    set:
+      config:
+        first: 1
+  - path: package.json
+    format: json
+    set:
+      config:
+        second: 2
+`);
+    for (const name of ["README", "README.tmpl", "hidden.tmpl", "literal.tmpl"]) {
+      await site.file(name, "{{ template.id }}");
+    }
+    await mkdir(site.destination);
+    const preview = await site.run(0, "create", "site-news", "--dry-run", "--yes");
+    expect(await readdir(site.destination)).toEqual([]);
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toContainEqual(expect.objectContaining({ path: "README", replaced: true }));
+    expect((await readdir(site.destination)).sort()).toEqual(["README", "literal.tmpl", "package.json"]);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("starter");
+    expect(await readFile(join(site.destination, "literal.tmpl"), "utf8")).toBe("{{ template.id }}");
+    expect(await Bun.file(join(site.destination, "package.json")).json()).toEqual({
+      config: { first: 1, second: 2 },
+    });
+  }, 60_000);
+
+  test("description and execution reject the same duplicate question flag", async () => {
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: first
+    flag: flavor
+    message: First
+    type: text
+  - name: flavor
+    message: Second
+    type: text
+`);
+    for (const command of ["templates:describe", "templates:validate", "create"]) {
+      expect((await site.run(1, command)).error._tag).toBe("TemplateManifestError");
+    }
+  }, 60_000);
+
+  test("validates applicable answers in order and keeps warnings across later failures", async () => {
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: enabled
+    type: confirm
+    message: Enabled?
+    default: true
+  - name: count
+    type: number
+    message: Count?
+    default: 8
+    validate:
+      min: 0
+  - name: retry
+    type: number
+    message: Retry?
+    when: "{{ answers.enabled }}"
+  - name: copied
+    type: number
+    message: Copied?
+    default: "{{ values.total }}"
+  - name: final
+    type: text
+    message: Last?
+values:
+  total: "{{ answers.count }}"
+`);
+    const flags = ["site-news", "--dry-run", "--yes", "--enabled=false", "--count=0", "--retry=invalid"];
+    const missing = await site.run(1, "create", ...flags);
+    expect(missing.error).toMatchObject({ _tag: "InteractionRequiredError", promptName: "final" });
+    expect(missing.warnings).toMatchObject([{ code: "LANDO_TEMPLATE_ANSWER_IGNORED" }]);
+    const valid = await site.run(0, "create", ...flags, "--final=done");
+    expect(valid.result.answers).toEqual({ enabled: false, count: 0, copied: 0, final: "done" });
+    const bad = await site.run(1, "create", "site-news", "--yes", "--count=-1");
+    expect(bad.error).toMatchObject({ _tag: "PromptValidationError", promptName: "count" });
+  }, 60_000);
+
+  test("explains how to override an invalid destination-derived default", async () => {
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: project
+    type: text
+    message: Machine name
+    default: "{{ destination.name }}"
+    validate:
+      pattern: "^[a-z_]+$"
+`);
+    const invalid = await site.run(1, "create", "site-news", "--yes");
+    expect(invalid.error.remediation).toContain("--project=site_news");
+    const valid = await site.run(0, "create", "site-news", "--yes", "--dry-run", "--project=site_news");
+    expect(valid.result.answers.project).toBe("site_news");
+  }, 60_000);
+});

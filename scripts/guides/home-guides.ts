@@ -75,6 +75,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/app-config-translate.ts"],
   },
   {
+    feature: "cli-create-project",
+    guide: "docs/guides/cli/create-project.mdx",
+    sources: [
+      "core/src/cli/command-specs/templates.ts",
+      "core/src/cli/templates/files.ts",
+      "core/src/cli/templates/questions.ts",
+      "core/src/cli/templates/plan.ts",
+      "core/src/cli/templates/merges.ts",
+      "scaffold/src/template.ts",
+    ],
+  },
+  {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
     sources: ["core/src/cli/commands/exec.ts"],
