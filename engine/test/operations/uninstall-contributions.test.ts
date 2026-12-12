@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { HostChangeId, type HostUninstallStep, UninstallStepResult } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import {
@@ -24,6 +25,7 @@ const runUninstall = (
   maintainers: ReadonlyArray<HostMaintenanceContribution> = [],
 ) =>
   uninstall(options).pipe(
+    Effect.provide(PrivateFileAccessService.layer),
     Effect.provide(
       Layer.succeed(
         HostMaintenanceRegistry,

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { uninstall as uninstallEffect } from "@lando/engine/operations/uninstall";
 import type { update } from "@lando/engine/operations/update";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 
 type UpdateOptions = NonNullable<Parameters<typeof update>[0]>;
@@ -217,7 +218,8 @@ export const fetcherForSelfUpdate =
     if (Object.values(manifest.binaries).some((binary) => url === binary.url)) return binaryBytes;
     throw new Error(`unexpected fetch: ${url}`);
   };
-export const uninstall = (options: Parameters<typeof uninstallEffect>[0]) => uninstallEffect(options);
+export const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
+  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
 export const sandboxUninstallIo = (root: string) => ({
   shellProfilePath: join(root, ".profile"),
   socketProxyUnitPaths: [

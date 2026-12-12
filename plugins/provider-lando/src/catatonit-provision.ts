@@ -240,7 +240,7 @@ export const ensureManagedCatatonit = Effect.fn("ProviderLando.ensureManagedCata
         if (helperBytes === undefined) {
           throw provisionError("Native init helper became unusable before bridge publication.");
         }
-        await writeFileAtomic(path, helperBytes, { mode: 0o755 });
+        await writeFileAtomic(path, helperBytes, { mode: 0o755, ownerOnly: "strict" });
       }
 
       if (!recheck.noticesReady) {

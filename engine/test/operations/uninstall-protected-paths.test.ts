@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { removeExcept } from "../../src/operations/uninstall-protected-paths.ts";
@@ -32,6 +33,7 @@ const runUninstall = (
   };
   return Effect.runPromise(
     uninstall(options, coldConfig).pipe(
+      Effect.provide(PrivateFileAccessService.layer),
       Effect.provideService(HostMaintenanceRegistry, {
         maintainers: [{ ...maintainer, pluginId: "@lando/test" }],
       }),

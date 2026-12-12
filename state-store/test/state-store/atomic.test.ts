@@ -43,10 +43,25 @@ describe("writeFileAtomic", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
     const target = join(dir, "private");
     try {
-      // When private bytes are written
+      // When strict private bytes are written
       await writeFileAtomic(target, "secret", { mode: 0o600 });
       // Then permissions match the requested mode
       expect((await stat(target)).mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("supports best-effort private writes without an ACL adapter", async () => {
+    // Given no private-access adapter, including on native Windows
+    const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
+    const target = join(dir, "private");
+    try {
+      // When best-effort access is requested
+      await writeFileAtomic(target, "secret", { mode: 0o600, ownerOnly: "best-effort" });
+      // Then bytes are published without a PrivateFileAccessError
+      expect(await Bun.file(target).text()).toBe("secret");
+      if (process.platform !== "win32") expect((await stat(target)).mode & 0o777).toBe(0o600);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -126,6 +141,33 @@ describe("writeFileAtomic", () => {
 });
 
 describe("writeFileAtomicScoped", () => {
+  test("rejects a successful ACL swap before writing secrets", async () => {
+    // Given an ACL hook that swaps the opened inode
+    const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
+    const target = join(dir, "state.json");
+    const temp = `${target}.tmp-fixed`;
+    try {
+      // When enforcement succeeds on the replacement
+      const result = await Effect.runPromiseExit(
+        writeFileAtomicScoped(target, "secret", {
+          mode: 0o600,
+          randomId: () => "fixed",
+          privateFileAccess: async (created) => {
+            await rename(created, `${created}.original`);
+            await writeFile(created, "foreign");
+          },
+        }),
+      );
+      // Then the original stays empty and nothing is published
+      expect(result._tag).toBe("Failure");
+      expect(await Bun.file(`${temp}.original`).text()).toBe("");
+      expect(await Bun.file(temp).text()).toBe("foreign");
+      expect(await Bun.file(target).exists()).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("syncs the parent after publishing the complete target", async () => {
     // Given a real destination and a directory durability observer
     const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
@@ -171,6 +213,31 @@ describe("writeFileAtomicScoped", () => {
     }
   });
 
+  test("restricts a private temp file before writing bytes", async () => {
+    // Given an explicit private mode and an access observer
+    const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
+    const observed: string[] = [];
+    try {
+      const target = join(dir, "secret.json");
+
+      // When the atomic writer initializes the private temp file
+      await run(
+        writeFileAtomicScoped(target, "secret", {
+          mode: 0o600,
+          privateFileAccess: async (path) => {
+            observed.push(await Bun.file(path).text());
+          },
+        }),
+      );
+
+      // Then access is restricted while the file is still empty
+      expect(observed).toEqual([""]);
+      expect(await Bun.file(target).text()).toBe("secret");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("preserves a foreign temp file on an exclusive-create collision", async () => {
     // Given a deterministic temp path that already belongs to another writer
     const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
@@ -187,6 +254,33 @@ describe("writeFileAtomicScoped", () => {
       expect(result._tag).toBe("Failure");
       expect(await Bun.file(temp).text()).toBe("foreign");
       expect(await Bun.file(target).exists()).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves a foreign replacement when private-access initialization fails", async () => {
+    // Given an access hook that replaces the created temp path before failing
+    const dir = await mkdtemp(join(tmpdir(), "lando-atomic-"));
+    const target = join(dir, "state.json");
+    const temp = `${target}.tmp-fixed`;
+    try {
+      // When private access fails after the replacement
+      const result = await Effect.runPromiseExit(
+        writeFileAtomicScoped(target, "ours", {
+          mode: 0o600,
+          randomId: () => "fixed",
+          privateFileAccess: async (created) => {
+            await rename(created, `${created}.original`);
+            await writeFile(created, "foreign");
+            throw new Error("injected ACL failure");
+          },
+        }),
+      );
+
+      // Then cleanup leaves the foreign inode untouched
+      expect(result._tag).toBe("Failure");
+      expect(await Bun.file(temp).text()).toBe("foreign");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

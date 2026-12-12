@@ -65,7 +65,9 @@ export const hostProxyOpenLayer = async (call: OpenCall) => {
       installSignalHandlers: false,
     }),
   );
-  return Subscribers.layer(bundledPluginModules(), BUILT_IN_COMMAND_IDS).pipe(Layer.provideMerge(base));
+  return Subscribers.layerWithPrivateFileAccess(bundledPluginModules(), BUILT_IN_COMMAND_IDS).pipe(
+    Layer.provideMerge(base),
+  );
 };
 
 export const runHostProxyOpenProcess = async (

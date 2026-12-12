@@ -23,6 +23,7 @@ import type {
   LandofileSandboxError,
   LandofileTimeoutError,
   LandofileValidationError,
+  ManagedFileTransactionError,
   NotImplementedError,
 } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -82,6 +83,7 @@ export type AppIncludesVerifyError =
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | LandofileFormConflictError
+  | ManagedFileTransactionError
   | LandofileSandboxError
   | LandofileTimeoutError
   | LandofileNotFoundError

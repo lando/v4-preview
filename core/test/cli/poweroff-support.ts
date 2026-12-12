@@ -14,6 +14,7 @@ import {
   ConfigService,
   EventService,
   LandofileService,
+  ManagedFileTransactionGuard,
   RuntimeProviderRegistry,
   ScratchAppService,
 } from "@lando/sdk/services";
@@ -199,6 +200,14 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
   );
   const layer = Layer.mergeAll(
     teardown.layer,
+    Layer.succeed(
+      ManagedFileTransactionGuard,
+      ManagedFileTransactionGuard.of({
+        assertReadable: () => Effect.void,
+        ensureConsistent: () => Effect.void,
+        pending: () => Effect.succeed(null),
+      }),
+    ),
     fakeConfigService(input.dataRoot),
     scratch,
     runtime,

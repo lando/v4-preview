@@ -33,9 +33,11 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
   const pluginRoot = makeLandoPaths({ userDataRoot: harness.userDataRoot }).pluginStateDir(
     "@lando/provider-podman",
   );
+  const access = { enforce: async () => undefined, verify: async () => undefined };
   const state = makePluginStateStore(
-    (await import("@lando/state-store/service")).makeStateStore(),
+    (await import("@lando/state-store/service")).makeStateStore({ privateFileAccess: access }),
     AbsolutePath.make(pluginRoot),
+    access,
   );
   const storeFor = (engine: typeof engineA) => makeResourceOwnershipStore("podman", state, engine);
   const app: AppliedAppPlan = {

@@ -11,10 +11,24 @@ import {
 } from "@lando/sdk/schema";
 import { RuntimeProvider, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
+import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect } from "effect";
 
 import { makeSqlTestDeps } from "./fakes.ts";
+
+const privateAccess = (operation: keyof PrivateFileAccess, path: string): Promise<void> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.flatMap(PrivateFileAccessService, (access) =>
+        Effect.promise(() => access[operation](path)),
+      ).pipe(Effect.provide(PrivateFileAccessService.layer)),
+    ),
+  );
+const privateFileAccess: PrivateFileAccess = {
+  enforce: (path) => privateAccess("enforce", path),
+  verify: (path) => privateAccess("verify", path),
+};
 
 export const makeRetentionTestDeps = async (
   options: Parameters<typeof makeSqlTestDeps>[0] = { password: "lando" },
@@ -67,7 +81,7 @@ export const makeRetentionTestDeps = async (
         }),
       ),
       { redactText: (text) => text, publish: () => Effect.void },
-      { paths, stateStore },
+      { paths, stateStore, privateFileAccess },
     );
   const mover = moverForRoot(harness.root);
   const deps = {

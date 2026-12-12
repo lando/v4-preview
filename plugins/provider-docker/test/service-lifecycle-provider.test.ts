@@ -19,6 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("lifecycle-app");
@@ -64,6 +65,7 @@ const makeProvider = async (api: DockerApiClient, appliedPlan?: AppliedAppPlan) 
   const appliedPlanState = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make("/tmp/provider-docker-service-lifecycle-state"),
+    ownerOnlyFileAccess,
   );
   await Effect.runPromise(persistAppliedPlan(appliedPlanState, appliedPlan));
   return Effect.runPromise(

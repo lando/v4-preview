@@ -84,6 +84,10 @@ ${setupBunSteps}
         if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
+      - name: Native Windows private-file ACL tests
+        if: startsWith(matrix.platform, 'windows-')
+        run: ${testSelectionCommand("windows-private-file-access")}
+
       - name: Host Bun Shell dialect conformance
         run: ${testSelectionCommand("shell-dialect")}
 

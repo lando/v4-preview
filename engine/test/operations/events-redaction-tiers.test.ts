@@ -4,11 +4,13 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, ToolingEngine } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import * as EventService from "../../src/services/event-service.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 test("event lowered env keeps an authorized literal whole-token in failure output", async () => {
   const base: AppPlan = makeAppPlanFixture({
@@ -32,6 +34,7 @@ test("event lowered env keeps an authorized literal whole-token in failure outpu
     resolver,
     Layer.succeed(RedactionService, redaction),
     EventService.layer.pipe(Layer.provide(resolver)),
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({

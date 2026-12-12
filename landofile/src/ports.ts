@@ -1,8 +1,8 @@
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
-import type { StateStoreShape } from "@lando/sdk/services";
+import type { ManagedFileTransactionGuard, StateStoreShape } from "@lando/sdk/services";
 import type { SourceTransports } from "@lando/source-acquisition";
-import type { Effect } from "effect";
+import type { Context, Effect } from "effect";
 
 /**
  * Runtime ports for Landofile resolution. Remote acquisition goes through
@@ -34,6 +34,7 @@ export interface TemplateEngineInputs {
 export interface LandofileRuntimeInputs {
   /** Read cached include snapshots without acquiring or publishing new sources or lock pins. */
   readonly readOnly?: boolean;
+  readonly transactionGuard?: Context.Service.Shape<typeof ManagedFileTransactionGuard>;
   readonly stateStore?: StateStoreShape;
   readonly ports: LandofileRuntimePorts;
   readonly templates: TemplateEngineInputs;

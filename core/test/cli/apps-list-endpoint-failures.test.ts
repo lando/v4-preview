@@ -25,12 +25,14 @@ import {
   PluginRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const makeRegistryLayer = (module: LandoPluginModule, paths: ReturnType<typeof makeLandoPaths>) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({ telemetry: { enabled: false } });
@@ -41,8 +43,8 @@ const makeRegistryLayer = (module: LandoPluginModule, paths: ReturnType<typeof m
   const httpClient = HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
-  const stateStore = makeStateStore();
-  return makeRuntimeProviderRegistry([module]).pipe(
+  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  return makeRuntimeProviderRegistry([module], ownerOnlyFileAccess).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(
@@ -76,6 +78,7 @@ const makeRegistryLayer = (module: LandoPluginModule, paths: ReturnType<typeof m
           }),
         ),
         Layer.succeed(StateStore, stateStore),
+        PrivateFileAccessService.layer,
         BunFileSystem.layer,
       ),
     ),

@@ -20,6 +20,7 @@ import {
   ToolingEngine,
   type ToolingEngineResult,
 } from "@lando/sdk/services";
+import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
@@ -84,6 +85,7 @@ interface EventRuntimeOptions {
   readonly builds: Option.Option<BuildOrchestrator["Service"]>;
   readonly signal?: AbortSignal;
   readonly events: Context.Service.Shape<typeof EventService>;
+  readonly privateFileAccess: PrivateFileAccess;
   readonly environmentResolver: Option.Option<Context.Service.Shape<typeof EnvironmentValueResolver>>;
   readonly hostRunner?: Context.Service.Shape<typeof ShellRunner>;
   readonly processRunner?: ProcessRunner["Service"];
@@ -306,7 +308,10 @@ const runTask = Effect.fnUntraced(function* (
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
       String(options.plan.root),
-    ).pipe(Effect.provideService(ShellRunner, options.hostRunner));
+    ).pipe(
+      Effect.provideService(PrivateFileAccessService, options.privateFileAccess),
+      Effect.provideService(ShellRunner, options.hostRunner),
+    );
     if (script !== undefined) {
       return {
         leaf,

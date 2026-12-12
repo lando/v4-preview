@@ -6,6 +6,7 @@ import { plugin } from "@lando/lando4";
 import { Effect, Result } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../src/recipes/init-pipeline/files.ts";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { compileTestSource, prepareTestSource, testSource } from "./fixtures/prepared-source.ts";
 
@@ -41,7 +42,13 @@ test("roundtrips static disk bytes without decoding or template interpolation", 
     sourceRoot,
     appRoot,
   );
-  await Effect.runPromise(runRecipeInitPipeline({ prepared }));
+  await Effect.runPromise(
+    runRecipeInitPipeline({
+      prepared,
+      privateFileAccess: ownerOnlyFileAccess,
+      journalRoot: () => join(sourceRoot, "journal"),
+    }),
+  );
 
   // Then every byte survives unchanged.
   expect(await Bun.file(join(appRoot, "asset.bin")).bytes()).toEqual(bytes);
@@ -75,7 +82,13 @@ test("writes prepared bytes after their original source has disappeared", async 
   );
   await rm(join(sourceRoot, "asset"));
   // When publishing the prepared value, no source is needed.
-  await Effect.runPromise(runRecipeInitPipeline({ prepared }));
+  await Effect.runPromise(
+    runRecipeInitPipeline({
+      prepared,
+      privateFileAccess: ownerOnlyFileAccess,
+      journalRoot: () => join(sourceRoot, "journal"),
+    }),
+  );
   // Then the originally prepared bytes are published unchanged.
   expect(await Bun.file(join(appRoot, "asset")).bytes()).toEqual(bytes);
 });

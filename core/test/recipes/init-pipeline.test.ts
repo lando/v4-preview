@@ -28,9 +28,20 @@ test("S1 commits expression-bearing provenance and all auxiliary files before me
   // Given
   const f = await fixture();
   const prepared = await ready(f.request);
+  const calls: string[] = [];
   // When
-  const result = await Effect.runPromise(runRecipeInitPipeline({ prepared }));
+  const result = await Effect.runPromise(
+    runRecipeInitPipeline({
+      ...f.publication,
+      prepared,
+      checkpoint: (point) =>
+        Effect.sync(() => {
+          if (point === "committed") calls.push("commit");
+        }),
+    }),
+  );
   // Then
+  expect(calls).toEqual(["commit"]);
   expect(result.messages).toEqual(["ready"]);
   const text = await Bun.file(result.landofilePath).text();
   expect(text.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`)).toBe(true);
@@ -106,6 +117,31 @@ test("S2 unsafe secret disposition blocks read-only preparation", async () => {
   // Then
   expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "secret-prompts" });
   expect(await readdir(f.root)).toEqual(["asset"]);
+});
+
+test("S3 commit checkpoint failure prevents static publication", async () => {
+  // Given
+  const f = await fixture();
+  const prepared = await ready(f.request);
+  // When
+  const result = await Effect.runPromise(
+    Effect.result(
+      runRecipeInitPipeline({
+        ...f.publication,
+        prepared,
+        checkpoint: (point) => (point === "committing" ? Effect.fail("interrupt") : Effect.void),
+      }),
+    ),
+  );
+  // Then
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "RecipeInitCommitError",
+    phase: "commit",
+    reason: "checkpoint",
+    transactionState: "committing",
+  });
+  expect(await Bun.file(join(f.request.appRoot, ".lando.yml")).exists()).toBe(false);
+  expect(await Bun.file(join(f.request.appRoot, "config/isolated.conf")).exists()).toBe(false);
 });
 
 test("stored-secret references preserve their canonical reference", () => {

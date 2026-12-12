@@ -28,6 +28,7 @@
     "LandofileSandboxError",
     "LandofileTimeoutError",
     "LandofileValidationError",
+    "ManagedFileTransactionError",
     "NotImplementedError",
     "RouteInputError"
   ],
@@ -42,6 +43,16 @@
     "source"
   ],
   "configTranslateErrorFields": ["_tag", "cause", "diagnostics", "message", "remediation", "translator"],
+  "managedFileTransactionErrorReasons": [
+    "path",
+    "conflict",
+    "io",
+    "journal",
+    "lock",
+    "checkpoint",
+    "blocked",
+    "pending-transaction"
+  ],
   "noProviderInstalledErrorFields": ["_tag", "message", "remediation"],
   "pluginManifestErrorFields": ["_tag", "issues", "message", "pluginName", "remediation"],
   "guideFrontmatterValidationErrorFields": [
@@ -289,9 +300,17 @@
       "warn:(message:string,data?:Readonly<Record<string,unknown>>) => Effect.Effect<void,EventError>"
     ],
     "ManagedFileService": [
+      "adopt:(path:PortablePath) => Effect.Effect<void,ManagedFileError>",
       "apply:(files:ReadonlyArray<ManagedFile>,opts?:ManagedFileApplyOptions) => Effect.Effect<ManagedFileResult,ManagedFileError,Scope.Scope>",
       "plan:(files:ReadonlyArray<ManagedFile>) => Effect.Effect<ManagedFilePlan,ManagedFileError>",
-      "remove:(selector:ManagedFileSelector) => Effect.Effect<ManagedFileResult,ManagedFileError>"
+      "release:(path:PortablePath) => Effect.Effect<void,ManagedFileError>",
+      "remove:(selector:ManagedFileSelector) => Effect.Effect<ManagedFileResult,ManagedFileError>",
+      "status:Effect.Effect<ReadonlyArray<ManagedFileInfo>,ManagedFileError>"
+    ],
+    "ManagedFileTransactionGuard": [
+      "assertReadable:(appRoot:string) => Effect.Effect<void,ManagedFileTransactionError>",
+      "ensureConsistent:(appRoot:string) => Effect.Effect<void,ManagedFileTransactionError>",
+      "pending:(appRoot:string) => Effect.Effect<ManagedFileTransactionPendingReport|null,ManagedFileTransactionError>"
     ],
     "PathsService": [
       "agentRelayRunDir:(kind:\"ssh\"|\"gpg\",appId:string,appRoot:string) => string",
@@ -880,6 +899,7 @@
       "MailpitMsmtpBaseFamilyError",
       "MalformedCliFlagValueError",
       "ManagedFileError",
+      "ManagedFileTransactionError",
       "McpAllowlistConflictError",
       "McpToolInputError",
       "McpToolNotAllowedError",
@@ -2437,6 +2457,7 @@
       "LandofileService",
       "Logger",
       "ManagedFileService",
+      "ManagedFileTransactionGuard",
       "OnlineAcquisition",
       "PathsService",
       "PluginRegistry",

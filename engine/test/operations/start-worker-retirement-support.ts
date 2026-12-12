@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { AbsolutePath, type AgentSocketKind, type AppRef } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import type { HostProxyWorkerRecord } from "../../src/subsystems/host-proxy/worker-records.ts";
 import { workerStatePath, writeWorkerRecord } from "../../src/subsystems/host-proxy/worker-state-file.ts";
@@ -22,6 +23,9 @@ const deadPid = async (): Promise<number> => {
 const harnessPaths = (harness: Harness) =>
   Effect.runPromise(Effect.service(PathsService).pipe(Effect.provide(harness.layer)));
 
+const harnessPrivateFileAccess = (harness: Harness) =>
+  Effect.runPromise(Effect.service(PrivateFileAccessService).pipe(Effect.provide(harness.layer)));
+
 export const writeHostProxyWorker = async (harness: Harness, app: AppRef) => {
   const paths = await harnessPaths(harness);
   const roots = { ...paths.roots, platform: paths.platform };
@@ -41,7 +45,7 @@ export const writeHostProxyWorker = async (harness: Harness, app: AppRef) => {
     token: "token",
     configDigest: "config-digest",
   };
-  await Effect.runPromise(writeWorkerRecord(app, roots, record));
+  await Effect.runPromise(writeWorkerRecord(app, roots, record, await harnessPrivateFileAccess(harness)));
   return workerStatePath(app, roots);
 };
 
@@ -56,7 +60,7 @@ export const writeAgentRelayWorker = async (
   await Effect.runPromise(
     writeAgentRelayWorkerRecord(
       app,
-      { paths: roots, kind },
+      { paths: roots, kind, privateFileAccess: await harnessPrivateFileAccess(harness) },
       {
         appId: app.id,
         appRoot: app.root,

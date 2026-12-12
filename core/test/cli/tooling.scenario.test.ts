@@ -46,6 +46,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { currentTestPlan, environmentResolverLayer } from "../_support/value-contracts.ts";
@@ -223,6 +224,7 @@ const makeLayer = (options: {
     BunShellRunner.layer(() => {
       throw new TypeError("Interactive host tooling is unavailable in tests.");
     }),
+    PrivateFileAccessService.layer,
     landofileLayer,
     plannerLayer,
     registryLayer,

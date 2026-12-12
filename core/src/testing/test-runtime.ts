@@ -83,6 +83,7 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 type TestBootstrapLevel = "minimal" | "provider" | "global" | "scratch" | "app";
 
@@ -162,7 +163,8 @@ type MinimalTestRuntimeServices =
   | PrivilegeService
   | SecretStore
   | EnvironmentValueResolver
-  | ProcessRunner;
+  | ProcessRunner
+  | PrivateFileAccessService;
 type ProviderTestRuntimeServices =
   | import("@lando/sdk/services").ContainerHelperAssets
   | MinimalTestRuntimeServices
@@ -889,6 +891,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     redactionLayer,
     EnvironmentValueResolverLayer.layer.pipe(Layer.provide(Layer.mergeAll(secretStoreLayer, redactionLayer))),
     Layer.succeed(ProcessRunner, processRunnerService),
+    PrivateFileAccessService.layer,
   );
 
   const providerLayer: Layer.Layer<ProviderTestRuntimeServices> = Layer.mergeAll(

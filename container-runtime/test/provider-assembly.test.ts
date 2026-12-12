@@ -89,7 +89,12 @@ test.each(["missing", "lock-only", "record"] as const)(
 test("recorded ownership lists the decoded summary of every inventory and fails on an unreadable one", async () => {
   // Given one provider's inventories for a user app and a scratch app's managed root.
   const root = await mkdtemp(join(tmpdir(), "lando-listed-ownership-"));
-  const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(root),
+    access,
+  );
   try {
     const store = makeResourceOwnershipStore("lando", state);
     const stores = [{ name: "data", kind: "data", scope: "app" } as const];

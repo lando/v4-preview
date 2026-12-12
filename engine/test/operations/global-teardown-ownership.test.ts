@@ -20,6 +20,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer } from "effect";
 import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -127,6 +128,7 @@ const harnessAt = (
     LandoEventService.layer,
     Layer.succeed(RouterService, makeTestRouterService()),
     BunFileSystem.layer,
+    PrivateFileAccessService.layer,
     Layer.succeed(
       PathsService,
       makeLandoPaths({

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startDetachedHostProxyWorker as startDetachedHostProxyWorkerRaw } from "@lando/engine/subsystems/host-proxy/detached-worker";
-import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
+import { startDetachedHostProxyWorker as startDetachedHostProxyWorkerWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/detached-worker";
+import { defaultSpawnWorker as spawnWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/worker-process";
 import { workerStatePath } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { Cause, Effect, Option } from "effect";
@@ -12,13 +12,21 @@ import { hostProxyWorkerEntry } from "@lando/engine/composition";
 import * as WorkerConfig from "@lando/engine/services/config";
 import { hostProxyWorkerArgv } from "@lando/engine/subsystems/host-proxy/worker-process";
 import { makeAppPlanFixture } from "@lando/sdk/test";
+import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 import { closedInputWorker } from "./closed-input-worker.ts";
 
 const MEBIBYTE = 1024 * 1024;
-const startDetachedHostProxyWorker = (options: Parameters<typeof startDetachedHostProxyWorkerRaw>[0]) =>
-  startDetachedHostProxyWorkerRaw(options).pipe(
-    Effect.provide(WorkerConfig.layerWith({ env: {}, sources: { user: false, env: false } })),
-  );
+const defaultSpawnWorker = (
+  spec: Parameters<typeof spawnWithPrivateFileAccess>[0],
+  options?: Parameters<typeof spawnWithPrivateFileAccess>[1],
+) => spawnWithPrivateFileAccess({ ...spec, privateFileAccess: ownerOnlyFileAccess }, options);
+const startDetachedHostProxyWorker = (
+  options: Omit<Parameters<typeof startDetachedHostProxyWorkerWithPrivateFileAccess>[0], "privateFileAccess">,
+) =>
+  startDetachedHostProxyWorkerWithPrivateFileAccess({
+    ...options,
+    privateFileAccess: ownerOnlyFileAccess,
+  }).pipe(Effect.provide(WorkerConfig.layerWith({ env: {}, sources: { user: false, env: false } })));
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
 const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),

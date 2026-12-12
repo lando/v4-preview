@@ -11,7 +11,13 @@ import {
   noVolumesRemoved,
   planDataId,
 } from "@lando/sdk/schema";
-import { EventService, FileSyncEngine, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import {
+  EventService,
+  FileSyncEngine,
+  ManagedFileTransactionGuard,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -112,11 +118,13 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
         return { old, app, disposal };
       }),
     );
+    const guard = yield* ManagedFileTransactionGuard;
     const context = yield* Effect.context<
       | Effect.Services<Effect.Success<ReturnType<typeof prepareDestroyFileSync>>["dispose"]>
       | Effect.Services<ReturnType<typeof cleanupAppWorkers>>
     >();
     return Effect.gen(function* () {
+      yield* guard.ensureConsistent(String(target.root));
       const servicesRemoved = new Set<string>();
       let volumesRemoved: VolumeRemovalCounts = { ...noVolumesRemoved };
       const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];

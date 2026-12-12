@@ -16,8 +16,8 @@ const nodeTsRecipe = bundledRecipe("node-ts");
 
 import { makeLandoPaths } from "@lando/paths";
 import { planWithCapabilities } from "@lando/sdk/test";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
 
 const FORBIDDEN_RUNTIME_BUILTINS = [

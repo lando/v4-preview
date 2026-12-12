@@ -17,6 +17,7 @@ import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("prepare"),
@@ -38,9 +39,13 @@ const run = (
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(() => {
-        throw new Error("unused REPL");
-      }, runner),
+      makeShellRunnerService(
+        () => {
+          throw new Error("unused REPL");
+        },
+        ownerOnlyFileAccess,
+        runner,
+      ),
     ),
     Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
     Layer.succeed(

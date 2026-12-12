@@ -22,6 +22,7 @@ import {
 } from "../src/managed-runtime-service.ts";
 import { makeRuntimeShutdownStore } from "../src/runtime-shutdown.ts";
 import { withRuntimeShutdownReceipt } from "../src/runtime-shutdown-teardown.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const run = <A>(effect: Effect.Effect<A, never>): Promise<A> => Effect.runPromise(effect);
 
@@ -202,7 +203,11 @@ describe("terminateOwnedRuntimeService", () => {
     const actions: string[] = [];
     const dir = await mkdtemp(join(tmpdir(), "lando-quiesce-"));
     try {
-      const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(dir));
+      const stateStore = makePluginStateStore(
+        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+        AbsolutePath.make(dir),
+        ownerOnlyFileAccess,
+      );
       const receipt = await Effect.runPromise(
         makeRuntimeShutdownStore(stateStore, () => Effect.succeed("boot")),
       );

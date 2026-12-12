@@ -1,7 +1,12 @@
-// Pure ownership-marker and fenced-block splicing helpers for `ManagedFileService`.
-// `file` mode writes an ownership marker line (or `x-lando-generated` JSON key);
-// deleting that line adopts the file so Lando leaves it alone. `block` mode owns
-// only the region between `>>> lando:<id> >>>` and `<<< lando:<id> <<<` fences.
+// Pure ownership-marker and block-fence helpers for `ManagedFileService`. The
+// inline marker is the user-facing adoption affordance: deleting it tells Lando
+// to stop touching the file. `file` mode writes a first-line marker (per-format
+// comment syntax; JSON falls back to an `x-lando-generated` key plus the
+// ledger). `block` mode owns only the region between `>>> lando:<id> >>>` and
+// `<<< lando:<id> <<<` fences inside a user-owned file.
+//
+// This module is pure: no Effect runtime, no filesystem. Callers handle IO and
+// map any structural failure into `ManagedFileError`.
 
 import type { FileFormat } from "@lando/sdk/schema";
 import { Predicate } from "effect";
@@ -24,13 +29,13 @@ export const commentPrefix = (format: FileFormat): string | null => {
   }
 };
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
 const markerLine = (prefix: string, marker: string): string =>
   `${prefix} ${MARKER_TAG}:${marker} — managed by Lando; delete this line to adopt this file.`;
 
 const isMarkerLine = (line: string, marker: string): boolean =>
   new RegExp(`${MARKER_TAG}:${escapeRegExp(marker)}(?=\\s|$)`, "u").test(line);
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 const ensureTrailingNewline = (text: string): string => (text.endsWith("\n") ? text : `${text}\n`);
 
@@ -43,8 +48,9 @@ const markerLineIndex = (format: FileFormat, lines: ReadonlyArray<string>): numb
 };
 
 /**
- * Compose full on-disk content for `file` mode: an ownership marker line plus
- * the rendered body (or `x-lando-generated` for JSON objects).
+ * Compose the full on-disk content for `file` mode: a first-line ownership
+ * marker plus the rendered body. JSON injects an `x-lando-generated` key when
+ * the body is a JSON object; otherwise ownership rests on the ledger.
  */
 export const composeFileContent = (format: FileFormat, marker: string, body: string): string => {
   const prefix = commentPrefix(format);
@@ -69,7 +75,18 @@ export const composeFileContent = (format: FileFormat, marker: string, body: str
   return `${markerLine(prefix, marker)}\n${normalized}`;
 };
 
-/** Whether `content` carries `file`-mode ownership for `marker`. */
+/** Whether this full-file content shape has a user-removable marker slot. */
+export const canCarryFileMarker = (format: FileFormat, content: string): boolean => {
+  const prefix = commentPrefix(format);
+  if (prefix !== null) return true;
+  try {
+    return Predicate.isObject(JSON.parse(content));
+  } catch {
+    return false;
+  }
+};
+
+/** Whether `content` already carries `file`-mode ownership for `marker`. */
 export const hasFileMarker = (format: FileFormat, content: string, marker: string): boolean => {
   const prefix = commentPrefix(format);
   if (prefix === null) {
@@ -85,6 +102,39 @@ export const hasFileMarker = (format: FileFormat, content: string, marker: strin
   return index >= 0 && isMarkerLine(lines[index] ?? "", marker);
 };
 
+/** Remove the ownership marker so future applies treat the file as adopted. */
+export const stripFileMarker = (format: FileFormat, content: string, marker: string): string => {
+  const prefix = commentPrefix(format);
+  if (prefix === null) {
+    try {
+      const parsed = JSON.parse(content) as unknown;
+      if (Predicate.isObject(parsed) && JSON_MARKER_KEY in parsed) {
+        const { [JSON_MARKER_KEY]: _removed, ...rest } = parsed;
+        return `${JSON.stringify(rest, null, 2)}\n`;
+      }
+    } catch {
+      // Not JSON — return unchanged.
+    }
+    return content;
+  }
+  const lines = content.split(/\r?\n/u);
+  const index = markerLineIndex(format, lines);
+  if (index >= 0 && isMarkerLine(lines[index] ?? "", marker)) {
+    lines.splice(index, 1);
+  }
+  return lines.join("\n");
+};
+
+export interface BlockLocation {
+  readonly found: boolean;
+  /** The managed slice including both fences, when found. */
+  readonly slice: string;
+  /** Content before the opening fence (no trailing newline collapsing). */
+  readonly before: string;
+  /** Content after the closing fence. */
+  readonly after: string;
+}
+
 const fenceOpen = (prefix: string, marker: string): string => `${prefix} >>> lando:${marker} >>>`;
 const fenceClose = (prefix: string, marker: string): string => `${prefix} <<< lando:${marker} <<<`;
 
@@ -94,7 +144,47 @@ export const composeBlock = (prefix: string, marker: string, body: string): stri
   return `${fenceOpen(prefix, marker)}\n${trimmed}\n${fenceClose(prefix, marker)}`;
 };
 
-/** A byte range inside a file, located for a fenced-block write. */
+/** Locate the fenced managed region for `marker` inside `content`. */
+export const findBlock = (prefix: string, marker: string, content: string): BlockLocation => {
+  const lines = content.split(/\r?\n/u);
+  const openLine = fenceOpen(prefix, marker);
+  const closeLine = fenceClose(prefix, marker);
+  const start = lines.findIndex((line) => line.trim() === openLine);
+  if (start === -1) return { found: false, slice: "", before: content, after: "" };
+  const end = lines.findLastIndex((line, idx) => idx > start && line.trim() === closeLine);
+  if (end === -1) return { found: false, slice: "", before: content, after: "" };
+  return {
+    found: true,
+    slice: lines.slice(start, end + 1).join("\n"),
+    before: lines.slice(0, start).join("\n"),
+    after: lines.slice(end + 1).join("\n"),
+  };
+};
+
+/** Insert a managed block into a (possibly empty/new) user file. */
+export const insertBlock = (existing: string | null, block: string): string => {
+  if (existing === null || existing === "") return `${block}\n`;
+  const base = existing.endsWith("\n") ? existing : `${existing}\n`;
+  return `${base}${block}\n`;
+};
+
+/** Replace the located managed region with a new block, preserving surrounding content. */
+export const replaceBlock = (location: BlockLocation, block: string): string => {
+  const before = location.before === "" ? "" : `${location.before}\n`;
+  const after = location.after === "" ? "" : `\n${location.after.replace(/^\n+/u, "")}`;
+  return `${before}${block}${after === "" ? "\n" : `${after}\n`}`;
+};
+
+/** Remove a managed block (adoption / removal) leaving the surrounding file intact. */
+export const removeBlock = (location: BlockLocation): string => {
+  const before = location.before.replace(/\n+$/u, "");
+  const after = location.after.replace(/^\n+/u, "");
+  if (before === "") return after === "" ? "" : `${after}\n`;
+  if (after === "") return `${before}\n`;
+  return `${before}\n${after}\n`;
+};
+
+/** A byte range inside a file, located for an opt-in block write. */
 export interface BlockSpan {
   /**
    * `absent` when neither fence occurs, `found` when exactly one opening fence
@@ -130,9 +220,9 @@ const lineSpans = (content: string): ReadonlyArray<LineSpan> => {
 };
 
 /**
- * Locate the managed block by byte offset. Reports a malformed fence
- * arrangement instead of treating it as absent, so a half-deleted block never
- * gets a second copy.
+ * Locate the managed block by byte offset for the opt-in ensured-block path.
+ * Unlike `findBlock` this reports a malformed fence arrangement instead of
+ * treating it as absent, so a half-deleted block never gets a second copy.
  */
 export const locateBlockSpan = (prefix: string, marker: string, content: string): BlockSpan => {
   const openLine = fenceOpen(prefix, marker);
@@ -143,7 +233,8 @@ export const locateBlockSpan = (prefix: string, marker: string, content: string)
   const lines = lineSpans(content);
   const opens = lines.filter((line) => line.text.trim() === openLine);
   const closes = lines.filter((line) => line.text.trim() === closeLine);
-  if (opens.length === 0 && closes.length === 0) return { kind: "absent", start: 0, end: 0, text: "" };
+  const absent = { kind: "absent", start: 0, end: 0, text: "" } as const;
+  if (opens.length === 0 && closes.length === 0) return absent;
   const [open] = opens;
   const [close] = closes;
   if (opens.length !== 1 || closes.length !== 1 || open === undefined || close === undefined) {
@@ -172,24 +263,13 @@ export const containsBlockFence = (prefix: string, marker: string, content: stri
   });
 };
 
-/** Append a block to file bytes, keeping existing bytes verbatim. */
+/** Append a block to file bytes, keeping the existing bytes exactly as written. */
 export const appendBlock = (content: string, block: string): string =>
   `${content}${content === "" ? "" : content.endsWith("\n") ? "\n" : "\n\n"}${block}\n`;
 
 /** Replace a located block, copying every byte outside the fences verbatim. */
 export const spliceBlock = (content: string, span: BlockSpan, block: string): string =>
   `${content.slice(0, span.start)}${block}\n${content.slice(span.end)}`;
-
-/**
- * Remove a located block and the single separator line an append inserted
- * before it, keeping every other byte verbatim.
- */
-export const retireBlock = (content: string, span: BlockSpan): string => {
-  const before = content.slice(0, span.start);
-  const after = content.slice(span.end);
-  const kept = before.endsWith("\n\n") ? before.slice(0, -1) : before;
-  return `${kept}${after}`;
-};
 
 /** Compare block text across line-ending styles without rewriting the file. */
 export const normalizeBlockText = (text: string): string => text.replace(/\r\n/gu, "\n");

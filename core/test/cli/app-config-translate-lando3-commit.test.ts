@@ -3,16 +3,22 @@ import { basename, join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { lintLandofile } from "@lando/landofile/lint";
 import { parseLandofile } from "@lando/landofile/parser";
+import {
+  type TransactionCheckpoint,
+  makeManagedFileTransactionGuard,
+  makeManagedFileTransactions,
+} from "@lando/managed-file/transaction";
 import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Schema } from "effect";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
-import { originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
+
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 test("full write folds recipe content and backs up every overwritten or removed source", () =>
   withFixture(async ({ root, run }) => {
@@ -86,3 +92,86 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
       result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
     ).toEqual([["recipe"], ["recipe"]]);
   }));
+
+const boundaries: readonly (readonly [TransactionCheckpoint, number])[] = [
+  ["stage-created", 0],
+  ["stage-created", 1],
+  ["stage-created", 2],
+  ["prepared", -1],
+  ["committing", -1],
+  ["after-mutation", 0],
+  ["after-mutation", 1],
+  ["after-mutation", 2],
+  ["after-mutation", 3],
+  ["committed", -1],
+];
+test.each(boundaries)("recovers the entire set after %s/%i", (point, index) =>
+  withFixture(async ({ root, run, journalRoot }) => {
+    // Given
+    const preview = await Effect.runPromise(run());
+    if (preview.mode !== "preview") throw new Error("expected preview");
+    const converted = Object.fromEntries(
+      preview.targets.map((target) => [basename(target.path), target.content]),
+    );
+    // When
+    const result = await failure(
+      run({
+        write: true,
+        transactionCheckpoint: (at, i) =>
+          at === point && i === index ? Effect.fail("interrupted") : Effect.void,
+      }),
+    );
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
+    await Effect.runPromise(
+      makeManagedFileTransactionGuard({
+        journalRoot,
+        privateFileAccess: ownerOnlyFileAccess,
+      }).ensureConsistent(root),
+    );
+    expect(await snapshot(root)).toEqual(point === "stage-created" ? originals : converted);
+  }),
+);
+
+test.each([
+  ["recovering", -1],
+  ["after-recovery-mutation", 0],
+  ["after-recovery-mutation", 1],
+  ["after-recovery-mutation", 2],
+  ["after-recovery-mutation", 3],
+  ["recovered", -1],
+] as const)("resumes interrupted recovery at %s/%i", (point, index) =>
+  withFixture(async ({ root, run, journalRoot }) => {
+    // Given
+    const preview = await Effect.runPromise(run());
+    if (preview.mode !== "preview") throw new Error("expected preview");
+    expect(
+      await failure(
+        run({
+          write: true,
+          transactionCheckpoint: (at) => (at === "prepared" ? Effect.fail("interrupted") : Effect.void),
+        }),
+      ),
+    ).toMatchObject({ _tag: "Failure" });
+    // When
+    const recovery = makeManagedFileTransactions({
+      journalRoot,
+      privateFileAccess: ownerOnlyFileAccess,
+      checkpoint: (at, i) => (at === point && i === index ? Effect.fail("interrupted") : Effect.void),
+    });
+    const result = await failure(recovery.ensureConsistent(root));
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ManagedFileTransactionError" } });
+    await Effect.runPromise(
+      makeManagedFileTransactionGuard({
+        journalRoot,
+        privateFileAccess: ownerOnlyFileAccess,
+      }).ensureConsistent(root),
+    );
+    expect(await snapshot(root)).toEqual(
+      Object.fromEntries(preview.targets.map((target) => [basename(target.path), target.content])),
+    );
+  }),
+);
+
+import { serviceTypeFacts } from "@lando/service-lando";

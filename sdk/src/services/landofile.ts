@@ -19,6 +19,7 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  ManagedFileTransactionError,
   NotImplementedError,
   RouteInputError,
 } from "../errors/index.ts";
@@ -42,7 +43,8 @@ export type LandofileServiceError =
   | LandofileLoadOutsideRootError
   | NotImplementedError
   | ComposeKeyRejectedError
-  | ConfigExpressionError;
+  | ConfigExpressionError
+  | ManagedFileTransactionError;
 
 export type UserLandofileError = LandofileServiceError | LandofileVersionConstraintError | AppIdReservedError;
 

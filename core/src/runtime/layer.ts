@@ -29,6 +29,7 @@ import type { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
 import { GlobalConfigSnapshot, type GlobalConfigSources } from "@lando/engine/services/config";
 import type { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import type { EventDeliveryMetrics, EventDispatchControl } from "@lando/engine/services/event-service";
+import type { ManagedFileServiceFactory } from "@lando/managed-file/service";
 import { acquireColdConfig } from "@lando/paths";
 import { resolveHostPath } from "@lando/paths/host-directory";
 import type { RedactionService } from "@lando/redaction/service";
@@ -53,6 +54,7 @@ import type {
   LandofileService,
   Logger,
   ManagedFileService,
+  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   PluginTrustStore,
@@ -76,6 +78,7 @@ import {
   InteractionService as InteractionServiceTag,
   RuntimeCwd,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
@@ -139,11 +142,14 @@ type MinimalRuntimeServices =
   | FileSystem
   | CacheService
   | ManagedFileService
+  | ManagedFileServiceFactory
+  | ManagedFileTransactionGuard
   | InteractionService
   | PluginTrustStore
   | PrivilegeService
   | ProcessRunner
   | ShellRunner
+  | PrivateFileAccessService
   | RedactionService
   | SecretStore
   | EnvironmentValueResolver

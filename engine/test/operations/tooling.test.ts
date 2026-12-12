@@ -27,6 +27,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { type RunToolingOptions, runTooling } from "../../src/operations/tooling.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
@@ -93,6 +94,7 @@ const fixture = (
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
     testEnvironmentResolverLayer,
+    PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
     Layer.succeed(
       LandofileService,

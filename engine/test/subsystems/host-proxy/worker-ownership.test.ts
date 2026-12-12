@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath } from "@lando/sdk/schema";
+import { peekAdvisoryLockRecord } from "@lando/state-store/lock";
 import { Effect } from "effect";
 import { terminateOwnedHostProxyWorkersInRoot } from "../../../src/subsystems/host-proxy/worker-ownership.ts";
 import { withAgentRelayWorkerLock } from "../../../src/subsystems/ssh-agent/worker-state.ts";
@@ -15,11 +16,37 @@ for (const state of ["absent", "untrusted"] as const) {
     const runDir = makeLandoPaths({ userDataRoot: root }).hostProxyRunDir("demo", root);
     const recordPath = join(runDir, "worker.json");
     await mkdir(runDir, { recursive: true });
-    if (state === "untrusted") await writeFile(recordPath, "{}", { mode: 0o644 });
+    if (state === "untrusted") await writeFile(recordPath, "{}", { mode: 0o600 });
+    const enforced: string[] = [];
+    const observedOwners: number[] = [];
     try {
-      // When sweeping, reject untrusted records under the worker lock.
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root));
-      // Then cleanup removed the entry and released the lock.
+      // When sweeping, reject untrusted records only after observing their lock.
+      await Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(root, {
+          privateFileAccess: {
+            enforce: async (path) => {
+              enforced.push(path);
+            },
+            verify: async (path) => {
+              if (path !== recordPath) return;
+              for (const lockPath of enforced) {
+                const record = await peekAdvisoryLockRecord(lockPath);
+                if (record !== null) observedOwners.push(record.pid);
+              }
+              if (state === "untrusted") throw new Error("Untrusted worker record");
+            },
+          },
+        }),
+      );
+      // Then inspection held a durable lock and cleanup released it.
+      expect(observedOwners).toEqual([process.pid]);
+      expect(enforced).toHaveLength(1);
+      const lockPath = enforced[0];
+      if (lockPath === undefined) throw new TypeError("Missing worker lock path");
+      expect(dirname(lockPath)).toBe(join(root, "operation-locks"));
+      const sentinel = Bun.file(lockPath);
+      expect(await sentinel.exists()).toBe(process.platform === "win32");
+      if (process.platform === "win32") expect(await sentinel.text()).toBe("");
       expect(await readdir(makeLandoPaths({ userDataRoot: root }).hostProxyRunRoot)).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -34,12 +61,13 @@ for (const kind of ["ssh", "gpg"] as const) {
     const paths = makeLandoPaths({ userDataRoot: root });
     const app = { id: "demo", root: AbsolutePath.make(root) };
     const runDir = paths.agentRelayRunDir(kind, app.id, app.root);
+    const privateFileAccess = { enforce: async () => undefined, verify: async () => undefined };
     await mkdir(runDir, { recursive: true });
     try {
       // When host-proxy cleanup encounters that shared-root entry.
       await Effect.runPromise(
-        withAgentRelayWorkerLock(app, { paths: { userDataRoot: root }, kind }, () =>
-          terminateOwnedHostProxyWorkersInRoot(root),
+        withAgentRelayWorkerLock(app, { paths: { userDataRoot: root }, kind, privateFileAccess }, () =>
+          terminateOwnedHostProxyWorkersInRoot(root, { privateFileAccess }),
         ),
       );
       // Then the relay's unpublished state directory remains intact.
@@ -59,7 +87,11 @@ test("host-proxy sweep leaves the tunnel run directory to its owner", async () =
   await mkdir(paths.tunnelRunDir, { recursive: true });
   try {
     // When sweeping host-proxy workers.
-    await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root, {}));
+    await Effect.runPromise(
+      terminateOwnedHostProxyWorkersInRoot(root, {
+        privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+      }),
+    );
     // Then tunnel state remains available to its owner.
     expect(await readdir(paths.hostProxyRunRoot)).toEqual(["tunnels"]);
   } finally {

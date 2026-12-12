@@ -91,7 +91,7 @@ describe("lando init git source native CLI dispatch", () => {
 
   test("initApp rejects invalid git config before writing", async () => {
     await withTempCwd(async (dir) => {
-      const { initAppForTest: initApp } = await import("../_support/init-app.ts");
+      const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
       const { makeGitRecipeTransport, withRecipeSources } = await import(
         "../_support/recipe-source-session.ts"
       );

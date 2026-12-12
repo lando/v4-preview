@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import { initAppForTest as initApp } from "../_support/init-app.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-init-progress-")));

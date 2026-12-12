@@ -78,6 +78,7 @@ import {
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Stream } from "effect";
@@ -86,6 +87,7 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunne
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const providerId = ProviderId.make("lando");
@@ -398,7 +400,7 @@ const makeScratchForkLayer = (
   const scratchRegistryLive = (() => {
     if (options.failSecondRegistryUpsert !== true && options.onRegistryUpsert === undefined)
       return ScratchRegistryLayer.ScratchRegistry.layer.pipe(Layer.provide(stateStoreLayer));
-    const registry = makeScratchRegistry(makeStateStore());
+    const registry = makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess }));
     let upsertCount = 0;
     return Layer.succeed(
       ScratchRegistry,
@@ -490,6 +492,7 @@ const makeScratchForkLayer = (
             }),
           ),
         ).pipe(Layer.provide(BunProcessRunner.layer)),
+    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
     LandoConfigService.layer,
     pluginRegistryLive,

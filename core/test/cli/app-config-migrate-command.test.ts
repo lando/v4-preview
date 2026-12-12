@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 import { acquireColdConfig } from "@lando/paths";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { AppConfigMigrateResultSchema, appConfigMigrate } from "../../src/cli/commands/app-config-migrate.ts";
+import { AppConfigMigrateResultSchema } from "../../src/cli/commands/app-config-migrate.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
+import { appConfigMigrateWithOwnerOnlyFileAccess as appConfigMigrate } from "../_support/private-file-access.ts";
 import {
   conflictingSecondEdgeFixture,
   makeMigrationFixture,
@@ -91,6 +92,73 @@ test("preserves an edit made while migration approval is pending", async () => {
     failure: { _tag: "AppConfigMigrateCommitError", phase: "prepare", reason: "conflict" },
   });
   expect(await Bun.file(path).text()).toBe(concurrent);
+});
+
+test("inspects pending recovery without locking when dry-run input is invalid", async () => {
+  // Given
+  const input = await setup();
+  await Bun.write(join(input.cwd, ".lando.yml"), "invalid: [");
+  let ensured = false;
+  const report = {
+    id: "journal-1",
+    state: "blocked" as const,
+    action: "manual-resolution" as const,
+    targets: [".lando.yml"],
+  };
+  // When
+  const result = await Effect.runPromise(
+    appConfigMigrate({ ...input, dryRun: true }).pipe(
+      Effect.provideService(
+        ManagedFileTransactionGuard,
+        ManagedFileTransactionGuard.of({
+          assertReadable: () => Effect.void,
+          ensureConsistent: () =>
+            Effect.sync(() => {
+              ensured = true;
+            }),
+          pending: () => Effect.succeed(report),
+        }),
+      ),
+      Effect.result,
+    ),
+  );
+  // Then
+  expect(ensured).toBe(false);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ManagedFileTransactionError", reason: "blocked", phase: "inspect" },
+  });
+});
+
+test("does not call ensureConsistent on a clean dry-run", async () => {
+  // Given
+  const input = await setup();
+  let ensured = false;
+  let pendingCalls = 0;
+  // When
+  const result = await Effect.runPromise(
+    appConfigMigrate({ ...input, dryRun: true, nonInteractive: true }).pipe(
+      Effect.provideService(
+        ManagedFileTransactionGuard,
+        ManagedFileTransactionGuard.of({
+          assertReadable: () => Effect.void,
+          ensureConsistent: () =>
+            Effect.sync(() => {
+              ensured = true;
+            }),
+          pending: () =>
+            Effect.sync(() => {
+              pendingCalls += 1;
+              return null;
+            }),
+        }),
+      ),
+    ),
+  );
+  // Then
+  expect(ensured).toBe(false);
+  expect(pendingCalls).toBe(1);
+  expect(result.mode).toBe("dry-run");
 });
 
 test("writes the final producer through the coordinator when all hunks are approved", async () => {

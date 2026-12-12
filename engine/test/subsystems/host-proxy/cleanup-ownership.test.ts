@@ -33,13 +33,16 @@ test("transport shutdown leaves the parent claim intact without waiting for its 
     }).pipe(Effect.provideService(RedactionService, makeRedactionService())),
   );
   const recordPath = workerStatePath(app, paths);
+  const privateFileAccess = { enforce: async () => undefined, verify: async () => undefined };
   try {
     await Bun.write(recordPath, "parent-owned-claim");
-    await Effect.runPromise(withWorkerRecordLock(app, paths, () => Effect.promise(() => session.close())));
+    await Effect.runPromise(
+      withWorkerRecordLock(app, paths, () => Effect.promise(() => session.close()), privateFileAccess),
+    );
     expect(await Bun.file(recordPath).text()).toBe("parent-owned-claim");
     // Session shutdown keeps the container-facing directory running containers bind.
     expect((await readdir(join(recordPath, ".."))).sort()).toEqual(["container", "worker.json"]);
-    await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths }));
+    await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths, privateFileAccess }));
     expect(await Bun.file(recordPath).exists()).toBe(false);
   } finally {
     await session.close();
@@ -67,16 +70,17 @@ test("stopping keeps the container directory and its generation; retiring remove
   const recordPath = workerStatePath(app, paths);
   const runDir = join(recordPath, "..");
   const generationPath = join(runDir, "container", ".generation");
+  const privateFileAccess = { enforce: async () => undefined, verify: async () => undefined };
   try {
     await session.close();
     await Bun.write(recordPath, "stale-worker-record");
     const generation = await Bun.file(generationPath).text();
 
-    await Effect.runPromise(stopOwnedHostProxyWorker(app, { paths }));
+    await Effect.runPromise(stopOwnedHostProxyWorker(app, { paths, privateFileAccess }));
     expect(await readdir(runDir)).toEqual(["container"]);
     expect(await Bun.file(generationPath).text()).toBe(generation);
 
-    await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths }));
+    await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths, privateFileAccess }));
     expect(await Bun.file(generationPath).exists()).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });

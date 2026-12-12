@@ -66,7 +66,9 @@ test("recomputes profile identities through edit, deletion, and byte-identical r
           appRoot,
           cacheRoot,
           ports: { ...landofileRuntimeInputs().ports, resolveUserIncludesDir: () => includesRoot },
-          stateStore: makeStateStore(),
+          stateStore: makeStateStore({
+            privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+          }),
         }),
       ),
     );

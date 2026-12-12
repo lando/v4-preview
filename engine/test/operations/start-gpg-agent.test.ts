@@ -11,6 +11,7 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
@@ -23,8 +24,13 @@ import { app, plan } from "../subsystems/gpg-agent/fixture.ts";
 import * as topology from "./start-progress-topology-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
-const run = <A, E>(effect: Effect.Effect<A, E, PathsService>) =>
-  Effect.runPromise(effect.pipe(Effect.provideService(PathsService, makeLandoPaths())));
+const run = <A, E>(effect: Effect.Effect<A, E, PathsService | PrivateFileAccessService>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(PathsService, makeLandoPaths()),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
+  );
 
 const exec: RuntimeProviderShape["exec"] = () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
 
@@ -292,7 +298,11 @@ test("startGpgAgentSession leaves the exported keyring on disk once the worker o
         { agentSocket: { delivery: "bind-directory" } },
         { forward: true, socket: "/host/S.gpg-agent.extra" },
         sessionOptions(stateDir, terminated),
-      ).pipe(Effect.provideService(ProcessRunner, fakeGnuPg(0)), Effect.provideService(PathsService, paths)),
+      ).pipe(
+        Effect.provideService(ProcessRunner, fakeGnuPg(0)),
+        Effect.provideService(PathsService, paths),
+        Effect.provide(PrivateFileAccessService.layer),
+      ),
     );
     // Then
     expect(agent.session.mount).toEqual({
@@ -325,7 +335,11 @@ test("startGpgAgentSession retains the recorded worker when the keyring export f
           { forward: true, socket: "/host/S.gpg-agent.extra" },
           sessionOptions(paths.agentRelayRunDir("gpg", plan.id, plan.root), terminated),
         ),
-      ).pipe(Effect.provideService(ProcessRunner, fakeGnuPg(2)), Effect.provideService(PathsService, paths)),
+      ).pipe(
+        Effect.provideService(ProcessRunner, fakeGnuPg(2)),
+        Effect.provideService(PathsService, paths),
+        Effect.provide(PrivateFileAccessService.layer),
+      ),
     );
     // Then
     expect(result).toMatchObject({

@@ -5,6 +5,7 @@ import {
   ConfigError,
   ConfigExpressionError,
   ConfigTranslateError,
+  ManagedFileTransactionError,
   NoProviderInstalledError,
   SshAgentUnavailableError,
 } from "@lando/sdk/errors";
@@ -194,6 +195,7 @@ describe("SDK public-surface snapshot", () => {
       LandofileSandboxError: true,
       LandofileTimeoutError: true,
       LandofileValidationError: true,
+      ManagedFileTransactionError: true,
       NotImplementedError: true,
       RouteInputError: true,
     } satisfies Record<LandofileServiceError["_tag"], true>;
@@ -214,6 +216,12 @@ describe("SDK public-surface snapshot", () => {
     const fields = Object.keys(ConfigTranslateError.fields).sort();
     // Then
     expect(fields).toEqual(expected);
+  });
+  test("matches managed-file transaction failure reasons", () => {
+    // Given / When: the public tagged error schema is the wire contract.
+    const reasons: readonly string[] = ManagedFileTransactionError.fields.reason.literals;
+    // Then
+    expect([...reasons]).toEqual(publicSurface.managedFileTransactionErrorReasons);
   });
   test("matches the provider installation diagnostic fields", () => {
     expect(Object.keys(NoProviderInstalledError.fields).sort()).toEqual(

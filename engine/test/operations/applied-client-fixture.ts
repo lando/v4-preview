@@ -29,6 +29,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runAppEvent } from "../../src/operations/events.ts";
@@ -210,6 +211,7 @@ export const appliedClientFixture = (
     plugin,
     Tooling.layer.pipe(Layer.provide(resolver)),
     Events.layer.pipe(Layer.provide(redaction)),
+    PrivateFileAccessService.layer,
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
     Layer.succeed(
       LandofileService,

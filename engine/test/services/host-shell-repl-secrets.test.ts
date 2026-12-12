@@ -7,6 +7,7 @@ import { SecretNotFoundError } from "@lando/sdk/errors";
 import type { ShellReplInput } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { runHostShellRepl } from "../../src/services/host-shell-repl.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 test.each(
   [true, false].flatMap((service) =>
@@ -37,24 +38,27 @@ test.each(
       // When
       const result = await Effect.runPromise(
         Effect.result(
-          runHostShellRepl({
-            env,
-            historyFile,
-            resolveSecret: (reference) => {
-              references.push(reference);
-              return Effect.fail(
-                new SecretNotFoundError({ message: canary, secret: reference, remediation: "set it" }),
-              );
-            },
-            io: {
-              input,
-              writeStdout: () => {},
-              writeStderr: (chunk) => {
-                stderr.push(chunk);
-                if (throws) throw new TypeError(canary);
+          runHostShellRepl(
+            {
+              env,
+              historyFile,
+              resolveSecret: (reference) => {
+                references.push(reference);
+                return Effect.fail(
+                  new SecretNotFoundError({ message: canary, secret: reference, remediation: "set it" }),
+                );
+              },
+              io: {
+                input,
+                writeStdout: () => {},
+                writeStderr: (chunk) => {
+                  stderr.push(chunk);
+                  if (throws) throw new TypeError(canary);
+                },
               },
             },
-          }),
+            ownerOnlyFileAccess,
+          ),
         ).pipe(
           Effect.provide(service ? Layer.succeed(RedactionService, makeRedactionService()) : Layer.empty),
         ),
@@ -89,14 +93,17 @@ test("resolves ${secret:op://Vault/Item Name/field} with spaces", async () => {
   })();
   // When
   await Effect.runPromise(
-    runHostShellRepl({
-      resolveSecret: (ref) =>
-        Effect.sync(() => {
-          refs.push(ref);
-          return "shell-scheme-canary";
-        }),
-      io: { input, writeStdout: (chunk) => stdout.push(chunk), writeStderr: (chunk) => stderr.push(chunk) },
-    }),
+    runHostShellRepl(
+      {
+        resolveSecret: (ref) =>
+          Effect.sync(() => {
+            refs.push(ref);
+            return "shell-scheme-canary";
+          }),
+        io: { input, writeStdout: (chunk) => stdout.push(chunk), writeStderr: (chunk) => stderr.push(chunk) },
+      },
+      ownerOnlyFileAccess,
+    ),
   );
   // Then
   expect(refs).toEqual(["op://Vault/Item Name/field"]);
@@ -114,10 +121,13 @@ test("registers shell secrets before returning to a retained redactor", async ()
   })();
   // When
   await Effect.runPromise(
-    runHostShellRepl({
-      resolveSecret: () => Effect.succeed("retained-shell-canary"),
-      io: { input, writeStdout: () => {}, writeStderr: () => {} },
-    }).pipe(Effect.provideService(RedactionService, redaction)),
+    runHostShellRepl(
+      {
+        resolveSecret: () => Effect.succeed("retained-shell-canary"),
+        io: { input, writeStdout: () => {}, writeStderr: () => {} },
+      },
+      ownerOnlyFileAccess,
+    ).pipe(Effect.provideService(RedactionService, redaction)),
   );
   // Then
   expect(redactor.redactString("retained-shell-canary")).toBe("[redacted]");

@@ -32,6 +32,7 @@ import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Stream } from "effect";
@@ -40,8 +41,9 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunne
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
-const testRegistry = () => makeScratchRegistry(makeStateStore());
+const testRegistry = () => makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess }));
 
 /** Seeds pass through acquisition, as a real scratch start does, before their recorded status. */
 const seedRegistry = (entry: ScratchRegistryEntry) => {
@@ -201,6 +203,7 @@ const makeLayer = (
   );
   const scratchDeps = Layer.mergeAll(
     layerUnavailable,
+    PrivateFileAccessService.layer,
     stateStoreLayer,
     environmentResolverLayer(),
     BunFileSystem.layer,

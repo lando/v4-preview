@@ -4,6 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { SshAgentTransportError, causeMessage } from "@lando/sdk/errors";
 import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
 import { hostProxyWorkerEntry } from "../../composition.ts";
 import { acquireWorker, workerSessionLifetime } from "../detached-worker/lifecycle.ts";
@@ -47,6 +48,7 @@ export interface DetachedAgentRelayWorkerOptions extends TerminateAgentRelayWork
   readonly kind: AgentRelayWorkerInput["kind"];
   readonly socketName: string;
   readonly paths?: RootOverrides;
+  readonly privateFileAccess: PrivateFileAccess;
   readonly spawnWorker?: (
     spec: DetachedWorkerSpawnSpec,
   ) => DetachedWorkerProcess<AgentRelayWorkerReady> | Promise<DetachedWorkerProcess<AgentRelayWorkerReady>>;
@@ -116,6 +118,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
               argv,
               logsDir: makeLandoPaths(options.paths).logsDir,
               env: hostProxyWorkerEnv(),
+              privateFileAccess: options.privateFileAccess,
             };
             return await (options.spawnWorker?.(spec) ??
               spawnDetachedWorker(spec, { readySchema: AgentRelayWorkerReady, logLabel: "agent-relay" }));
@@ -175,7 +178,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                     Effect.fnUntraced(function* (closing) {
                       const current = yield* readAgentRelayWorkerRecord(options.app, options);
                       if (current?.sessionId !== ready.sessionId || current.pid !== ready.pid) return;
-                      if (!(yield* isOwnerOnlyRecordFile(closing.path)))
+                      if (!(yield* isOwnerOnlyRecordFile(closing.path, options.privateFileAccess)))
                         return yield* Effect.fail(workerError("Worker record is not private."));
                       yield* Effect.promise(() => worker.terminate());
                       yield* disposeAgentRelayWorker(closing, options.app, options);

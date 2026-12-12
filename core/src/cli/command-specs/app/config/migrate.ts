@@ -1,3 +1,4 @@
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import {
   type AppConfigMigrateOptions,
@@ -43,7 +44,11 @@ export const appConfigMigrateSpec: LandoCommandSpec<AppConfigMigrateResult> = {
     }),
   },
   run: Effect.fn("ConfigMigrateCommand.run")(function* (input: unknown) {
-    return yield* appConfigMigrate(appConfigMigrateOptionsFromInput(input));
+    const privateFileAccess = yield* PrivateFileAccessService;
+    return yield* appConfigMigrate({
+      ...appConfigMigrateOptionsFromInput(input),
+      privateFileAccess,
+    });
   }),
   render: renderAppConfigMigrateResult,
 };

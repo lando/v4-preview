@@ -51,6 +51,7 @@ import type {
   LandofileValidationError,
   LandofileVersionConstraintError,
   ManagedFileError,
+  ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
   PendingStartScopeError,
@@ -177,6 +178,7 @@ import type {
   LandofileService,
   Logger,
   ManagedFileService,
+  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   PluginTrustStore,
@@ -210,6 +212,7 @@ export type LandoRuntimeServices =
   | FileSystem
   | CacheService
   | ManagedFileService
+  | ManagedFileTransactionGuard
   | PathsService
   | PluginTrustStore
   | PrivilegeService
@@ -337,6 +340,7 @@ export type StopAppError =
   | LandofileDialectMixError
   | AppPlannerError
   | BuildError
+  | ManagedFileTransactionError
   | AppIdReservedError
   | AppResolveError
   | LandofileEventLifecycleReentryError
@@ -535,6 +539,7 @@ export type LogsAppError =
   | AppPlannerError
   | ProviderSelectionError
   | ProviderError
+  | ManagedFileTransactionError
   | AppIdReservedError
   | LandofileNotFoundError
   | LandofileParseError

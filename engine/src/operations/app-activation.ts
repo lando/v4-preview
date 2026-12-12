@@ -32,7 +32,12 @@ import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { rotateChangedFileSync } from "./start-file-sync-rotation.ts";
-import { type StartAppError, launchAdmittedApp, preflightStartAppDrain } from "./start-internal.ts";
+import {
+  type StartAppError,
+  ensureStartTransactionConsistent,
+  launchAdmittedApp,
+  preflightStartAppDrain,
+} from "./start-internal.ts";
 import { type PreparedStartOverlays, prepareStartOverlays } from "./start-overlays.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { preflightStopApp } from "./stop-internal.ts";
@@ -344,6 +349,7 @@ function activate<A, E, R, TE, TR>(
                 default:
                   return request satisfies never;
               }
+              if (!retired) yield* ensureStartTransactionConsistent(target);
               let appliedPlan: AppliedAppPlan | undefined;
               if (scoped) {
                 appliedPlan =

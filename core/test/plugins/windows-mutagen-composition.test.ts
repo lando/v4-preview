@@ -71,6 +71,10 @@ const plan: AppPlan = makeAppPlanFixture({
     },
   ],
 });
+const privateFileAccess = {
+  enforce: async (_path: string) => undefined,
+  verify: async (_path: string) => undefined,
+};
 const endpoint = {
   containerId: "owned-helper-id",
   containerName: "owned-helper",
@@ -101,6 +105,7 @@ describe("opt-in Windows Mutagen composition", () => {
         stateStore: makePluginStateStore(
           makeTestStateStore().service,
           AbsolutePath.make("/tmp/windows-mutagen-composition-test"),
+          privateFileAccess,
         ),
         prepareDockerCli: () =>
           Effect.sync(() => {
@@ -153,6 +158,7 @@ describe("opt-in Windows Mutagen composition", () => {
           stateStore: makePluginStateStore(
             makeTestStateStore().service,
             AbsolutePath.make("/tmp/windows-mutagen-composition-test"),
+            privateFileAccess,
           ),
           prepareDockerCli: () =>
             Effect.sync(() => {
@@ -184,7 +190,11 @@ describe("opt-in Windows Mutagen composition", () => {
         preparedTargets,
         binDir: runtimeBinDir,
         dataDir: join(runtimeBinDir, "mutagen-data"),
-        stateStore: makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(runtimeBinDir)),
+        stateStore: makePluginStateStore(
+          makeTestStateStore().service,
+          AbsolutePath.make(runtimeBinDir),
+          privateFileAccess,
+        ),
         prepareDockerCli: () => prepareWindowsDockerCli(runtimeBinDir, "win32"),
         verifyInstalled: async () => true,
         runner: {

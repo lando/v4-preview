@@ -29,6 +29,11 @@ if (modeArg !== "exclusive" && modeArg !== "shared") {
   process.exit(2);
 }
 
+const privateFileAccess = {
+  enforce: async () => undefined,
+  verify: async () => undefined,
+};
+
 const pause = (at: "opened" | "locked") => {
   if (phase !== at) return;
   writeSync(1, `ready ${process.pid} - ${at}\n`);
@@ -55,6 +60,7 @@ await Effect.runPromise(
   Effect.scoped(
     Effect.gen(function* () {
       const lock = yield* acquireAdvisoryLockAt(sentinel, "advisory-lock-holder", {
+        privateFileAccess,
         mode: modeArg,
         timeoutMs: 30_000,
         ...(resource === undefined ? {} : { resource }),

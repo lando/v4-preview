@@ -15,6 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const dependency = (name: string): DependencyPlan => ({
@@ -46,6 +47,7 @@ const state = () =>
   makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), `lando-provider-docker-order-${crypto.randomUUID()}`)),
+    ownerOnlyFileAccess,
   );
 
 const makeFake = (plan: AppliedAppPlan) => {

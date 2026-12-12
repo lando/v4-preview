@@ -20,6 +20,7 @@ import {
   makeServicePlanFixture,
   runToolingEngineContractSuite,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Stream } from "effect";
 
 import { withToolingOutput } from "../../src/operations/tooling-output.ts";
@@ -145,9 +146,9 @@ const inertProvider: RuntimeProviderShape = {
   exec: () => Effect.die("host engine must not call provider exec"),
 };
 
-const hostShellLayer = BunShellRunner.layer(() => {
+const hostShellLayer = BunShellRunner.layerWithPrivateFileAccess(() => {
   throw new TypeError("Interactive host tooling is unavailable in tests.");
-}).pipe(Layer.provide(BunProcessRunner.layer));
+}).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
 
 const hostToolingEngineLayer = HostToolingEngine.layer.pipe(
   Layer.provide(Layer.merge(hostShellLayer, BunProcessRunner.layer)),

@@ -26,10 +26,10 @@ import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import {
   type AppConfigTranslateResult,
   AppConfigTranslateResultSchema,
-  appConfigTranslate,
   renderConfigTranslateResult,
 } from "../../src/cli/commands/app-config-translate.ts";
 import { renderTranslateDiagnostics } from "../../src/cli/commands/app-config-translate-output.ts";
+import { appConfigTranslateWithOwnerOnlyFileAccess as appConfigTranslate } from "../_support/private-file-access.ts";
 
 const dirs: Array<string> = [];
 const originalDataRoot = process.env.LANDO_USER_DATA_ROOT;

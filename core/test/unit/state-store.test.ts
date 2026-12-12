@@ -11,12 +11,14 @@ import { join } from "node:path";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AbsolutePath as AbsolutePathType } from "@lando/sdk/schema";
 import { type DurableStateBucketSpec, StateStore } from "@lando/sdk/services";
-import { withAdvisoryLock } from "@lando/state-store/lock";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
-const store = makeStateStore();
+const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+const withAdvisoryLock = withAdvisoryLockUsing(ownerOnlyFileAccess);
 
 const run = <A>(effect: Effect.Effect<A, StateStoreError>): Promise<A> =>
   Effect.runPromise(Effect.scoped(effect));

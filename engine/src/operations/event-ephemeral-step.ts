@@ -23,6 +23,7 @@ import {
   type ToolingEngineResult,
   type ToolingInvocation,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { userAppRef } from "../landofile/app-resolution.ts";
 import { HostMountPoints, prepareHostMountPoints } from "../lifecycle/host-mount-points.ts";
@@ -138,6 +139,7 @@ const withStepOverlays = Effect.fnUntraced(function* <E, R>(
 ) {
   const services = Option.all({
     paths: yield* Effect.serviceOption(PathsService),
+    privateFileAccess: yield* Effect.serviceOption(PrivateFileAccessService),
     events: yield* Effect.serviceOption(EventService),
     shell: yield* Effect.serviceOption(ShellRunner),
     redaction: yield* Effect.serviceOption(RedactionService),
@@ -174,6 +176,7 @@ const withStepOverlays = Effect.fnUntraced(function* <E, R>(
       });
     }),
     Effect.provideService(PathsService, services.value.paths),
+    Effect.provideService(PrivateFileAccessService, services.value.privateFileAccess),
     Effect.provideService(EventService, services.value.events),
     Effect.provideService(ShellRunner, services.value.shell),
     Effect.provideService(RedactionService, services.value.redaction),

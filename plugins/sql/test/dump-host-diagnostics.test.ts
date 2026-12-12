@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DataTransferError, FileIoError } from "@lando/sdk/errors";
+import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
 import { writeDumpTransform } from "../src/compression.ts";
 import { prepareImportDump } from "../src/dump-file.ts";
@@ -24,6 +25,7 @@ const prepare = (path: string) =>
     file: path,
     appRoot: root,
     stagingDir: join(root, "stage"),
+    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     completeness: undefined,
   });
 
@@ -163,3 +165,38 @@ for (const compression of ["gzip", "zstd"] as const) {
     }
   });
 }
+
+test.each([2, 3])(
+  "privacy callback failure at access %s wraps the original cause and cleans staging",
+  async (access) => {
+    const path = join(root, "source.gz");
+    await fs.writeFile(path, Bun.gzipSync("select 1;"));
+    const failure = Object.assign(new PrivateFileAccessError(path), { code: "ENOSPC" });
+    let calls = 0;
+    const error = failureOf(
+      await Effect.runPromiseExit(
+        Effect.scoped(
+          prepareImportDump({
+            file: path,
+            appRoot: root,
+            stagingDir: join(root, "stage"),
+            completeness: undefined,
+            privateFileAccess: {
+              enforce: async () => {
+                if (++calls === access) throw failure;
+              },
+              verify: async () => undefined,
+            },
+          }),
+        ),
+      ),
+    );
+    expect(error).toBeInstanceOf(DataTransferError);
+    if (!(error instanceof DataTransferError)) throw new Error("expected private-access transfer error");
+    expect(error).toMatchObject({ operation: "stage", toEndpoint: "hostPath" });
+    expect(error.cause).toBe(failure);
+    expect(error.remediation).toMatch(/owner-only|private access|ACL/u);
+    expect(error.remediation).not.toMatch(/space|quota/iu);
+    expect(await fs.readdir(join(root, "stage"))).toEqual([]);
+  },
+);

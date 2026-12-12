@@ -8,7 +8,7 @@ import { makeCommandsBootstrapBaseLayer } from "./commands.ts";
 
 export const makeToolingBootstrapLayer = (inputs: BootstrapLayerInputs) => {
   const toolingBase = makeCommandsBootstrapBaseLayer(inputs);
-  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layer(
+  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layerWithPrivateFileAccess(
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(toolingBase));

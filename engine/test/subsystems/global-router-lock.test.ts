@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProxySetupError, StateStoreError } from "@lando/sdk/errors";
+import { ProxySetupError } from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { EventService, GlobalAppService, PathsService, RouterService, StateStore } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Deferred, Effect, Fiber, Layer, Semaphore, Stream } from "effect";
 
@@ -24,6 +25,7 @@ const fixture = async (onWait = Effect.void) => {
   const globalRoot = paths.globalAppRoot;
   const base = Layer.mergeAll(
     BunFileSystem.layer,
+    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(
       GlobalAppService,
@@ -61,9 +63,12 @@ const fixture = async (onWait = Effect.void) => {
       }),
     ),
   );
-  const dependencies = Layer.succeed(StateStore, makeStateStore({ roots: paths.roots })).pipe(
-    Layer.provideMerge(base),
-  );
+  const dependencies = Layer.effect(
+    StateStore,
+    Effect.map(PrivateFileAccessService, (access) =>
+      makeStateStore({ privateFileAccess: access, roots: paths.roots }),
+    ),
+  ).pipe(Layer.provideMerge(base));
   const selected = (router: typeof RouterService.Service) =>
     layerSelected.pipe(
       Layer.provideMerge(
@@ -84,7 +89,7 @@ const fixture = async (onWait = Effect.void) => {
     `.lando-global-${appMutationLockKey("global", globalRoot)}`,
     `${appMutationLockKey("global", globalRoot)}${ADVISORY_LOCK_SUFFIX}`,
   );
-  return { root, globalRoot: AbsolutePath.make(globalRoot), dependencies, selected, lockPath };
+  return { root, dependencies, selected, lockPath };
 };
 
 test("selected router setup takes the global lock before its route lock and nested ensure reuses it", async () => {
@@ -171,44 +176,13 @@ test("selected router reports coordination failure as ProxySetupError before plu
         invoked = true;
       }),
   });
-  const failingGlobal = Layer.succeed(
-    GlobalAppService,
-    GlobalAppService.of({
-      id: "global",
-      root: Effect.succeed(isolated.globalRoot),
-      paths: Effect.succeed({
-        root: isolated.globalRoot,
-        distLandofile: AbsolutePath.make(join(isolated.globalRoot, ".lando.dist.yml")),
-        userLandofile: AbsolutePath.make(join(isolated.globalRoot, ".lando.yml")),
-      }),
-      providerId: Effect.succeed(ProviderId.make("lando")),
-      ensureRoot: Effect.die("router setup must fail before global initialization"),
-      ensureRunning: () => Effect.die("router setup must fail before global startup"),
-      ensureUserLandofile: Effect.die("router setup must fail before user Landofile creation"),
-      regenerateDist: () => Effect.die("router setup must fail before regenerating dist"),
-    }),
-  );
-  const failingStateStore = Layer.succeed(
-    StateStore,
-    StateStore.of({
-      open: () =>
-        Effect.fail(
-          new StateStoreError({
-            reason: "io",
-            operation: "open",
-            path: isolated.root,
-            remediation: "denied",
-          }),
-        ),
-      withLock: () =>
-        Effect.fail(
-          new StateStoreError({
-            reason: "lock",
-            operation: "withLock",
-            path: isolated.root,
-            remediation: "denied",
-          }),
-        ),
+  const failingAccess = Layer.succeed(
+    PrivateFileAccessService,
+    PrivateFileAccessService.of({
+      enforce: async () => {
+        throw new Error("private lock denied");
+      },
+      verify: async () => undefined,
     }),
   );
   try {
@@ -216,8 +190,7 @@ test("selected router reports coordination failure as ProxySetupError before plu
       Layer.provide(
         Layer.mergeAll(
           isolated.dependencies,
-          failingGlobal,
-          failingStateStore,
+          failingAccess,
           Layer.succeed(
             RouterServiceRegistry,
             RouterServiceRegistry.of({

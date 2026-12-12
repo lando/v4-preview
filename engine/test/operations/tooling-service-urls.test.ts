@@ -27,6 +27,7 @@ import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 const route = (hostname: string, scheme: RoutePlan["scheme"], pathPrefix?: string): RoutePlan => ({
@@ -93,9 +94,13 @@ const run = async (
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(() => {
-        throw new Error("unused REPL");
-      }, runner),
+      makeShellRunnerService(
+        () => {
+          throw new Error("unused REPL");
+        },
+        ownerOnlyFileAccess,
+        runner,
+      ),
     ),
     Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
     Layer.succeed(

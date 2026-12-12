@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { prepareTestSource, testSource } from "./fixtures/prepared-source.ts";
 
@@ -27,11 +28,17 @@ test("pipeline publishes preflighted bytes even when the source changes after co
   );
   // When
   const result = await Effect.runPromise(
-    runRecipeInitPipeline({ prepared }, () =>
-      Effect.promise(async () => {
-        await Bun.write(join(sourceRoot, "asset.bin"), "replacement bytes");
-      }),
-    ),
+    runRecipeInitPipeline({
+      prepared,
+      journalRoot: () => join(root, "journal"),
+      privateFileAccess: ownerOnlyFileAccess,
+      checkpoint: (point) =>
+        point === "committed"
+          ? Effect.promise(async () => {
+              await Bun.write(join(sourceRoot, "asset.bin"), "replacement bytes");
+            })
+          : Effect.void,
+    }),
   );
   // Then
   expect(result.auxiliaryFiles).toEqual([join(appRoot, "asset.bin")]);

@@ -20,9 +20,11 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Result, Schema } from "effect";
 import { AppsListResultSchema, listServicesWithPrune } from "../../src/cli/commands/list.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const listProviderInventory = (
   id: string,
@@ -45,6 +47,7 @@ const pruneProviderPlan = (
   const pluginStore = makePluginStateStore(
     store,
     AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
+    ownerOnlyFileAccess,
   );
   return providerId === "podman"
     ? makeAppliedPlanStore({ providerId: "podman", layout: "record" }).pruneAppliedPlan(pluginStore, target)
@@ -83,6 +86,7 @@ const makeInventoryRegistry = (
       const pluginStore = makePluginStateStore(
         store,
         AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
+        ownerOnlyFileAccess,
       );
       return listProviderInventory(String(id), pluginStore, paths.pluginStateDir(`@lando/provider-${id}`));
     },
@@ -113,6 +117,7 @@ const readStoredAppIds = async (
       const pluginStore = makePluginStateStore(
         store,
         AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${providerId}`)),
+        ownerOnlyFileAccess,
       );
       return listProviderInventory(
         providerId,
@@ -153,7 +158,9 @@ const fixture = async (provider: string) => {
   const legacy = { version: 1, providerId: provider, plan };
   const legacyPath = join(legacyDir, "unrelated-filename.json");
   await writeFile(legacyPath, JSON.stringify(legacy));
-  const store = makeStateStore();
+  const store = makeStateStore({
+    privateFileAccess: ownerOnlyFileAccess,
+  });
   const registryFor = (idle: boolean | "unknown") =>
     makeInventoryRegistry(paths, store, {
       providerIds: [provider],
@@ -202,6 +209,7 @@ const fixture = async (provider: string) => {
               }),
             ),
             BunFileSystem.layer,
+            PrivateFileAccessService.layer,
           ),
         ),
         Effect.result,
@@ -725,6 +733,7 @@ test("prunes an unrelated candidate while protecting a future-version podman rec
           Layer.succeed(PathsService, f.paths),
           Layer.succeed(StateStore, StateStore.of(f.store)),
           BunFileSystem.layer,
+          PrivateFileAccessService.layer,
         ),
       ),
     ),

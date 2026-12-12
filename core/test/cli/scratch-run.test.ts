@@ -52,11 +52,14 @@ import * as RendererRuntime from "@lando/renderer/runtime";
 import { ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
 import { StreamFrameSink, type StreamFrameSinkFrame } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
 
-const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
+const stateStoreLayer = StateStoreLayer.layer.pipe(
+  Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
+);
 
 import { FinishCommandProgress } from "../../src/cli/command-progress.ts";
 import { appsScratchRunSpec } from "../../src/cli/command-specs/apps/scratch/run.ts";
@@ -73,6 +76,7 @@ import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { agentEnvConfigServiceLayer } from "./agent-env-test-config.ts";
 
 const providerId = ProviderId.make("lando");
@@ -289,6 +293,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     layerUnavailable,
     stateStoreLayer,
     BunFileSystem.layer,
+    PrivateFileAccessService.layer,
     stateStoreLayer,
     landofileServiceLayer,
     plannerLive,
@@ -302,7 +307,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     ScratchRegistryLayer.ScratchRegistry.layer.pipe(Layer.provide(stateStoreLayer)),
     ScratchResourceScannerLayer.ScratchResourceScanner.layer,
     ScratchInitAppPortLayer.layer.pipe(
-      Layer.provide(Layer.mergeAll(stateStoreLayer, BunProcessRunner.layer)),
+      Layer.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer)),
     ),
     BunDataMover.layer.pipe(
       Layer.provide(registryLive),
@@ -328,7 +333,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     ),
     options.configLayer ?? LandoConfigService.layer,
     EnvSecretStore.layer,
-  ).pipe(Layer.provide(BunProcessRunner.layer));
+  ).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
 };
 
 const testSupportLayer = (): Layer.Layer<EventService | RedactionService> => {
@@ -933,7 +938,11 @@ describe("scratch run cleanup and warm repeats", () => {
 
       // Losing the registry entry (a wiped cache) turns the kept scratch into an
       // orphan whose cache dir and provider resources gc --prune then reaps.
-      await Effect.runPromise(makeScratchRegistry(makeStateStore()).remove(result.scratchId));
+      await Effect.runPromise(
+        makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess })).remove(
+          result.scratchId,
+        ),
+      );
       const gc = await Effect.runPromise(
         Effect.flatMap(ScratchAppService, (service) => service.gc({ prune: true })).pipe(
           Effect.provide(layer),

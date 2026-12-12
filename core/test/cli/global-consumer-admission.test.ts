@@ -41,9 +41,11 @@ import {
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { makeHarness } from "../_support/ensure-global-harness.ts";
+import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 
 const setEnabled = (enabled: boolean) =>
   Effect.gen(function* () {
@@ -130,6 +132,7 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
   });
   const layer = Layer.mergeAll(
     harness.layer,
+    layerTransactionGuard,
     Layer.succeed(RouterService, makeTestRouterService()),
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(
@@ -709,12 +712,16 @@ test("activation reservations protect shared policy across different embedded gl
         { plan: f.plan },
         Effect.gen(function* () {
           const before = yield* readGlobalPolicy();
+          const access = yield* PrivateFileAccessService;
           const separate = makeLandoPaths({
             userDataRoot: join(f.root, "separate-data"),
             userConfRoot: join(f.root, "separate-conf"),
           });
           const separatePreview = yield* globalDisable({ selectors: ["traefik"], dryRun: true }).pipe(
-            Effect.provideService(StateStore, makeStateStore({ roots: separate.roots })),
+            Effect.provideService(
+              StateStore,
+              makeStateStore({ privateFileAccess: access, roots: separate.roots }),
+            ),
           );
           expect(
             separatePreview.impact.uncertainties.filter((message) => message.includes("reserves traefik")),

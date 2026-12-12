@@ -7,6 +7,7 @@ import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor";
 import * as BunShellRunner from "../_support/shell-runner";
@@ -33,6 +34,7 @@ test("event script maps preserve sparse identity and false without requiring a p
       BunShellRunner.layer(() => {
         throw new TypeError("Interactive host tooling is unavailable in tests.");
       }),
+      PrivateFileAccessService.layer,
       environmentResolverLayer(),
       Layer.succeed(
         Renderer,

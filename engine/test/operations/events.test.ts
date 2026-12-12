@@ -45,6 +45,7 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
 import { Cause, type Context, DateTime, Effect, Layer, Stream } from "effect";
 import * as composition from "../../src/composition.ts";
@@ -81,6 +82,7 @@ import { stubContainerHelper } from "../../src/testing/container-helper.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
 const eventPlan = (): AppPlan =>
@@ -236,6 +238,7 @@ const runWithFakes = (
   const services = Layer.mergeAll(
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RedactionService,
       RedactionService.of({
@@ -334,6 +337,7 @@ const eventRuntime = (
     BunProcessRunner.layer,
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       RedactionService,
       RedactionService.of({

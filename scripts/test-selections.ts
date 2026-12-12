@@ -76,6 +76,11 @@ const helperJobs = [
 
 export const TEST_SELECTIONS = [
   {
+    id: "windows-private-file-access",
+    paths: ["state-store/test/state-store/private-file-access.test.ts"],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "shell-dialect",
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",

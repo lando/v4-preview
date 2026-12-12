@@ -4,6 +4,7 @@ import { ProxyApplyError, ProxyError, ProxySetupError } from "@lando/sdk/errors"
 import { AppId, type AppRouteOwner, appIdentityKey } from "@lando/sdk/schema";
 import { GlobalAppService, PathsService, RouterService, StateStore } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Result } from "effect";
 import { CertificateAuthorityResolver } from "../../../src/plugins/certificate-authority-resolver.ts";
 import * as BunFileSystem from "../../../src/services/file-system.ts";
@@ -139,6 +140,10 @@ const installedRouters = (
     BunFileSystem.layer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(StateStore, makeTestStateStore().service),
+    Layer.succeed(
+      PrivateFileAccessService,
+      PrivateFileAccessService.of({ enforce: async () => undefined, verify: async () => undefined }),
+    ),
     Layer.succeed(
       GlobalAppService,
       GlobalAppService.of({

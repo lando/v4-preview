@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AbsolutePath as AbsolutePathType } from "@lando/sdk/schema";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Schema } from "effect";
@@ -9,6 +10,7 @@ import { makeLandoPluginContext } from "../../src/plugins/context.ts";
 import { type PluginStateBucketSpec, makePluginStateStore } from "../../src/plugins/context-state.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { stubHttpClient } from "../plugins/stub-http-client.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const Doc = Schema.Struct({ count: Schema.Number, label: Schema.String });
 type Doc = typeof Doc.Type;
@@ -48,6 +50,8 @@ const ensurePluginStateRoot = async (id: string): Promise<AbsolutePathType> => {
 const makeContext = async (id: string) =>
   makeLandoPluginContext({
     id,
+    managedFileService: (await run(makeTestManagedFileStore())).service,
+    privateFileAccess: ownerOnlyFileAccess,
     stateStore: makeTestStateStore().service,
     pluginStateRoot: await ensurePluginStateRoot(id),
     httpClient: stubHttpClient(),
@@ -96,7 +100,7 @@ describe("LandoPluginContext stateStore scoping", () => {
 
   test("a plugin advisory lock cannot enter while another fiber holds it", async () => {
     const root = await ensurePluginStateRoot("plugin-a");
-    const stateStore = makePluginStateStore(makeTestStateStore().service, root);
+    const stateStore = makePluginStateStore(makeTestStateStore().service, root, ownerOnlyFileAccess);
     let entered = false;
 
     const error = await failure(
@@ -171,14 +175,19 @@ describe("LandoPluginContext stateStore scoping", () => {
 
   test("distinct plugin ids cannot see each other's bucket", async () => {
     const stateStore = makeTestStateStore().service;
+    const managedFileService = (await run(makeTestManagedFileStore())).service;
     const pluginA = makeLandoPluginContext({
       id: "plugin-a",
+      managedFileService,
+      privateFileAccess: ownerOnlyFileAccess,
       stateStore,
       pluginStateRoot: await ensurePluginStateRoot("plugin-a"),
       httpClient: stubHttpClient(),
     });
     const pluginB = makeLandoPluginContext({
       id: "plugin-b",
+      managedFileService,
+      privateFileAccess: ownerOnlyFileAccess,
       stateStore,
       pluginStateRoot: await ensurePluginStateRoot("plugin-b"),
       httpClient: stubHttpClient(),
@@ -201,6 +210,8 @@ describe("LandoPluginContext stateStore scoping", () => {
     const stateStore = makeTestStateStore().service;
     const plugin = makeLandoPluginContext({
       id: "plugin-a",
+      managedFileService: (await run(makeTestManagedFileStore())).service,
+      privateFileAccess: ownerOnlyFileAccess,
       stateStore,
       pluginStateRoot: await ensurePluginStateRoot("plugin-a"),
       httpClient: stubHttpClient(),

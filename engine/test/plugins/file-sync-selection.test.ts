@@ -24,6 +24,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestFileSyncEngine, makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -38,6 +39,7 @@ import {
 import { loadInstalledPluginManifest } from "../../src/plugins/installed-plugin-loader.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { acceleratedPlan } from "../operations/accelerated-start-recovery-support.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { stubHttpClient } from "./stub-http-client.ts";
 
 const baseCapabilities = (
@@ -397,6 +399,7 @@ const resolverDeps = async () => {
     Layer.succeed(PathsService, makeLandoPaths()),
     Layer.succeed(ManagedFileService, store.service),
     Layer.succeed(StateStore, state.service),
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(HttpClient.HttpClient, stubHttpClient()),
     Layer.succeed(Downloader, downloader.service),
     Layer.succeed(ProcessRunner, noopProcessRunner),

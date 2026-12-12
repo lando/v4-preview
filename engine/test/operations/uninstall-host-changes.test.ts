@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { PrivilegeService } from "@lando/sdk/services";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Layer } from "effect";
 
@@ -110,6 +111,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>) => {
 
 const run = (options: UninstallOptions, maintainers: ReadonlyArray<HostMaintenanceContribution>) =>
   uninstall(options).pipe(
+    Effect.provide(PrivateFileAccessService.layer),
     Effect.provide(
       Layer.succeed(
         HostMaintenanceRegistry,

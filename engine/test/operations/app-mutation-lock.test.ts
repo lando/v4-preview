@@ -7,6 +7,7 @@ import { AppLockTimeoutError } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { ADVISORY_LOCK_SUFFIX, resolveOperationLockTimeoutMs } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
 
 import { APP_LOCK_HOLDERS_ENV, isSelfOrAncestorPid } from "../../src/operations/app-lock-borrow.ts";
@@ -37,6 +38,7 @@ const isolate = async () => {
   const events: LandoEvent[] = [];
   const waitAnnounced = Deferred.makeUnsafe<void>();
   const layer = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot })),
     Layer.succeed(
       EventService,
@@ -311,8 +313,9 @@ describe("per-app mutation lock", () => {
           import { Effect, Layer } from ${JSON.stringify(import.meta.resolve("effect"))};
           import { PathsService } from ${JSON.stringify(import.meta.resolve("@lando/sdk/services"))};
           import { makeLandoPaths } from ${JSON.stringify(import.meta.resolve("@lando/paths"))};
+          import { PrivateFileAccessService } from ${JSON.stringify(import.meta.resolve("@lando/state-store/private-file-access"))};
           import { withAppMutationLock } from ${JSON.stringify(import.meta.resolve("../../src/operations/app-mutation-lock.ts"))};
-          const layer = Layer.succeed(PathsService,makeLandoPaths({userDataRoot:${JSON.stringify(isolated.userDataRoot)}}));
+          const layer = Layer.mergeAll(PrivateFileAccessService.layer,Layer.succeed(PathsService,makeLandoPaths({userDataRoot:${JSON.stringify(isolated.userDataRoot)}})));
           let entered = false;
           const started=Date.now();
           const result=await Effect.runPromise(withAppMutationLock(${JSON.stringify(app)},Effect.sync(()=>{entered=true})).pipe(Effect.result,Effect.provide(layer)));

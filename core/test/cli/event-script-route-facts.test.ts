@@ -34,8 +34,10 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Queue, Stream } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 const providerId = ProviderId.make("test");
@@ -106,12 +108,17 @@ const harness = (root: string) => {
       ),
       Context.add(RedactionService, redaction),
       Context.add(EnvironmentValueResolver, environment),
+      Context.add(PrivateFileAccessService, ownerOnlyFileAccess),
       Context.add(ProcessRunner, runner),
       Context.add(
         ShellRunner,
-        makeShellRunnerService(() => {
-          throw new TypeError("Interactive shell IO was not expected in this test.");
-        }, runner),
+        makeShellRunnerService(
+          () => {
+            throw new TypeError("Interactive shell IO was not expected in this test.");
+          },
+          ownerOnlyFileAccess,
+          runner,
+        ),
       ),
       Context.add(
         RouterService,

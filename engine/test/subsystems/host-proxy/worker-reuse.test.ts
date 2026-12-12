@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../../src/subsystems/host-proxy/worker-records.ts";
 import { reuseHostProxyWorker } from "../../../src/subsystems/host-proxy/worker-reuse.ts";
@@ -30,6 +31,9 @@ for (const reusePolicy of ["exact", "adopt"] as const) {
         const paths = { userDataRoot: root };
         const socketPath = join(dirname(workerStatePath(app, paths)), "container", "sock");
         const shimPath = join(root, "shim");
+        const privateFileAccess = await Effect.runPromise(
+          Effect.scoped(PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer))),
+        );
         let identityRoot: string | undefined = app.root;
         let identityProvider: string | undefined = plan.provider;
         let configureStatus = 200;
@@ -81,10 +85,13 @@ for (const reusePolicy of ["exact", "adopt"] as const) {
             shimPath,
             startedAt: "2026-01-01T00:00:00Z",
           };
-          await Effect.runPromise(writeWorkerRecord(app, paths, record));
+          await Effect.runPromise(writeWorkerRecord(app, paths, record, privateFileAccess));
           const ensure = () =>
             Effect.runPromise(
-              reuseHostProxyWorker({ app, plan, paths, shimArtifactPath: shimPath, reusePolicy }, "digest"),
+              reuseHostProxyWorker(
+                { app, plan, paths, shimArtifactPath: shimPath, privateFileAccess, reusePolicy },
+                "digest",
+              ),
             );
           expect((await ensure())?.sessionId).toBe("session");
           expect(configurations).toBe(1);
@@ -151,6 +158,9 @@ test.each(["unix-socket", "tcp-host-gateway"] as const)(
     const paths = { userDataRoot: root };
     const socketPath = join(root, "nonexistent-guest", "host-proxy.sock");
     const shimPath = join(root, "shim");
+    const privateFileAccess = await Effect.runPromise(
+      Effect.scoped(PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer))),
+    );
     let bridge: "alive" | "dead" = "alive";
     const identity = {
       appId: app.id,
@@ -203,11 +213,11 @@ test.each(["unix-socket", "tcp-host-gateway"] as const)(
         startedAt: "2026-01-01T00:00:00Z",
         url: `http://127.0.0.1:${address.port}`,
       };
-      await Effect.runPromise(writeWorkerRecord(app, paths, record));
+      await Effect.runPromise(writeWorkerRecord(app, paths, record, privateFileAccess));
       const ensure = () =>
         Effect.runPromise(
           reuseHostProxyWorker(
-            { app, plan, paths, shimArtifactPath: shimPath, reusePolicy: "exact" },
+            { app, plan, paths, shimArtifactPath: shimPath, privateFileAccess, reusePolicy: "exact" },
             "digest",
           ),
         );

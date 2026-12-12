@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { TerminableAgentRelayWorkerRecord } from "../../src/subsystems/ssh-agent/worker-protocol.ts";
@@ -71,7 +72,9 @@ test.each(["ssh", "gpg"] as const)("uninstall stops a live v1 %s relay", async (
     await writeFile(join(stateDir, "worker.json"), JSON.stringify(record), { mode: 0o600 });
     // When
     const result = await Effect.runPromise(
-      uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })).pipe(),
+      uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })).pipe(
+        Effect.provide(PrivateFileAccessService.layer),
+      ),
     );
     // Then
     expect(result.failed).toBe(false);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { RecipePromptValidationError } from "@lando/sdk/errors";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const marker = "RAW_SECRET_CANARY_d894";
 const writeRecipe = async (root: string) => {
@@ -51,6 +52,7 @@ for (const transport of ["inline", "file"] as const) {
         destination: join(root, "output"),
         full: false,
         ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
+        privateFileAccess: ownerOnlyFileAccess,
         interaction: {
           promptAll: async () => {
             promptCalls += 1;
@@ -104,6 +106,7 @@ test.each(["inline", "file", "interactive"])(
           : transport === "inline"
             ? { answers: { token: value } }
             : {}),
+        privateFileAccess: ownerOnlyFileAccess,
         interaction: {
           promptAll: async (prompts, options) => {
             expect(prompts).toContainEqual(expect.objectContaining({ name: "token", type: "secret" }));
@@ -138,6 +141,7 @@ test("rejects raw input returned by an interactive host without exposing it", as
       name: "secret-example",
       destination: join(root, "output"),
       full: false,
+      privateFileAccess: ownerOnlyFileAccess,
       interaction: {
         promptAll: async () => ({ name: "secret-example", token: marker }),
         confirm: async () => true,

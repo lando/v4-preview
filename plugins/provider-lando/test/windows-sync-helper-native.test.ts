@@ -9,6 +9,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { inspectWindowsSyncHelper } from "../src/windows-sync-helper.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 // Validation fields observed through the native Windows Podman named-pipe API.
 // No environment values or application contents are retained.
@@ -46,6 +47,7 @@ const inspectNativeHelper = async (image: unknown) => {
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(join(tmpdir(), `lando-sync-native-${randomUUID()}`)),
+    ownerOnlyFileAccess,
   );
   const bucket = await Effect.runPromise(
     stateStore.open({

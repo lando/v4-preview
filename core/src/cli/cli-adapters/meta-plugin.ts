@@ -8,6 +8,7 @@ import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import type { RedactionService } from "@lando/redaction/service";
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Layer } from "effect";
 import * as InteractionServiceLayer from "../../interaction/service.ts";
 import { type CliInvocationContext, processInvocationContext } from "../../runtime/invocation-context";
@@ -46,6 +47,7 @@ export const runMetaUninstall = async (
   return runCompiledCommand(
     uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }, context.coldConfig),
     Layer.mergeAll(
+      PrivateFileAccessService.layer,
       // sudo may ask once, before the first step, only in a terminal run.
       InteractionServiceLayer.layer,
       HostPrivilegeService.layer({

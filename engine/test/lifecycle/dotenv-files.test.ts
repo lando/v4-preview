@@ -135,8 +135,10 @@ test("writes one block for two services naming the same file", async () => {
   });
   // When the activation step reconciles the plan.
   const { store } = await run(reconcileDotenvFiles(plan));
-  // Then the file holds one block with the sorted union and the notice line.
+  // Then the file holds one block with the sorted union and the notice line,
+  // and no ledger entry was written.
   expect(store.read(".env")).toBe(`${block({ A: "1", B: "2" })}\n`);
+  expect(store.ledger()).toEqual([]);
 });
 
 test("copies an existing seed before the block", async () => {
@@ -228,6 +230,9 @@ const failingManagedFileService = (
     apply: () =>
       Effect.fail(new ManagedFileError({ reason, operation: "apply", path: "config/app.env", remediation })),
     remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
   });
 
 const scriptedManagedFileService = (
@@ -253,6 +258,9 @@ const scriptedManagedFileService = (
             }),
           ),
     remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
   });
 
 const failureOf = async (effect: Effect.Effect<unknown, ManagedFileError, never>) => {
@@ -417,6 +425,9 @@ test("reports a committed first file and marks the attempt when a later file fai
             }),
           ),
     remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
   });
   // When the two-file reconciliation runs and then a later step fails.
   const exit = await Effect.runPromiseExit(
@@ -472,6 +483,9 @@ test("a malformed first file keeps the no-change notice", async () => {
         }),
       ),
     remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
   });
   const exit = await Effect.runPromiseExit(
     withIncompleteStartNotice(
@@ -501,6 +515,9 @@ const pathFailureService = (path: string) =>
         }),
       ),
     remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
   });
 
 test.each([

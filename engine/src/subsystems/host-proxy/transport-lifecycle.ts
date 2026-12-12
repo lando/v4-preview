@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { errnoCode } from "@lando/sdk/errors";
 import type { AppRef } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber } from "effect";
 import { HOST_PROXY_CREDENTIALS_NAME } from "./run-directory.ts";
 import type { HostProxyInFlightRequest } from "./transport-handler.ts";
@@ -18,13 +19,17 @@ export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
     app: Pick<AppRef, "id" | "root">,
     paths: RootOverrides | undefined,
     intent: "stop" | "retire",
-  ): Effect.fn.Return<void> {
+  ): Effect.fn.Return<void, never, PrivateFileAccessService> {
+    const privateFileAccess = yield* PrivateFileAccessService;
     const ownership = yield* Effect.promise(() => import("./worker-ownership.ts"));
     if (intent === "retire") {
-      yield* ownership.removeOwnedHostProxyWorkerState(app, paths);
+      yield* ownership.removeOwnedHostProxyWorkerState(app, paths, { privateFileAccess });
       return;
     }
-    yield* ownership.stopOwnedHostProxyWorker(app, paths === undefined ? {} : { paths });
+    yield* ownership.stopOwnedHostProxyWorker(app, {
+      privateFileAccess,
+      ...(paths === undefined ? {} : { paths }),
+    });
   },
   Effect.catch(() => Effect.void),
 );

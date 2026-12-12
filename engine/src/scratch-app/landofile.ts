@@ -5,6 +5,7 @@ import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import {
+  assertReadableRoot,
   compileSelectedLandofileRoot,
   findDiscoveredLandofilePath,
   selectLandofileRoot,
@@ -48,7 +49,8 @@ export const selectScratchForkSource = Effect.fnUntraced(function* (
   const selectRoot = (appRoot: string) =>
     selectLandofileRoot({ appRoot, inputs, omitLocalOverrides, contained: options.full });
   if (source.path === undefined) {
-    const { appRoot } = yield* findDiscoveredLandofilePath(cwd, { omitLocalOverrides }).pipe(
+    const { appRoot } = yield* assertReadableRoot(cwd, inputs).pipe(
+      Effect.andThen(findDiscoveredLandofilePath(cwd, { omitLocalOverrides })),
       mapFailures((cause) => {
         const { remediation } = cause;
         return cause instanceof LandofileNotFoundError && !(cause instanceof LandofileLayersOmittedError)
@@ -82,6 +84,9 @@ export const selectScratchForkSource = Effect.fnUntraced(function* (
       )
     : yield* admitScratchFork(cwd, source.path, omitLocalOverrides);
   yield* admitted.verify;
+  yield* assertReadableRoot(admitted.discovery.cwd, inputs).pipe(
+    mapFailures((cause) => scratchForkLoadFailure(admitted.root, cause)),
+  );
   const selection = yield* selectRoot(admitted.root).pipe(
     mapFailures((cause) => scratchForkLoadFailure(admitted.root, cause)),
   );

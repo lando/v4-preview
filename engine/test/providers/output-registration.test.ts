@@ -100,7 +100,10 @@ const registryLayer = (
         remediation: "Install or register the plugin, then retry.",
       }),
     );
-  return makeRuntimeProviderRegistry(modules).pipe(
+  return makeRuntimeProviderRegistry(modules, {
+    enforce: async () => undefined,
+    verify: async () => undefined,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ConfigService, {

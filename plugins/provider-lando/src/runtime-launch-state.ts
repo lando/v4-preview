@@ -107,7 +107,7 @@ export const writeLaunchState = (
         ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
       };
       const path = launchStatePath(pidPath);
-      await writeFileAtomic(path, JSON.stringify(state), { mode: 0o600 });
+      await writeFileAtomic(path, JSON.stringify(state), { mode: 0o600, ownerOnly: "best-effort" });
     },
     catch: (cause) =>
       new ProviderUnavailableError({
@@ -142,6 +142,7 @@ export const recordServicePlacement = (
           if (state?.pid !== pid) throw new Error(`No launch record for runtime service PID ${pid}.`);
           await writeFileAtomic(launchStatePath(pidPath), JSON.stringify({ ...state, containerCgroups }), {
             mode: 0o600,
+            ownerOnly: "best-effort",
           });
         },
         catch: (cause) =>

@@ -34,6 +34,7 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
 import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
@@ -45,6 +46,7 @@ import { ResultTerminal } from "../../src/cli/result-terminal.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
 import { Args, Flags } from "../../src/cli/spec/metadata.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
@@ -109,12 +111,17 @@ const makeHarness = (
       Context.add(Renderer, renderer),
       Context.add(RedactionService, redaction),
       Context.add(EnvironmentValueResolver, resolver),
+      Context.add(PrivateFileAccessService, ownerOnlyFileAccess),
       Context.add(ProcessRunner, runner),
       Context.add(
         ShellRunner,
-        makeShellRunnerService(() => {
-          throw new TypeError("Interactive shell IO was not expected in this test.");
-        }, runner),
+        makeShellRunnerService(
+          () => {
+            throw new TypeError("Interactive shell IO was not expected in this test.");
+          },
+          ownerOnlyFileAccess,
+          runner,
+        ),
       ),
     ),
   };

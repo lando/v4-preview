@@ -2,7 +2,8 @@ import { resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { StateStoreError } from "@lando/sdk/errors";
 import { FileSystem } from "@lando/sdk/services";
-import { withAdvisoryLock } from "@lando/state-store/lock";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Schema, Stream } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 
@@ -196,8 +197,23 @@ export const withInstallRecordLock = <A, E, R>(
   file: string,
   operation: string,
   body: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | StateStoreError, R> =>
-  withAdvisoryLock(file, operation, body, { resource: "Lando install record", wait: "operation" });
+): Effect.Effect<A, E | StateStoreError, R> => {
+  const locked = (access: typeof PrivateFileAccessService.Service) =>
+    withAdvisoryLockUsing(access, { resource: "Lando install record", wait: "operation" })(
+      file,
+      operation,
+      body,
+    );
+  return Effect.serviceOption(PrivateFileAccessService).pipe(
+    Effect.flatMap((access) =>
+      Option.isSome(access)
+        ? locked(access.value)
+        : Effect.scoped(PrivateFileAccessService.pipe(Effect.flatMap(locked))).pipe(
+            Effect.provide(PrivateFileAccessService.layer),
+          ),
+    ),
+  );
+};
 
 export const verifyInstallRecordOwnership = Effect.fnUntraced(function* (
   file: string,

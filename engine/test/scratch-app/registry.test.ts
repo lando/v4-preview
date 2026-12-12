@@ -11,8 +11,9 @@ import { TestClock } from "effect/testing";
 
 import { type ScratchRegistryEntry, makeScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { detachScratchApp } from "../../src/scratch-app/service.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
-const testStore = () => makeStateStore();
+const testStore = () => makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
 const testRegistry = () => makeScratchRegistry(testStore());
 
 const withTempRoots = async <T>(

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveOwnedExecutable } from "@lando/engine/install/owned-executable";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Result } from "effect";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -265,7 +266,9 @@ test("a competing lock participant cannot mutate between validation and replacem
         competitor = Effect.runPromise(
           Effect.scoped(
             Effect.gen(function* () {
+              const privateFileAccess = yield* PrivateFileAccessService;
               yield* acquireAdvisoryLockAt(lockPath, "plugin:add", {
+                privateFileAccess,
                 wait: "operation",
                 timeoutMs: 30_000,
               });
@@ -280,7 +283,7 @@ test("a competing lock participant cannot mutate between validation and replacem
               });
             }),
           ).pipe(
-            Effect.provide(eventLayer),
+            Effect.provide([eventLayer, PrivateFileAccessService.layer]),
             Effect.provideService(EventPublicationObserver, (event) =>
               event._tag === "lock.wait" ? Deferred.succeed(waiting, undefined) : Effect.void,
             ),

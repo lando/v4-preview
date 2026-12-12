@@ -19,6 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { ConfigService, PathsService, ShellRunner } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import {
@@ -98,6 +99,7 @@ const runtimeLayer = Layer.mergeAll(
       get: (key) => Effect.succeed(config[key]),
     }),
   ),
+  PrivateFileAccessService.layer,
   LandoEventService.layer,
   Layer.succeed(
     RedactionService,

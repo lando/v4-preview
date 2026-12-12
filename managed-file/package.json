@@ -20,6 +20,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./service": "./src/service.ts",
+    "./transaction": "./src/transaction.ts",
+    "./transaction-guard": "./src/transaction-guard.ts",
     "./marker": "./src/marker.ts",
     "./codecs": "./src/codecs.ts",
     "./testing": "./src/testing.ts"

@@ -34,9 +34,13 @@ import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import * as BunFileSystemLayer from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { DateTime, Effect, Layer, Stream } from "effect";
+import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+const testStateStoreLayer = Layer.merge(
+  layerTransactionGuard,
+  Layer.succeed(StateStore, makeTestStateStore().service),
+);
 
 import type {
   AppSelector,
@@ -52,6 +56,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 const providerId = ProviderId.make("lando");
 
@@ -241,6 +246,7 @@ const makeStopLayer = (
   };
 
   const layer = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     BunFileSystemLayer.layer,
     testStateStoreLayer,
     Layer.succeed(
@@ -532,6 +538,7 @@ describe("lando stop", () => {
     };
     const layer = Layer.mergeAll(
       testStateStoreLayer,
+      PrivateFileAccessService.layer,
       BunFileSystemLayer.layer,
       Layer.succeed(
         LandofileService,
@@ -812,6 +819,7 @@ describe("lando stop", () => {
     };
     const layer = Layer.mergeAll(
       testStateStoreLayer,
+      PrivateFileAccessService.layer,
       BunFileSystemLayer.layer,
       Layer.succeed(
         LandofileService,

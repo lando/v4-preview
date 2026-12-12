@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { appConfigSet } from "../../src/operations/app-config-write.ts";
@@ -23,6 +24,7 @@ const set = (key: string, value: string) =>
       Effect.provideService(
         StateStore,
         makeStateStore({
+          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
           roots: {
             userConfRoot: join(root, ".state"),
             userCacheRoot: join(root, ".state"),
@@ -32,6 +34,7 @@ const set = (key: string, value: string) =>
         }),
       ),
       Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
+      Effect.provide(PrivateFileAccessService.layer),
       Effect.result,
     ),
   );

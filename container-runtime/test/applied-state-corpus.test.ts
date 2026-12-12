@@ -15,8 +15,10 @@ import { Effect, Schema } from "effect";
 
 const v3Fixtures = join(import.meta.dir, "fixtures/applied-state-v3");
 const v7Fixtures = join(import.meta.dir, "fixtures/applied-state-v7");
+const access = { enforce: async () => undefined, verify: async () => undefined };
 
-const openState = (root: string) => makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
+const openState = (root: string) =>
+  makePluginStateStore(makeStateStore({ privateFileAccess: access }), AbsolutePath.make(root), access);
 
 const expectMigratedNetworkVocabulary = (plan: {
   readonly services: Readonly<Record<string, { readonly endpoints: readonly unknown[] }>>;

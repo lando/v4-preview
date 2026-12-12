@@ -9,6 +9,7 @@ import type { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService, SshService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import * as operation from "../../src/operations/start-ssh-agent.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -34,10 +35,11 @@ const capabilities = {
   ...TestRuntimeProvider.capabilities,
   agentSocket: { delivery: "bind-directory" as const },
 };
-const run = <A, E>(effect: Effect.Effect<A, E, EventService | PathsService>) =>
+const run = <A, E>(effect: Effect.Effect<A, E, EventService | PathsService | PrivateFileAccessService>) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(LandoEventService.layer),
+      Effect.provide(PrivateFileAccessService.layer),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
     ),
   );

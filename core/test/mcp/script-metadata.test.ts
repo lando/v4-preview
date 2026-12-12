@@ -10,6 +10,7 @@ import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import type { McpCommandEntry, McpToolInput } from "@lando/mcp/registry";
 import { createRedactor } from "@lando/sdk/secrets";
 import { LandofileService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
@@ -70,6 +71,7 @@ const retainedDispatch = (root: string, entry: McpCommandEntry, input: McpToolIn
           }),
           Layer.succeed(Context.Service<unknown>("script-mcp-runtime"), {}),
           environmentResolverLayer(),
+          PrivateFileAccessService.layer,
           Layer.succeed(
             LandofileService,
             LandofileService.of({

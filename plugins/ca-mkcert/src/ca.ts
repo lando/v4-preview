@@ -34,6 +34,7 @@ import { CaError } from "@lando/sdk/errors";
 import type { CaSetupOptions, CertificateAuthorityShape, ProcessRunner } from "@lando/sdk/services";
 import { CertificateAuthority, Downloader } from "@lando/sdk/services";
 import { type ToolError, resolveHostKey } from "@lando/sdk/tool-provisioning";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
 
 import { mkcertCaRoot } from "./caroot-location.ts";
@@ -57,6 +58,7 @@ export interface MkcertCertificateAuthorityOptions {
   readonly toolDownloadsDir: string;
   readonly downloader: Context.Service.Shape<typeof Downloader>;
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
+  readonly privateFileAccess: PrivateFileAccess;
   readonly platform?: string | undefined;
   readonly arch?: string | undefined;
   /** Environment used to find Homebrew, browser databases and their tools; defaults to `process.env`. */
@@ -84,6 +86,7 @@ export const makeMkcertCertificateAuthority = (
     platform,
     arch,
     binary,
+    privateFileAccess: options.privateFileAccess,
     runMkcert,
   };
   const issueInto = makeIssueInto(context);

@@ -74,7 +74,7 @@ export const makeAppBootstrapLayer = (inputs: MinimalBootstrapLayerInputs) => {
   );
   const eventCommandExecutorLayer = EventCommandExecutorLayer.layer.pipe(Layer.provide(fullAppBase));
   const runtimeAppBase = Layer.merge(fullAppBase, eventCommandExecutorLayer);
-  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layer(
+  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layerWithPrivateFileAccess(
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(runtimeAppBase));

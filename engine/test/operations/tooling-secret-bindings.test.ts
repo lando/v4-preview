@@ -26,6 +26,7 @@ import * as EnvSecretStore from "../../src/services/secret-store.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
 import { compileEventStepProgram } from "../../src/tooling/step-compiler.ts";
 import { resolveToolingTaskShape, runToolingStepProgram } from "../../src/tooling/step-runner.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const ROOT = "/tmp/lando-secret-bindings";
 const SOURCE = { path: `${ROOT}/.lando.yml`, task: "deploy" };
@@ -85,9 +86,13 @@ const layers = (engine: ToolingEngine["Service"], redaction = makeRedactionServi
     ),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(() => {
-        throw new Error("unused REPL");
-      }, runner),
+      makeShellRunnerService(
+        () => {
+          throw new Error("unused REPL");
+        },
+        ownerOnlyFileAccess,
+        runner,
+      ),
     ),
     Layer.succeed(ToolingEngine, engine),
     Layer.succeed(RuntimeProviderRegistry, registry),

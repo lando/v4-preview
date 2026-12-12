@@ -7,6 +7,7 @@ import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath, type ResourceOwnership } from "@lando/sdk/schema";
 import { realpathOrDeepestExisting } from "@lando/state-store/paths";
 import { makePluginStateStore } from "@lando/state-store/plugin";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import type { AdoptionReceipt, DataRootOwnershipContext } from "./data-root-ownership.ts";
@@ -75,9 +76,10 @@ export const openPurgeState = Effect.fn("ResourceOwnership.openPurgeState")(func
     catch: (cause) => ownershipFailure(providerId, cause),
   });
   if (!isPathWithin(dataRoot, resolved)) return yield* Effect.fail(ownershipFailure(providerId));
-  const state = makePluginStateStore(makeStateStore(), pluginRoot);
+  const access = yield* PrivateFileAccessService;
+  const state = makePluginStateStore(makeStateStore({ privateFileAccess: access }), pluginRoot, access);
   return { pluginRoot, state };
-});
+}, Effect.provide(PrivateFileAccessService.layer));
 
 export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDataRootAdoptionReceipts")(
   function* (providerId: string, input: { readonly dataRoot: string; readonly pluginId: string }) {

@@ -20,6 +20,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { layer as subscriberLayer } from "../../src/lifecycle/subscribers.ts";
 import { layerWith as eventLayer } from "../../src/services/event-service.ts";
 import { stubHttpClient } from "../plugins/stub-http-client.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const forbidden = (operation: string) => Effect.die(new Error(`Unexpected observer IO: ${operation}`));
 
@@ -56,6 +57,8 @@ export const subscriberRuntime = (modules: ReadonlyArray<LandoPluginModule>) =>
         Layer.succeed(PathsService, makeLandoPaths()),
         Layer.succeed(HttpClient.HttpClient, stubHttpClient()),
       );
-      return subscriberLayer(modules, ["meta:version", "app:start"]).pipe(Layer.provideMerge(dependencies));
+      return subscriberLayer(ownerOnlyFileAccess, modules, ["meta:version", "app:start"]).pipe(
+        Layer.provideMerge(dependencies),
+      );
     }),
   );

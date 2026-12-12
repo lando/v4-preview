@@ -56,6 +56,7 @@ import {
   runProviderVolumeCreationContract,
 } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Fiber, Option, Schema, Stream } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { metadata, providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer, testPluginState } from "./support/contract-provider-layer.ts";
 
@@ -1148,6 +1149,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     const appliedPlanState = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/provider-docker-copy-state"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(persistAppliedPlan(appliedPlanState, plan));
     const provider = await Effect.runPromise(
@@ -1210,6 +1212,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     const appliedPlanState = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/provider-docker-data-plane-contract-state"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(persistAppliedPlan(appliedPlanState, makePlan()));
     await Effect.runPromise(
@@ -1230,6 +1233,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     const appliedPlanState = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/provider-docker-copy-failure-state"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(persistAppliedPlan(appliedPlanState, makePlan()));
     const provider = await Effect.runPromise(

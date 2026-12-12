@@ -47,6 +47,7 @@ export const relayHarness = async (
     delivery,
     socketName: "agent.sock",
     upstream: { _tag: "unix" as const, path: "/upstream/agent" },
+    privateFileAccess: { enforce: async (path: string) => chmod(path, 0o600), verify: async () => undefined },
     isAlive: () => state.alive,
     identify: async () => {
       if (state.ready === undefined) throw new Error("No ready worker");

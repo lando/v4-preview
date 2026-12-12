@@ -11,6 +11,7 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { makeRuntimeProvider, persistAppliedPlan } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const app = AppId.make("offline-rescue");
@@ -70,7 +71,11 @@ test("old reachable managed runtime serves rescue requests without repair or ext
     },
   });
   try {
-    const state = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(join(root, "state")));
+    const state = makePluginStateStore(
+      makeTestStateStore().service,
+      AbsolutePath.make(join(root, "state")),
+      ownerOnlyFileAccess,
+    );
     await Effect.runPromise(persistAppliedPlan(state, plan));
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

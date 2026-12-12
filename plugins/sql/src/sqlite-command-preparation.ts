@@ -145,6 +145,7 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
           file: input.dump.path,
           appRoot: deps.plan.root,
           stagingDir: deps.stagingDir,
+          privateFileAccess: deps.privateFileAccess,
           completeness: undefined,
           ...(input.dump.stdio?._tag === "stdin" ? { stdin: input.dump.stdio.stream } : {}),
         })

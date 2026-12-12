@@ -13,10 +13,12 @@ import {
   type EventService,
   type FileSystem,
   type LandofileService,
+  type ManagedFileTransactionGuard,
   type PathsService,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result } from "effect";
 
 import {
@@ -60,10 +62,12 @@ export type { StopAppOptions, StopAppResult } from "@lando/sdk/app";
 export type StopAppAtRootOptions = StopAppOptions & { readonly providerId?: ProviderId };
 
 type StopAppServices =
+  | ManagedFileTransactionGuard
   | AppPlanner
   | EventService
   | LandofileService
   | PathsService
+  | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
 type StopExecution<E = never> = {

@@ -10,7 +10,7 @@ import { Effect } from "effect";
 import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { getRecipeCatalog } from "../../src/recipes/catalog.ts";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 
 const scriptedStdin = (lines: ReadonlyArray<string>): NodeJS.ReadableStream =>
   Readable.from(lines.map((line) => `${line}\n`));

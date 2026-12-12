@@ -293,6 +293,7 @@ export const makeCa = (
       toolDownloadsDir: harness.toolDownloadsDir,
       downloader: downloaderService,
       processRunner: runner.service,
+      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       platform: overrides.platform ?? "linux",
       arch: overrides.arch ?? "x64",
       // No Homebrew unless a test supplies one, whatever the host has installed.

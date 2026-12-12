@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { InitAppResultSchema } from "../../src/cli/commands/recipe-init-schemas";
-import { initAppForTest as initAppWithOwnerOnlyFileAccess } from "../_support/init-app.ts";
+import { initAppWithOwnerOnlyFileAccess } from "../_support/private-file-access";
 
 test("fully supplied init answers never invoke the review consumer", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-init-review-supplied-"));

@@ -11,6 +11,7 @@ import {
   FileSystem,
   GlobalAppService,
   LandofileService,
+  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   RouterService,
@@ -18,6 +19,7 @@ import {
   ShellRunner,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Cause, Context, DateTime, Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -41,8 +43,10 @@ const activationServices = [
   FileSystem,
   GlobalAppService,
   LandofileService,
+  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
+  PrivateFileAccessService,
   RedactionService,
   RouterService,
   RuntimeProviderRegistry,

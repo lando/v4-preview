@@ -10,6 +10,7 @@ import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from 
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
 const fixtureId = `default-log-bound-${crypto.randomUUID()}`;
@@ -48,6 +49,7 @@ const liveProvider = async (api: ReturnType<typeof makeDockerApiClient>) =>
           appliedPlanState: makePluginStateStore(
             makeTestStateStore().service,
             AbsolutePath.make(join(tmpdir(), `docker-default-log-bound-${crypto.randomUUID()}`)),
+            ownerOnlyFileAccess,
           ),
         }),
       ),

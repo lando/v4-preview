@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -13,8 +13,8 @@ const fileExists = async (path: string): Promise<boolean> =>
   );
 
 describe("writeFileAtomicViaRename", () => {
-  test("writes mode-only private files on Windows", async () => {
-    // Given a Windows host
+  test("writes mode-only private files without an ACL adapter on Windows", async () => {
+    // Given a Windows host without a private-file-access adapter
     const dir = await mkdtemp(join(tmpdir(), "lando-cache-atomic-"));
     const target = join(dir, "record.json");
     const platform = Object.getOwnPropertyDescriptor(process, "platform");
@@ -28,6 +28,32 @@ describe("writeFileAtomicViaRename", () => {
       expect(await readFile(target, "utf8")).toBe("updated");
     } finally {
       if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a successful ACL swap before writing secrets", async () => {
+    // Given an ACL hook that replaces the opened inode
+    const dir = await mkdtemp(join(tmpdir(), "lando-cache-atomic-"));
+    const target = join(dir, "plan.bin");
+    let original = "";
+    try {
+      // When enforcement succeeds on the replacement
+      const result = await Effect.runPromise(
+        Effect.result(
+          writeAtomicCacheFile(target, "secret", async (created) => {
+            original = `${created}.original`;
+            await rename(created, original);
+            await writeFile(created, "foreign");
+          }),
+        ),
+      );
+      // Then the cache failure leaves the original empty and unpublished
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure._tag).toBe("CacheError");
+      expect(await readFile(original, "utf8")).toBe("");
+      expect(await fileExists(target)).toBe(false);
+    } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });

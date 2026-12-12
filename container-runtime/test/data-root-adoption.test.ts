@@ -47,7 +47,10 @@ const runAdoption = ({
     Effect.gen(function* () {
       const store = makeResourceOwnershipStore(
         plan.provider,
-        makePluginStateStore(makeTestStateStore().service, plan.identity.dataRoot),
+        makePluginStateStore(makeTestStateStore().service, plan.identity.dataRoot, {
+          enforce: async () => undefined,
+          verify: async () => undefined,
+        }),
       );
       const adoption = adoptLegacyDataRoot(plan, prior ? previous : undefined, {
         store,
@@ -115,7 +118,10 @@ test("global volume cleanup removes a receipted legacy volume but leaves an unve
   const state = makeTestStateStore();
   const store = makeResourceOwnershipStore(
     legacy.provider,
-    makePluginStateStore(state.service, plan.identity.dataRoot),
+    makePluginStateStore(state.service, plan.identity.dataRoot, {
+      enforce: async () => undefined,
+      verify: async () => undefined,
+    }),
   );
   const volumes = new Map(
     stores.map((entry) => [

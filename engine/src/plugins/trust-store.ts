@@ -7,8 +7,9 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, type StateStoreError } from "@lando/sdk/errors";
 import { PathsService, type PluginTrustState, PluginTrustStore } from "@lando/sdk/services";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
-import { withAdvisoryLock } from "@lando/state-store/lock";
-import { Effect, Layer } from "effect";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Layer, Option } from "effect";
 
 import { writeFileAtomicViaRename } from "../cache/atomic.ts";
 
@@ -84,18 +85,29 @@ export const makePluginTrustStore = (path: string): typeof PluginTrustStore.Serv
 
   // Concurrent plugin commands each read, change, and rewrite the whole file, so
   // one lock spans the read and the write or the second writer drops the first change.
-  const changeState = (change: (state: PluginTrustState) => PluginTrustState) =>
-    withAdvisoryLock(
-      path,
-      "plugin-trust",
-      readState.pipe(Effect.flatMap((state) => writeState(change(state)))),
-    ).pipe(
-      mapFailures((cause: ConfigError | StateStoreError) =>
-        cause instanceof ConfigError
-          ? cause
-          : configError(path, "Failed to lock the plugin trust store for writing.", cause),
+  const changeState = (change: (state: PluginTrustState) => PluginTrustState) => {
+    const locked = (access: typeof PrivateFileAccessService.Service) =>
+      withAdvisoryLockUsing(access)(
+        path,
+        "plugin-trust",
+        readState.pipe(Effect.flatMap((state) => writeState(change(state)))),
+      ).pipe(
+        mapFailures((cause: ConfigError | StateStoreError) =>
+          cause instanceof ConfigError
+            ? cause
+            : configError(path, "Failed to lock the plugin trust store for writing.", cause),
+        ),
+      );
+    return Effect.serviceOption(PrivateFileAccessService).pipe(
+      Effect.flatMap((access) =>
+        Option.isSome(access)
+          ? locked(access.value)
+          : Effect.scoped(PrivateFileAccessService.pipe(Effect.flatMap(locked))).pipe(
+              Effect.provide(PrivateFileAccessService.layer),
+            ),
       ),
     );
+  };
 
   return PluginTrustStore.of({
     read: readState,

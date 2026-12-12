@@ -9,6 +9,7 @@ import {
   presentLandofileLayers,
   representativeLandofileLayer,
 } from "./layers.ts";
+import { assertReadableRoot } from "./load-context.ts";
 import { type RootLoadInputs, compileLandofileRoot } from "./merge-validate.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
 import { projectLandofileRootName } from "./root-compile.ts";
@@ -20,7 +21,7 @@ export const selectLandofileRoot = Effect.fn("Landofile.selectRoot")(function* (
   readonly omitLocalOverrides: boolean;
   readonly contained: boolean;
 }) {
-  const { contained } = input;
+  const { inputs, contained } = input;
   const appRoot = contained
     ? yield* Effect.tryPromise({
         try: () => realpath(input.appRoot),
@@ -35,6 +36,7 @@ export const selectLandofileRoot = Effect.fn("Landofile.selectRoot")(function* (
           }),
       })
     : input.appRoot;
+  yield* assertReadableRoot(appRoot, inputs);
   const layers = yield* presentLandofileLayers(appRoot, input);
   const representative = representativeLandofileLayer(layers);
   if (representative === undefined)

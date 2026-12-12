@@ -9,7 +9,7 @@ import { withoutIncludeConditions } from "./include-condition-shape.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, presentLandofileLayers } from "./layers.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
-import { loadContext } from "./load-context.ts";
+import { assertReadableRoot, ensureConsistentRoot, loadContext } from "./load-context.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
@@ -78,8 +78,9 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
 
 export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(function* (
   appRoot: string,
-  inputs?: Pick<LandofileRuntimeInputs, "templates">,
+  inputs?: Pick<LandofileRuntimeInputs, "templates" | "transactionGuard">,
 ) {
+  yield* ensureConsistentRoot(appRoot, inputs);
   const acquired = yield* acquireRootSources(appRoot, inputs);
   if (acquired.runtime.recorder !== undefined)
     yield* finishLoadStage(join(appRoot, ".lando.yml"), acquired.runtime.recorder);
@@ -88,8 +89,9 @@ export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(f
 
 export const inspectLandofileRootLayers = Effect.fn("Landofile.inspectLayers")(function* (
   appRoot: string,
-  inputs?: Pick<LandofileRuntimeInputs, "templates">,
+  inputs?: Pick<LandofileRuntimeInputs, "templates" | "transactionGuard">,
 ) {
+  yield* assertReadableRoot(appRoot, inputs);
   return yield* acquireRootSources(appRoot, inputs);
 });
 
@@ -130,6 +132,7 @@ export const prepareLandofileRootLayers = Effect.fn("Landofile.prepareLayers")(f
   appRoot: string,
   inputs?: LandofileRuntimeInputs,
 ) {
+  yield* ensureConsistentRoot(appRoot, inputs);
   return yield* prepareRootSources(yield* acquireRootSources(appRoot, inputs));
 });
 
@@ -212,6 +215,7 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
   appRoot: string,
   inputs?: LandofileRuntimeInputs,
 ) {
+  yield* ensureConsistentRoot(appRoot, inputs);
   const session = yield* createIncludeResolutionSession({ appRoot, ...inputs });
   const evaluated = yield* evaluateLandofileRootLayers(appRoot, {
     session,

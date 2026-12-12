@@ -7,11 +7,12 @@ import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/e
 import { makeLandoPaths } from "@lando/paths";
 import { Effect, Schema } from "effect";
 import { makeRuntimeProvider, plugin } from "../src/index.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
   root: Parameters<typeof makePluginStateStoreWithAccess>[1],
-) => makePluginStateStoreWithAccess(store, root);
+) => makePluginStateStoreWithAccess(store, root, ownerOnlyFileAccess);
 
 import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
 import {
@@ -33,7 +34,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
 
-const makeStateStore = () => makeStateStoreUsing();
+const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
 
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { inspectAppliedFileSync } from "../src/applied-file-sync.ts";

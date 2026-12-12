@@ -16,6 +16,7 @@ import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import "../../../src/runtime/engine-composition.ts";
+import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
 test("a child exiting independently leaves a dead claim which the next start replaces", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-worker-stale-claim-"));
@@ -36,6 +37,7 @@ test("a child exiting independently leaves a dead claim which the next start rep
     plan,
     paths: { userDataRoot: root },
     shimArtifactPath,
+    privateFileAccess: ownerOnlyFileAccess,
     spawnWorker: async (spec: Parameters<typeof defaultSpawnWorker>[0]) => {
       child = await defaultSpawnWorker({ ...spec, logsDir: root });
       return child;

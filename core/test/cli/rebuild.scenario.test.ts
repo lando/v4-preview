@@ -50,6 +50,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer, Stream } from "effect";
 import * as BunShellRunner from "../_support/shell-runner.ts";
@@ -58,6 +59,7 @@ import { type RunResult, runSource } from "./subprocess-support.ts";
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import "../../src/runtime/engine-composition.ts";
+import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 
 const providerId = ProviderId.make("lando");
 const shellRunnerLive = BunShellRunner.layer(() => {
@@ -198,6 +200,8 @@ const requiredStartServicesLayer = Layer.mergeAll(
     ContainerHelperAssets,
     ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
   ),
+  PrivateFileAccessService.layer,
+  TestLandofileLayers.layerTransactionGuard,
   LandoConfigService.layer,
   BunFileSystem.layer,
   GlobalAppServiceLayer.layer.pipe(
@@ -283,6 +287,7 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
   };
 
   const layer = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     stateStoreLayer,
     Layer.succeed(
       LandofileService,
@@ -426,6 +431,7 @@ const makeCachedBuildLayer = () => {
     }),
   );
   const dependencies = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     paths,
     registry,
     eventService,

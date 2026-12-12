@@ -1,7 +1,8 @@
+import { dirname } from "node:path";
 import { Effect } from "effect";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
-import type { LandofileLoadContext } from "./load-context.ts";
+import { type LandofileLoadContext, ensureConsistentRoot } from "./load-context.ts";
 import { createLoadFailureRecorder } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
@@ -16,6 +17,7 @@ export const compileLandofileFile = Effect.fn("Landofile.loadPreparedFile")(func
   inputs?: LandofileRuntimeInputs,
   scope?: LandofileLoadScope,
 ) {
+  yield* ensureConsistentRoot(context?.appRoot ?? dirname(file), inputs);
   const source = yield* prepareLandofileSource(file, context, inputs);
   const recorder = context?.recorder ?? createLoadFailureRecorder();
   const prepared = yield* prepareLandofileValue({ ...source, context: { ...source.context, recorder } });

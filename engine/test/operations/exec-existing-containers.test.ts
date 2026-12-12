@@ -15,6 +15,7 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema, Stream } from "effect";
 import {
   loadUserLandofile,
@@ -109,6 +110,7 @@ const harness = async () => {
     ),
     BunProcessRunner.layer,
     testEnvironmentResolverLayer,
+    PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
     Layer.succeed(
       ConfigService,

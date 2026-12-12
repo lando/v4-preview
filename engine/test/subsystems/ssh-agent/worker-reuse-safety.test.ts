@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmod, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { startDetachedAgentRelayWorker } from "../../../src/subsystems/ssh-agent/detached-worker.ts";
 import { relayHarness } from "./reuse-harness.ts";
@@ -21,15 +22,19 @@ test.each(["public-mode", "symlink"] as const)(
       }
       // When
       const result = await Effect.runPromise(
-        Effect.result(
-          startDetachedAgentRelayWorker({
-            ...relay.options,
-            identify: async () => {
-              identified++;
-              return relay.options.identify();
-            },
-          }),
-        ),
+        Effect.gen(function* () {
+          const privateFileAccess = yield* PrivateFileAccessService;
+          return yield* Effect.result(
+            startDetachedAgentRelayWorker({
+              ...relay.options,
+              privateFileAccess,
+              identify: async () => {
+                identified++;
+                return relay.options.identify();
+              },
+            }),
+          );
+        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
       );
       // Then
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "SshAgentTransportError" } });

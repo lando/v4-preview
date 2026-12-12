@@ -1,12 +1,12 @@
 import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
+import { type TransactionOptions, makeManagedFileTransactions } from "@lando/managed-file/transaction";
 import { mapFailures } from "@lando/sdk/command-result";
 import { InitTargetExistsError } from "@lando/sdk/errors";
 import type { ConfigTranslateDiagnostic, RecipeManifest } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape, RecipeDecomposerFactory } from "@lando/sdk/services";
-import { Effect } from "effect";
-import { type ExclusiveCreateReceipt, createContainedFiles } from "../services/atomic-file-writes.ts";
+import { Cause, Effect } from "effect";
 import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
 import { type RecipeInitBlockedError, RecipeInitCommitError } from "./init-pipeline/errors.ts";
 import type { PreparedRecipeInit } from "./prepared-init.ts";
@@ -17,7 +17,6 @@ export {
   RecipeInitCommitError,
 } from "./init-pipeline/errors.ts";
 export { prepareRecipeInit } from "./prepared-init.ts";
-
 export interface RecipeLandofilePreviewRequest {
   readonly manifest: RecipeManifest;
   readonly decomposer: RecipeDecomposerFactory;
@@ -27,14 +26,16 @@ export interface RecipeLandofilePreviewRequest {
   readonly appRoot?: string;
   readonly encoder: ConfigTranslatorShape;
 }
-export interface RecipeInitPipelineRequest {
+export interface RecipeInitPipelineRequest extends TransactionOptions {
   readonly prepared: PreparedRecipeInit;
 }
 export interface RecipeLandofilePreview {
   readonly text: string;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
-export type RecipeInitReceipt = ExclusiveCreateReceipt;
+export type RecipeInitReceipt = Effect.Success<
+  ReturnType<ReturnType<typeof makeManagedFileTransactions>["run"]>
+>;
 export interface RecipeInitPipelineResult {
   readonly landofilePath: string;
   readonly auxiliaryFiles: readonly string[];
@@ -94,29 +95,43 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
         remediation: "Check destination permissions before retrying initialization.",
       }),
   });
-  const receipt = yield* createContainedFiles({
-    appRoot: plan.appRoot,
-    files: plan.outputs.map(({ destination, content, mode }) => ({
-      path: destination,
-      content,
-      mode,
-    })),
-    absentPaths: [".lando.ts"],
-  }).pipe(
-    mapFailures((error) => {
-      const detail = error.message;
-      const remediation = plan.redact(error.remediation);
-      return new RecipeInitCommitError({
-        phase: error.phase,
-        reason: error.reason,
-        message: plan.redact(
-          `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. ${detail} Published files were not rolled back.`,
-        ),
-        remediation,
-        cause: { _tag: error._tag, reason: error.reason, message: plan.redact(detail), remediation },
-      });
-    }),
-  );
+  const transactions = makeManagedFileTransactions(request);
+  const receipt = yield* transactions
+    .run({
+      appRoot: plan.appRoot,
+      operations: plan.outputs.map(({ destination, content, mode }) => ({
+        kind: "create",
+        path: destination,
+        content,
+        mode,
+      })),
+      readConditions: [{ path: ".lando.ts", expectedBefore: { present: false } }],
+    })
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          const journal = Cause.hasFails(cause)
+            ? yield* transactions.readJournal(plan.appRoot).pipe(Effect.orElseSucceed(() => null))
+            : null;
+          return yield* Effect.failCause(cause).pipe(
+            mapFailures((error) => {
+              const detail = error.detail ?? error.message;
+              const remediation = plan.redact(error.remediation);
+              return new RecipeInitCommitError({
+                phase: error.phase,
+                reason: error.reason,
+                message: plan.redact(
+                  `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. ${detail} Published files were not rolled back.`,
+                ),
+                remediation,
+                cause: { _tag: error._tag, reason: error.reason, message: plan.redact(detail), remediation },
+                ...(journal === null ? {} : { transactionId: journal.id, transactionState: journal.state }),
+              });
+            }),
+          );
+        }),
+      ),
+    );
   const auxiliaryFiles = plan.outputs.slice(1).map(({ destination }) => join(plan.appRoot, destination));
   return {
     landofilePath,

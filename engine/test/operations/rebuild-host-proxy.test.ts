@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { type AppPlan, AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Layer, Schema } from "effect";
 import * as composition from "../../src/composition.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -125,6 +126,9 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
     const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(harness.layer)));
     const shim = join(harness.userDataRoot, "shim");
     await writeFile(shim, "shim");
+    const access = await Effect.runPromise(
+      Effect.scoped(PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer))),
+    );
     let spawns = 0;
     let terminations = 0;
     let shutdowns = 0;
@@ -235,6 +239,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
             plan: { ...selected, name: "running-config" },
             paths: { ...paths.roots, platform: paths.platform },
             shimArtifactPath: shim,
+            privateFileAccess: access,
             spawnWorker,
           }),
         );
@@ -277,6 +282,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
             shimArtifactPath: shim,
             shimDigest: stubContainerHelper(shim).digest,
             shimTarget: { os: "linux", arch: "x64" },
+            privateFileAccess: access,
             spawnWorker,
           }),
         );
@@ -290,6 +296,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
           shimArtifactPath: shim,
           shimDigest: stubContainerHelper(shim).digest,
           shimTarget: { os: "linux" as const, arch: "x64" as const },
+          privateFileAccess: access,
           spawnWorker,
         };
         const owning = await Effect.runPromise(ensureWorker(owningOptions));

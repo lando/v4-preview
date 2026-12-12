@@ -7,6 +7,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AbsolutePath as AbsolutePathType } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const ValueSchema = Schema.Struct({ value: Schema.String });
 const PackageManifestSchema = Schema.Struct({
@@ -59,7 +60,7 @@ describe("StateStore package seam", () => {
     }
     const bucket = await Effect.runPromise(
       serviceModule
-        .makeStateStore()
+        .makeStateStore({ privateFileAccess: ownerOnlyFileAccess })
         .open({ root: { path: root }, key: "value.json", schema: ValueSchema, version: 1 }),
     );
 

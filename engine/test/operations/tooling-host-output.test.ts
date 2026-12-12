@@ -23,6 +23,7 @@ import {
   ToolingEngine,
 } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
@@ -30,6 +31,7 @@ import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as EventRuntime from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const harness = (
   task: ToolingTaskShape,
@@ -50,12 +52,14 @@ const harness = (
     BunProcessRunner.layer,
     testEnvironmentResolverLayer,
     EventRuntime.layer,
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ShellRunner,
       makeShellRunnerService(
         () => {
           throw new Error("unused REPL");
         },
+        ownerOnlyFileAccess,
         Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer))),
       ),
     ),

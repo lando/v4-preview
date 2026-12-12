@@ -16,6 +16,7 @@ import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/te
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("podman-wait-app");
@@ -53,7 +54,11 @@ test("waitForExit does not send a Podman wait request after the caller aborts", 
       }),
   };
   try {
-    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+      AbsolutePath.make(stateDir),
+      ownerOnlyFileAccess,
+    );
     await Effect.runPromise(persistAppliedPlan(state, plan));
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

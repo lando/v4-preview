@@ -32,6 +32,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -49,6 +50,7 @@ import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
 const service = makeServicePlanFixture({
@@ -130,6 +132,7 @@ const harness = (input: {
     BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
+    Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
       ToolingEngine.of({

@@ -4,6 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 
 import { HostProxyTransportUnavailableError } from "@lando/sdk/errors";
 import type { AppRef } from "@lando/sdk/schema";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
 import { type WorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { readDetachedWorkerRecord, writeDetachedWorkerRecord } from "../detached-worker/state-file.ts";
@@ -66,8 +67,12 @@ export const readLegacyWorkerRecordAt = (
   );
 
 /** Publishes the record under a claim the caller already holds. */
-export const publishWorkerRecord = (claim: WorkerClaim, record: HostProxyWorkerRecord) =>
-  writeDetachedWorkerRecord(claim, { schema: HostProxyWorkerRecord }, record).pipe(
+export const publishWorkerRecord = (
+  claim: WorkerClaim,
+  record: HostProxyWorkerRecord,
+  privateFileAccess: PrivateFileAccess,
+) =>
+  writeDetachedWorkerRecord(claim, { schema: HostProxyWorkerRecord, privateFileAccess }, record).pipe(
     mapFailures(() => stateError("Failed to write host-proxy worker state.", claim.path)),
   );
 
@@ -75,8 +80,14 @@ export const writeWorkerRecord = (
   app: AppRef,
   paths: RootOverrides | undefined,
   record: HostProxyWorkerRecord,
+  privateFileAccess: PrivateFileAccess,
 ) =>
-  withWorkerRecordLock(app, paths, (claim) => publishWorkerRecord(claim, record)).pipe(
+  withWorkerRecordLock(
+    app,
+    paths,
+    (claim) => publishWorkerRecord(claim, record, privateFileAccess),
+    privateFileAccess,
+  ).pipe(
     mapFailures(() => stateError("Failed to write host-proxy worker state.", workerStatePath(app, paths))),
   );
 
@@ -84,4 +95,9 @@ export const withWorkerRecordLock = <A, E>(
   app: Pick<AppRef, "id" | "root">,
   paths: RootOverrides | undefined,
   body: (claim: WorkerClaim) => Effect.Effect<A, E>,
-) => withDetachedWorkerLock({ path: workerStatePath(app, paths), label: "host-proxy-worker", paths }, body);
+  privateFileAccess: PrivateFileAccess,
+) =>
+  withDetachedWorkerLock(
+    { path: workerStatePath(app, paths), label: "host-proxy-worker", paths, privateFileAccess },
+    body,
+  );

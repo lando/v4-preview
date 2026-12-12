@@ -372,7 +372,10 @@ const registryLayer = (
     Layer.succeed(StateStore, store),
     Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
   );
-  return makeRuntimeProviderRegistry(modules).pipe(Layer.provide(dependencies));
+  return makeRuntimeProviderRegistry(modules, {
+    enforce: async () => undefined,
+    verify: async () => undefined,
+  }).pipe(Layer.provide(dependencies));
 };
 
 const run = async (

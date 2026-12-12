@@ -310,7 +310,12 @@ test.each([true, false])("reserved scratch include task with internal=%s", async
     const layers = Layer.mergeAll(
       PluginRegistryLayer.layer,
       Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: join(root, "cache") })),
-      Layer.succeed(StateStore, makeStateStore()),
+      Layer.succeed(
+        StateStore,
+        makeStateStore({
+          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+        }),
+      ),
     );
     // When
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));

@@ -10,6 +10,7 @@ import { layer as providerLayer } from "@lando/provider-podman";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 export const makeProviderLayer = (options: NonNullable<Parameters<typeof providerLayer>[0]> = {}) =>
   Layer.effect(RuntimeProvider, Effect.map(RuntimeProvider, withTestVolumeLocks)).pipe(
@@ -26,6 +27,7 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
           makePluginStateStore(
             makeTestStateStore().service,
             AbsolutePath.make(join(tmpdir(), `podman-contract-${crypto.randomUUID()}`)),
+            ownerOnlyFileAccess,
           ),
       }),
     ),

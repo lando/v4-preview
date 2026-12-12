@@ -19,9 +19,11 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
 import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
 
@@ -98,6 +100,7 @@ const harnessLayer = (input: {
       }),
     ),
     Layer.succeed(RedactionService, makeRedactionService()),
+    Layer.succeed(PrivateFileAccessService, PrivateFileAccessService.of(ownerOnlyFileAccess)),
     emptyConfigServiceLayer,
   );
 

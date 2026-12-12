@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type UninstallResult, UninstallResultSchema } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
@@ -52,7 +53,7 @@ test("uninstall machine output retains owned classification for manual contribut
         _readManagedProviderMachine: () => ({ ownership: "absent" }),
       }),
       {
-        runtime: registry,
+        runtime: Layer.merge(PrivateFileAccessService.layer, registry),
         rendererMode: "json",
         resultFormat: "json",
         command: metaUninstallSpec.id,

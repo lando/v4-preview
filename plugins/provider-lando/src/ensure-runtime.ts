@@ -112,7 +112,7 @@ const missingMachineRunnerError = (platform: "darwin" | "win32") =>
 
 const writePidFile = (pidPath: string, pid: number): Effect.Effect<void, ProviderUnavailableError> =>
   Effect.tryPromise({
-    try: () => writeFileAtomic(pidPath, String(pid), { mode: 0o600 }),
+    try: () => writeFileAtomic(pidPath, String(pid), { mode: 0o600, ownerOnly: "best-effort" }),
     catch: (cause) =>
       new ProviderUnavailableError({
         providerId: "lando",

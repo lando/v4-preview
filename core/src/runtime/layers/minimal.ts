@@ -22,8 +22,10 @@ import { CORE_VERSION } from "@lando/engine/version";
 import * as LandoHttpClient from "@lando/http-client";
 import * as VerifiedDownloader from "@lando/http-client/downloader";
 import * as ManagedFileLayer from "@lando/managed-file/service";
+import * as ManagedFileTransactionGuardLayer from "@lando/managed-file/transaction-guard";
 import { RedactionService } from "@lando/redaction/service";
 import { EventService, Renderer } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import * as TelemetryLayer from "@lando/telemetry/service";
 import { Context, Layer } from "effect";
@@ -50,6 +52,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     ),
   );
   const redactionLayer = RedactionService.layer;
+  const privateFileAccessLayer = PrivateFileAccessService.layer;
   const eventServiceLayer = LandoEventService.layerRuntimeWithConfig().pipe(
     Layer.provide(Layer.mergeAll(configLayer, redactionLayer)),
     Layer.tap((context) => inputs.lifecycle.useBaseEventService(Context.get(context, EventService))),
@@ -70,27 +73,34 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     Layer.succeed(Renderer, makeLibraryRenderer(inputs.rendererMode)),
     pathsLayer,
     telemetryLayer,
+    privateFileAccessLayer,
     configLayer,
     eventServiceLayer,
     DeprecationServiceLayer.layer.pipe(Layer.provide(eventServiceLayer)),
     DeprecationTelemetry.layer.pipe(Layer.provide(Layer.mergeAll(eventServiceLayer, telemetryLayer))),
     PluginTrustStoreLayer.layer.pipe(Layer.provide(configLayer)),
     makeHostMaintenanceRegistryLayer(bundledPluginModules()),
-    AppCacheService.layer,
-    AppCacheService.AppPlanCacheWriter.layer,
+    AppCacheService.layerWithPrivateFileAccess.pipe(Layer.provide(privateFileAccessLayer)),
     BunFileSystem.layer,
     BunProcessRunner.layer,
-    BunShellRunner.layer(makeProcessShellReplIO).pipe(Layer.provide(BunProcessRunner.layer)),
+    BunShellRunner.layerWithPrivateFileAccess(makeProcessShellReplIO).pipe(
+      Layer.provide(Layer.mergeAll(privateFileAccessLayer, BunProcessRunner.layer)),
+    ),
     HostPrivilegeService.layer({
       handoff: { suspend: suspendCommandProgress },
       hasTerminal: hostHasPromptTerminal,
     }).pipe(Layer.provide(BunProcessRunner.layer)),
     secretStoreLayer,
-    StateStoreLayer.layerWith({ writer: CORE_VERSION }).pipe(Layer.provide(configLayer)),
+    StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(
+      Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
+    ),
+    ManagedFileTransactionGuardLayer.layerWithPrivateFileAccess.pipe(
+      Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
+    ),
     redactionLayer,
     EnvironmentValueResolverLayer.layer.pipe(Layer.provide(Layer.mergeAll(secretStoreLayer, redactionLayer))),
-    Layer.suspend(() => ManagedFileLayer.layer).pipe(
-      Layer.provide(Layer.mergeAll(eventServiceLayer, redactionLayer)),
+    Layer.suspend(() => ManagedFileLayer.layerServicesWithPrivateFileAccess).pipe(
+      Layer.provide(Layer.mergeAll(eventServiceLayer, redactionLayer, privateFileAccessLayer, configLayer)),
     ),
     Layer.suspend(() => InteractionServiceLayer.layer),
     httpClientLayer,

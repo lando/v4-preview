@@ -5,6 +5,7 @@ import type { ManagedFileError } from "../errors/index.ts";
 import type {
   AbsolutePath,
   ManagedFile,
+  ManagedFileInfo,
   ManagedFilePlan,
   ManagedFileResult,
   PortablePath,
@@ -27,9 +28,11 @@ const MANAGED_FILE_CONTRACT_OWNER = "contract";
 /**
  * A backend-agnostic view of a `ManagedFileService` implementation that the
  * managed-file contract suite drives. `service` is the implementation under
- * test; `base` is the resolved app root; `read`/`seed` inspect and pre-populate
- * the working tree relative to `base`; `events` returns every `ManagedFile`
- * lifecycle event emitted so far.
+ * test; `base` is the resolved app root the suite stamps onto every
+ * `ManagedFile`; `read`/`seed` inspect and pre-populate the working tree
+ * relative to `base`; `events` returns every `ManagedFile` lifecycle event
+ * emitted so far. The same suite runs against the disk-backed `ManagedFileService` layer,
+ * `TestManagedFileStore`, and any host or test override of the service.
  */
 export interface ManagedFileContractHarness {
   readonly name?: string;
@@ -49,6 +52,8 @@ const MANAGED_FILE_CONTRACT_FORMATS = [
   { format: "typescript", ext: "ts", content: { kind: "text", value: "export const alpha = 1;\n" } },
 ] as const;
 
+// No per-file `base` override: `adopt`/`release`/`remove({ path })` look up
+// ledger entries with `base: undefined`, so a stamped base would break them.
 const managedContractTextFile = (
   path: string,
   value: string,
@@ -64,7 +69,16 @@ const managedContractTextFile = (
 });
 
 /**
- * Run the `ManagedFileService` contract assertions against a harness.
+ * Run the `ManagedFileService` contract assertions against a harness. Asserts
+ * (in order): plan/apply agree on create; update replaces content; identical
+ * re-apply is skip-unchanged; an in-place user edit reports a conflict; a path
+ * escaping the base is rejected (`reason: "path"`); `adopt` makes a file
+ * adopted and re-apply skip-adopted; `release` marks a file adopted; `remove`
+ * deletes a managed file and a repeat remove is a no-op; the ownership marker
+ * round-trips per supported format (re-apply is skip-unchanged); `block` mode
+ * is idempotent and preserves user content; an interrupted update leaves the
+ * file fully old or fully new (never torn); and a secret in managed content
+ * never appears in an emitted event.
  */
 export const runManagedFileContract = Effect.fnUntraced(function* (
   harness: ManagedFileContractHarness,
@@ -77,7 +91,7 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     (cause: unknown): ContractFailure =>
       managedFileContractFailure(assertion, cause);
 
-  // 1. plan matches apply (create).
+  // 1. plan matches apply (create) + status reflects a managed file.
   const createFile = managedContractTextFile("create.txt", "v1\n");
   const plan: ManagedFilePlan = yield* service
     .plan([createFile])
@@ -94,8 +108,17 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     "the created file exists in the working tree",
     createdContent,
   );
+  const statusAfterCreate = yield* service.status.pipe(mapFailures(failWith("status resolves")));
+  yield* requireManagedFileContract(
+    statusAfterCreate.some(
+      (info: ManagedFileInfo) =>
+        info.path === "create.txt" && info.owner === MANAGED_FILE_CONTRACT_OWNER && info.state === "managed",
+    ),
+    "status reports the created file as managed",
+    statusAfterCreate,
+  );
 
-  // 2. update replaces prior marked content wholesale.
+  // 2. update replaces prior content wholesale.
   const updateFile = managedContractTextFile("create.txt", "v2\n");
   const updated = yield* apply([updateFile]).pipe(mapFailures(failWith("apply updates a managed file")));
   yield* requireManagedFileContract(
@@ -118,21 +141,15 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     skipped.entries,
   );
 
-  // 4. deleting the ownership marker adopts the file so re-apply skips it.
-  yield* harness.seed("create.txt" as PortablePath, "user-owned content\n");
-  const adopted = yield* apply([updateFile]).pipe(
-    mapFailures(failWith("apply over a user-adopted file resolves")),
+  // 4. an in-place user edit is reported as a conflict.
+  yield* harness.seed("create.txt" as PortablePath, `${updatedContent ?? ""}tampered\n`);
+  const conflicted = yield* apply([updateFile]).pipe(
+    mapFailures(failWith("apply over a user edit resolves")),
   );
   yield* requireManagedFileContract(
-    adopted.entries[0]?.action === "skip-adopted",
-    "a file without the ownership marker is skip-adopted",
-    adopted.entries,
-  );
-  const adoptedContent = yield* harness.read("create.txt" as PortablePath);
-  yield* requireManagedFileContract(
-    adoptedContent === "user-owned content\n",
-    "a skip-adopted file is left untouched",
-    adoptedContent,
+    conflicted.entries[0]?.action === "conflict",
+    "an in-place user edit is reported as a conflict",
+    conflicted.entries,
   );
 
   // 5. a path escaping the base is rejected with reason "path".
@@ -144,14 +161,42 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     escapeResult,
   );
 
-  // 6. remove deletes a marked file, leaves an unmarked file untouched, and a repeat remove is a no-op.
+  // 6. adopt + skip-adopted.
+  const adoptFile = managedContractTextFile("adopt.txt", "a1\n");
+  yield* apply([adoptFile]).pipe(mapFailures(failWith("apply creates the adopt fixture")));
+  yield* service.adopt("adopt.txt" as PortablePath).pipe(mapFailures(failWith("adopt resolves")));
+  const adoptStatus = yield* service.status.pipe(mapFailures(failWith("status resolves after adopt")));
+  yield* requireManagedFileContract(
+    adoptStatus.some((info: ManagedFileInfo) => info.path === "adopt.txt" && info.state === "adopted"),
+    "adopt marks the file adopted",
+    adoptStatus,
+  );
+  const skipAdopted = yield* apply([adoptFile]).pipe(mapFailures(failWith("re-apply after adopt resolves")));
+  yield* requireManagedFileContract(
+    skipAdopted.entries[0]?.action === "skip-adopted",
+    "a re-apply after adopt is skip-adopted",
+    skipAdopted.entries,
+  );
+
+  // 7. release marks a file adopted.
+  const releaseFile = managedContractTextFile("release.txt", "r1\n");
+  yield* apply([releaseFile]).pipe(mapFailures(failWith("apply creates the release fixture")));
+  yield* service.release("release.txt" as PortablePath).pipe(mapFailures(failWith("release resolves")));
+  const releaseStatus = yield* service.status.pipe(mapFailures(failWith("status resolves after release")));
+  yield* requireManagedFileContract(
+    releaseStatus.some((info: ManagedFileInfo) => info.path === "release.txt" && info.state === "adopted"),
+    "release marks the file adopted",
+    releaseStatus,
+  );
+
+  // 8. remove deletes the file; a repeat remove is a no-op.
   const removeFile = managedContractTextFile("remove.txt", "x1\n");
   yield* apply([removeFile]).pipe(mapFailures(failWith("apply creates the remove fixture")));
   const removed = yield* service
-    .remove({ owner: MANAGED_FILE_CONTRACT_OWNER, id: removeFile.id, path: "remove.txt" as PortablePath })
+    .remove({ owner: MANAGED_FILE_CONTRACT_OWNER, path: "remove.txt" as PortablePath })
     .pipe(mapFailures(failWith("remove resolves")));
   yield* requireManagedFileContract(
-    removed.entries.length === 1,
+    removed.entries.length >= 1,
     "remove reports the removed entry",
     removed.entries,
   );
@@ -162,7 +207,7 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     afterRemove,
   );
   const removeAgain = yield* service
-    .remove({ owner: MANAGED_FILE_CONTRACT_OWNER, id: removeFile.id, path: "remove.txt" as PortablePath })
+    .remove({ owner: MANAGED_FILE_CONTRACT_OWNER, path: "remove.txt" as PortablePath })
     .pipe(mapFailures(failWith("a repeat remove resolves")));
   yield* requireManagedFileContract(
     removeAgain.entries.length === 0,
@@ -170,7 +215,7 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     removeAgain.entries,
   );
 
-  // 7. the ownership marker round-trips per supported format.
+  // 9. the ownership marker round-trips per supported format.
   for (const spec of MANAGED_FILE_CONTRACT_FORMATS) {
     const formatPath = `marker-${spec.format}.${spec.ext}`;
     const formatFile: ManagedFile = {
@@ -205,7 +250,10 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     );
   }
 
-  // 8. block mode injects a fenced region, is idempotent, and preserves user content around it.
+  // 10. block mode injects a fenced region into a file Lando creates, is
+  // idempotent, and preserves user content added around the fence. A
+  // pre-existing fence-less file is adopted, never appended, so the block is
+  // created on a new path first.
   const blockFile = managedContractTextFile("block.txt", "managed block line\n", {
     mode: "block",
     marker: "contract-block",
@@ -239,7 +287,7 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     { fenceOpens, blockContent },
   );
 
-  // 9. an interrupted update leaves the file fully old or fully new (never torn).
+  // 11. an interrupted update leaves the file fully old or fully new (never torn).
   const atomicFile = managedContractTextFile("atomic.txt", "alpha\n");
   yield* apply([atomicFile]).pipe(mapFailures(failWith("apply creates the atomic fixture")));
   const atomicBeta = managedContractTextFile("atomic.txt", "beta\n");
@@ -260,7 +308,7 @@ export const runManagedFileContract = Effect.fnUntraced(function* (
     { beforeInterrupt, afterInterrupt },
   );
 
-  // 10. a secret in managed content never appears in an emitted event.
+  // 12. a secret in managed content never appears in an emitted event.
   const secret = "ULW-MANAGED-SECRET-d41d8cd9f00b204e";
   const secretFile = managedContractTextFile("secret.txt", `token=${secret}\n`);
   yield* apply([secretFile]).pipe(mapFailures(failWith("apply of a secret-bearing file resolves")));

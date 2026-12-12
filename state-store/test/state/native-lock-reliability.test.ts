@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { EventService } from "@lando/sdk/services";
-import { Clock, Deferred, Effect, Exit, Fiber, Queue } from "effect";
+import { Deferred, Effect, Exit, Fiber, Queue } from "effect";
 import { acquireAdvisoryLockAt, peekAdvisoryLockRecord } from "../../src/lock.ts";
 import { nativeLock } from "../../src/native-lock.ts";
+import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
   acquireShared,
@@ -56,22 +57,16 @@ test.skipIf(process.platform !== "linux" || !existsSync(procFd))(
                 (handle) => Effect.sync(handle.close),
               );
               expect(holder.tryLock("exclusive")).toBe("acquired");
-              const clock = yield* Clock.Clock;
               for (let i = 0; i < cycles; i++) {
                 const probed = yield* Deferred.make<void>();
                 const waiter = yield* Effect.forkChild(
                   Effect.scoped(
                     acquireAdvisoryLockAt(sentinel, "test", {
                       timeoutMs: 5_000,
-                    }),
-                  ).pipe(
-                    Effect.provideService(Clock.Clock, {
-                      ...clock,
-                      currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
-                      currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
-                      monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
-                      sleep: (duration) =>
-                        Deferred.succeed(probed, undefined).pipe(Effect.andThen(clock.sleep(duration))),
+                      privateFileAccess: {
+                        enforce: lockTestAccess.enforce,
+                        verify: () => Effect.runPromise(Effect.asVoid(Deferred.succeed(probed, undefined))),
+                      },
                     }),
                   ),
                 );

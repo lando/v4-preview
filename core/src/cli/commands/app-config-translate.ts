@@ -5,6 +5,7 @@ import {
   runConfigTranslator,
 } from "@lando/landofile/config-translate";
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
+import type { TransactionOptions } from "@lando/managed-file/transaction";
 import {
   type ConfigError,
   ConfigTranslateError,
@@ -19,6 +20,7 @@ import {
 } from "@lando/sdk/errors";
 import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { ConfigTranslatorRegistry, type ConfigTranslatorShape } from "@lando/sdk/services";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import {
@@ -64,6 +66,8 @@ export interface AppConfigTranslateOptions {
    * without either, the operation reports no registered translators.
    */
   readonly translators?: ReadonlyArray<ConfigTranslatorShape>;
+  readonly privateFileAccess?: PrivateFileAccess;
+  readonly transactionCheckpoint?: TransactionOptions["checkpoint"];
   /** CLI-only presentation hook; the tagged failure and machine payload stay unchanged. */
   readonly onWriteBlocked?: (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>) => Effect.Effect<void>;
 }
@@ -217,11 +221,21 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     deletions,
   };
   if (options.write !== true) return preview;
+  if (options.privateFileAccess === undefined) {
+    return yield* Effect.fail(
+      new ConfigTranslateError({
+        message: "Private file access is unavailable for translated configuration writes.",
+        remediation: "Run the translation through the Lando runtime.",
+      }),
+    );
+  }
   return yield* writeTranslateTargets({
     appRoot,
     preview,
     shape,
     documents,
+    privateFileAccess: options.privateFileAccess,
+    transactionCheckpoint: options.transactionCheckpoint,
     ...(options.onWriteBlocked === undefined ? {} : { onWriteBlocked: options.onWriteBlocked }),
   });
 });

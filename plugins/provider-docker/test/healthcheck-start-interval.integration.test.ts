@@ -18,6 +18,7 @@ import {
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
 const fixtureId = `health-start-interval-${crypto.randomUUID()}`;
@@ -92,6 +93,7 @@ describe("docker healthcheck start_interval", () => {
               appliedPlanState: makePluginStateStore(
                 makeTestStateStore().service,
                 AbsolutePath.make(join(tmpdir(), `docker-start-interval-${crypto.randomUUID()}`)),
+                ownerOnlyFileAccess,
               ),
             }),
           ),

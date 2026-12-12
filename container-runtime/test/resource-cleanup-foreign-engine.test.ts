@@ -48,7 +48,10 @@ const fixture = async () => {
   const storeFor = (engine: EngineIdentity | undefined) =>
     makeResourceOwnershipStore(
       "test",
-      makePluginStateStore(state.service, AbsolutePath.make("/data")),
+      makePluginStateStore(state.service, AbsolutePath.make("/data"), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
       engine,
     );
   await Effect.runPromise(storeFor(engineA).prepare(plan("app")));
@@ -143,11 +146,12 @@ test("each provider's refusal names only a root its own records hold", async () 
   for (const entry of ownership) {
     const appRoot = AbsolutePath.make(entry.roots[0] ?? "");
     const provider = ProviderId.make(entry.providerId);
+    const access = { enforce: async () => undefined, verify: async () => undefined };
     const state = makeTestStateStore();
     const storeFor = (engine: EngineIdentity | undefined) =>
       makeResourceOwnershipStore(
         entry.providerId,
-        makePluginStateStore(state.service, AbsolutePath.make("/data")),
+        makePluginStateStore(state.service, AbsolutePath.make("/data"), access),
         engine,
       );
     const store = storeFor(engineA);

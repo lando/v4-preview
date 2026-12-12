@@ -29,9 +29,10 @@ import {
 } from "../../src/cli/commands/scratch.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { withService } from "../../src/testing/test-runtime.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
-const testRegistry = () => makeScratchRegistry(makeStateStore());
+const testRegistry = () => makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess }));
 
 /** Seeds pass through acquisition, as a real scratch start does, before their recorded status. */
 const seedRegistry = (entry: ScratchRegistryEntry) => {
@@ -42,7 +43,7 @@ const seedRegistry = (entry: ScratchRegistryEntry) => {
 const seedScratchPlan = (instanceRoot: string, plan: AppPlan): Promise<void> =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const store = makeStateStore();
+      const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
       const bucket = yield* store.open({
         root: { path: AbsolutePath.make(instanceRoot) },
         key: "plan.bin",

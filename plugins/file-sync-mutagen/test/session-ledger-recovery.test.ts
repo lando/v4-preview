@@ -10,7 +10,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit } from "effect";
 import type { MutagenProcessClient } from "../src/mutagen-process-client.ts";
 import { openLedger } from "../src/session-ledger.ts";
-import { fake, id, name, runDisposalPlan, spec } from "./support/mutagen-process.ts";
+import { fake, id, name, privateFileAccess, runDisposalPlan, spec } from "./support/mutagen-process.ts";
 
 test.each([
   { operation: "invalidateAppDrain", edge: "invalidate-drain", to: "invalidated", tag: "FileSyncStartError" },
@@ -21,7 +21,7 @@ test.each([
     const root = await mkdtemp(join(tmpdir(), "lando-mutagen-illegal-"));
     try {
       const memory = makeTestStateStore();
-      const stateStore = makePluginStateStore(memory.service, AbsolutePath.make(root));
+      const stateStore = makePluginStateStore(memory.service, AbsolutePath.make(root), privateFileAccess);
       const harness = fake({ stateStore });
       await Effect.runPromise(harness.client.create({ name, spec }));
       const bucket = await Effect.runPromise(openLedger(stateStore));
@@ -71,7 +71,7 @@ type InitialState = (typeof initialStates)[number];
 
 const prepare = async (root: string, initial: InitialState) => {
   const memory = makeTestStateStore();
-  const stateStore = makePluginStateStore(memory.service, AbsolutePath.make(root));
+  const stateStore = makePluginStateStore(memory.service, AbsolutePath.make(root), privateFileAccess);
   const options = { stateStore, failCreateOnce: initial === "uncreated", ambiguousId: initial === "created" };
   const harness = fake(options);
   switch (initial) {

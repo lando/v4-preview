@@ -31,6 +31,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeProviderLayer } from "./provider-fixture.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
@@ -352,7 +353,11 @@ const withStateDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => 
 
 const runOnce = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 const appliedPlanState = (stateDir: string) =>
-  makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+  makePluginStateStore(
+    makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+    AbsolutePath.make(stateDir),
+    ownerOnlyFileAccess,
+  );
 
 describe("provider-lando cross-process state", () => {
   test("persists a host-proxy-sanitized applied plan while applying the runtime plan", async () => {

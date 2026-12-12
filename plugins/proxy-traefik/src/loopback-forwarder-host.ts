@@ -110,11 +110,13 @@ export const userForwarderHost = (runner?: Pick<typeof ProcessRunner.Service, "r
 // The existing native flock works on macOS without a CLI tool and releases on process exit.
 // All data roots share the sentinel in the user's Library, outside LaunchAgents: only the
 // approved install needs to create the LaunchAgents directory.
+const posixAccess = { enforce: async () => undefined, verify: async () => undefined };
 export const withForwarderLock = <A, E, R>(host: ForwarderHost, body: Effect.Effect<A, E, R>) =>
   Effect.scopedWith((scope) =>
     acquireAdvisoryLockAt(join(dirname(host.directory), `.${host.label}.lck`), "loopback-forwarder", {
       wait: "operation",
       resource: "the macOS loopback forwarder",
+      privateFileAccess: posixAccess,
     }).pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(body)),
   );
 

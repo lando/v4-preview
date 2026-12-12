@@ -11,6 +11,7 @@ import { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.t
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
 import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
+import type { PrivateFileAccess } from "./private-file-access.ts";
 
 export { LockHolder, type LockHolderContext } from "./lock-holder.ts";
 export { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
@@ -20,7 +21,8 @@ export { NativeLockError, UnsafeSentinelError } from "./native-lock.ts";
 export const ADVISORY_LOCK_SUFFIX = ".lck";
 const enter = makeLockReentryGuard();
 
-export interface NativeLockOptions extends StateLockOptions {
+interface NativeLockOptions extends StateLockOptions {
+  readonly privateFileAccess: PrivateFileAccess;
   readonly refuseOnContention?: (record: AdvisoryLockRecord) => Effect.Effect<boolean>;
   /** The lock stands for a whole app, so a waiter waits for its command to finish. */
   readonly appLock?: boolean;
@@ -147,6 +149,11 @@ const acquire = Effect.fnUntraced(function* (
           }),
       );
       if (handle === undefined) return "replaced" as const;
+      const enforce = Effect.tryPromise({
+        try: () => options.privateFileAccess.enforce(lockPath),
+        catch: (cause) => error(lockPath, cause),
+      });
+      if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
       const createdAt = yield* Clock.currentTimeMillis;
       const result = yield* Effect.try({
         try: () => {
@@ -158,6 +165,11 @@ const acquire = Effect.fnUntraced(function* (
         catch: (cause) => error(lockPath, cause),
       });
       if (acquired && !current) return "replaced" as const;
+      if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
+      yield* Effect.tryPromise({
+        try: () => options.privateFileAccess.verify(lockPath),
+        catch: (cause) => error(lockPath, cause),
+      });
       if (acquired && mode === "exclusive")
         yield* Effect.try({
           try: () =>
@@ -252,18 +264,21 @@ const acquireScoped = Effect.fn("StateStore.acquireLock")(function* (
 });
 
 /** The returned token is valid until the caller's scope closes. */
-export const acquireAdvisoryLockAt = (sentinel: string, operation: string, options: NativeLockOptions = {}) =>
+export const acquireAdvisoryLockAt = (sentinel: string, operation: string, options: NativeLockOptions) =>
   acquireScoped({ path: sentinel, kind: "sentinel" }, operation, options);
 
-export const withAdvisoryLock = <A, E, R>(
-  file: string,
-  operation: string,
-  body: Effect.Effect<A, E, R>,
-  options: StateLockOptions = {},
-) =>
-  Effect.scopedWith((scope) =>
-    acquireScoped({ path: file, kind: "target" }, operation, options).pipe(
-      Effect.provideService(Scope.Scope, scope),
-      Effect.andThen(body),
-    ),
-  );
+export const withAdvisoryLockUsing =
+  (privateFileAccess: PrivateFileAccess, options: StateLockOptions = {}) =>
+  <A, E, R>(
+    file: string,
+    operation: string,
+    body: Effect.Effect<A, E, R>,
+    callOptions: StateLockOptions = {},
+  ) =>
+    Effect.scopedWith((scope) =>
+      acquireScoped({ path: file, kind: "target" }, operation, {
+        ...options,
+        ...callOptions,
+        privateFileAccess,
+      }).pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(body)),
+    );

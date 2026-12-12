@@ -6,8 +6,9 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
 import type { LandoEvent, ManagedFileService } from "@lando/sdk/services";
 import { Cause, type Context, Effect, Exit, Option } from "effect";
+import { planLedgerStateWrite } from "../src/ledger.ts";
 import { composeBlock } from "../src/marker.ts";
-import type { ManagedFileBackend } from "../src/service.ts";
+import type { LedgerEntry, ManagedFileBackend } from "../src/service.ts";
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
 
 interface MemoryStore {
@@ -16,6 +17,7 @@ interface MemoryStore {
   readonly writes: () => number;
   readonly events: () => ReadonlyArray<LandoEvent>;
   readonly modes: () => ReadonlyArray<number | undefined>;
+  readonly ledger: () => ReadonlyArray<LedgerEntry>;
 }
 
 const makeMemoryStore = (
@@ -33,6 +35,7 @@ const makeMemoryStore = (
   const files = new Map<string, string>();
   const published: Array<LandoEvent> = [];
   const modes: Array<number | undefined> = [];
+  let entries: ReadonlyArray<LedgerEntry> = [];
   let writes = 0;
   const contain = (root: string, relPath: string) => {
     const target = join(root, relPath);
@@ -89,6 +92,15 @@ const makeMemoryStore = (
         return "committed";
       }),
     removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
+    peekLedger: () => Effect.succeed(entries),
+    mutateLedger: (_operation, mutate) =>
+      mutate(entries).pipe(
+        Effect.map((outcome) => {
+          const write = planLedgerStateWrite(entries, outcome);
+          if (write._tag === "Set") entries = write.value.entries;
+          return write.result;
+        }),
+      ),
   };
   const service = Effect.runSync(
     makeManagedFileService(backend, {
@@ -102,6 +114,7 @@ const makeMemoryStore = (
     writes: () => writes,
     events: () => published,
     modes: () => modes,
+    ledger: () => entries,
   };
 };
 
@@ -393,6 +406,14 @@ describe("ensured block writes", () => {
     expect(missing.entries[0]?.seedApplied).toBeUndefined();
   });
 
+  test("writes no ledger entry for an ensured block", async () => {
+    const store = makeMemoryStore();
+    await apply(store);
+    expect(store.ledger()).toEqual([]);
+    await apply(store);
+    expect(store.ledger()).toEqual([]);
+  });
+
   test("skips when the block already matches and bytes exist outside it", async () => {
     const store = makeMemoryStore();
     store.files.set("/lando-memfs/app/.env", `USER=1\n${block}\n`);
@@ -523,8 +544,17 @@ describe("ensured block on disk", () => {
   test("keeps an existing 0600 mode and rejects invalid UTF-8 bytes", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-dotenv-"));
     try {
-      const backend = Effect.runSync(makeDiskBackend({ defaultBase: () => root }));
-      const service = Effect.runSync(makeManagedFileService(backend));
+      const privateFileAccess = { enforce: async () => {}, verify: async () => {} };
+      const backend = Effect.runSync(
+        makeDiskBackend({
+          defaultBase: () => root,
+          ledgerRoot: () => join(root, "ledger"),
+          privateFileAccess,
+        }),
+      );
+      const service = Effect.runSync(
+        makeManagedFileService(backend, undefined, { defaultBase: root, ledgerBase: root }),
+      );
       const target = join(root, ".env");
       await writeFile(target, "USER=1\n", { mode: 0o600 });
       await Effect.runPromise(Effect.scoped(service.apply([entry()])));
@@ -546,8 +576,17 @@ describe("ensured block on disk", () => {
   test("keeps a UTF-8 byte-order mark on an updated file", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-dotenv-bom-"));
     try {
-      const backend = Effect.runSync(makeDiskBackend({ defaultBase: () => root }));
-      const service = Effect.runSync(makeManagedFileService(backend));
+      const privateFileAccess = { enforce: async () => {}, verify: async () => {} };
+      const backend = Effect.runSync(
+        makeDiskBackend({
+          defaultBase: () => root,
+          ledgerRoot: () => join(root, "ledger"),
+          privateFileAccess,
+        }),
+      );
+      const service = Effect.runSync(
+        makeManagedFileService(backend, undefined, { defaultBase: root, ledgerBase: root }),
+      );
       const target = join(root, ".env");
       await writeFile(target, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("USER=1\n")]));
       await Effect.runPromise(Effect.scoped(service.apply([entry()])));

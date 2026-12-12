@@ -9,7 +9,7 @@ import * as PlannedServiceReadiness from "@lando/engine/operations/service-readi
 import * as CertificateAuthorityResolverLayer from "@lando/engine/plugins/certificate-authority-resolver";
 import * as FileSyncResolverLayer from "@lando/engine/plugins/file-sync-resolver";
 import { suppliesEngineRecords } from "@lando/engine/providers/engine-records";
-import { makeRuntimeProviderRegistry } from "@lando/engine/providers/registry";
+import { makeRuntimeProviderRegistryWithPrivateFileAccess } from "@lando/engine/providers/registry";
 import {
   type BootstrapLayerInputs,
   runtimeProviderService,
@@ -38,7 +38,7 @@ export const makeProviderInventoryLayer = (inputs: MinimalBootstrapLayerInputs) 
   return Layer.merge(
     plugins,
     suppliesEngineRecords(
-      makeRuntimeProviderRegistry(bundledPluginModules()).pipe(
+      makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
         Layer.provide(
           Layer.mergeAll(
             plugins,
@@ -60,7 +60,7 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
   );
   const providerRegistryLayer =
     inputs.runtimeProviderRegistry ??
-    makeRuntimeProviderRegistry(bundledPluginModules()).pipe(
+    makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
       Layer.provide(Layer.mergeAll(commandsRuntimeLayer, providerSupportLayer)),
     );
 
@@ -85,7 +85,9 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
     localCaTrustLayer,
     fileSyncResolverLayer,
     urlScannerLayer,
-    BunDataMover.layer.pipe(Layer.provide(Layer.mergeAll(providerRegistryLayer, commandsRuntimeLayer))),
+    BunDataMover.layerWithPrivateFileAccess.pipe(
+      Layer.provide(Layer.mergeAll(providerRegistryLayer, commandsRuntimeLayer)),
+    ),
     providerRegistryLayer,
     globalAppServiceLayer,
   );
@@ -198,7 +200,7 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
 
 export const makeProviderBootstrapLayer = (inputs: BootstrapLayerInputs) => {
   const providerBase = makeProviderBootstrapBaseLayer(inputs);
-  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layer(
+  const subscriberRuntimeLayer = SubscriberRuntimeLayer.layerWithPrivateFileAccess(
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(providerBase));

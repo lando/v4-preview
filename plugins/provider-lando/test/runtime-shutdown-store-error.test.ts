@@ -8,13 +8,18 @@ import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
 import { makeRuntimeShutdownStore } from "../src/runtime-shutdown.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const upgrade =
   "A newer Lando wrote runtime-shutdown.json (envelope version 5; this Lando supports 1). Run the newer Lando or upgrade. Leave the file in place.";
 
 test("runtime shutdown store maps newer-version with upgrade remediation", async () => {
   const memory = makeTestStateStore();
-  const base = makePluginStateStore(memory.service, AbsolutePath.make(join(tmpdir(), randomUUID())));
+  const base = makePluginStateStore(
+    memory.service,
+    AbsolutePath.make(join(tmpdir(), randomUUID())),
+    ownerOnlyFileAccess,
+  );
   const store = {
     ...base,
     open: () =>

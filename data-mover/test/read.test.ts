@@ -26,6 +26,7 @@ import * as StateStoreLayer from "@lando/state-store/service";
 import { Cause, Effect, Layer, Option, Queue, Stream } from "effect";
 
 import { makeDataMoverService } from "../src/service.ts";
+import { privateFileAccess } from "./private-file-access.ts";
 import * as BunDataMover from "./support.ts";
 
 const app = AppId.make("data-app");
@@ -120,6 +121,7 @@ describe("DataMover.read", () => {
             {
               paths: { ...makeLandoPaths(), scratchDir: join(dir, "scratch") },
               stateStore,
+              privateFileAccess,
             },
           );
           // When
@@ -208,6 +210,7 @@ describe("DataMover.read", () => {
             {
               paths: { ...makeLandoPaths(), scratchDir: join(dir, "scratch") },
               stateStore,
+              privateFileAccess,
             },
           );
           return yield* mover

@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { CacheError } from "@lando/sdk/errors";
 import { CacheService } from "@lando/sdk/services";
+import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Clock, type Context, Effect, Layer, Ref, Schema } from "effect";
 
 import { AppPlanCacheWriter } from "./app-plan-writer.ts";
@@ -41,6 +42,7 @@ const decodeStored = <A, I>(key: string, value: unknown, schema?: Schema.Codec<A
 
 const makeCacheService = (
   entries: Ref.Ref<ReadonlyMap<string, CacheEntry>>,
+  privateFileAccess: PrivateFileAccess,
 ): Context.Service.Shape<typeof CacheService> =>
   CacheService.of({
     read: Effect.fn("CacheService.read")(function* <A, I>(key: string, schema?: Schema.Codec<A, I>) {
@@ -67,14 +69,26 @@ const makeCacheService = (
         }),
       );
     }),
-    writeAtomic: (path, content) => writeAtomicCacheFile(path, content),
+    writeAtomic: (path, content) => writeAtomicCacheFile(path, content, privateFileAccess.enforce),
     invalidate: (key) => Ref.update(entries, (current) => removeKey(current, key)),
   });
 
-export const layer: Layer.Layer<CacheService> = Layer.effect(
-  CacheService,
-  Ref.make<ReadonlyMap<string, CacheEntry>>(new Map()).pipe(Effect.map(makeCacheService)),
+const makeCacheServiceLayer = (privateFileAccess: PrivateFileAccess) =>
+  Layer.effect(
+    CacheService,
+    Ref.make<ReadonlyMap<string, CacheEntry>>(new Map()).pipe(
+      Effect.map((entries) => makeCacheService(entries, privateFileAccess)),
+    ),
+  );
+
+const cacheLayer = Layer.unwrap(
+  Effect.map(PrivateFileAccessService, (privateFileAccess) => makeCacheServiceLayer(privateFileAccess)),
 );
+
+// Runtime composition owns one writer alongside the cache and its shared private-file worker.
+export const layerWithPrivateFileAccess = Layer.merge(cacheLayer, AppPlanCacheWriter.layer);
+
+export const layer = cacheLayer.pipe(Layer.provide(PrivateFileAccessService.layer));
 
 export { AppPlanCacheDrainBudget } from "./app-plan-writer.ts";
 export { AppPlanCacheWriter, CacheService };

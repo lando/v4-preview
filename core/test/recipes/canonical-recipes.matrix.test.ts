@@ -12,8 +12,8 @@ import { type LoadScopedLandofile, PortablePath, ServiceName } from "@lando/sdk/
 import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
 import { expectSqliteRecipePlan } from "../_support/sqlite-recipe.ts";
 

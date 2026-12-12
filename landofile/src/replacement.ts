@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   LandofileFormConflictError,
@@ -8,7 +9,7 @@ import { LandofileAuthoringFragmentNative, validationIssue } from "@lando/sdk/sc
 import { Effect, Result, Schema } from "effect";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
-import { loadContext } from "./load-context.ts";
+import { assertReadableRoot, loadContext } from "./load-context.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
@@ -27,6 +28,7 @@ export const compileLandofileReplacement = Effect.fn("Landofile.compileReplaceme
     replacement: LandofileReplacement,
     inputs: LandofileRuntimeInputs & { readonly overrides?: LandofileFinalizeOverrides | undefined },
   ) {
+    if (existsSync(replacement.appRoot)) yield* assertReadableRoot(replacement.appRoot, inputs);
     const layers = yield* presentLandofileLayers(replacement.appRoot);
     const target = layers.find((layer) => layer.filePath === replacement.targetFile);
     const position = landofileLayerPaths(replacement.appRoot).find(

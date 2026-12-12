@@ -6,6 +6,7 @@ import { ProcessRunner, type ShellReplInput, ShellRunner, StreamFrameSink } from
 import { Effect, Stream } from "effect";
 import { runHostShellRepl } from "../../src/services/host-shell-repl.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 
 const shellLayer = BunShellRunner.layer(() => {
@@ -135,18 +136,21 @@ test.skipIf(process.platform === "win32")(
       })();
       // When
       const result = await Effect.runPromise(
-        runHostShellRepl({
-          cwd: join(root, "link"),
-          resolveSecret: () => Effect.die("unused secret"),
-          io: {
-            input,
-            writeStdout: (chunk) => {
-              stdout += chunk;
-              if (stdout.includes("first\n")) firstOutput.resolve();
+        runHostShellRepl(
+          {
+            cwd: join(root, "link"),
+            resolveSecret: () => Effect.die("unused secret"),
+            io: {
+              input,
+              writeStdout: (chunk) => {
+                stdout += chunk;
+                if (stdout.includes("first\n")) firstOutput.resolve();
+              },
+              writeStderr: () => {},
             },
-            writeStderr: () => {},
           },
-        }),
+          ownerOnlyFileAccess,
+        ),
       );
       // Then
       const canonical = await realpath(root);

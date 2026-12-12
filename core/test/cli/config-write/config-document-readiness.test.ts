@@ -3,7 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EditorRunner } from "@lando/engine/config-write/editor";
-import { Effect } from "effect";
+import { ManagedFileTransactionError } from "@lando/sdk/errors";
+import { ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { Effect, Result } from "effect";
 import { appConfigEdit } from "../../../src/cli/commands/app-config.ts";
 import { globalConfigEdit } from "../../../src/cli/commands/meta/global-config.ts";
 import { type GlobalConfigTestServices, globalConfigLayer } from "../../_support/global-config-layer.ts";
@@ -45,6 +47,55 @@ const adapters: readonly EditAdapter[] = [
   },
 ];
 for (const adapter of adapters) {
+  for (const dryRun of [false, true]) {
+    test.each([1, 2])(
+      `${adapter.name} checks readiness before read/editor and candidate (dryRun=${dryRun}, block=%s)`,
+      async (blockAt) => {
+        // Given a guard that blocks either acquisition or candidate validation.
+        const cwd = await root();
+        const file = join(cwd, ".lando.yml");
+        const original = "name: [malformed\n";
+        await writeFile(file, original);
+        const error = new ManagedFileTransactionError({
+          reason: "pending-transaction",
+          phase: "inspect",
+          path: cwd,
+          cause: "invariant",
+          remediation: "Recover the pending transaction.",
+        });
+        let checks = 0;
+        let opened = 0;
+        const guard = ManagedFileTransactionGuard.of({
+          assertReadable: () =>
+            Effect.suspend(() => (++checks === blockAt ? Effect.fail(error) : Effect.void)),
+          ensureConsistent: () => Effect.die("Candidate must not recover"),
+          pending: () => Effect.die("Adapter must not interpret transaction states"),
+        });
+        // When an editor repairs the malformed source, if readiness permits it to open.
+        const result = await Effect.runPromise(
+          Effect.result(
+            adapter.edit(
+              cwd,
+              async ({ content }) => {
+                expect(content).toBe(original);
+                opened++;
+                return { kind: "edited", content: "name: repaired\nruntime: 4\n" };
+              },
+              dryRun,
+            ),
+          ).pipe(
+            Effect.provideService(ManagedFileTransactionGuard, guard),
+            Effect.provide(globalConfigLayer(cwd)),
+          ),
+        );
+        // Then the guard's typed failure prevents persistence at either boundary.
+        expect(result).toEqual(Result.fail(error));
+        expect(opened).toBe(blockAt - 1);
+        expect(checks).toBe(blockAt);
+        expect(await Bun.file(file).text()).toBe(original);
+      },
+    );
+  }
   test(`${adapter.name} editor repairs malformed original bytes`, async () => {
     // Given malformed original YAML.
     const cwd = await root();

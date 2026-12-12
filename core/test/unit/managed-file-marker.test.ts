@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { commentPrefix, composeFileContent, hasFileMarker } from "@lando/managed-file/marker";
+import {
+  commentPrefix,
+  composeFileContent,
+  hasFileMarker,
+  stripFileMarker,
+} from "@lando/managed-file/marker";
 import type { FileFormat } from "@lando/sdk/schema";
 
 describe("managed-file marker — commentPrefix", () => {
@@ -24,7 +29,7 @@ describe("managed-file marker — commentPrefix", () => {
   });
 });
 
-describe("managed-file marker — javascript/typescript ownership", () => {
+describe("managed-file marker — javascript/typescript ownership round-trip", () => {
   test.each([["javascript"], ["typescript"]] as Array<[FileFormat]>)(
     "%s composes a // marker line above the verbatim body",
     (format) => {
@@ -34,7 +39,18 @@ describe("managed-file marker — javascript/typescript ownership", () => {
       expect(composed.startsWith("// lando-generated:r:app.code")).toBe(true);
       expect(composed.endsWith(body)).toBe(true);
       expect(hasFileMarker(format, composed, "r:app.code")).toBe(true);
-      expect(hasFileMarker(format, body, "r:app.code")).toBe(false);
+    },
+  );
+
+  test.each([["javascript"], ["typescript"]] as Array<[FileFormat]>)(
+    "%s strips the // marker so the file adopts back to the raw body",
+    (format) => {
+      const body = "const value: number = 1;\n";
+      const composed = composeFileContent(format, "r:app.code", body);
+      const stripped = stripFileMarker(format, composed, "r:app.code");
+
+      expect(hasFileMarker(format, stripped, "r:app.code")).toBe(false);
+      expect(stripped).toBe(body);
     },
   );
 

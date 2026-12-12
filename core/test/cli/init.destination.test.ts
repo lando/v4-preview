@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 
-import { initAppForTest as initApp } from "../_support/init-app.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {

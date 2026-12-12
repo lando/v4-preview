@@ -9,7 +9,7 @@ import type { InitAppOptions } from "../../src/cli/commands/init-options.ts";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
+import { initAppWithProcessRunner as initApp, ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -38,6 +38,7 @@ const fixture = async () => {
     full: false,
     destination: join(root, "output"),
     userDataRoot: join(root, "state"),
+    privateFileAccess: ownerOnlyFileAccess,
     interaction,
     events: {
       publish: (event) =>

@@ -48,7 +48,10 @@ const fixture = async () => {
   const storeFor = (engine: EngineIdentity | undefined) =>
     makeResourceOwnershipStore(
       "test",
-      makePluginStateStore(state.service, AbsolutePath.make("/data")),
+      makePluginStateStore(state.service, AbsolutePath.make("/data"), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
       engine,
     );
   const adoption = {

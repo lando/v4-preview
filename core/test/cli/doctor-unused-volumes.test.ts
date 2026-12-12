@@ -10,12 +10,14 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as LandofileServiceLayer from "@lando/engine/services/landofile-live";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import * as ManagedFileTransactionGuardLayer from "@lando/managed-file/transaction-guard";
 import { makeLandoPaths } from "@lando/paths";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import {
   CacheService,
   ConfigService,
+  ManagedFileTransactionGuard,
   PathsService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -59,7 +61,12 @@ const unusedVolumesOf = async (
       }),
     ),
   );
-  const runtime = Layer.mergeAll(base, LandofileServiceLayer.layerDefault.pipe(Layer.provide(base)));
+  const runtime = Layer.mergeAll(
+    base,
+    LandofileServiceLayer.layerDefault.pipe(
+      Layer.provide(Layer.merge(base, ManagedFileTransactionGuardLayer.layer)),
+    ),
+  );
   try {
     const report = await withCwd(
       root,
@@ -181,6 +188,7 @@ test("storage list, non-preparing prune preview and unused-volumes doctor leave 
           Effect.gen(function* () {
             expect((yield* PathsService).roots).toEqual(paths.roots);
             const cache = yield* CacheService;
+            const guard = yield* ManagedFileTransactionGuard;
             const before = yield* Effect.promise(() => snapshotRoots(roots));
             yield* Effect.gen(function* () {
               const list = yield* listAppStorage();
@@ -201,6 +209,10 @@ test("storage list, non-preparing prune preview and unused-volumes doctor leave 
                 write: () => refuse("cache write"),
                 writeAtomic: () => refuse("atomic cache write"),
                 invalidate: () => refuse("cache invalidation"),
+              }),
+              Effect.provideService(ManagedFileTransactionGuard, {
+                ...guard,
+                ensureConsistent: () => refuse("managed-file recovery"),
               }),
             );
             expect(attempts).toEqual([]);

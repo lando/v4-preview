@@ -16,6 +16,7 @@ import type {
   FileSystem,
   GlobalAppService,
   LandofileService,
+  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   RouterService,
@@ -23,6 +24,7 @@ import type {
   ShellRunner,
   StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
 import { withOperationBuilds } from "../services/build-orchestrator.ts";
@@ -45,7 +47,9 @@ type RebuildAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
+  | ManagedFileTransactionGuard
   | PathsService
+  | PrivateFileAccessService
   | PluginRegistry
   | RouterService
   | RedactionService

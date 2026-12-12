@@ -3,6 +3,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { CaError } from "@lando/sdk/errors";
 import type { ProcessResult, ProcessRunner } from "@lando/sdk/services";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
 
 export const CA_ID = "mkcert" as const;
@@ -52,5 +53,6 @@ export interface MkcertContext {
   readonly platform: string;
   readonly arch: string;
   readonly binary: string;
+  readonly privateFileAccess: PrivateFileAccess;
   readonly runMkcert: RunMkcert;
 }

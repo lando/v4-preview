@@ -8,6 +8,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Redacted } from "effect";
 import { registerProviderOutput } from "../../src/providers/output-redaction.ts";
 import { sshAgentSessionPaths } from "../../src/subsystems/ssh-agent/session.ts";
@@ -96,6 +97,7 @@ test.each([
         }).pipe(
           Effect.provideService(PathsService, paths),
           Effect.provideService(RedactionService, redaction),
+          Effect.provide(PrivateFileAccessService.layer),
         ),
       );
       expect(output).toBe("[redacted]");

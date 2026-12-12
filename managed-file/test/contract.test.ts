@@ -10,6 +10,7 @@ import { Effect } from "effect";
 
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
 import { makeTestManagedFileStore } from "../src/testing.ts";
+import { ownerOnlyFileAccess } from "./transaction-fixture.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
 
@@ -31,12 +32,17 @@ describe("ManagedFileService contract suite", () => {
 
   test("the disk-backed live ManagedFileService satisfies the contract", async () => {
     const base = (await realpath(await mkdtemp(join(tmpdir(), "lando-mfc-base-")))) as AbsolutePath;
+    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfc-data-")));
     const captured: Array<LandoEvent> = [];
     const { redact } = createSecretRedactor([]);
 
     try {
       const service = await run(
-        makeDiskBackend({ defaultBase: () => base }).pipe(
+        makeDiskBackend({
+          defaultBase: () => base,
+          ledgerRoot: () => dataRoot,
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
           Effect.flatMap((backend) =>
             makeManagedFileService(backend, {
               redactText: redact,
@@ -70,6 +76,7 @@ describe("ManagedFileService contract suite", () => {
       expect(result).toBeUndefined();
     } finally {
       await rm(base, { recursive: true, force: true });
+      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

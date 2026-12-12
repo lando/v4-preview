@@ -10,7 +10,8 @@ import { CaError, EventError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
-import { Cause, Context, Effect, Exit, Result } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, Context, Effect, Exit, Fiber, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
@@ -377,13 +378,19 @@ test("a certificate write that fails after the key was replaced leaves a pair th
     await harness.prepare(plan);
     harness.authority.root = TEST_CERTIFICATES.rootB;
     harness.authority.issue = TEST_CERTIFICATES.serviceFromRootB;
-    harness.authority.onIssue = async () => {
-      harness.authority.onIssue = undefined;
-      await rm(leaf.certPath);
-      await mkdir(join(leaf.certPath, "obstruction"), { recursive: true });
-    };
+    const obstruct = PrivateFileAccessService.of({
+      enforce: async () => {
+        await rm(leaf.certPath);
+        await mkdir(join(leaf.certPath, "obstruction"), { recursive: true });
+      },
+      verify: async () => {},
+    });
     // When
-    const error = caFailure(await Effect.runPromiseExit(harness.run(plan)));
+    const error = caFailure(
+      await Effect.runPromiseExit(
+        harness.run(plan).pipe(Effect.provideService(PrivateFileAccessService, obstruct)),
+      ),
+    );
     // Then: the new key is in place and the certificate is not
     expect(error).toMatchObject({ _tag: "CaError", caId: "fake" });
     expect(await readFile(leaf.keyPath, "utf8")).toBe(TEST_CERTIFICATES.serviceFromRootB.privateKey);
@@ -447,6 +454,37 @@ test("names outside the safe character set stay bounded plain files inside the o
     }
   }
 });
+
+test("an apply interrupted while the pair is being published still publishes the whole pair", async () => {
+  await withHarness(async (harness) => {
+    const { plan, leaf } = planWithCertificate(harness.certsDir);
+    // Given: a published pair, and an authority whose root rotated, so the next apply renews
+    await harness.prepare(plan);
+    harness.authority.root = TEST_CERTIFICATES.rootB;
+    harness.authority.issue = TEST_CERTIFICATES.serviceFromRootB;
+    // The private-file check runs on the new key's temp file, so the interrupt lands mid-publication.
+    const keyWriting = Promise.withResolvers<void>();
+    const releaseKey = Promise.withResolvers<void>();
+    const privateFiles = PrivateFileAccessService.of({
+      enforce: async () => {
+        keyWriting.resolve();
+        await releaseKey.promise;
+      },
+      verify: async () => {},
+    });
+    const fiber = Effect.runFork(
+      harness.run(plan).pipe(Effect.provideService(PrivateFileAccessService, privateFiles)),
+    );
+    // When: the apply is interrupted while the new key is being written
+    await keyWriting.promise;
+    const interrupted = Effect.runPromise(Fiber.interrupt(fiber));
+    releaseKey.resolve();
+    await interrupted;
+    // Then: the interrupt waited for publication, so the renewed key and certificate are both in place
+    expect(await readPair(leaf)).toEqual(TEST_CERTIFICATES.serviceFromRootB);
+  });
+});
+
 describe("the local root copy the app's services trust", () => {
   const trusting = (certsDir: string, plan: AppPlan, owner = routeOwnerFromPlan(plan).ownerKey) =>
     basePlan(

@@ -20,6 +20,7 @@ export const writeSecretAtomic = async (
   await writeFileAtomic(path, content, {
     ...writeOptions,
     mode: 0o600,
+    ownerOnly: "best-effort",
     ...(removeFile === undefined ? {} : { removeFile: (temp: string) => removeFile(temp, { force: true }) }),
   });
 };

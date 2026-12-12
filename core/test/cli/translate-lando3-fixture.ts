@@ -15,6 +15,7 @@ import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 const { decomposer: lampDecomposer } = bundledRecipe("lamp");
 
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 // The bundled service catalog the CLI supplies through its plugin bootstrap.
@@ -64,6 +65,7 @@ export const withFixture = async (
             cwd: root,
             from: "lando3",
             translators,
+            privateFileAccess: ownerOnlyFileAccess,
             ...options,
           }).pipe(Effect.provide(bundledCatalog)),
       }),

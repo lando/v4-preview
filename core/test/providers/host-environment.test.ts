@@ -48,6 +48,7 @@ import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const tempDirs: string[] = [];
 
@@ -121,7 +122,7 @@ const makeDependencyLayer = (
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
   const pathsLayer = Layer.succeed(PathsService, paths);
-  return makeRuntimeProviderRegistry(modules).pipe(
+  return makeRuntimeProviderRegistry(modules, ownerOnlyFileAccess).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(

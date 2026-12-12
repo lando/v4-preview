@@ -17,6 +17,7 @@ import {
   StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
 
@@ -51,6 +52,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const events = yield* EventService;
   const stateStore = yield* StateStore;
   const paths = yield* PathsService;
+  const privateFileAccess = yield* PrivateFileAccessService;
   const landofile = yield* userApps.current;
   const authored = toSqlLandofile(landofile.document);
   const discovered = yield* registry.resolveAppliedPlan(landofile.context.appRoot, undefined, "exact");
@@ -137,6 +139,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
             }),
         }).pipe(Effect.map(AbsolutePath.make)),
       stagingDir: paths.transferStagingDir,
+      privateFileAccess,
       exec: providerSqlExec(provider, planned),
       resume: (service, identity) => {
         const resume = provider.resume;
@@ -240,6 +243,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               ...(info.imageIdentity === undefined ? {} : { imageIdentity: info.imageIdentity }),
             })),
           ),
+        privateFileAccess,
         run: (spec) => Effect.scoped(provider.run(spec)),
         pullArtifact: (spec) => provider.pullArtifact(spec),
         paths: {

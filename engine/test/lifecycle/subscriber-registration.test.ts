@@ -14,6 +14,7 @@ import {
   PluginRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -22,6 +23,11 @@ import { layer as subscriberLayer } from "../../src/lifecycle/subscribers.ts";
 import { EventDispatchControl, type EventDispatchRegistration } from "../../src/services/event-service.ts";
 
 const unused = Effect.die("unused subscriber registration dependency");
+
+const privateFileAccess: PrivateFileAccess = {
+  enforce: () => Promise.resolve(),
+  verify: () => Promise.resolve(),
+};
 
 const httpClient = HttpClient.make((request) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
@@ -48,6 +54,9 @@ const managedFiles = ManagedFileService.of({
   plan: () => unused,
   apply: () => unused,
   remove: () => unused,
+  status: unused,
+  adopt: () => unused,
+  release: () => unused,
 });
 
 const stateStore = StateStore.of({
@@ -147,7 +156,9 @@ const registration = (input: {
       }),
     ),
   );
-  return subscriberLayer([pluginModule], ["meta:version"]).pipe(Layer.provide(dependencies));
+  return subscriberLayer(privateFileAccess, [pluginModule], ["meta:version"]).pipe(
+    Layer.provide(dependencies),
+  );
 };
 
 describe("metadata-only subscriber registration", () => {

@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { uninstall as uninstallEffect } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 
-const uninstall = (options: Parameters<typeof uninstallEffect>[0]) => uninstallEffect(options);
+const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
+  uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
 
 const makeRoots = () => {
   const root = mkdtempSync(join(tmpdir(), "lando-uninstall-runtime-service-test-"));

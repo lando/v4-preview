@@ -71,9 +71,12 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
+import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -284,7 +287,11 @@ afterEach(async () => {
     else process.env[key] = value;
   }
   if (scenarioProfileRoot !== undefined) {
-    await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(join(scenarioProfileRoot, "data"), {}));
+    await Effect.runPromise(
+      terminateOwnedHostProxyWorkersInRoot(join(scenarioProfileRoot, "data"), {
+        privateFileAccess: ownerOnlyFileAccess,
+      }),
+    );
     await rm(scenarioProfileRoot, { recursive: true, force: true });
     scenarioProfileRoot = undefined;
   }
@@ -322,7 +329,11 @@ const withHostProxyArtifact = async <T>(
     else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
     if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
     else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-    await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {}));
+    await Effect.runPromise(
+      terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {
+        privateFileAccess: ownerOnlyFileAccess,
+      }),
+    );
     await rm(root, { recursive: true, force: true });
   }
 };
@@ -377,6 +388,8 @@ const emptyPluginRegistry = PluginRegistry.of({
 
 const unusedGlobalServicesLayer = Layer.mergeAll(
   environmentResolverLayer(),
+  PrivateFileAccessService.layer,
+  TestLandofileLayers.layerTransactionGuard,
   LandoConfigService.layer,
   BunFileSystem.layer,
   GlobalAppServiceLayer.layer.pipe(
@@ -672,6 +685,7 @@ const makeStartLayer = (
 
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
+    PrivateFileAccessService.layer,
     testStateStoreLayer,
     Layer.succeed(
       LandofileService,
@@ -993,6 +1007,8 @@ const makeAutoStartLayer = async (options: {
   const plannedGlobal = globalPlan(options.globalServiceIds);
   const layer = Layer.mergeAll(
     testStateStoreLayer,
+    PrivateFileAccessService.layer,
+    TestLandofileLayers.layerTransactionGuard,
     LandoConfigService.layer,
     BunFileSystem.layer,
     GlobalAppServiceLayer.layer.pipe(
@@ -1636,7 +1652,11 @@ describe("lando start", () => {
       else process.env.LANDO_CONTAINER_HELPER_DIR = previousHelperDir;
       if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
       else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(join(root, "service-data"), {}));
+      await Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(join(root, "service-data"), {
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -1684,7 +1704,11 @@ describe("lando start", () => {
       else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
       if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
       else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {}));
+      await Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -2508,6 +2532,7 @@ describe("lando start", () => {
       list: () => Effect.succeed([]),
     };
     const fullLayer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -2671,6 +2696,7 @@ describe("lando start", () => {
       list: () => Effect.succeed([]),
     };
     const fullLayer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -2825,6 +2851,7 @@ describe("lando start", () => {
     };
     const events: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
     const layer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -2986,6 +3013,7 @@ describe("lando start", () => {
       list: () => Effect.succeed([]),
     };
     const layer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -3158,6 +3186,7 @@ describe("lando start", () => {
     };
     const events: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
     const layer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -3364,6 +3393,7 @@ describe("lando start", () => {
       list: () => Effect.succeed([]),
     };
     const layer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,
@@ -3417,7 +3447,11 @@ describe("lando start", () => {
       else process.env.LANDO_CONTAINER_HELPER_DIR = previousHelperDir;
       if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
       else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {}));
+      await Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(join(root, "data"), {
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -3546,6 +3580,7 @@ describe("lando start", () => {
       list: () => Effect.succeed([]),
     };
     const layer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       testStateStoreLayer,
       Layer.succeed(
         LandofileService,

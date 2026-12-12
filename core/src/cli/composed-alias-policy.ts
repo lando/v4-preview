@@ -4,8 +4,15 @@ import { HostExecutionDefaults } from "@lando/engine/services/host-execution-con
 import * as EngineLandofileService from "@lando/engine/services/landofile-live";
 import { CORE_VERSION } from "@lando/engine/version";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
+import { makeManagedFileTransactionGuard } from "@lando/managed-file/transaction-guard";
 import { makeLandoPaths } from "@lando/paths";
-import { HostEnvironment, LandofileService, PathsService } from "@lando/sdk/services";
+import {
+  HostEnvironment,
+  LandofileService,
+  ManagedFileTransactionGuard,
+  PathsService,
+} from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer, Result } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -41,8 +48,14 @@ export const readComposedAliasPolicy = Effect.fnUntraced(function* (
   // Template engines come from bundled plugin modules; importing them registers nothing.
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
   const paths = makeLandoPaths(invocation);
+  const guard = Layer.effect(
+    ManagedFileTransactionGuard,
+    Effect.map(PrivateFileAccessService, (privateFileAccess) =>
+      makeManagedFileTransactionGuard({ journalRoot: () => paths.roots.userDataRoot, privateFileAccess }),
+    ),
+  ).pipe(Layer.provide(PrivateFileAccessService.layer));
   const landofileService = EngineLandofileService.layerDefault.pipe(
-    Layer.provide(StateStoreLayer.layerAt(paths.roots, { writer: CORE_VERSION })),
+    Layer.provide(Layer.merge(StateStoreLayer.layerAt(paths.roots, { writer: CORE_VERSION }), guard)),
   );
   const load = Effect.flatMap(LandofileService, (service) =>
     loadUserLandofile(service, { env: invocation.env }),

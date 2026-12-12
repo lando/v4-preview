@@ -4,6 +4,7 @@ import {
   UninstallResultSchema,
   uninstall,
 } from "@lando/engine/operations/uninstall";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { renderUninstallResult } from "../../commands/uninstall";
 import type { LandoCommandSpec } from "../../spec/command-base";
 import { yesFlag } from "../../spec/confirmation-flag";
@@ -102,7 +103,7 @@ export const uninstallOptionsFromInput = (
   };
 };
 
-export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, never> = {
+export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, PrivateFileAccessService> = {
   resultSchema: UninstallResultSchema,
   id: "meta:uninstall",
   summary: "Remove Lando-owned installed files after confirmation.",

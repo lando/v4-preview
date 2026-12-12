@@ -1,5 +1,5 @@
 import { LandofileNotFoundError } from "@lando/sdk/errors";
-import { LandofileService, StateStore } from "@lando/sdk/services";
+import { LandofileService, ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { compileLandofileFile } from "./file-compile.ts";
 import {
@@ -7,9 +7,9 @@ import {
   presentLandofileLayers,
   representativeLandofileLayer,
 } from "./layers.ts";
-import type { LandofileLoadContext } from "./load-context.ts";
+import { type LandofileLoadContext, ensureConsistentRoot } from "./load-context.ts";
 import { compileLandofileRoot, mergeLandofileRootLayers } from "./merge-validate.ts";
-import { discoverForOperation } from "./operation-discovery.ts";
+import { discoverForOperation, discoveryCwd } from "./operation-discovery.ts";
 import type { LandofileLoadScope } from "./pipeline/materialize.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
 
@@ -79,10 +79,14 @@ export const loadLandofileLayers = Effect.fn("Landofile.loadLayers")(mergeLandof
 const makeDiscoverLandofile = Effect.fn("LandofileService.discover")(function* (
   inputs: LandofileRuntimeInputs,
 ) {
+  const cwd = yield* discoveryCwd();
+  yield* ensureConsistentRoot(cwd, inputs);
   const discovered = yield* findDiscoveredLandofilePath();
+  if (discovered.appRoot !== cwd) yield* ensureConsistentRoot(discovered.appRoot, inputs);
   return yield* compileLandofileRoot(discovered.appRoot, discovered.filePath, { inputs });
 });
 
+export { assertReadableRoot } from "./load-context.ts";
 export {
   compileSelectedLandofileRoot,
   projectSelectedLandofileRootName,
@@ -93,9 +97,10 @@ export const layer = (inputs: LandofileRuntimeInputs) =>
   Layer.effect(
     LandofileService,
     Effect.gen(function* () {
+      const transactionGuard = yield* ManagedFileTransactionGuard;
       const stateStore = yield* StateStore;
       return LandofileService.of({
-        discover: makeDiscoverLandofile({ ...inputs, stateStore }),
+        discover: makeDiscoverLandofile({ ...inputs, transactionGuard, stateStore }),
       });
     }),
   );

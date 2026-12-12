@@ -13,6 +13,7 @@ import {
   publishedFactsFromPodman,
   supportsWindowsPublishedRecovery,
 } from "../src/windows-publish-recovery.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const chain = "nv_3aedd499_10_89_3_0_nm24_dnat";
 const networkId = "3aedd499152655a20462dcc5c661a54070e0677a5a1b40ab1a323300bf0dd0a1";
@@ -231,6 +232,7 @@ describe("Windows published-port recovery", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/windows-published-recovery"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(
       savePublishedContainerReceipt(stateStore, {
@@ -337,6 +339,7 @@ describe("Windows published-port recovery", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/windows-published-malformed"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(
       savePublishedContainerReceipt(stateStore, {
@@ -394,6 +397,7 @@ describe("Windows published-port recovery", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/windows-published-conflict"),
+      ownerOnlyFileAccess,
     );
     await Effect.runPromise(
       savePublishedContainerReceipt(stateStore, {

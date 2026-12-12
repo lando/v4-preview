@@ -10,11 +10,13 @@ import {
   type ProcessSpawnOptions,
   Renderer,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Queue, Stream } from "effect";
 
 import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
 import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
 
 const makeHarness = () => {
@@ -51,6 +53,7 @@ const makeHarness = () => {
       Context.add(EventService, eventService),
       Context.add(Renderer, renderer),
       Context.add(RedactionService, makeRedactionService()),
+      Context.add(PrivateFileAccessService, ownerOnlyFileAccess),
     ),
   };
 };

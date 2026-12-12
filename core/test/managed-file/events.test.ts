@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as LandoEventService from "@lando/engine/services/event-service";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import * as ManagedFileLayer from "@lando/managed-file/service";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
-import { RedactionService } from "@lando/redaction/service";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
 import { EventService, type LandoEvent, ManagedFileService } from "@lando/sdk/services";
 import { Effect, Layer, Queue, type Scope } from "effect";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+
+const managedFileLayer = ManagedFileLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
+
+import { RedactionService } from "@lando/redaction/service";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
@@ -59,21 +64,46 @@ describe("ManagedFile lifecycle events", () => {
     expect(emitted[0]?.action).toBe("skip-unchanged");
   });
 
-  test("malformed block fences emit managed-file-conflict-detected before failing", async () => {
+  test("skip mode conflict emits a managed-file-conflict-detected event", async () => {
     const store = await run(makeTestManagedFileStore());
-    store.seed("b.env", "# >>> lando:dotenv >>>\nBROKEN=1\n");
-    const mf = file({
-      id: "a:b",
-      path: "b.env",
-      mode: "block",
-      format: "env",
-      marker: "dotenv",
-      content: { kind: "structured", data: { A: "1" } },
-      ensureBlock: {},
-    });
+    const mf = file({ id: "a:c", path: "c.txt" });
+    await runScoped(store.service.apply([mf]));
+    store.seed("c.txt", `${store.read("c.txt")}tampered\n`);
+    const before = store.events().length;
+
+    const result = await runScoped(store.service.apply([mf]));
+    expect(result.entries[0]?.action).toBe("conflict");
+    expect(names(store.events().slice(before))).toEqual(["managed-file-conflict-detected"]);
+  });
+
+  test("overwrite conflict emits conflict-detected then pre/post write", async () => {
+    const store = await run(makeTestManagedFileStore());
+    const mf = file({ id: "a:ov", path: "ov.txt", onConflict: "overwrite" });
+    await runScoped(store.service.apply([mf]));
+    store.seed("ov.txt", `${store.read("ov.txt")}tampered\n`);
+    const before = store.events().length;
+
+    await runScoped(store.service.apply([mf]));
+    const emitted = store.events().slice(before);
+    expect(names(emitted)).toEqual([
+      "managed-file-conflict-detected",
+      "pre-managed-file-write",
+      "post-managed-file-write",
+    ]);
+    expect(String(emitted[0]?.summary)).toContain("[prior content will be backed up]");
+    expect(String(emitted[1]?.summary)).toContain("[prior content will be backed up]");
+    expect(String(emitted[2]?.summary)).toContain("[prior content backed up]");
+  });
+
+  test("onConflict fail emits conflict-detected before failing", async () => {
+    const store = await run(makeTestManagedFileStore());
+    const mf = file({ id: "a:f", path: "f.txt", onConflict: "fail" });
+    await runScoped(store.service.apply([mf]));
+    store.seed("f.txt", `${store.read("f.txt")}tampered\n`);
+    const before = store.events().length;
 
     await Effect.runPromiseExit(Effect.scoped(store.service.apply([mf])));
-    expect(names(store.events())).toEqual(["managed-file-conflict-detected"]);
+    expect(names(store.events().slice(before))).toEqual(["managed-file-conflict-detected"]);
   });
 
   test("every payload string field is routed through the redactor before publish", async () => {
@@ -108,7 +138,13 @@ describe("ManagedFile lifecycle events", () => {
   });
 
   test("library callers without an EventService still apply with no events", async () => {
-    const backend = await run(makeDiskBackend({ defaultBase: () => "/noop" }));
+    const backend = await run(
+      makeDiskBackend({
+        defaultBase: () => "/noop",
+        ledgerRoot: () => "/noop",
+        privateFileAccess: ownerOnlyFileAccess,
+      }),
+    );
     const service = await run(makeManagedFileService(backend));
     expect(service.apply).toBeDefined();
   });
@@ -117,12 +153,15 @@ describe("ManagedFile lifecycle events", () => {
 describe("ManagedFile lifecycle events (real EventService wiring)", () => {
   test("ManagedFileService publishes redacted events that omit secret content", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-mfe-base-")));
+    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfe-data-")));
+    const previous = process.env.LANDO_USER_DATA_ROOT;
+    process.env.LANDO_USER_DATA_ROOT = dataRoot;
     const secret = "integration-secret-7Q2x";
 
     try {
       const layer = Layer.mergeAll(
         LandoEventService.layer,
-        ManagedFileLayer.layer.pipe(Layer.provide(LandoEventService.layer)),
+        managedFileLayer.pipe(Layer.provide(LandoEventService.layer)),
       );
 
       const collected = await Effect.runPromise(
@@ -142,7 +181,8 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
               }),
             ]);
             yield* Effect.sleep("25 millis");
-            return yield* Queue.clear(queue);
+            const drained = yield* Queue.clear(queue);
+            return drained;
           }).pipe(Effect.provide(layer)),
         ),
       );
@@ -152,12 +192,24 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
       expect(JSON.stringify(collected)).not.toContain(secret);
       expect(await readFile(join(base, "settings.php"), "utf8")).toContain(secret);
     } finally {
+      if (previous === undefined) {
+        process.env.LANDO_USER_DATA_ROOT = "";
+        Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
+      } else {
+        process.env.LANDO_USER_DATA_ROOT = previous;
+      }
       await rm(base, { recursive: true, force: true });
+      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 
   test("a registered secret appearing in an event payload field is masked via RedactionService", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-mfe-rs-base-")));
+    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfe-rs-data-")));
+    const previous = process.env.LANDO_USER_DATA_ROOT;
+    process.env.LANDO_USER_DATA_ROOT = dataRoot;
+    // The owner marker carries a value that is a registered secret; the redactor
+    // must mask it out of the emitted event's `owner` field.
     const secret = "owner-token-9f3a-SHHH";
     const redactionLive = Layer.effect(
       RedactionService,
@@ -171,7 +223,7 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
     try {
       const layer = Layer.mergeAll(
         LandoEventService.layer,
-        ManagedFileLayer.layer.pipe(Layer.provide(Layer.mergeAll(LandoEventService.layer, redactionLive))),
+        managedFileLayer.pipe(Layer.provide(Layer.mergeAll(LandoEventService.layer, redactionLive))),
       );
 
       const collected = await Effect.runPromise(
@@ -190,7 +242,8 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
               }),
             ]);
             yield* Effect.sleep("25 millis");
-            return yield* Queue.clear(queue);
+            const drained = yield* Queue.clear(queue);
+            return drained;
           }).pipe(Effect.provide(layer)),
         ),
       );
@@ -202,7 +255,43 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
       }
       expect(JSON.stringify(collected)).not.toContain(secret);
     } finally {
+      if (previous === undefined) {
+        process.env.LANDO_USER_DATA_ROOT = "";
+        Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
+      } else {
+        process.env.LANDO_USER_DATA_ROOT = previous;
+      }
       await rm(base, { recursive: true, force: true });
+      await rm(dataRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ManagedFile conflict backups", () => {
+  test("overwrite backup file is written 0600", async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-base-")));
+    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-data-")));
+    try {
+      const service = await run(
+        makeDiskBackend({
+          defaultBase: () => base,
+          ledgerRoot: () => dataRoot,
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(Effect.flatMap((backend) => makeManagedFileService(backend))),
+      );
+      const mf = file({ id: "d:bk", path: "bk.txt", onConflict: "overwrite" });
+      await runScoped(service.apply([mf]));
+      const current = await readFile(join(base, "bk.txt"), "utf8");
+      await writeFile(join(base, "bk.txt"), `${current}tampered\n`);
+
+      const result = await runScoped(service.apply([mf]));
+      const backup = result.entries[0]?.backup;
+      expect(backup).toBeDefined();
+      const stats = await stat(join(base, backup ?? ""));
+      expect(stats.mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

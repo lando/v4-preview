@@ -68,6 +68,7 @@ import {
   makeTestSshService,
   testCaPem,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -2144,14 +2145,16 @@ describe("meta:setup command", () => {
 
         // And a purge that now selects a fish profile still strips both, keeping the user's lines.
         const result = await Effect.runPromise(
-          metaUninstallSpec.run({
-            flags: { yes: true, purge: true },
-            _userDataRoot: userDataRoot,
-            _userCacheRoot: join(root, "cache"),
-            _userConfRoot: join(root, "conf"),
-            _shellProfilePath: join(home, ".config", "fish", "config.fish"),
-            _listDiscoveredApps: async () => [],
-          }),
+          metaUninstallSpec
+            .run({
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: join(root, "cache"),
+              _userConfRoot: join(root, "conf"),
+              _shellProfilePath: join(home, ".config", "fish", "config.fish"),
+              _listDiscoveredApps: async () => [],
+            })
+            .pipe(Effect.provide(PrivateFileAccessService.layer)),
         );
         expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
           outcome: "completed",

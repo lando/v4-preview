@@ -115,8 +115,8 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
     ),
   );
   const redaction = Layer.succeed(RedactionService, options.redaction ?? makeRedactionService());
-  return makeRuntimeProviderRegistry(modules).pipe(
-    Layer.provide(dependencies),
-    Layer.provideMerge(redaction),
-  );
+  return makeRuntimeProviderRegistry(modules, {
+    enforce: async () => undefined,
+    verify: async () => undefined,
+  }).pipe(Layer.provide(dependencies), Layer.provideMerge(redaction));
 };

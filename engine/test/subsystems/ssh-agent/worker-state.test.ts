@@ -12,7 +12,11 @@ test("replaceExisting terminates a live owned worker and removes a stale record"
   // Given
   const root = await mkdtemp(join(tmpdir(), "agent-state-"));
   const app = { id: "demo", root: AbsolutePath.make(root), kind: "user" as const };
-  const options = { paths: { userDataRoot: root }, kind: "ssh" as const };
+  const privateFileAccess = {
+    enforce: async (path: string) => chmod(path, 0o600),
+    verify: async () => undefined,
+  };
+  const options = { paths: { userDataRoot: root }, kind: "ssh" as const, privateFileAccess };
   const record = {
     appId: app.id,
     appRoot: app.root,
@@ -63,6 +67,7 @@ test("does not signal a reused PID when worker identity differs", async () => {
   const options = {
     paths: { userDataRoot: root },
     kind: "ssh" as const,
+    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   };
   const record = {
     appId: app.id,
@@ -110,6 +115,7 @@ test("generic detached worker decodes its own readiness schema", async () => {
     {
       argv: [process.execPath, "-e", 'process.stdout.write(JSON.stringify({answer:42}) + "\\n")'],
       logsDir: root,
+      privateFileAccess: { enforce: async (path) => chmod(path, 0o600), verify: async () => undefined },
     },
     { readySchema: Schema.Struct({ answer: Schema.Number }), logLabel: "agent-relay" },
   );
@@ -168,6 +174,7 @@ test("removes stale worker state without signaling a dead process", async () => 
   const options = {
     paths: { userDataRoot: root },
     kind: "ssh" as const,
+    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   };
   const record = {
     appId: app.id,
@@ -233,6 +240,7 @@ test("writing a relay record keeps userDataRoot/run at mode 0700", async () => {
         {
           paths: { userDataRoot: root },
           kind: "ssh",
+          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
         },
         record,
       ),

@@ -140,7 +140,12 @@ test.each([
     Effect.result(
       Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select(target)).pipe(
         Effect.provideService(HostProviderOverride, kind === "scoped host override" ? requested : undefined),
-        Effect.provide(makeRuntimeProviderRegistry(modules).pipe(Layer.provide(dependencies))),
+        Effect.provide(
+          makeRuntimeProviderRegistry(modules, {
+            enforce: async () => undefined,
+            verify: async () => undefined,
+          }).pipe(Layer.provide(dependencies)),
+        ),
       ),
     ),
   );

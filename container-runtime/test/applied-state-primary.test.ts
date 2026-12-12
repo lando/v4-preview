@@ -16,6 +16,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { plan, service } from "./fixtures/environment-values.ts";
 
+const fileAccess = { enforce: async () => undefined, verify: async () => undefined };
 const worker = ServiceName.make("worker");
 const recorded: AppliedAppPlan = {
   ...appliedPlanRecord(plan),
@@ -52,7 +53,11 @@ for (const layout of ["per-app", "record"] as const) {
       },
     };
     await writeFile(target, JSON.stringify({ version: 16, data: perApp ? raw : { [recorded.id]: raw } }));
-    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: fileAccess }),
+      AbsolutePath.make(root),
+      fileAccess,
+    );
     const store = perApp
       ? makeAppliedPlanStore({ providerId: "docker", layout: "per-app" })
       : makeAppliedPlanStore({ providerId: "podman", layout: "record" });
@@ -101,7 +106,11 @@ for (const layout of ["per-app", "record"] as const) {
     };
     const raw = Schema.encodeSync(AppliedAppPlan)(expected);
     await writeFile(target, JSON.stringify({ version, data: perApp ? raw : { [recorded.id]: raw } }));
-    const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(root));
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: fileAccess }),
+      AbsolutePath.make(root),
+      fileAccess,
+    );
     const store = perApp
       ? makeAppliedPlanStore({ providerId: "docker", layout: "per-app" })
       : makeAppliedPlanStore({ providerId: "podman", layout: "record" });

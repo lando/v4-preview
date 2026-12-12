@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
+import { ensureConsistentRoot } from "./load-context.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
@@ -62,5 +63,6 @@ export const mergeLandofileRootLayers = Effect.fnUntraced(function* (
   canonicalPath: string,
   inputs?: RootLoadInputs,
 ) {
+  yield* ensureConsistentRoot(appRoot, inputs);
   return yield* compileLandofileRoot(appRoot, canonicalPath, inputs === undefined ? undefined : { inputs });
 });

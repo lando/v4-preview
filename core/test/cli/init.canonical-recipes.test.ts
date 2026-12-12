@@ -10,8 +10,8 @@ import {
   BUILTIN_RECIPE_DECOMPOSERS,
   builtinRecipeDecomposerIds,
 } from "../../src/recipes/builtin/decomposers.ts";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { bundledManifest } from "../_support/recipe-output.ts";
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {

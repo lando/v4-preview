@@ -116,7 +116,7 @@ const ensureContentAndMode = async (path: string, content: string, mode: number)
   } catch (cause) {
     if (!isErrnoCode(cause, "ENOENT")) throw cause;
   }
-  await writeFileAtomic(path, content, { mode });
+  await writeFileAtomic(path, content, { mode, ownerOnly: "best-effort" });
 };
 
 export const writeManagedRuntimeContainersConf = (

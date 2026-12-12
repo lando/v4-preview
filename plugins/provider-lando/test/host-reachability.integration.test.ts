@@ -16,6 +16,7 @@ import { AbsolutePath, LoadScopedLandofile, ProviderId, ServiceName } from "@lan
 import { PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
 import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const liveSocket = resolveLiveProviderSocket();
 
@@ -78,7 +79,11 @@ test.skipIf(liveSocket === undefined)(
           platform: "linux",
           podmanApi: makePodmanApiClient(liveSocket?.socketPath ?? ""),
           resolveContainerHelper: resolveBuiltContainerHelperForTest,
-          appliedPlanState: makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(stateDir)),
+          appliedPlanState: makePluginStateStore(
+            makeTestStateStore().service,
+            AbsolutePath.make(stateDir),
+            ownerOnlyFileAccess,
+          ),
         }),
       );
       const service = ServiceName.make("probe");

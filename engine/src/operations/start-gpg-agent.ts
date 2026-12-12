@@ -13,6 +13,7 @@ import {
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
 import { PathsService, ProcessRunner, type RuntimeProviderShape } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, type Scope } from "effect";
 import { type GpgAgentDiscoveryOptions, discoverHostGpgAgent } from "../subsystems/gpg-agent/discovery.ts";
 import type { GpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
@@ -88,6 +89,7 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
     launch: true,
     ...options.discovery,
   });
+  const privateFileAccess = yield* PrivateFileAccessService;
   const keyringDir = join(paths.agentRelayRunDir("gpg", plan.id, plan.root), "keyring");
   return yield* withRetainedSession(
     (publish: PublishSession<AgentRelaySession>) =>
@@ -100,6 +102,7 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
         kind: "gpg",
         socketName: GPG_AGENT_SOCKET_NAME,
         paths: { ...paths.roots, platform: paths.platform },
+        privateFileAccess,
         ...(options.spawnWorker === undefined ? {} : { spawnWorker: options.spawnWorker }),
       }).pipe(mapFailures(gpgTransportError)),
     (session) =>
@@ -165,7 +168,7 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
     ) => Effect.Effect<A, E, R>;
     readonly startSession?: () => Effect.Effect<GpgAgentSession, AgentError>;
   },
-): Effect.fn.Return<A, E | AgentError, R | PathsService> {
+): Effect.fn.Return<A, E | AgentError, R | PathsService | PrivateFileAccessService> {
   if (app.kind === "global" || plan.id === "global" || !gpgAgentWorkerNeeded(plan, intent)) {
     return yield* options.use(plan, Effect.void);
   }

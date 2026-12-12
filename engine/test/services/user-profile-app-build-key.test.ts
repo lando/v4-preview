@@ -23,7 +23,9 @@ test.each([
 ] as const)("app build identity tracks effective profile env: %s to %s", async (before, after, equal) => {
   const root = await mkdtemp(join(tmpdir(), "lando-profile-app-key-"));
   const includesRoot = join(root, "includes");
-  const stateStore = makeStateStore();
+  const stateStore = makeStateStore({
+    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+  });
   const layer = AppPlannerLayer.layer.pipe(
     Layer.provide(
       Layer.mergeAll(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer), pathsServiceLayer()),

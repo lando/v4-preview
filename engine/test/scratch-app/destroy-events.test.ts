@@ -11,6 +11,7 @@ import {
   recordArtifactBuildResult,
 } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner, openAppBuildResults, recordBuildResult } from "../../src/services/build-results.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { runDestroy, seedScratchPlan, withDestroyFixture } from "./destroy-fixture.ts";
 
 const bracket = [
@@ -264,7 +265,7 @@ test("explicit scratch destroy carries a historical cached plan without retired 
   await withDestroyFixture({}, async (f) => {
     await Effect.runPromise(
       Effect.gen(function* () {
-        const bucket = yield* makeStateStore().open({
+        const bucket = yield* makeStateStore({ privateFileAccess: ownerOnlyFileAccess }).open({
           root: { path: AbsolutePath.make(f.instanceRoot) },
           key: "plan.bin",
           schema: Schema.Unknown,

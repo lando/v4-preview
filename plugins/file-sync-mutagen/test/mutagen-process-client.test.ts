@@ -17,7 +17,16 @@ import {
   makePreparedWindowsMutagenProcessClient,
 } from "../src/mutagen-process-client.ts";
 
-import { fake, helper, id, name, session, source, spec } from "./support/mutagen-process.ts";
+import {
+  fake,
+  helper,
+  id,
+  name,
+  privateFileAccess,
+  session,
+  source,
+  spec,
+} from "./support/mutagen-process.ts";
 
 const PROMPTER_RACE = "unable to message prompter: prompter not found";
 
@@ -247,10 +256,18 @@ describe("Mutagen process client", () => {
   test("recovers a committed session across clients and removes its receipt after verified termination", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-ledger-"));
     try {
-      const firstState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const firstState = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const { client, reopen, calls } = fake({ stateStore: firstState });
       await Effect.runPromise(client.create({ name, spec }));
-      const secondState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const secondState = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const second = reopen(secondState);
       expect((await Effect.runPromise(second.list)).map((item) => item.name)).toEqual([name]);
       await Effect.runPromise(second.create({ name, spec }));
@@ -265,7 +282,11 @@ describe("Mutagen process client", () => {
   test("newer ledger envelope versions block creation without touching daemon sessions or durable state", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-unknown-ledger-"));
     try {
-      const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const stateStore = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const unknown = await Effect.runPromise(
         stateStore.open({
           namespace: "sessions",
@@ -308,7 +329,11 @@ describe("Mutagen process client", () => {
   test("a version change blocks reuse and termination of a previously owned session", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-version-change-"));
     try {
-      const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const stateStore = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const { client, reopen, calls, current } = fake({ stateStore });
       await Effect.runPromise(client.create({ name, spec }));
       const previous = await Effect.runPromise(
@@ -350,6 +375,7 @@ describe("Mutagen process client", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/mutagen-ownership-query"),
+      privateFileAccess,
     );
     const { client, calls } = fake({ stateStore });
     expect(await Effect.runPromise(hasDurableMutagenOwnership(stateStore))).toBe(false);
@@ -372,6 +398,7 @@ describe("Mutagen process client", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/mutagen-ownership-legacy"),
+      privateFileAccess,
     );
     const legacySpec = { ...spec, app: { ...spec.app, root: legacy }, source: legacy };
     const ledger = await Effect.runPromise(
@@ -413,7 +440,11 @@ describe("Mutagen process client", () => {
     const legacy = AbsolutePath.make(`${canonical}-short`);
     await symlink(canonical, legacy);
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-eq-ledger-"));
-    const stateStore = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+    const stateStore = makePluginStateStore(
+      makeStateStore({ privateFileAccess }),
+      AbsolutePath.make(stateDir),
+      privateFileAccess,
+    );
     const { client, calls, setCurrent } = fake({ stateStore });
     const legacySpec = { ...spec, app: { ...spec.app, root: legacy }, source: legacy };
     const plannedSpec = { ...spec, app: { ...spec.app, root: canonical }, source: canonical };
@@ -466,11 +497,19 @@ describe("Mutagen process client", () => {
   test("retries a failed create from a fresh client after proving daemon absence", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-retry-"));
     try {
-      const firstState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const firstState = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const { client, reopen, calls } = fake({ failCreateOnce: true, stateStore: firstState });
       expect(Exit.isFailure(await Effect.runPromiseExit(client.create({ name, spec })))).toBe(true);
       expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
-      const secondState = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
+      const secondState = makePluginStateStore(
+        makeStateStore({ privateFileAccess }),
+        AbsolutePath.make(stateDir),
+        privateFileAccess,
+      );
       const fresh = reopen(secondState);
       expect(await Effect.runPromise(fresh.list)).toEqual([]);
       await Effect.runPromise(fresh.create({ name, spec }));
@@ -526,6 +565,7 @@ describe("Mutagen process client", () => {
     const stateStore = makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/mutagen-prompter-retry-success"),
+      privateFileAccess,
     );
     const attemptReceipts: unknown[] = [];
     const { client, calls } = fake({
@@ -1234,6 +1274,7 @@ describe("prepared Windows Mutagen transport", () => {
     stateStore: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make("/tmp/mutagen-windows-transport-test"),
+      privateFileAccess,
     ),
     verifyInstalled: async () => true,
     prepareDockerCli,

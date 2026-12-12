@@ -7,7 +7,7 @@ import { loadRecipeEncoder, prepareInitApp } from "../../src/cli/commands/init-p
 import * as decomposer from "../../src/recipes/compiled-decomposer.ts";
 import * as assets from "../../src/recipes/init-pipeline/files.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
-import { initAppForTest as initApp } from "../_support/init-app.ts";
+import { initAppWithProcessRunner as initApp, ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -66,6 +66,7 @@ files:
       name: "ordered",
       destination: join(root, "output"),
       userDataRoot: join(root, "state"),
+      privateFileAccess: ownerOnlyFileAccess,
       ...(supplied ? { answers: { flavor: "final" } } : {}),
       interaction: {
         promptAll: async (_prompts, options) => {
@@ -130,6 +131,7 @@ test("does not observe recipe assets when questionnaire cancellation rejects", a
     cwd: root,
     recipe,
     full: false,
+    privateFileAccess: ownerOnlyFileAccess,
     interaction: {
       promptAll: async () => {
         throw sentinel;

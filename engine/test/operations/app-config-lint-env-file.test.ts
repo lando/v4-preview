@@ -303,7 +303,12 @@ test("resolves included Compose env files relative to their Compose document", a
             PluginRegistryLayer.layer,
             BunFileSystem.layer,
             Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: join(root, "cache") })),
-            Layer.succeed(StateStore, makeStateStore()),
+            Layer.succeed(
+              StateStore,
+              makeStateStore({
+                privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+              }),
+            ),
           ),
         ),
       ),

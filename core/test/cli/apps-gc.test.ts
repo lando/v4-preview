@@ -3,6 +3,7 @@ import * as BunDataMover from "@lando/data-mover/service";
 import { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import * as TransactionGuard from "@lando/managed-file/transaction-guard";
 import { isMcpDestructiveCommand } from "@lando/mcp/allowlist";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -75,7 +76,11 @@ const baseLayer = Layer.mergeAll(
   makeTestStateStore().layer,
   Layer.succeed(RuntimeProviderRegistry, registry),
 );
-const layer = Layer.mergeAll(baseLayer, BunDataMover.layer.pipe(Layer.provide(baseLayer)));
+const layer = Layer.mergeAll(
+  baseLayer,
+  TransactionGuard.layer,
+  BunDataMover.layer.pipe(Layer.provide(baseLayer)),
+);
 
 test("apps:gc report is schema-valid and runs without confirmation", async () => {
   const result = await Effect.runPromise(runAppsGcCommand({ flags: {} }).pipe(Effect.provide(layer)));

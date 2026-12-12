@@ -20,6 +20,7 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
 
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
@@ -50,6 +51,7 @@ const admissionServices = [
   RouterService,
   RuntimeProviderRegistry,
   StateStore,
+  PrivateFileAccessService,
 ] as const;
 
 export const captureGlobalConsumerAdmission = Effect.gen(function* () {

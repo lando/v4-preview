@@ -83,6 +83,10 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
+      - name: Native Windows private-file ACL tests
+        if: startsWith(matrix.platform, 'windows-')
+        run: bun run test:selection windows-private-file-access
+
       - name: Host Bun Shell dialect conformance
         run: bun run test:selection shell-dialect
 

@@ -17,6 +17,10 @@ export const id = "sync_Abc123";
 export const name = "cms-web-app-root";
 export const source = "C:\\Users\\me\\CMS Project";
 export const helper = "lando-sync-helper-123";
+export const privateFileAccess = {
+  enforce: async (_path: string) => undefined,
+  verify: async (_path: string) => undefined,
+};
 
 export const spec: FileSyncSessionSpec = {
   app: { kind: "user", id: AppId.make("cms"), root: AbsolutePath.make(source) },
@@ -120,7 +124,11 @@ export const fake = (
   };
   const stateStore =
     options.stateStore ??
-    makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/tmp/mutagen-process-client-test"));
+    makePluginStateStore(
+      makeTestStateStore().service,
+      AbsolutePath.make("/tmp/mutagen-process-client-test"),
+      privateFileAccess,
+    );
   const makeClient = (store: PluginStateStore = stateStore) =>
     makeMutagenProcessClient({
       stateStore: store,

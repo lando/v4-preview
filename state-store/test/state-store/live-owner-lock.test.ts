@@ -6,7 +6,9 @@ import { makeLandoPaths } from "@lando/paths";
 import { PathsService, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { ADVISORY_LOCK_SUFFIX } from "../../src/lock.ts";
+import { PrivateFileAccessService } from "../../src/private-file-access.ts";
 import * as StateStoreLayer from "../../src/service.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { removeDir, sourceHolderCommand, spawnHolder } from "../state/native-lock-support.ts";
 
 const makeIsolatedStore = async (root: string) => {
@@ -19,7 +21,12 @@ const makeIsolatedStore = async (root: string) => {
   return Effect.runPromise(
     StateStore.pipe(
       Effect.provide(
-        StateStoreLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, PathsService.of(paths)))),
+        StateStoreLayer.layerWithPrivateFileAccess.pipe(
+          Layer.provide(
+            Layer.succeed(PrivateFileAccessService, PrivateFileAccessService.of(ownerOnlyFileAccess)),
+          ),
+          Layer.provide(Layer.succeed(PathsService, PathsService.of(paths))),
+        ),
       ),
     ),
   );

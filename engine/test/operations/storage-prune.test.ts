@@ -19,7 +19,12 @@ import {
   ProviderId,
   StoragePruneResult as StoragePruneResultSchema,
 } from "@lando/sdk/schema";
-import { AppPlanner, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import {
+  AppPlanner,
+  ManagedFileTransactionGuard,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
@@ -695,7 +700,18 @@ test.each(["interactive preview", "execution"] as const)(
     await f.seedUnheld();
     const landofile = join(desired.root, ".lando.yml");
     await writeFile(landofile, "name: read-only-prune\nservices: {}\n");
-    const readOnlyLandofile = Layer.provideMerge(layerDefault, Layer.effect(StateStore, StateStore));
+    // The loader reads the guard from the caller's context, so the effect must see this one.
+    const readOnlyLandofile = Layer.provideMerge(
+      layerDefault,
+      Layer.merge(
+        Layer.succeed(ManagedFileTransactionGuard, {
+          assertReadable: () => Effect.void,
+          ensureConsistent: () => Effect.die("prune must not recover or clean up journals"),
+          pending: () => Effect.succeed(null),
+        }),
+        Layer.effect(StateStore, StateStore),
+      ),
+    );
     const run =
       mode === "interactive preview"
         ? Effect.asVoid(previewStoragePrune(f.target, { prepare: true }))

@@ -440,7 +440,10 @@ test.each([
     const providerId = ProviderId.make("test");
     const store = makeResourceOwnershipStore(
       providerId,
-      makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/state")),
+      makePluginStateStore(makeTestStateStore().service, AbsolutePath.make("/state"), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
     );
     const cache = { name: "lando-cache-composer", kind: "cache", scope: "global" } as const;
     await Effect.runPromise(

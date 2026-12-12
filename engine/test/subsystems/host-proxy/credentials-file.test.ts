@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { writeHostProxyCredentials } from "../../../src/subsystems/host-proxy/credentials-file.ts";
 
@@ -54,6 +55,36 @@ test.each(["permissive", "symlink"] as const)(
       expect(result._tag).toBe("Failure");
       expect(await Bun.file(join(directory, "container", "credentials")).exists()).toBe(false);
       expect(await Bun.file(join(target, "sentinel")).text()).toBe("untouched");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([false, true])(
+  "enforces and verifies directory ACLs through injected private access (deny=%s)",
+  async (deny) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-credentials-acl-"));
+    const directory = join(root, "session");
+    const calls: string[] = [];
+    try {
+      const result = await Effect.runPromiseExit(
+        writeHostProxyCredentials(directory, credentials).pipe(
+          Effect.provideService(PrivateFileAccessService, {
+            enforce: async (path) => {
+              calls.push(`enforce:${path}`);
+            },
+            verify: async (path) => {
+              calls.push(`verify:${path}`);
+              if (deny) throw new Error("private ACL verification denied");
+            },
+          }),
+        ),
+      );
+      expect(calls).toEqual([`enforce:${directory}`, `verify:${directory}`]);
+      expect(result._tag).toBe(deny ? "Failure" : "Success");
+      expect(await Bun.file(join(directory, "container", "credentials")).exists()).toBe(!deny);
+      expect(JSON.stringify(result)).not.toContain(credentials.token);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

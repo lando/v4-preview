@@ -48,6 +48,7 @@ import {
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 // Live proof for the provider data plane (#1448): snapshot, restore, and removal run against the
 // real engine behind the live socket, with every resource uniquely named and removed on exit.
@@ -110,6 +111,7 @@ const liveFixture = Effect.gen(function* () {
         appliedPlanState: makePluginStateStore(
           makeTestStateStore().service,
           AbsolutePath.make(join(tmpdir(), `lando-vol-snapshot-${crypto.randomUUID()}`)),
+          ownerOnlyFileAccess,
         ),
       }),
     ),

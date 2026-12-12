@@ -48,6 +48,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
@@ -56,6 +57,7 @@ import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
 import { terminateOwnedHostProxyWorkersInRoot } from "../../src/subsystems/host-proxy/worker-ownership.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { admitPublishedEvent } from "../_support/event-service-double.ts";
+import * as TestLandofileLayers from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
@@ -184,7 +186,11 @@ export const makeHarness = (
   const userDataRoot = mkdtempSync(join(tmpdir(), "lando-start-harness-"));
   onTestFinished(async () => {
     try {
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(userDataRoot));
+      await Effect.runPromise(
+        Effect.flatMap(PrivateFileAccessService, (privateFileAccess) =>
+          terminateOwnedHostProxyWorkersInRoot(userDataRoot, { privateFileAccess }),
+        ).pipe(Effect.provide(PrivateFileAccessService.layer)),
+      );
     } finally {
       await rm(userDataRoot, { recursive: true, force: true });
     }
@@ -426,7 +432,9 @@ export const makeHarness = (
   const layer = Layer.mergeAll(
     options.dataMoverLayer ?? emptySnapshotsLayer,
     BunFileSystem.layer,
+    PrivateFileAccessService.layer,
     Layer.succeed(StateStore, fixtureStore),
+    TestLandofileLayers.layerTransactionGuard,
     Layer.succeed(
       LandofileService,
       LandofileService.of({

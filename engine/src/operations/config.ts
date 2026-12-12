@@ -13,7 +13,8 @@ import {
   StateStoreError,
 } from "@lando/sdk/errors";
 import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
-import { withAdvisoryLock } from "@lando/state-store/lock";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
 import { configFileError } from "../config/config-file-error.ts";
 import {
@@ -199,10 +200,14 @@ const installationStore = (path: string) =>
       }),
     ),
   }).lockedBy<ConfigError>((body) =>
-    withAdvisoryLock(path, "config-write", body, {
-      resource: "the global config",
-      wait: "operation",
-    }).pipe(
+    PrivateFileAccessService.pipe(
+      Effect.flatMap((access) =>
+        withAdvisoryLockUsing(access, { resource: "the global config", wait: "operation" })(
+          path,
+          "config-write",
+          body,
+        ),
+      ),
       mapFailures((cause) =>
         cause instanceof StateStoreError
           ? new ConfigError({
@@ -214,6 +219,7 @@ const installationStore = (path: string) =>
             })
           : cause,
       ),
+      Effect.provide(PrivateFileAccessService.layer),
     ),
   );
 

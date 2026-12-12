@@ -23,6 +23,7 @@ import {
   type RouterServiceShape,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Redacted, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -66,6 +67,13 @@ const managedFileLayer = Layer.succeed(
   Effect.runSync(makeTestManagedFileStore()).service,
 );
 const stateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+const privateFileAccessLayer = Layer.succeed(
+  PrivateFileAccessService,
+  PrivateFileAccessService.of({
+    enforce: async () => undefined,
+    verify: async () => undefined,
+  }),
+);
 const stubHttpClient = HttpClient.make((request) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
 );
@@ -102,7 +110,14 @@ const runInjectedSelection = (modules: ReadonlyArray<LandoPluginModule>, explici
       Effect.provide(
         RouterServiceRegistryLayer.RouterServiceRegistry.layerWith(modules).pipe(
           Layer.provide(
-            Layer.mergeAll(configLayer, pathsLayer, managedFileLayer, stateStoreLayer, httpClientLayer),
+            Layer.mergeAll(
+              configLayer,
+              pathsLayer,
+              managedFileLayer,
+              stateStoreLayer,
+              privateFileAccessLayer,
+              httpClientLayer,
+            ),
           ),
         ),
       ),

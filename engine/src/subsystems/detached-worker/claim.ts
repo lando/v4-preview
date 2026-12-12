@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { type RootOverrides, makeLandoPaths } from "@lando/paths";
 import { defineTransitions, illegalTransitionMessage } from "@lando/sdk/transitions";
-import { withAdvisoryLock } from "@lando/state-store/lock";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { resolveStatePath } from "@lando/state-store/paths";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Ref, Schema, Semaphore } from "effect";
 
 export type WorkerClaimState = "absent" | "starting" | "ready" | "stopping";
@@ -33,6 +34,7 @@ export interface WorkerLockOptions {
   readonly path: string;
   readonly label: string;
   readonly paths: RootOverrides | undefined;
+  readonly privateFileAccess: PrivateFileAccess;
 }
 
 /**
@@ -78,10 +80,10 @@ export class WorkerClaim {
       makeLandoPaths(options.paths).roots,
     ).pipe(
       Effect.flatMap(({ file }) =>
-        withAdvisoryLock(file, options.label, claimed, {
+        withAdvisoryLockUsing(options.privateFileAccess, {
           wait: "operation",
           resource: options.label,
-        }),
+        })(file, options.label, claimed),
       ),
     );
   }

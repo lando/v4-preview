@@ -30,6 +30,7 @@ import {
   UninstallStepResult,
 } from "@lando/sdk/schema";
 import { PrivilegeService, ProcessRunner } from "@lando/sdk/services";
+import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
@@ -392,12 +393,15 @@ const tryReadText = (path: string, readText: (path: string) => string): string |
 
 const defaultTeardownHostProxySessions = async (
   paths: LandoPaths,
+  privateFileAccess: PrivateFileAccess,
   removeDir?: (path: string) => Promise<void>,
 ): Promise<void> => {
   const { terminateOwnedHostProxyWorkersInRoot } = await import("../subsystems/host-proxy/worker");
   const { userDataRoot } = paths.roots;
   const removal = removeDir === undefined ? {} : { removeDir };
-  await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(userDataRoot, removal));
+  await Effect.runPromise(
+    terminateOwnedHostProxyWorkersInRoot(userDataRoot, { privateFileAccess, ...removal }),
+  );
   if (!existsSync(paths.hostProxyRunRoot)) return;
   for (const entry of readdirSync(paths.hostProxyRunRoot, { withFileTypes: true })) {
     const kind = entry.name.endsWith("-ssh-agent")
@@ -417,6 +421,7 @@ const defaultTeardownHostProxySessions = async (
       terminateOwnedAgentRelayWorker(app, {
         kind,
         paths: { userDataRoot },
+        privateFileAccess,
         ...removal,
       }).pipe(
         Effect.catch((cause) =>
@@ -435,11 +440,15 @@ const defaultTeardownRuntimeService = (
     onNone: () => Promise.resolve({ terminated: false }),
     onSome: (service) =>
       Effect.runPromise(
-        teardownHostMaintainers(service, {
-          paths,
-          platform: paths.platform,
-          stateStore: makeStateStore({ roots: paths.roots, writer: CORE_VERSION }),
-        }),
+        Effect.gen(function* () {
+          const privateFileAccess = yield* PrivateFileAccessService;
+          return yield* teardownHostMaintainers(service, {
+            paths,
+            platform: paths.platform,
+            privateFileAccess,
+            stateStore: makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION }),
+          });
+        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
       ),
   });
 };
@@ -1676,7 +1685,8 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallUnverifiedEnginesError
   | UninstallUnattributableRecordsError
   | PrivilegeError
-  | HostChangeFailedError
+  | HostChangeFailedError,
+  PrivateFileAccessService
 > {
   const paths = yield* Effect.try({
     try: () => uninstallPaths(options, coldConfig),
@@ -1685,6 +1695,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
   const privilege = yield* Effect.serviceOption(PrivilegeService);
   const runner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
+  const privateFileAccess = yield* PrivateFileAccessService;
   const elevateEffect = toElevateCapability(options, privilege);
   const elevate =
     options.elevate ??
@@ -1693,7 +1704,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       : (command: ReadonlyArray<string>) => Effect.runPromise(elevateEffect(command)));
   const teardownHostProxySessions =
     options.teardownHostProxySessions ??
-    ((_userDataRoot, removeDir) => defaultTeardownHostProxySessions(paths, removeDir));
+    ((_userDataRoot, removeDir) => defaultTeardownHostProxySessions(paths, privateFileAccess, removeDir));
   const resolvedOptions = {
     ...options,
     paths,
@@ -1710,6 +1721,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     options.hostChangeReceipts ??
     makeHostChangeReceiptStore(
       makeStateStore({
+        privateFileAccess,
         roots: paths.roots,
         writer: CORE_VERSION,
       }),

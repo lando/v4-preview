@@ -10,6 +10,7 @@ import {
   stderrTailFromLog,
   writeWorkerDiagnostic,
 } from "../../../src/subsystems/detached-worker/log.ts";
+import { ownerOnlyFileAccess } from "../../private-file-access.ts";
 
 test("delivers bounded worker diagnostics to the invocation writer", () => {
   const chunks: string[] = [];
@@ -89,7 +90,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
       await chmod(logPath, 0o644);
     }
     try {
-      const fd = await openWorkerLog(logsDir, logPath);
+      const fd = await openWorkerLog(logsDir, logPath, ownerOnlyFileAccess);
       closeSync(fd);
       expect((await stat(logPath)).mode & 0o777).toBe(0o600);
       if (!existing) expect((await stat(logsDir)).mode & 0o777).toBe(0o700);
@@ -108,14 +109,14 @@ test.skipIf(process.platform === "win32")(
     await writeFile(target, "untouched");
     await symlink(target, logPath);
     try {
-      await expect(openWorkerLog(root, logPath)).rejects.toMatchObject({
+      await expect(openWorkerLog(root, logPath, ownerOnlyFileAccess)).rejects.toMatchObject({
         name: "DetachedWorkerLogError",
         logPath,
       });
       expect(await Bun.file(target).text()).toBe("untouched");
       await rm(logPath);
       await mkdir(logPath);
-      await expect(openWorkerLog(root, logPath)).rejects.toMatchObject({
+      await expect(openWorkerLog(root, logPath, ownerOnlyFileAccess)).rejects.toMatchObject({
         name: "DetachedWorkerLogError",
         logPath,
       });
@@ -128,7 +129,7 @@ test.skipIf(process.platform === "win32")(
 test("worker diagnostics remain bounded structured records in an owner-only log", async () => {
   const root = await mkdtemp(join(tmpdir(), "worker-diagnostic-log-"));
   const path = join(root, "worker.log");
-  const fd = await openWorkerLog(root, path);
+  const fd = await openWorkerLog(root, path, ownerOnlyFileAccess);
   try {
     const module = resolve(import.meta.dir, "../../../src/subsystems/detached-worker/log.ts");
     const proc = Bun.spawn(

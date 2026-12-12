@@ -171,6 +171,7 @@ test.skipIf(socket === undefined)(
       sqlite: {
         applied,
         inspect,
+        privateFileAccess: harness.deps.privateFileAccess,
         run,
         pullArtifact: () => Effect.succeed({ digest: sqliteHelperImage.digest }),
         paths: { snapshotsDir, ownerSnapshotsDir },

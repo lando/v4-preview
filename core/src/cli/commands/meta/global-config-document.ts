@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write/mutation";
+import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { landofileSyntax } from "@lando/engine/config-write/verbs";
 import { writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
@@ -21,7 +22,9 @@ export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
     command: "lando global:config",
     commandId: "global:config",
     label: "global Landofile",
-    ready: requireMutableGlobalLandofile(file, verb),
+    ready: requireMutableGlobalLandofile(file, verb).pipe(
+      Effect.andThen(assertConfigReadable(dirname(file))),
+    ),
     readFailure: (cause) =>
       new ConfigError({
         message: `Failed to read ${file}`,

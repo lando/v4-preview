@@ -14,8 +14,9 @@ import { Effect, Layer, Option } from "effect";
 
 import { writeFileAtomicScoped } from "./atomic.ts";
 import { type StateBucketBackend, buildStateBucket } from "./bucket.ts";
-import { withAdvisoryLock } from "./lock.ts";
+import { withAdvisoryLockUsing } from "./lock.ts";
 import { resolveStatePath } from "./paths.ts";
+import { type PrivateFileAccess, PrivateFileAccessService } from "./private-file-access.ts";
 import { validateBucketSpec } from "./spec.ts";
 import { type StateWriterOptions, resolveStateWriter } from "./writer.ts";
 
@@ -28,7 +29,7 @@ const ioError = (operation: string, path: string, cause: unknown): StateStoreErr
     remediation: `Check permissions and free space on state path ${path}, then retry.`,
   });
 
-const diskBucketBackend: StateBucketBackend = {
+const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucketBackend => ({
   readBytes: (file, operation) =>
     Effect.tryPromise({
       try: () => Bun.file(file).bytes(),
@@ -40,7 +41,10 @@ const diskBucketBackend: StateBucketBackend = {
       ),
     ),
   writeBytes: (file, body, operation, options) =>
-    writeFileAtomicScoped(file, body, options).pipe(mapFailures((cause) => ioError(operation, file, cause))),
+    writeFileAtomicScoped(file, body, {
+      ...options,
+      privateFileAccess: privateFileAccess.enforce,
+    }).pipe(mapFailures((cause) => ioError(operation, file, cause))),
   remove: (file) =>
     Effect.tryPromise({
       try: () => Bun.file(file).delete(),
@@ -64,8 +68,8 @@ const diskBucketBackend: StateBucketBackend = {
     ),
   quarantine: (file, now) =>
     Effect.promise(() => rename(file, `${file}.corrupt-${now}`).catch(() => undefined)),
-  withLock: (file, operation, body) => withAdvisoryLock(file, operation, body),
-};
+  withLock: (file, operation, body) => withAdvisoryLockUsing(privateFileAccess)(file, operation, body),
+});
 
 /**
  * Build the {@link StateStoreShape}: `open` resolves and containment-checks a
@@ -73,8 +77,9 @@ const diskBucketBackend: StateBucketBackend = {
  */
 export const makeStateStore = (
   options: {
+    readonly privateFileAccess: PrivateFileAccess;
     readonly roots?: LandoRoots;
-  } & StateWriterOptions = {},
+  } & StateWriterOptions,
 ): StateStoreShape => {
   const roots = options.roots;
   return StateStore.of({
@@ -84,7 +89,7 @@ export const makeStateStore = (
           Effect.tap(() => validateBucketSpec(spec)),
           Effect.flatMap((resolved) =>
             Effect.map(resolveStateWriter(options), (writer) =>
-              buildStateBucket(spec, resolved.file, diskBucketBackend, writer),
+              buildStateBucket(spec, resolved.file, makeDiskBucketBackend(options.privateFileAccess), writer),
             ),
           ),
         ),
@@ -93,7 +98,7 @@ export const makeStateStore = (
       <A, E, R>(key: string, body: Effect.Effect<A, E, R>, lockOptions?: StateLockOptions) =>
         resolveStatePath("userData", "operation-locks", key, "withLock", roots).pipe(
           Effect.flatMap((resolved) =>
-            withAdvisoryLock(resolved.file, "withLock", body, {
+            withAdvisoryLockUsing(options.privateFileAccess)(resolved.file, "withLock", body, {
               resource: key,
               ...lockOptions,
             }),
@@ -103,20 +108,32 @@ export const makeStateStore = (
   });
 };
 
-export const layerWith = (options: StateWriterOptions): Layer.Layer<StateStore> =>
+export const layerWithPrivateFileAccessOptions = (
+  options: StateWriterOptions,
+): Layer.Layer<StateStore, never, PrivateFileAccessService> =>
   Layer.effect(
     StateStore,
     Effect.gen(function* () {
+      const privateFileAccess = yield* PrivateFileAccessService;
       const paths = yield* Effect.serviceOption(PathsService);
       return makeStateStore({
         ...options,
+        privateFileAccess,
         ...(Option.isSome(paths) ? { roots: paths.value.roots } : {}),
       });
     }),
   );
 
-export const layer: Layer.Layer<StateStore> = layerWith({});
+export const layerWithPrivateFileAccess = layerWithPrivateFileAccessOptions({});
+export const layerWith = (options: StateWriterOptions): Layer.Layer<StateStore> =>
+  layerWithPrivateFileAccessOptions(options).pipe(Layer.provide(PrivateFileAccessService.layer));
+export const layer = layerWith({});
 
 /** A disk store over roots a caller resolved itself, such as from a CLI invocation's environment. */
 export const layerAt = (roots: LandoRoots, options: StateWriterOptions = {}): Layer.Layer<StateStore> =>
-  Layer.succeed(StateStore, makeStateStore({ ...options, roots }));
+  Layer.effect(
+    StateStore,
+    Effect.gen(function* () {
+      return makeStateStore({ ...options, privateFileAccess: yield* PrivateFileAccessService, roots });
+    }),
+  ).pipe(Layer.provide(PrivateFileAccessService.layer));

@@ -88,6 +88,7 @@ import {
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import { globalConfigOptionsFromInput } from "../../src/cli/command-specs/meta/global/config.ts";
 import { globalConfig } from "../../src/cli/commands/meta/global-config.ts";
@@ -140,6 +141,7 @@ type HarnessLayer = Layer.Layer<
   | GlobalAppService
   | PluginRegistry
   | PathsService
+  | PrivateFileAccessService
   | RouterService
   | RuntimeProviderRegistry
   | SecretStore,
@@ -557,6 +559,7 @@ const makeHarness = async (
   });
   const layer = Layer.mergeAll(
     testStateStoreLayer,
+    PrivateFileAccessService.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
     LandoConfigService.layer,
     AppCacheService.layer,

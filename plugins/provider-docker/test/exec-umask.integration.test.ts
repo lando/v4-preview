@@ -23,6 +23,7 @@ import {
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 const cliHost = dockerHost?.startsWith("/") ? `unix://${dockerHost}` : dockerHost;
@@ -67,6 +68,7 @@ const makeProviderLayer = () =>
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-exec-umask-${crypto.randomUUID()}`)),
+      ownerOnlyFileAccess,
     ),
   });
 

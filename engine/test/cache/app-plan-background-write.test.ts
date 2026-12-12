@@ -6,6 +6,7 @@ import { CacheError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
 import { CacheService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeExecutableAppPlanFixture, planWithCapabilities } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
@@ -23,7 +24,9 @@ const plan = (name: string, root: string) =>
     return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
   });
 
-const cacheRuntime = Layer.merge(AppCacheService.layer, AppPlanCacheWriter.layer);
+const cacheRuntime = AppCacheService.layerWithPrivateFileAccess.pipe(
+  Layer.provide(PrivateFileAccessService.layerWithOptions({ platform: "linux" })),
+);
 
 test("a burst of writes to one plan file publishes only the in-flight plan and the latest queued plan", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-coalesced-plan-")));

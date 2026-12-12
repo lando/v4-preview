@@ -25,7 +25,12 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
     const record = yield* readAgentRelayWorkerRecord(app, options);
     if (record === undefined) return undefined;
     yield* registerAgentRelayControlToken(record.controlToken);
-    if (!(yield* isOwnerOnlyRecordFile(sshAgentSessionPaths(app, options.paths, options.kind).recordPath)))
+    if (
+      !(yield* isOwnerOnlyRecordFile(
+        sshAgentSessionPaths(app, options.paths, options.kind).recordPath,
+        options.privateFileAccess,
+      ))
+    )
       return undefined;
     if (
       record.appId !== app.id ||

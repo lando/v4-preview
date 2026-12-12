@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { captureCompilationContext } from "./compilation.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
+import { ensureConsistentRoot } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { createLoadFailureRecorder } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
@@ -23,6 +24,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
   context: { readonly appRoot: string; readonly file: string },
   inputs?: LandofileRuntimeInputs,
 ) {
+  yield* ensureConsistentRoot(context.appRoot, inputs);
   const session = yield* createIncludeResolutionSession({ appRoot: context.appRoot, ...inputs });
   const pendingSites: ParsedPendingSite[] = [];
   const recorder = createLoadFailureRecorder();

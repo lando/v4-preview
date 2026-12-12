@@ -26,6 +26,7 @@ import {
   RuntimeCwd,
   type StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation, processInvocationDefaults } from "../../runtime/invocation-context";
 import { type RenderContext, contextAllowsHyperlinks } from "../renderer-boundary";
@@ -150,6 +151,6 @@ export const listServicesWithPrune = Effect.fn("AppsList.listServicesWithPrune")
   ): Effect.Effect<
     ListServicesResult,
     AppLockTimeoutError | CacheError | LandoCommandError | StateStoreError,
-    ConfigService | FileSystem | StateStore
+    ConfigService | FileSystem | PrivateFileAccessService | StateStore
   > => withCliListContext(listAppsWithPrune(options)),
 );

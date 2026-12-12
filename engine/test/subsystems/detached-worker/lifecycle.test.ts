@@ -25,6 +25,7 @@ const fixture = async () => {
     path,
     label: "test-worker",
     paths: { userDataRoot: root },
+    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   };
   return {
     path,

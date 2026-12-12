@@ -29,6 +29,7 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
@@ -166,6 +167,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       Layer.succeed(PathsService, makeLandoPaths()),
       Layer.succeed(RuntimeCwd, f.root),
       Layer.succeed(StateStore, makeTestStateStore().service),
+      Layer.succeed(PrivateFileAccessService, f.deps.privateFileAccess),
     );
 
     if (scenario === "foreign engine") {

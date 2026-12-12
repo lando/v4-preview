@@ -204,7 +204,12 @@ const testServices = (appRoot: string) =>
         userCacheRoot: process.env.LANDO_USER_CACHE_ROOT ?? join(appRoot, "cache"),
       }),
     ),
-    Layer.succeed(StateStore, makeStateStore()),
+    Layer.succeed(
+      StateStore,
+      makeStateStore({
+        privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+      }),
+    ),
   );
 
 const loadLayered = Effect.fnUntraced(

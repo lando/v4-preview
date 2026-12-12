@@ -11,11 +11,13 @@ import { layer as providerLayer } from "@lando/provider-docker";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 export const testPluginState = () =>
   makePluginStateStore(
     makeTestStateStore().service,
     AbsolutePath.make(path.join(tmpdir(), `docker-contract-${crypto.randomUUID()}`)),
+    ownerOnlyFileAccess,
   );
 export const makeProviderLayer = (options: NonNullable<Parameters<typeof providerLayer>[0]> = {}) =>
   Layer.effect(RuntimeProvider, Effect.map(RuntimeProvider, withTestVolumeLocks)).pipe(

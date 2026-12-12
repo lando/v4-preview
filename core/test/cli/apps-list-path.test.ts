@@ -22,6 +22,7 @@ import { appsListPathFromInput } from "../../src/cli/command-specs/apps/list.ts"
 import { appliedPlansDirectory, listServices } from "../../src/cli/commands/list.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 describe("apps:list --path extraction seam", () => {
@@ -108,8 +109,9 @@ describe("apps:list --path resolved matching", () => {
     const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: dataRoot });
     const paths = makeLandoPaths({ userDataRoot: dataRoot });
     const stateStore = makePluginStateStore(
-      makeStateStore(),
+      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
       AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando")),
+      ownerOnlyFileAccess,
     );
     const appliedPlans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
     const providerId = ProviderId.make("lando");

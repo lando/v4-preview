@@ -80,7 +80,10 @@ const registryLayerFor = (harness: ReturnType<typeof makeHarness>) => {
       AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
     ),
   );
-  return makeRuntimeProviderRegistry([module]).pipe(Layer.provide(dependencies));
+  return makeRuntimeProviderRegistry([module], {
+    enforce: async () => undefined,
+    verify: async () => undefined,
+  }).pipe(Layer.provide(dependencies));
 };
 
 test("start supplies a canonical redactor with registered plan secrets to provider apply", async () => {

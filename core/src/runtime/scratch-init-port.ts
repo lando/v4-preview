@@ -1,6 +1,7 @@
 import { ScratchInitAppPort } from "@lando/engine/scratch-app/service";
 import { RecipeTrustRequiredError, ScratchAppError } from "@lando/sdk/errors";
 import { InteractionService, type ProcessRunner, type StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 
 import { initApp } from "../cli/commands/init";
@@ -21,6 +22,7 @@ const explainRecipeTsRefusal = (cause: unknown) =>
 export const layer = Layer.effect(
   ScratchInitAppPort,
   Effect.gen(function* () {
+    const privateFileAccess = yield* PrivateFileAccessService;
     const context = yield* Effect.context<ProcessRunner | StateStore>();
     const run = Effect.runPromiseWith(context);
     return ScratchInitAppPort.of({
@@ -39,6 +41,7 @@ export const layer = Layer.effect(
               recipeSourceStore,
               ...options,
               recipeTsConsent: consent,
+              privateFileAccess,
             });
           }),
         ).catch((cause: unknown) => {

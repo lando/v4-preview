@@ -281,7 +281,11 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
       }),
   } satisfies EngineHttpApi;
   const state = makeTestStateStore();
-  const inventory = makeResourceOwnershipStore(old.provider, makePluginStateStore(state.service, dataRoot));
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const inventory = makeResourceOwnershipStore(
+    old.provider,
+    makePluginStateStore(state.service, dataRoot, access),
+  );
   const { ownerKey } = desired.identity ?? {};
   const file = AbsolutePath.make(join(dataRoot, "resource-ownership", `${ownerKey}.json`));
   await Effect.runPromise(

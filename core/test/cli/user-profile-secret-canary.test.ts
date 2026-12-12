@@ -30,6 +30,7 @@ import { type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   EventService,
   LandofileService,
+  ManagedFileTransactionGuard,
   PathsService,
   RouterService,
   RuntimeProviderRegistry,
@@ -43,6 +44,7 @@ import {
   makeTestRuntimeProviderRegistry,
   planWithCapabilities,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Queue, Stream } from "effect";
 import { appConfig } from "../../src/cli/commands/app-config.ts";
@@ -73,7 +75,9 @@ test.each([
     let providerValue: string | undefined;
     let appliedPlan: AppPlan | undefined;
     let executions = 0;
-    const store = makeStateStore();
+    const store = makeStateStore({
+      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+    });
     const secretStore = SecretStore.of({
       id: "canary",
       get: (id: string) => {
@@ -133,8 +137,17 @@ test.each([
       BunFileSystem.layer,
       PluginRegistryLayer.layer,
       LandoEventService.layer,
+      PrivateFileAccessService.layer,
       Layer.succeed(PathsService, paths),
       Layer.succeed(StateStore, store),
+      Layer.succeed(
+        ManagedFileTransactionGuard,
+        ManagedFileTransactionGuard.of({
+          assertReadable: () => Effect.void,
+          ensureConsistent: () => Effect.void,
+          pending: () => Effect.succeed(null),
+        }),
+      ),
       Layer.succeed(SecretStore, secretStore),
       Layer.succeed(RedactionService, makeRedactionService()),
       Layer.succeed(

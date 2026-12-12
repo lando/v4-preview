@@ -2,7 +2,8 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { PluginAuthoringError, StateStoreError, causeMessage } from "@lando/sdk/errors";
-import { withAdvisoryLock } from "@lando/state-store/lock";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 
 import { KIT_LOCK_FILE } from "./catalog.ts";
@@ -137,8 +138,12 @@ export const preparePluginAuthoring = (
     if (!first.decision.ok) return yield* Effect.fail(first.decision.error);
     yield* ensureVendorArchive(pluginRoot, first);
     if (first.decision.decision.warm) return managed(pluginRoot, first.descriptor, false);
+    const privateFileAccess = yield* PrivateFileAccessService;
     const lockPath = yield* attempt(pluginRoot, "resolve the authoring lock", () => lockPathFor(pluginRoot));
-    return yield* withAdvisoryLock(
+    return yield* withAdvisoryLockUsing(privateFileAccess, {
+      resource: "plugin authoring dependencies",
+      wait: "operation",
+    })(
       lockPath,
       "meta:plugin:authoring",
       Effect.gen(function* () {
@@ -168,10 +173,6 @@ export const preparePluginAuthoring = (
         );
         return managed(pluginRoot, probe.descriptor, true);
       }),
-      {
-        resource: "plugin authoring dependencies",
-        wait: "operation",
-      },
     );
   }).pipe(
     mapFailures((cause) =>
@@ -183,4 +184,5 @@ export const preparePluginAuthoring = (
           })
         : cause,
     ),
+    Effect.provide(PrivateFileAccessService.layer),
   );

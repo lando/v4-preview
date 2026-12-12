@@ -42,7 +42,7 @@ describe("bootstrap layers", () => {
 
     // When: command-registry and subscriber-runtime composition is inspected.
     const subscriberInstall =
-      "SubscriberRuntimeLayer.layer(\n    bundledPluginModules(),\n    BUILT_IN_COMMAND_IDS,\n  )";
+      "SubscriberRuntimeLayer.layerWithPrivateFileAccess(\n    bundledPluginModules(),\n    BUILT_IN_COMMAND_IDS,\n  )";
     const commandRegistryInstall = "CommandRegistryLayer.layer";
 
     // Then: pre-command tiers install neither command subscribers nor a command registry.

@@ -46,6 +46,7 @@ test("planner-stage invalid lint does not publish acquired include pins", async 
     });
     const cacheRoot = join(root, "cache");
     const store = makeStateStore({
+      privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       roots: {
         userConfRoot: cacheRoot,
         userCacheRoot: cacheRoot,

@@ -14,6 +14,7 @@ import {
   resolveOperationLockTimeoutMs,
 } from "@lando/state-store/lock";
 import { resolveStatePath } from "@lando/state-store/paths";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { installHolderEnv, isBorrowedOwner } from "./app-lock-borrow.ts";
@@ -178,9 +179,14 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
   app: AppLockSubject,
   body: Effect.Effect<A, E, R>,
   options: { readonly lockRoot?: string } = {},
-): Effect.fn.Return<A, E | AppLockTimeoutError | StateStoreError, R | PathsService> {
-  const context = yield* Effect.context<R | PathsService>();
+): Effect.fn.Return<
+  A,
+  E | AppLockTimeoutError | StateStoreError,
+  R | PathsService | PrivateFileAccessService
+> {
+  const context = yield* Effect.context<R | PathsService | PrivateFileAccessService>();
   const paths = yield* PathsService;
+  const privateFileAccess = yield* PrivateFileAccessService;
   const { key, canonicalRoot } = yield* appMutationLockIdentity(app);
   const held = yield* HeldAppLockKeys;
   const heldGlobalRoot = yield* HeldGlobalAppRoot;
@@ -235,6 +241,7 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const lock = yield* acquireAdvisoryLockAt(lockPath, "app-mutate", {
+        privateFileAccess,
         wait: "operation",
         timeoutMs,
         resource,

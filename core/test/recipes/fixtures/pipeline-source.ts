@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
 import type { RecipeInitPreparationRequest } from "../../../src/recipes/prepared-init.ts";
+import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 import { compileTestSource, testSource } from "./prepared-source.ts";
 
 export const pipelineSourceFixture = async (root: string, patch: Record<string, unknown>) => {
@@ -26,6 +27,6 @@ export const pipelineSourceFixture = async (root: string, patch: Record<string, 
     answers: {},
     encoder: await loader(),
   };
-  const publication = {};
+  const publication = { journalRoot: () => join(root, "journal"), privateFileAccess: ownerOnlyFileAccess };
   return { root, request, publication };
 };

@@ -22,6 +22,7 @@ const paths = {
 };
 const storage = {
   stateStore: makeTestStateStore().service,
+  privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
 };
 
 describe("teardownHostMaintainers", () => {
