@@ -110,13 +110,14 @@ import { join } from "node:path";
 
 import { expect, test } from "bun:test";
 import { Cause, Effect, Exit, Result, Schema } from "effect";
+import * as eventSchemas from "@lando/sdk/events";
 import { publicSchemaRegistry } from "@lando/sdk/schema";
 import type { ScenarioRunResult } from "@lando/core/testing";
 ${usesLibraryRuntime ? 'import * as LandoCore from "@lando/core";\nimport * as LandoTesting from "@lando/core/testing";' : usesE2eRuntime ? 'import { ScenarioContextFactory, hasLiveProviderSocket } from "@lando/core/testing";' : 'import { withScenarioContext } from "@lando/core/testing";'}
 
 ${usesE2eRuntime ? 'const e2eGateEnabled = process.env.LANDO_GUIDE_E2E === "1";' : ""}
 
-const schemas: Readonly<Record<string, Schema.Top>> = publicSchemaRegistry;
+const schemas: Readonly<Record<string, unknown>> = { ...eventSchemas, ...publicSchemaRegistry };
 const machineError = Schema.Struct({
   _tag: Schema.optionalKey(Schema.String),
   code: Schema.optionalKey(Schema.String),
@@ -174,7 +175,7 @@ const matchesOperator = (actual: unknown, operator: string, value: unknown): boo
       return typeof value === "string" && new RegExp(value).test(String(actual));
     case "schema": {
       const schema = typeof value === "string" && Object.hasOwn(schemas, value) ? schemas[value] : undefined;
-      return schema !== undefined && Schema.is(Schema.toEncoded(schema))(actual);
+      return Schema.isSchema(schema) && Schema.is(Schema.toEncoded(schema))(actual);
     }
     case "anyOf":
       return Array.isArray(value) && value.some((item) => matchesExpected(actual, item));

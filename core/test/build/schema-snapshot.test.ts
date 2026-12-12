@@ -308,16 +308,37 @@ describe("schema snapshot", () => {
       /\| `severity` \| No \| `string` \| [^|]+ \| `warn` \| `info`, `warn`, `error` \|/u,
     );
 
-    const primitivePage = pages.find((entry) => entry.id === "AppId");
-    expect(primitivePage?.content).toContain("---\ntitle: App Id");
+    const primitivePage = renderSchemaReferenceMarkdown(
+      "AppId",
+      Schema.String.annotate({
+        identifier: "AppId",
+        title: "App Id",
+        description:
+          "Branded application identifier used to refer to an application in plans and state records.",
+      }),
+    );
+    expect(primitivePage).toContain("---\ntitle: App Id");
     const primitiveDescription =
       "Branded application identifier used to refer to an application in plans and state records.";
-    expect(primitivePage?.content).toContain(`description: ${primitiveDescription}\n---`);
-    expect(primitivePage?.content).toContain(`# App Id\n\n${primitiveDescription}`);
+    expect(primitivePage).toContain(`description: ${primitiveDescription}\n---`);
+    expect(primitivePage).toContain(`# App Id\n\n${primitiveDescription}`);
 
-    const enumPage = pages.find((entry) => entry.id === "BootstrapLevel");
-    expect(enumPage?.content).toContain("| Type | Default | Accepted values | Examples |");
-    expect(enumPage?.content).toContain(
+    const enumPage = renderSchemaReferenceMarkdown(
+      "BootstrapLevel",
+      Schema.Literals([
+        "none",
+        "minimal",
+        "plugins",
+        "commands",
+        "tooling",
+        "provider",
+        "global",
+        "scratch",
+        "app",
+      ]),
+    );
+    expect(enumPage).toContain("| Type | Default | Accepted values | Examples |");
+    expect(enumPage).toContain(
       "`none`, `minimal`, `plugins`, `commands`, `tooling`, `provider`, `global`, `scratch`, `app`",
     );
   });
@@ -732,7 +753,16 @@ describe("schema snapshot", () => {
     );
   });
 
-  test("publishes the database credential convergence result for schema consumers", () => {
-    expect(JSON_SCHEMA_NAMES).toContain("DatabaseCredentialConvergenceResult");
+  test("publishes the curated external contract schemas", () => {
+    expect(JSON_SCHEMA_NAMES).toEqual(
+      expect.arrayContaining([
+        "LandofileShape",
+        "GlobalConfig",
+        "PluginManifest",
+        "RecipeManifest",
+        "CommandResultEnvelope",
+        "AppPlan",
+      ]),
+    );
   });
 });

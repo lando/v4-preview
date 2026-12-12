@@ -145,7 +145,6 @@ const expectedCatalogRows = [
       "schema-deprecations",
     ],
   ],
-  ["persisted-schema-snapshot", "derived", "build-persisted-schema-snapshot.ts", "repo", ["provider-images"]],
   [
     "command-reference",
     "derived",

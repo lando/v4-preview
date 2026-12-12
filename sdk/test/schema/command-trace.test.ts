@@ -4,8 +4,8 @@ import {
   CommandTraceSpan,
   GlobalConfig,
   GlobalConfigView,
-  JSON_SCHEMA_NAMES,
   TracingConfig,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -107,10 +107,12 @@ describe("TracingConfig", () => {
     expect(Schema.decodeUnknownSync(TracingConfig)({})).toEqual({});
   });
 
-  test("participates in the public schema registry", () => {
-    expect(JSON_SCHEMA_NAMES).toContain("CommandTrace");
-    expect(JSON_SCHEMA_NAMES).toContain("CommandTraceSpan");
-    expect(JSON_SCHEMA_NAMES).toContain("TracingConfig");
+  test("generates valid JSON Schemas for trace contracts", () => {
+    for (const schema of [CommandTrace, CommandTraceSpan, TracingConfig]) {
+      expect(getJsonSchemaWithDeprecations(schema).$schema).toBe(
+        "https://json-schema.org/draft/2020-12/schema",
+      );
+    }
   });
 });
 

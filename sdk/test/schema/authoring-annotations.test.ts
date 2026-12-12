@@ -3,9 +3,13 @@ import * as Public from "@lando/sdk/schema";
 import { Predicate, Schema, SchemaAST } from "effect";
 import { deprecateSchema, getSchemaDeprecation } from "../../src/schema/deprecation.ts";
 import { getJsonSchema } from "../../src/schema/json-schema.ts";
-import { withSchemaDeprecations } from "../../src/schema/json-schema-deprecations.ts";
+import { getJsonSchemaWithDeprecations } from "../../src/schema/json-schema-deprecations.ts";
 import { getLayerMergeRule } from "../../src/schema/layer-merge.ts";
-import { propertyNameRecordProjection } from "../../src/schema/property-name-check.ts";
+import {
+  indexedPropertyNameCheck,
+  propertyNameCheckedRecord,
+  propertyNameRecordProjection,
+} from "../../src/schema/property-name-check.ts";
 
 const authoringSchemas = {
   LandofileAuthoringShape: Public.LandofileAuthoringShape,
@@ -113,19 +117,44 @@ for (const name of Object.keys(authoringSchemas) as (keyof typeof authoringSchem
   }, 30_000);
 }
 
-test("a branch deprecation survives flattening and reordering without marking its siblings", () => {
+test("a branch deprecation survives nested union flattening without marking its siblings", () => {
   const notice = { since: "4.1.0", severity: "warn", note: "Use the replacement spelling." } as const;
   const schema = Schema.Union([
     Schema.Union([deprecateSchema(Schema.String, notice), Schema.Boolean]),
     Schema.Null,
   ]);
-  const string = { type: "string" };
-  const boolean = { type: "boolean" };
-  const nil = { type: "null" };
-  const artifact: { readonly anyOf: ReadonlyArray<Record<string, unknown>> } = {
-    anyOf: [nil, boolean, string],
-  };
-  expect(withSchemaDeprecations(schema, artifact)).toEqual({
-    anyOf: [nil, boolean, { ...string, deprecated: true, "x-deprecation": notice }],
+  expect(getJsonSchemaWithDeprecations(schema)).toMatchObject({
+    anyOf: [
+      { type: "string", deprecated: true, "x-deprecation": notice },
+      { type: "boolean" },
+      { type: "null" },
+    ],
+  });
+});
+
+test("checked record aliases keep their notices and merge rules off the shared definition", () => {
+  const record = propertyNameCheckedRecord(
+    Schema.Record(Schema.String, Schema.String),
+    indexedPropertyNameCheck(/^x-/, "Expected an x- key.").annotate({ identifier: "Extras" }),
+  );
+  const fieldNotice = { since: "4.1.0", severity: "warn", note: "Use current." } as const;
+  const schemaNotice = { ...fieldNotice, note: "Use the new record format." };
+  const schema = Schema.Struct({
+    old: Public.deprecateField(Schema.optionalKey(record), fieldNotice),
+    legacy: Public.layerMerge(Public.deprecateSchema(record, schemaNotice), { kind: "replace" }),
+    current: record,
+  });
+
+  const artifact = Public.getJsonSchemaWithDeprecations(schema);
+
+  const ref = { $ref: "#/$defs/Extras" };
+  expect(artifact).toHaveProperty("required", ["legacy", "current"]);
+  expect(artifact.properties).toEqual({
+    old: { allOf: [ref], deprecated: true, "x-deprecation": fieldNotice },
+    legacy: { ...ref, deprecated: true, "x-deprecation": schemaNotice, "x-lando-merge": { kind: "replace" } },
+    current: ref,
+  });
+  expect(artifact.$defs).toEqual({
+    Extras: { type: "object", propertyNames: { pattern: "^x-" }, additionalProperties: { type: "string" } },
   });
 });

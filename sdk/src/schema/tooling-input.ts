@@ -32,6 +32,8 @@ export const ToolingFlagShape = Schema.Struct({
   }),
   prompt: promptKey,
   deprecated: Schema.optionalKey(DeprecationNotice),
+}).annotate({
+  description: "Named flag accepted by a tooling task or script.",
 });
 export type ToolingFlagShape = typeof ToolingFlagShape.Type;
 
@@ -56,6 +58,8 @@ export const ToolingArgShape = Schema.Struct({
   }),
   prompt: promptKey,
   deprecated: Schema.optionalKey(DeprecationNotice),
+}).annotate({
+  description: "Named positional argument accepted by a tooling task or script.",
 });
 export type ToolingArgShape = typeof ToolingArgShape.Type;
 

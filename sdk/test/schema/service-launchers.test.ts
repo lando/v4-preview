@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ServiceLauncherMarker, ServiceLaunchers, getJsonSchema } from "@lando/sdk/schema";
+import { ServiceLauncherMarker, ServiceLaunchers, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const validTable = { ":local-bin2": ["env", "NAME=value"] } as const;
@@ -49,7 +49,7 @@ test("round-trips a valid launcher table through encode/decode", () => {
 
 test("publishes ServiceLauncherMarker pattern grammar", () => {
   // Given / When
-  const json = getJsonSchema("ServiceLauncherMarker");
+  const json = getJsonSchemaWithDeprecations(ServiceLauncherMarker);
   // Then
   expect(json).toMatchObject({
     type: "string",
@@ -60,7 +60,7 @@ test("publishes ServiceLauncherMarker pattern grammar", () => {
 
 test("publishes ServiceLaunchers key grammar, :host exclusion, and nonempty prefix", () => {
   // Given / When
-  const json = getJsonSchema("ServiceLaunchers");
+  const json = getJsonSchemaWithDeprecations(ServiceLaunchers);
   // Then
   expect(json.type).toBe("object");
   expect(json.propertyNames).toMatchObject({

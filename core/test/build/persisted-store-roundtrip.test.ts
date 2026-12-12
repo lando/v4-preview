@@ -1,0 +1,170 @@
+import { describe, expect, test } from "bun:test";
+import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
+import { INTERNAL_PERSISTED_STORES } from "../../../scripts/persisted-stores/internal-stores.ts";
+
+const ISO_TIMESTAMP = "2026-06-14T00:00:00.000Z";
+const SHA256_HEX = "a".repeat(64);
+const UUID = "00000000-0000-0000-0000-000000000000";
+
+const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "template-run": {
+    runId: UUID,
+    revision: 0,
+    destination: "/tmp/app",
+    inputs: {
+      templateDigest: SHA256_HEX,
+      planDigest: SHA256_HEX,
+      answerDigest: SHA256_HEX,
+      mode: "new",
+    },
+    steps: [],
+    state: { phase: "planned" },
+    completed: [],
+    ownedResources: [],
+    notRestored: [],
+  },
+  "runtime-shutdown": {
+    generation: "gen-1",
+    bootId: "boot-1",
+    state: "stopped",
+  },
+  "sqlite-snapshot-sidecar": {
+    owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
+    id: "snap-1",
+    store: { app: "demo", store: "database" },
+    digest: SHA256_HEX,
+    sizeBytes: 4096,
+    createdAt: ISO_TIMESTAMP,
+    metadata: {
+      service: "database",
+      family: "sqlite",
+      path: "data/site.sqlite",
+      version: "3.46.0",
+      recoveryReason: "manual",
+    },
+  },
+  "app-data-identity": {
+    name: "demo",
+  },
+  "credential-convergence-failures": {
+    services: ["database"],
+  },
+  "managed-file-journal": {
+    id: "tx-1",
+    root: "/tmp/app",
+    state: "prepared",
+    entries: [],
+  },
+  "managed-file-ledger": {
+    entries: [],
+  },
+  "update-manifest-state": {},
+  "host-change-receipts": [],
+  "scratch-registry": [],
+  "tunnel-registry": [],
+  "update-handoff-receipt": null,
+  "artifact-pull-checks": {},
+  "accelerated-start": {
+    attemptId: "attempt-1",
+    appId: "demo",
+    appRoot: "/tmp/app",
+    providerId: "lando",
+    engineId: "mutagen",
+    mountPlanDigest: SHA256_HEX,
+    phase: "preparing",
+    targets: [],
+    sessions: [],
+  },
+  "global-reconciliation": {
+    revision: 1,
+    contributions: [],
+    servicesRemoved: [],
+    pending: [],
+  },
+  "mutagen-session-ledger": {
+    sessions: [],
+    appDrains: [],
+  },
+  "volume-initialization": null,
+  "windows-sync-helper-receipt": {
+    specDigest: SHA256_HEX,
+    volumeNonce: "nonce-1",
+    helperNonce: "helper-1",
+    phase: "claimed",
+    volumeCreatedAt: null,
+    containerId: null,
+  },
+  "resource-ownership": {
+    appRoot: "/tmp/app",
+    ownerKey: SHA256_HEX,
+    providerId: "lando",
+    appIds: ["demo"],
+    groups: [],
+  },
+  "snapshot-sidecar": {
+    owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
+    id: "snap-1",
+    store: { app: "demo", store: "database" },
+    digest: SHA256_HEX,
+    sizeBytes: 1024,
+    createdAt: ISO_TIMESTAMP,
+  },
+  "global-policy": {
+    revision: 1,
+    plugins: {},
+  },
+  "include-lockfile": [],
+  "windows-published-container-receipt": {
+    machineCreated: ISO_TIMESTAMP,
+    kernelBootId: "boot-1",
+    networkId: SHA256_HEX,
+    networkName: "lando_demo",
+    subnet: "10.89.0.0/24",
+    containerId: SHA256_HEX,
+    appId: "demo",
+    serviceId: "appserver",
+    containerAddress: "10.89.0.2",
+    rules: [],
+  },
+};
+
+describe("persisted StateStore contracts", () => {
+  test("every registered durable store declares a positive integer version and valid JSON Schema", () => {
+    const ids = new Set<string>();
+    for (const store of INTERNAL_PERSISTED_STORES) {
+      expect(ids.has(store.id), `duplicate store id ${store.id}`).toBe(false);
+      ids.add(store.id);
+      expect(Number.isInteger(store.version) && store.version >= 1, store.id).toBe(true);
+      const doc = getJsonSchemaWithDeprecations(store.schema, { onExcessProperty: "ignore" });
+      expect(doc.$schema, store.id).toBe("https://json-schema.org/draft/2020-12/schema");
+    }
+  });
+
+  test("every registered durable store has a wire fixture entry", () => {
+    const registeredIds = INTERNAL_PERSISTED_STORES.map((store) => store.id).sort();
+    expect(Object.keys(STORE_WIRE_FIXTURES).sort()).toEqual(registeredIds);
+  });
+
+  test.each(INTERNAL_PERSISTED_STORES.map((store) => [store.id, store] as const))(
+    "%s decodes its wire fixture and round-trips through encode -> decode",
+    (id, store) => {
+      const fixture = STORE_WIRE_FIXTURES[id];
+      const codec = Schema.make<Schema.Codec<unknown, unknown>>(store.schema.ast);
+
+      const decoded = Schema.decodeUnknownResult(codec)(fixture, { onExcessProperty: "ignore" });
+      expect(
+        Result.isSuccess(decoded),
+        `${id}: ${Result.isFailure(decoded) ? String(decoded.failure) : ""}`,
+      ).toBe(true);
+      if (Result.isFailure(decoded)) return;
+
+      const encoded = Schema.encodeResult(codec)(decoded.success);
+      expect(Result.isSuccess(encoded), id).toBe(true);
+      if (Result.isFailure(encoded)) return;
+
+      const redecoded = Schema.decodeUnknownResult(codec)(encoded.success, { onExcessProperty: "ignore" });
+      expect(Result.isSuccess(redecoded), id).toBe(true);
+    },
+  );
+});
