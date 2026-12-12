@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ServiceName, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import { globalStop } from "../../src/operations/global-lifecycle.ts";
+import { globalStop } from "../../src/operations/global-stop.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
 

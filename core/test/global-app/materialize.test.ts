@@ -15,7 +15,6 @@ import {
   ServiceName,
 } from "@lando/core/schema";
 import {
-  type EventService,
   GlobalAppService,
   PluginRegistry,
   RouterService,
@@ -25,7 +24,6 @@ import {
 import { TestRuntimeProvider } from "@lando/core/testing";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as LandoConfigService from "@lando/engine/services/config";
-import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { parseLandofile } from "@lando/landofile/parser";
 import { makeLandoPaths } from "@lando/paths";
@@ -40,7 +38,6 @@ const provider = { ...TestRuntimeProvider, id: "lando" };
 
 const globalAppLayer = Layer.mergeAll(
   BunFileSystem.layer,
-  LandoEventService.layer,
   PrivateFileAccessService.layer,
   Layer.sync(PathsService, () => makeLandoPaths({ env: process.env })),
   Layer.succeed(RouterService, makeTestRouterService()),
@@ -95,7 +92,6 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 type GlobalAppHarnessServices =
-  | EventService
   | GlobalAppService
   | PluginRegistry
   | RuntimeProviderRegistry

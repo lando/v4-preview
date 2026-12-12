@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { globalPolicyBucket } from "../../src/global-app/catalog.ts";
-import { GlobalListResultSchema, globalList } from "../../src/operations/global-policy.ts";
+import { globalPolicyBucket } from "../../src/global-app/enablement.ts";
+import { GlobalListResultSchema, globalList } from "../../src/operations/global-list.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
 
 test("lists disabled contributions without evaluating modules or materializing runtime state", async () => {

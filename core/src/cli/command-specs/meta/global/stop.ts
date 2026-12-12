@@ -3,7 +3,7 @@ import {
   type GlobalStopResult,
   GlobalStopResultSchema,
   globalStop,
-} from "@lando/engine/operations/global-lifecycle";
+} from "@lando/engine/operations/global-stop";
 import { Effect } from "effect";
 import { renderGlobalStopResult } from "../../../commands/meta/global-stop";
 import { publishShutdownWarnings } from "../../../commands/shutdown-summary";

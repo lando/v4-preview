@@ -7,7 +7,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { resolveGlobalStopSelection } from "../../src/operations/global-lifecycle.ts";
+import { resolveGlobalStopSelection } from "../../src/operations/global-teardown.ts";
 import { type Resolved, harness, id, root } from "./global-stop-selection-fixture.ts";
 
 test("selected stop deduplicates requests without stopping dependencies or removing shared resources", async () => {

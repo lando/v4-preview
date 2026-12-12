@@ -8,7 +8,7 @@ import { AbsolutePath, appIdentityKey, appliedPlanRecord } from "@lando/sdk/sche
 import { PathsService, RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { globalStop } from "../../src/operations/global-lifecycle.ts";
+import { globalStop } from "../../src/operations/global-stop.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";

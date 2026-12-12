@@ -15,7 +15,7 @@ import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { destroyApp, destroyAppAtRoot, destroyAppForTarget } from "../../src/operations/destroy.ts";
-import { globalDestroy } from "../../src/operations/global-lifecycle.ts";
+import { globalDestroy } from "../../src/operations/global-destroy.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";

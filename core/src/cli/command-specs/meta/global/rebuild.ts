@@ -2,7 +2,7 @@ import {
   type GlobalRebuildResult,
   GlobalRebuildResultSchema,
   globalRebuild,
-} from "@lando/engine/operations/global-lifecycle";
+} from "@lando/engine/operations/global-rebuild";
 import { renderGlobalRebuildResult } from "../../../commands/meta/global-rebuild";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../../spec/command-base";
 import { nonPromptingYesFlag } from "../../../spec/confirmation-flag";

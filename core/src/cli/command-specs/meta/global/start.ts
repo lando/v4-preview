@@ -3,7 +3,7 @@ import {
   type GlobalStartResult,
   GlobalStartResultSchema,
   globalStart,
-} from "@lando/engine/operations/global-lifecycle";
+} from "@lando/engine/operations/global-start";
 import { renderGlobalStartResult } from "../../../commands/meta/global-start";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../../spec/command-base";
 import { serviceNamesFlag, specFlagsOf } from "../../../spec/input-coercion";

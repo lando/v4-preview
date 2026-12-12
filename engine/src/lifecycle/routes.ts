@@ -13,6 +13,7 @@ import { Effect, Result } from "effect";
 
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
+import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { routeOwnerFromPlan } from "./route-owner.ts";
@@ -30,6 +31,7 @@ export const applyAppRoutes = Effect.fn("Lifecycle.applyAppRoutes")(function* (
   | RouterPortPinMismatch
   | RouterWatcherError
   | ProxyApplyError
+  | Effect.Error<typeof verifyGlobalConsumerAdmission>
 > {
   if (!routerEnabled(plan) || plan.routes.length === 0) {
     // Best-effort: a disabled or route-free plan must withdraw previously published hostnames.
@@ -62,6 +64,7 @@ export const publishAppRoutes = Effect.fn("Lifecycle.publishAppRoutes")(function
   const defaultDomain = yield* resolveProxyDefaultDomain;
   const config = yield* resolveRouterConfigForApp(landofileRouter);
   return yield* Effect.scoped(proxy.setup({ defaultDomain, ...config })).pipe(
+    Effect.andThen(verifyGlobalConsumerAdmission),
     Effect.andThen(proxy.applyRoutes(plan.routes, routeOwnerFromPlan(plan))),
   );
 });

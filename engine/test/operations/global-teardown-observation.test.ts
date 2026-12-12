@@ -6,7 +6,8 @@ import { appMutationLockKey } from "@lando/engine/operations/app-mutation-lock";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { globalDestroy, globalStop } from "../../src/operations/global-lifecycle.ts";
+import { globalDestroy } from "../../src/operations/global-destroy.ts";
+import { globalStop } from "../../src/operations/global-stop.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 import { ownedGlobalOrphan } from "./owned-global-orphan.ts";
 

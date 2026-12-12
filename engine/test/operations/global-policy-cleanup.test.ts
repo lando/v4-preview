@@ -2,16 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PluginManifest } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Fiber, Schema } from "effect";
-import { readGlobalPolicy, writeGlobalPolicy } from "../../src/global-app/catalog.ts";
-import {
-  mergeGlobalRecordedPlan,
-  removableDisabledGlobalIds,
-  withGlobalServiceAdmissionLocks,
-} from "../../src/operations/global-ensure.ts";
+import { AbsolutePath, AppId, PluginManifest, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
+import { Cause, Effect, Exit, Schema } from "effect";
+import { readGlobalPolicy } from "../../src/global-app/enablement.ts";
+import { GlobalPolicyReconciliationError } from "../../src/global-app/errors.ts";
+import { readGlobalReconciliation } from "../../src/global-app/reconciliation.ts";
 import { globalDisable, globalReconcile } from "../../src/operations/global-policy.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
 
@@ -80,23 +76,7 @@ test("disable refuses a global record from another engine before observing it", 
   });
 });
 
-test("disable removes running container, republishes retained sibling routes, and saves policy", async () => {
-  await withFixture(async (f) => {
-    f.startContainer(f.planFor(["mail", "sibling"]), "mail");
-    const result = await Effect.runPromise(
-      globalDisable({ selectors: ["mail"] }).pipe(Effect.provide(f.layer)),
-    );
-    expect(result.pending).toEqual([]);
-    expect(result.policySaved).toBe(true);
-    expect(result.servicesRemoved).toEqual(["mail"]);
-    expect(f.removed).toEqual(["mail"]);
-    expect([...f.containers.keys()]).toEqual(["sibling"]);
-    expect(f.published).toEqual([["sibling"]]);
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(1);
-  });
-});
-
-test("disable withdraws missing planned service routes without claiming removal", async () => {
+test("disable withdraws confirmed-missing planned service routes without claiming removal", async () => {
   await withFixture(async (f) => {
     const result = await Effect.runPromise(
       globalDisable({ selectors: ["mail"] }).pipe(Effect.provide(f.layer)),
@@ -105,34 +85,42 @@ test("disable withdraws missing planned service routes without claiming removal"
     expect(result.servicesRemoved).toEqual([]);
     expect(f.removed).toEqual([]);
     expect(f.published).toEqual([["sibling"]]);
+    expect(f.inventory().find((row) => row.service === "mail")?.mounts?.status).toBe("missing");
   });
 });
 
-test("disable dry-run previews impact without saving policy or mutating containers", async () => {
+test.each([
+  { publications: { status: "unknown" as const } },
+  { mounts: { status: "unknown" as const } },
+  { status: "running" as const },
+  { status: "exited" as const },
+  { status: "unknown" as const },
+  { providerId: ProviderId.make("other") },
+])("missing container id with incomplete evidence stays pending: %j", async (override) => {
   await withFixture(async (f) => {
-    f.startContainer(f.planFor(["mail", "sibling"]), "mail");
+    f.missingOverrides.set("mail", override);
     const result = await Effect.runPromise(
-      globalDisable({ selectors: ["mail"], dryRun: true }).pipe(Effect.provide(f.layer)),
-    );
-    expect(result.dryRun).toBe(true);
-    expect(result.policySaved).toBe(false);
-    expect(result.impact.policyChanges).toBe(true);
-    expect(result.impact.routes).toEqual([{ service: "mail", hostname: "mail.lndo.site" }]);
-    expect(result.servicesRemoved).toEqual([]);
-    expect(f.removed).toEqual([]);
-    expect(f.published).toEqual([]);
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(0);
-  });
-});
-
-test("reconcile removes containers and routes for disabled services after a prior route failure", async () => {
-  await withFixture(async (f) => {
-    f.setFailRoutes(true);
-    const failed = await Effect.runPromise(
       Effect.result(globalDisable({ selectors: ["mail"] })).pipe(Effect.provide(f.layer)),
     );
-    expect(failed._tag).toBe("Failure");
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(1);
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") {
+      expect(result.failure).toBeInstanceOf(GlobalPolicyReconciliationError);
+      if (result.failure instanceof GlobalPolicyReconciliationError)
+        expect(result.failure.pending.map((entry) => entry.phase)).toEqual(["evidence"]);
+    }
+    expect(f.published).toEqual([]);
+    expect(f.removed).toEqual([]);
+  });
+});
+
+test("reconcile retries pending missing-container route cleanup and preserves sibling routes", async () => {
+  await withFixture(async (f) => {
+    f.setFailRoutes(true);
+    await Effect.runPromise(
+      Effect.result(globalDisable({ selectors: ["mail"] })).pipe(Effect.provide(f.layer)),
+    );
+    const pending = await Effect.runPromise(readGlobalReconciliation().pipe(Effect.provide(f.layer)));
+    expect(pending.pending.map((entry) => entry.phase)).toEqual(["routes"]);
     f.setFailRoutes(false);
     const result = await Effect.runPromise(globalReconcile().pipe(Effect.provide(f.layer)));
     expect(result.pending).toEqual([]);
@@ -141,7 +129,123 @@ test("reconcile removes containers and routes for disabled services after a prio
   });
 });
 
-test("unrelated generation failure cleans disabled routes before surfacing validation failure", async () => {
+test.each(["disable", "reconcile"] as const)(
+  "%s converges after interruption immediately following every receipt write",
+  async (operation) => {
+    const attempt = async (interruptAt?: number) => {
+      let writes = 0;
+      await withFixture(async (f) => {
+        f.startContainer(f.planFor(["mail", "sibling"]), "mail");
+        if (operation === "reconcile") {
+          f.setOnline(false);
+          const seeded = await Effect.runPromise(
+            Effect.result(globalDisable({ selectors: ["mail"], allowDisruption: true })).pipe(
+              Effect.provide(f.layer),
+            ),
+          );
+          expect(seeded._tag).toBe("Failure");
+          if (seeded._tag === "Failure")
+            expect(seeded.failure).toBeInstanceOf(GlobalPolicyReconciliationError);
+          f.setOnline(true);
+        }
+        const afterWrite = Effect.suspend(() => {
+          writes += 1;
+          return writes === interruptAt ? Effect.interrupt : Effect.void;
+        });
+        const store = StateStore.of({
+          ...f.state.service,
+          open: (spec) =>
+            f.state.service.open(spec).pipe(
+              Effect.map((bucket) =>
+                spec.key !== ".lando.reconciliation.json"
+                  ? bucket
+                  : {
+                      ...bucket,
+                      set: (value) => bucket.set(value).pipe(Effect.tap(afterWrite)),
+                      update: (change) => bucket.update(change).pipe(Effect.tap(afterWrite)),
+                      modify: (change) => bucket.modify(change).pipe(Effect.tap(afterWrite)),
+                      mutate: (change) => bucket.mutate(change).pipe(Effect.tap(afterWrite)),
+                    },
+              ),
+            ),
+        });
+        const exit = await Effect.runPromiseExit(
+          (operation === "disable" ? globalDisable({ selectors: ["mail"] }) : globalReconcile()).pipe(
+            Effect.provideService(StateStore, store),
+            Effect.provide(f.layer),
+          ),
+        );
+        if (interruptAt === undefined) {
+          expect(Exit.isSuccess(exit)).toBe(true);
+          return;
+        }
+        expect(writes).toBe(interruptAt);
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+        const resumed = await Effect.runPromise(globalReconcile().pipe(Effect.provide(f.layer)));
+        expect(resumed.pending).toEqual([]);
+        expect(
+          (await Effect.runPromise(readGlobalReconciliation().pipe(Effect.provide(f.layer)))).pending,
+        ).toEqual([]);
+        expect(f.removed).toEqual(["mail"]);
+        expect([...f.containers.keys()]).toEqual(["sibling"]);
+        expect(f.published.at(-1)).toEqual(["sibling"]);
+      });
+      return writes;
+    };
+    const writes = await attempt();
+    expect(writes).toBeGreaterThan(0);
+    for (let interruptAt = 1; interruptAt <= writes; interruptAt += 1) await attempt(interruptAt);
+  },
+);
+
+test("offline evidence refuses without acknowledgement and saves pending intent only when acknowledged", async () => {
+  await withFixture(async (f) => {
+    f.setOnline(false);
+    const refusal = await Effect.runPromise(
+      Effect.result(globalDisable({ selectors: ["mail"] })).pipe(Effect.provide(f.layer)),
+    );
+    expect(refusal._tag).toBe("Failure");
+    if (refusal._tag === "Failure") expect(refusal.failure._tag).toBe("GlobalConsumerProtectionError");
+    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(0);
+    const saved = await Effect.runPromise(
+      Effect.result(globalDisable({ selectors: ["mail"], allowDisruption: true })).pipe(
+        Effect.provide(f.layer),
+      ),
+    );
+    expect(saved._tag).toBe("Failure");
+    if (saved._tag === "Failure" && saved.failure instanceof GlobalPolicyReconciliationError)
+      expect(saved.failure.pending.map((entry) => entry.phase)).toEqual(["evidence"]);
+    else throw new Error("Expected acknowledged saved intent with pending evidence");
+    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(1);
+    expect(f.published).toEqual([]);
+  });
+});
+
+test("active consumer refusal leaves policy and containers unchanged", async () => {
+  await withFixture(async (f) => {
+    const root = AbsolutePath.make(join(f.root, "consumer"));
+    const consumer = {
+      ...f.planFor(["web"]),
+      id: AppId.make("consumer"),
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      requires: { globalServices: ["mail"] },
+    };
+    f.setConsumers([consumer]);
+    f.startContainer(consumer, "web");
+    const result = await Effect.runPromise(
+      Effect.result(globalDisable({ selectors: ["mail"] })).pipe(Effect.provide(f.layer)),
+    );
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure" && "consumers" in result.failure)
+      expect(result.failure.consumers).toHaveLength(1);
+    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(0);
+    expect(f.removed).toEqual([]);
+    expect(f.published).toEqual([]);
+  });
+});
+
+test("unrelated generation failure does not prevent confirmed-missing cleanup", async () => {
   await withFixture(async (f) => {
     await writeFile(
       join(f.root, "..", "global.ts"),
@@ -151,134 +255,10 @@ test("unrelated generation failure cleans disabled routes before surfacing valid
       Effect.result(globalDisable({ selectors: ["mail"] })).pipe(Effect.provide(f.layer)),
     );
     expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure" && result.failure instanceof GlobalPolicyReconciliationError) {
+      expect(result.failure.pending.map((entry) => entry.phase)).toEqual(["generation"]);
+      expect(result.failure.servicesRemoved).toEqual([]);
+    } else throw new Error("Expected saved generation failure");
     expect(f.published).toEqual([["sibling"]]);
-  });
-});
-
-test("disable blocks active consumers unless allowDisruption is passed", async () => {
-  await withFixture(async (f) => {
-    const consumerRoot = AbsolutePath.make(join(f.root, "..", "app"));
-    const baseConsumer = f.planFor(["web"]);
-    const consumerPlan = {
-      ...baseConsumer,
-      id: AppId.make("user-app"),
-      name: "user-app",
-      root: consumerRoot,
-      ...(baseConsumer.identity === undefined
-        ? {}
-        : { identity: { ...baseConsumer.identity, appRoot: consumerRoot } }),
-      requires: { globalServices: ["mail"] },
-    };
-    f.setConsumers([consumerPlan]);
-    f.startContainer(f.planFor(["mail", "sibling"]), "mail");
-    f.startContainer(consumerPlan, "web");
-
-    const preview = await Effect.runPromise(
-      globalDisable({ selectors: ["mail"], dryRun: true }).pipe(Effect.provide(f.layer)),
-    );
-    expect(preview.impact.consumers).toHaveLength(1);
-    expect(preview.impact.consumers[0]).toMatchObject({
-      id: "user-app",
-      globalServices: ["mail"],
-    });
-
-    const refused = await Effect.runPromise(
-      Effect.flip(globalDisable({ selectors: ["mail"] }).pipe(Effect.provide(f.layer))),
-    );
-    expect(refused._tag).toBe("GlobalAppError");
-    expect(refused.message).toContain("user-app");
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(0);
-    expect(f.removed).toEqual([]);
-
-    const forced = await Effect.runPromise(
-      globalDisable({ selectors: ["mail"], allowDisruption: true }).pipe(Effect.provide(f.layer)),
-    );
-    expect(forced.policySaved).toBe(true);
-    expect(forced.servicesRemoved).toEqual(["mail"]);
-    expect(forced.impact.consumers).toHaveLength(1);
-  });
-});
-
-test("disable fails instead of succeeding silently when provider runtime is unavailable", async () => {
-  await withFixture(async (f) => {
-    const offlineProvider = {
-      ...f.provider,
-      isAvailable: Effect.succeed(false),
-      getStatus: Effect.fail(
-        new ProviderUnavailableError({
-          providerId: "lando",
-          operation: "status",
-          message: "Provider runtime is offline.",
-          remediation: "Start the provider runtime and retry.",
-        }),
-      ),
-    };
-    const error = await Effect.runPromise(
-      Effect.flip(
-        globalDisable({ selectors: ["mail"] }).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...f.registry,
-            select: () => Effect.succeed(offlineProvider),
-          }),
-          Effect.provide(f.layer),
-        ),
-      ),
-    );
-    expect(error._tag).toBe("GlobalAppError");
-    expect(error.message).toContain("unavailable");
-    expect(error.remediation).toContain("global:reconcile");
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(1);
-  });
-});
-
-test("writeGlobalPolicy rejects stale expectedRevision", async () => {
-  await withFixture(async (f) => {
-    const initial = await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)));
-    await Effect.runPromise(writeGlobalPolicy({ ...initial, revision: 1 }, 0).pipe(Effect.provide(f.layer)));
-    const conflict = await Effect.runPromise(
-      Effect.flip(writeGlobalPolicy({ ...initial, revision: 2 }, 0).pipe(Effect.provide(f.layer))),
-    );
-    expect(conflict._tag).toBe("GlobalAppError");
-    expect(conflict.message).toContain("expected revision 0, found 1");
-  });
-});
-
-test("removableDisabledGlobalIds preserves disabled services whose containers still exist", async () => {
-  await withFixture(async (f) => {
-    const prior = f.planFor(["mail", "sibling"]);
-    f.startContainer(prior, "mail");
-    const removable = await Effect.runPromise(
-      removableDisabledGlobalIds(f.provider, prior, new Set(["mail"])),
-    );
-    expect(removable.has("mail")).toBe(false);
-    const merged = await Effect.runPromise(mergeGlobalRecordedPlan(f.planFor(["sibling"]), prior, removable));
-    expect(Object.keys(merged.services).sort()).toEqual(["mail", "sibling"]);
-  });
-});
-
-test("shared consumer admission lock blocks disable of reserved service while allowing siblings", async () => {
-  await withFixture(async (f) => {
-    f.startContainer(f.planFor(["mail", "sibling"]), "mail");
-    await Effect.runPromise(
-      withGlobalServiceAdmissionLocks(
-        ["mail"],
-        "shared",
-        Effect.gen(function* () {
-          const blocked = yield* Fiber.join(
-            yield* Effect.forkChild(
-              Effect.flip(globalDisable({ selectors: ["mail"], allowDisruption: true })),
-            ),
-          );
-          expect(blocked._tag).toBe("GlobalAppError");
-          expect(blocked.message).toContain("reserves");
-          const sibling = yield* Fiber.join(
-            yield* Effect.forkChild(globalDisable({ selectors: ["sibling"], allowDisruption: true })),
-          );
-          expect(sibling.policySaved).toBe(true);
-        }),
-      ).pipe(Effect.provide(f.layer)),
-    );
-    expect((await Effect.runPromise(readGlobalPolicy().pipe(Effect.provide(f.layer)))).revision).toBe(1);
-    expect(f.removed).toEqual(["sibling"]);
   });
 });

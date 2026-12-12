@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { includeAvailableDependencies } from "../../src/operations/global-ensure.ts";
+import { includeAvailableDependencies } from "../../src/operations/ensure-global-services.ts";
 
 test("partial selection includes available dependsOn services and skips unrelated ones", () => {
   const selected = includeAvailableDependencies(

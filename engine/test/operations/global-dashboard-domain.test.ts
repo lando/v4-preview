@@ -8,6 +8,7 @@ import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegi
 import { plugin as serviceLando } from "@lando/service-lando";
 import { Effect, Layer, Schema } from "effect";
 
+import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { loadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { publishGlobalRoutes } from "../../src/global-app/routing.ts";
 import * as GlobalAppLayer from "../../src/global-app/service.ts";
@@ -75,7 +76,7 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
       publishGlobalRoutes(router, TestRuntimeProvider, changed.plan, {
         started: new Set([mail]),
         failed: new Set(),
-      }),
+      }).pipe(withGlobalActivationScope),
     );
 
     // Then: planning and publication use the new domain without regenerating global YAML.

@@ -12,6 +12,7 @@ import {
 import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
 import { DateTime, Effect, Stream } from "effect";
 
+import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { republishRetainedRoutes, withdrawOwnerRoutes } from "../../src/lifecycle/route-withdrawal.ts";
 import { reconcileRouterAppNetworks } from "../../src/lifecycle/router-networks.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
@@ -203,7 +204,7 @@ describe("router app network reconcile", () => {
           failures: failed ? [{ names: ["mailpit"], error: new Error("apply failed") }] : [],
         },
       });
-      const warnings = await run(Effect.exit(completion));
+      const warnings = await run(Effect.exit(completion).pipe(withGlobalActivationScope));
       expect(calls).toEqual([...(failed ? [] : ["remove routes"]), ...(reconciles ? ["reconcile"] : [])]);
       expect(warnings).toEqual(
         reconciles

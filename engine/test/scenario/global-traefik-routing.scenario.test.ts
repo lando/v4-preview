@@ -19,9 +19,9 @@ import {
 } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService } from "@lando/sdk/services";
 import { Effect, Layer, Result, Schema } from "effect";
-import { validateGlobalServiceContributions } from "../../src/global-app/catalog.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
+import { validateGlobalServiceContributions } from "../../src/services/global-services.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { planLiteralTestLandofile, planTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer, testPaths } from "../paths-service.ts";

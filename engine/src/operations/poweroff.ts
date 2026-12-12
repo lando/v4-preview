@@ -13,7 +13,7 @@ import { Effect, Option, Result, Schema } from "effect";
 import { EngineMismatchError } from "../providers/app-placement.ts";
 import { HostMaintenanceRegistry, teardownHostMaintainers } from "../runtime/host-maintenance.ts";
 import { CORE_VERSION } from "../version.ts";
-import { type GlobalStopError, type GlobalStopServices, globalStop } from "./global-lifecycle.ts";
+import { type GlobalStopError, type GlobalStopServices, globalStop } from "./global-stop.ts";
 import {
   PoweroffAppResultSchema,
   PoweroffStopFailureSchema,

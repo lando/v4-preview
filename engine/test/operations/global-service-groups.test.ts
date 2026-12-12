@@ -32,8 +32,14 @@ import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from 
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
-import { globalServiceGroupError } from "../../src/global-app/routing.ts";
-import { applyGlobalServiceGroups as applyGlobalServiceGroupsEffect } from "../../src/operations/global-lifecycle.ts";
+import {
+  readGlobalConsumerReservations,
+  withGlobalConsumerReservation,
+} from "../../src/operations/global-consumer-lease.ts";
+import {
+  applyGlobalServiceGroups as applyGlobalServiceGroupsEffect,
+  globalServiceGroupError,
+} from "../../src/operations/global-service-groups.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
@@ -80,12 +86,15 @@ const leaseLayer = Layer.mergeAll(
     }),
   ),
 );
-const applyGlobalServiceGroups = <E, R>(
+const applyGlobalServiceGroups = <E, R, AdmissionE = never, AdmissionR = never>(
   plan: AppPlan,
-  apply: Omit<Parameters<typeof applyGlobalServiceGroupsEffect<E, R>>[1], "provider"> & {
+  apply: Omit<
+    Parameters<typeof applyGlobalServiceGroupsEffect<E, R, AdmissionE, AdmissionR>>[1],
+    "provider"
+  > & {
     readonly provider: RuntimeProviderShape;
   },
-  build: Parameters<typeof applyGlobalServiceGroupsEffect<E, R>>[2],
+  build: Parameters<typeof applyGlobalServiceGroupsEffect<E, R, AdmissionE, AdmissionR>>[2],
 ) =>
   withGlobalMutation(
     Effect.gen(function* () {
@@ -183,6 +192,119 @@ test("a recreated global data volume warns against the unfiltered record", async
   ]);
 });
 
+test.each([false, true])(
+  "bound sibling removals require a successful group build (failure: %s)",
+  async (failBuild) => {
+    const services = [service("selected"), service("joined")];
+    const plan = planWith(services);
+    const recorded = planWith([service("joined")]);
+    const removed = {
+      app: plan.id,
+      appRoot: root,
+      providerId: plan.provider,
+      service: ServiceName.make("idle"),
+      containerId: "idle-container",
+      status: "exited" as const,
+      publications: { status: "unknown" as const },
+    };
+    const timeline: string[] = [];
+    const outcome = await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        {
+          services,
+          recordedPlan: recorded,
+          options: { reconcile: false },
+          bindings: [["selected", "joined", "idle"]],
+          exclusive: ["joined"],
+          removals: [{ observation: removed, binding: ["idle", "selected"] }],
+          provider: {
+            ...TestRuntimeProvider,
+            bringDownObserved: (observation) =>
+              Effect.sync(() => {
+                expect(observation.containerId).toBe("idle-container");
+                timeline.push("remove");
+                return { service: observation.service, action: "removed" as const };
+              }),
+            apply: (built) =>
+              Effect.gen(function* () {
+                const reservations = yield* readGlobalConsumerReservations(["joined", "idle"]).pipe(
+                  Effect.provide(leaseLayer),
+                  Effect.orDie,
+                );
+                expect(
+                  reservations.map((entry) => ({
+                    services: entry.services,
+                    exclusive: entry.exclusive?.slice().sort(),
+                  })),
+                ).toEqual([{ services: ["idle", "joined", "selected"], exclusive: ["idle", "joined"] }]);
+                expect(Object.keys(built.services)).toEqual(["selected", "joined"]);
+                timeline.push("apply");
+                return { changed: true };
+              }),
+          },
+        },
+        (built) =>
+          Effect.gen(function* () {
+            timeline.push("build");
+            if (failBuild) return yield* Effect.fail(failure("joined"));
+            return yield* build(built);
+          }),
+      ),
+    );
+    expect(timeline).toEqual(failBuild ? ["build"] : ["build", "remove", "apply"]);
+    expect(outcome.failures.map((entry) => entry.names)).toEqual(failBuild ? [["selected", "joined"]] : []);
+    if (failBuild) expect(outcome.builtPlan).toEqual(recorded);
+  },
+);
+
+test.each(["existing-exclusive", "new-exclusive"] as const)(
+  "consumer admission refuses %s sibling use and releases the claim",
+  async (direction) => {
+    const holder = { ...globalPlan, id: AppId.make("holder"), name: "holding-app" };
+    const contender = planWith([service("sibling")]);
+    let admitted = false;
+    const result = await Effect.runPromise(
+      withGlobalMutation(
+        Effect.gen(function* () {
+          const denied = yield* withGlobalConsumerReservation(
+            holder,
+            ["sibling"],
+            Effect.result(
+              withGlobalConsumerReservation(
+                contender,
+                ["sibling"],
+                Effect.sync(() => {
+                  admitted = true;
+                }),
+                direction === "new-exclusive" ? ["sibling"] : [],
+              ),
+            ),
+            direction === "existing-exclusive" ? ["sibling"] : [],
+          );
+          const after = yield* readGlobalConsumerReservations(["sibling"]);
+          const retry = yield* withGlobalConsumerReservation(
+            contender,
+            ["sibling"],
+            Effect.succeed("admitted"),
+            ["sibling"],
+          );
+          return { denied, after, retry };
+        }),
+      ).pipe(Effect.provide(leaseLayer)),
+    );
+    expect(result.denied).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "GlobalAppError",
+        operation: "consumer-admission",
+      },
+    });
+    expect(admitted).toBe(false);
+    expect(result.after).toEqual([]);
+    expect(result.retry).toBe("admitted");
+  },
+);
 const failure = (name: string, remediation?: string) =>
   new ServiceStartError({
     service: name,
@@ -604,7 +726,66 @@ describe("global service groups", () => {
   });
 });
 
-test("global groups share one environment session across provider applies", async () => {
+test("post-build admission failure preserves an earlier applied group and skips the stale group", async () => {
+  const first = service("first");
+  const second = service("second");
+  const plan = planWith([first, second]);
+  const applied: string[] = [];
+  const timeline: string[] = [];
+  let admitted = true;
+  const changed = new GlobalAppError({
+    operation: "startup-admission",
+    message: "Saved policy changed during the second build.",
+    remediation: "Retry with the current policy.",
+  });
+  const outcome = await Effect.runPromise(
+    applyGlobalServiceGroups(
+      plan,
+      {
+        provider: {
+          ...TestRuntimeProvider,
+          apply: (group) =>
+            Effect.sync(() => {
+              const name = Object.keys(group.services)[0];
+              if (name === undefined) throw new Error("expected selected group");
+              applied.push(name);
+              timeline.push(`apply:${name}`);
+              return { changed: true };
+            }),
+        },
+        services: [first, second],
+        options: { reconcile: false },
+        beforeApply: Effect.suspend(() => {
+          timeline.push("admission");
+          return admitted ? Effect.void : Effect.fail(changed);
+        }),
+      },
+      (group) =>
+        Effect.sync(() => {
+          const name = Object.keys(group.services)[0];
+          timeline.push(`build:${name}`);
+          if (name === "second") admitted = false;
+          return group;
+        }),
+    ),
+  );
+  expect(timeline).toEqual([
+    "build:first",
+    "admission",
+    "admission",
+    "apply:first",
+    "build:second",
+    "admission",
+  ]);
+  expect(applied).toEqual(["first"]);
+  expect(outcome.services.map((service) => service.name)).toEqual([first.name]);
+  expect(outcome.failures).toEqual([{ names: [second.name], error: changed }]);
+  const error = globalServiceGroupError("start", outcome);
+  expect(error).toMatchObject({ _tag: "GlobalAppError", operation: "start", cause: changed });
+  expect(error?.message).toContain("first is running");
+});
+
+test("each global group reserves its selected IDs inside provider apply while sharing one environment session", async () => {
   const first = service("first");
   const second = service("second");
   const plan = planWith([first, second]);
@@ -620,10 +801,15 @@ test("global groups share one environment session across provider applies", asyn
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     apply: (group) =>
-      Effect.sync(() => {
-        observed.push(Object.keys(group.services));
+      Effect.gen(function* () {
+        const records = yield* readGlobalConsumerReservations(["first", "second"]);
+        expect(records).toHaveLength(1);
+        expect(records[0]?.app.kind).toBe("global");
+        expect(records[0]?.app.root).toBe(root);
+        expect(records[0]?.services).toEqual(Object.keys(group.services));
+        observed.push([...(records[0]?.services ?? [])]);
         return { changed: true };
-      }),
+      }).pipe(Effect.provide(leaseLayer), Effect.orDie),
   };
   await Effect.runPromise(
     withGlobalMutation(

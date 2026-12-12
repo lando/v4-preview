@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadGlobalPlan } from "@lando/engine/global-app/catalog";
-import { globalStart } from "@lando/engine/operations/global-lifecycle";
+import { globalStart } from "@lando/engine/operations/global-start";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { consumeSites } from "@lando/landofile/compiled-sites";
 import { AbsolutePath, AppId, PluginManifest, ProviderId } from "@lando/sdk/schema";

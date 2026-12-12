@@ -19,7 +19,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { globalStop } from "../../src/operations/global-lifecycle.ts";
+import { globalStop } from "../../src/operations/global-stop.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
 

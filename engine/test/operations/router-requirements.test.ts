@@ -10,7 +10,7 @@ import * as Cache from "../../src/cache/service.ts";
 import { routerBackingServices } from "../../src/global-app/routing.ts";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import * as ServiceCertificates from "../../src/lifecycle/service-certificates.ts";
-import { withGlobalConsumerAdmission } from "../../src/operations/global-ensure.ts";
+import { withGlobalConsumerAdmission } from "../../src/operations/global-consumer-admission.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";

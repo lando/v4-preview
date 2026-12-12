@@ -23,16 +23,18 @@ import { routerEnabled } from "../config/router-config.ts";
 import {
   type EnsureGlobalServicesServices,
   ensureGlobalServicesRunning,
-} from "../operations/global-ensure.ts";
+} from "../operations/ensure-global-services.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { globalObserveProviderId, resolveGlobalPlacement, selectGlobalCreateProvider } from "./placement.ts";
 import { GLOBAL_APP_ID } from "./service.ts";
 
-const runtimeError = (operation: string, message: string, cause: unknown, fallback: string) =>
-  new GlobalAppError({ message, operation, remediation: causeRemediation(cause) ?? fallback, cause });
-
-const DOCTOR_REMEDIATION = "Run `lando doctor` and fix the selected runtime provider, then retry.";
+const runtimeError = (
+  operation: string,
+  message: string,
+  cause: unknown,
+  fallback = "Run `lando doctor` and fix the selected runtime provider, then retry.",
+) => new GlobalAppError({ message, operation, remediation: causeRemediation(cause) ?? fallback, cause });
 
 export const layer = Layer.effect(
   GlobalAppService,
@@ -93,7 +95,6 @@ export const layer = Layer.effect(
               "ensureProviderReady",
               "Unable to prepare the global service runtime for port selection.",
               cause,
-              DOCTOR_REMEDIATION,
             ),
       ),
     );
@@ -105,6 +106,7 @@ export const layer = Layer.effect(
         const running = new Set<number>();
         for (const service of services) {
           if (service.service !== serviceId) continue;
+          // Providers without a validator cannot reserve a stopped service's configured ports.
           if (service.status !== "running" && provider.matchingPublishPorts === undefined) continue;
           const published = ports.filter(
             (port) =>
@@ -135,12 +137,7 @@ export const layer = Layer.effect(
         };
       },
       mapFailures((cause) =>
-        runtimeError(
-          "ownedPublishPorts",
-          "Unable to inspect Lando-owned global service ports.",
-          cause,
-          DOCTOR_REMEDIATION,
-        ),
+        runtimeError("ownedPublishPorts", "Unable to inspect Lando-owned global service ports.", cause),
       ),
     );
     // Read the applied apps here, inside the caller's router lock, so a concurrent operation cannot
@@ -170,7 +167,6 @@ export const layer = Layer.effect(
           "reconcileAppNetworks",
           "Unable to update the global service's membership of app networks.",
           cause,
-          DOCTOR_REMEDIATION,
         ),
       ),
     );
@@ -199,7 +195,6 @@ export const layer = Layer.effect(
                   "occupiedPublishPorts",
                   "Unable to inspect provider-host published TCP ports.",
                   cause,
-                  DOCTOR_REMEDIATION,
                 ),
           ),
         ),
@@ -217,12 +212,7 @@ export const layer = Layer.effect(
             }),
           ),
           mapFailures((cause) =>
-            runtimeError(
-              "restartRunningService",
-              "Unable to reload the running global service.",
-              cause,
-              DOCTOR_REMEDIATION,
-            ),
+            runtimeError("restartRunningService", "Unable to reload the running global service.", cause),
           ),
         ),
       ensureRunning: (services) =>

@@ -7,11 +7,11 @@ import { pathToFileURL } from "node:url";
 import { PluginLoadError } from "@lando/core/errors";
 import type { ServiceTypeInput } from "@lando/core/services";
 import { ConfigService, Logger, PluginRegistry } from "@lando/core/services";
+import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import {
   collectGlobalServiceContributions,
   defaultGlobalServiceModuleLoader,
-} from "@lando/engine/global-app/catalog";
-import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+} from "@lando/engine/services/global-services";
 import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";

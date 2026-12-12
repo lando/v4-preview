@@ -1,10 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { AppPlacementError, ScratchAppError } from "@lando/sdk/errors";
+import { AppPlacementError, type GlobalAppError, ScratchAppError } from "@lando/sdk/errors";
 import { type AppPlanBase, type RouterConfig, type ServicePlan, isDownRunStatus } from "@lando/sdk/schema";
 import type { BuildOrchestrator, RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
+import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { observeServices } from "../operations/service-observation.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
 import { flushPreparedFileSyncSessions, startFileSyncSessions } from "../operations/start-file-sync.ts";
@@ -52,6 +53,7 @@ type Scratch = Readiness & {
 export type GlobalGroups<E> = {
   readonly policy: "global-groups";
   readonly operation: "start" | "rebuild";
+  readonly beforeRoutes?: Effect.Effect<void, GlobalAppError>;
   readonly provider: Readiness["provider"];
   readonly router: RouterServiceShape;
   readonly outcome: {
@@ -60,7 +62,6 @@ export type GlobalGroups<E> = {
     readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
   };
-  readonly beforeRoutes?: Effect.Effect<void, E>;
   readonly signal?: AbortSignal;
 };
 
@@ -76,6 +77,7 @@ const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: U
     ),
     request.provider,
   );
+  yield* verifyGlobalConsumerAdmission;
   const routes = applyAppRoutes(request.router, request.plan, request.events, request.landofileRouter).pipe(
     Effect.flatMap(({ authorities }) => verifyPublishedRouteUrls(request.routeUrls, authorities)),
   );
@@ -132,6 +134,7 @@ const selected = Effect.fn("StartupCompletion.selected")(function* (request: Sel
     ),
     request.provider,
   );
+  yield* verifyGlobalConsumerAdmission;
   const routePlan = yield* publishedRoutePlan(request);
   const routes = applyAppRoutes(request.router, routePlan, request.events, request.landofileRouter).pipe(
     Effect.flatMap(({ authorities }) => verifyPublishedRouteUrls(request.routeUrls, authorities)),

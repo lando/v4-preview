@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { failureOutcomeFromCause, mergeFailure } from "@lando/sdk/command-result";
-import { GlobalAppError, ServiceStartError } from "@lando/sdk/errors";
-import { GlobalAppService } from "@lando/sdk/services";
+import { GlobalAppError, ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
+import { GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Exit } from "effect";
-import { withGlobalConsumerAdmission } from "../../src/operations/global-ensure.ts";
+import { withGlobalConsumerAdmission } from "../../src/operations/global-consumer-admission.ts";
+import { verifyGlobalConsumerAdmission } from "../../src/operations/global-consumer-lease.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const consumerPlan = { ...plan, requires: { globalServices: ["test"] } };
@@ -95,5 +97,45 @@ test("final global ensure preserves mapped primary and secondary admission error
     expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
       error: { _tag: "GlobalAutoStartError", cause: primary },
       additionalErrors: [{ role: "rollback", error: { _tag: "GlobalAutoStartError", cause: secondary } }],
+    });
+});
+
+test("post-admission verification preserves mapped provider error roles", async () => {
+  const harness = makeHarness({ plannedApp: consumerPlan });
+  const registry = await Effect.runPromise(RuntimeProviderRegistry.pipe(Effect.provide(harness.layer)));
+  const primary = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "select",
+    message: "provider primary",
+    remediation: "Repair primary.",
+  });
+  const secondary = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "select",
+    message: "provider peer",
+    remediation: "Repair peer.",
+  });
+  let reject = false;
+  const guarded = makeTestRuntimeProviderRegistry({
+    ...registry,
+    select: (target) =>
+      reject
+        ? Effect.failCause(mergeFailure(Cause.fail(primary), Cause.fail(secondary), "peer"))
+        : registry.select(target),
+  });
+  const outcome = await Effect.runPromiseExit(
+    withGlobalConsumerAdmission(
+      { plan: consumerPlan },
+      Effect.sync(() => {
+        reject = true;
+      }).pipe(Effect.andThen(verifyGlobalConsumerAdmission)),
+    ).pipe(Effect.provideService(RuntimeProviderRegistry, guarded), Effect.provide(harness.layer)),
+  );
+  expect(reject).toBe(true);
+  expect(Exit.isFailure(outcome)).toBe(true);
+  if (Exit.isFailure(outcome))
+    expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
+      error: { _tag: "GlobalAutoStartError", cause: primary },
+      additionalErrors: [{ role: "peer", error: { _tag: "GlobalAutoStartError", cause: secondary } }],
     });
 });

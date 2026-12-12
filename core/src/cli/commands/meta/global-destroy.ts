@@ -1,4 +1,4 @@
-import type { GlobalDestroyResult } from "@lando/engine/operations/global-lifecycle";
+import type { GlobalDestroyResult } from "@lando/engine/operations/global-destroy";
 import { builtImageCleanupLines, teardownLine, volumesTrailer } from "../service-summary";
 import { shutdownServiceRows } from "../shutdown-summary";
 

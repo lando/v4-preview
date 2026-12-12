@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderUnavailableError, ProxyApplyError, ProxyError } from "@lando/sdk/errors";
+import { GlobalAppError, ProviderUnavailableError, ProxyApplyError, ProxyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -12,9 +12,16 @@ import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 
-import { publishGlobalRoutes } from "../../src/global-app/routing.ts";
+import { withGlobalActivationScope, withGlobalPolicyChange } from "../../src/global-app/activation-scope.ts";
+import {
+  GlobalRoutePublicationRecorder,
+  publishGlobalRoutes as publishGlobalRoutesEffect,
+} from "../../src/global-app/routing.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { makeUnavailableRouter, noRouterInstalled } from "../../src/subsystems/proxy/api.ts";
+
+const publishGlobalRoutes = (...args: Parameters<typeof publishGlobalRoutesEffect>) =>
+  withGlobalActivationScope(publishGlobalRoutesEffect(...args));
 
 const mail = ServiceName.make("mailpit");
 const plan: AppPlan = makeAppPlanFixture({
@@ -271,7 +278,7 @@ describe("global route publication", () => {
   });
 
   test("publication withdraws stale routes when nothing routable is running", async () => {
-    // Given no started or observed routed services.
+    // Given no started or observed routed services, behind a policy check.
     const calls: string[] = [];
     const router = {
       ...makeRouter(),
@@ -294,10 +301,13 @@ describe("global route publication", () => {
         },
         plan,
         { started: new Set(), failed: new Set() },
+        Effect.sync(() => {
+          calls.push("beforeRoutes");
+        }),
       ),
     );
-    // Then the definition is withdrawn after observation.
-    expect(calls).toEqual(["list", `remove:${routeOwnerFromPlan(plan).ownerKey}`]);
+    // Then the definition is withdrawn after observation and the policy check.
+    expect(calls).toEqual(["list", "beforeRoutes", `remove:${routeOwnerFromPlan(plan).ownerKey}`]);
   });
 
   test("withdrawal is silent when no router is installed", async () => {
@@ -395,4 +405,93 @@ describe("global route publication", () => {
     expect(result).toMatchObject({ _tag: "Failure", failure: error });
     expect(router.routesByOwner.size).toBe(0);
   });
+});
+
+test("saved policy is checked after sibling observation immediately before route publication", async () => {
+  let admitted = true;
+  const calls: string[] = [];
+  const changed = new GlobalAppError({
+    operation: "startup-admission",
+    message: "Policy changed during observation.",
+    remediation: "Retry with the current policy.",
+  });
+  const result = await Effect.runPromise(
+    publishGlobalRoutes(
+      {
+        ...makeRouter(),
+        applyRoutes: () =>
+          Effect.sync(() => {
+            calls.push("apply");
+            return { app: plan.id, appliedRoutes: [], authorities: [] };
+          }),
+      },
+      {
+        list: () =>
+          Effect.sync(() => {
+            calls.push("list");
+            admitted = false;
+            return [observation];
+          }),
+      },
+      siblingPlan,
+      { started: new Set([mail]), failed: new Set() },
+      Effect.suspend(() => (admitted ? Effect.void : Effect.fail(changed))),
+    ).pipe(Effect.result),
+  );
+  expect(result._tag).toBe("Failure");
+  if (result._tag === "Failure") expect(result.failure).toBe(changed);
+  expect(calls).toEqual(["list"]);
+});
+
+test("changed policy also prevents stale empty-plan route withdrawal", async () => {
+  let removed = false;
+  const changed = new GlobalAppError({
+    operation: "startup-admission",
+    message: "Saved policy changed.",
+    remediation: "Retry with the current policy.",
+  });
+  const result = await Effect.runPromise(
+    publishGlobalRoutes(
+      {
+        ...makeRouter(),
+        removeRoutes: () =>
+          Effect.sync(() => {
+            removed = true;
+          }),
+      },
+      {
+        list: () => Effect.die("Empty plans must not inspect siblings"),
+      },
+      { ...plan, routes: [] },
+      { started: new Set(), failed: new Set() },
+      Effect.fail(changed),
+    ).pipe(Effect.result),
+  );
+  expect(result._tag).toBe("Failure");
+  if (result._tag === "Failure") expect(result.failure).toBe(changed);
+  expect(removed).toBe(false);
+});
+
+test("route publication excludes policy changes during withdrawal and receipt recording", async () => {
+  const refusals: string[] = [];
+  const attemptDisable = (phase: "withdrawal" | "receipt") =>
+    Effect.gen(function* () {
+      const nested = yield* Effect.result(withGlobalPolicyChange("disable", Effect.void));
+      if (nested._tag === "Failure" && nested.failure.operation === "policy-coordination") {
+        refusals.push(phase);
+      }
+    });
+  const result = await Effect.runPromise(
+    publishGlobalRoutes(
+      {
+        ...makeRouter(),
+        removeRoutes: () => attemptDisable("withdrawal"),
+      },
+      { list: () => Effect.die("Empty publication must not list") },
+      { ...plan, routes: [] },
+      { started: new Set(), failed: new Set() },
+    ).pipe(Effect.provideService(GlobalRoutePublicationRecorder, () => attemptDisable("receipt"))),
+  );
+  expect(result).toEqual({ kind: "withdrawn" });
+  expect(refusals).toEqual(["withdrawal", "receipt"]);
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { GlobalDestroyResultSchema, GlobalStopResultSchema } from "@lando/engine/operations/global-lifecycle";
+import { GlobalDestroyResultSchema } from "@lando/engine/operations/global-destroy";
+import { GlobalStopResultSchema } from "@lando/engine/operations/global-stop";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { StopAppResult } from "@lando/sdk/app";
 import {

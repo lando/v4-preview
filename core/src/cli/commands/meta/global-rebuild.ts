@@ -1,4 +1,4 @@
-import type { GlobalRebuildResult } from "@lando/engine/operations/global-lifecycle";
+import type { GlobalRebuildResult } from "@lando/engine/operations/global-rebuild";
 import { joinServiceRows, lifecycleLine } from "../service-summary";
 import { renderGlobalServiceRow } from "./global-common";
 

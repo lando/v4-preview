@@ -12,7 +12,7 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { retireGlobalReplacement } from "../../src/operations/global-ensure.ts";
+import { retireGlobalReplacement } from "../../src/operations/global-retained-plan.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const root = AbsolutePath.make("/tmp/lando-global-retained-volumes/global");

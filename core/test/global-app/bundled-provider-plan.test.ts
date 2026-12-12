@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import "../../src/runtime/engine-composition.ts";
 
-import { materializeGlobalServices } from "@lando/engine/global-app/catalog";
 import { selectStartWarnings } from "@lando/engine/operations/start-warnings";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
 import { bundledFirstGlobalServiceLoader } from "@lando/engine/services/bundled-global-service-loader";
+import { materializeGlobalServices } from "@lando/engine/services/global-services";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";

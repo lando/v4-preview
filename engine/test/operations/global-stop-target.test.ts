@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { EventService, FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { readGlobalReconciliation, recordGlobalReconciliation } from "../../src/global-app/reconciliation.ts";
 import { makeGlobalAppServiceForRoot, renderGlobalDist } from "../../src/global-app/service.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { appMutationLockKey } from "../../src/operations/app-mutation-lock.ts";
-import { globalStop } from "../../src/operations/global-lifecycle.ts";
+import { globalStop } from "../../src/operations/global-stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { layerSelected } from "../../src/subsystems/proxy/registry.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
@@ -23,6 +24,20 @@ test.each([false, true])("targets discovery with route failure=%s", async (route
     const actualRoot = AbsolutePath.make(join(actualData, "global"));
     const plan = globalPlanAt(actualRoot);
     const configured = await globalTeardownHarness(configuredData, { plan, routeFailure });
+    const actual = await globalTeardownHarness(actualData);
+    const pending = [
+      { phase: "containers" as const, services: ["ssh-agent"], message: "Remove containers." },
+      { phase: "routes" as const, services: ["ssh-agent"], message: "Withdraw routes." },
+      { phase: "generation" as const, services: [], message: "Regenerate configuration." },
+    ] as const;
+    const seed = recordGlobalReconciliation({
+      revision: 7,
+      contributions: ["ssh-agent"],
+      servicesRemoved: [],
+      pending,
+    });
+    await Effect.runPromise(seed.pipe(Effect.provide(actual.layer)));
+    await Effect.runPromise(seed.pipe(Effect.provide(configured.layer)));
 
     const result = await Effect.runPromise(
       globalStop({
@@ -50,6 +65,15 @@ test.each([false, true])("targets discovery with route failure=%s", async (route
       "removeRoutes",
       ...(routeFailure ? [] : ["post-global-stop"]),
     ]);
+    const actualReceipt = await Effect.runPromise(
+      readGlobalReconciliation().pipe(Effect.provide(actual.layer)),
+    );
+    const configuredReceipt = await Effect.runPromise(
+      readGlobalReconciliation().pipe(Effect.provide(configured.layer)),
+    );
+    // Stop proves only route cleanup: kept containers leave container removal pending.
+    expect(actualReceipt.pending).toEqual(routeFailure ? pending : [pending[0], pending[2]]);
+    expect(configuredReceipt.pending).toEqual(pending);
     expect(await readdir(actualData)).toContain(`.lando-global-${appMutationLockKey("global", actualRoot)}`);
     expect(await readdir(configuredData)).not.toContain(
       `.lando-global-${appMutationLockKey("global", join(configuredData, "global"))}`,
@@ -74,6 +98,19 @@ test.each([
     const actualRoot = AbsolutePath.make(join(actualData, "global"));
     const plan = globalPlanAt(actualRoot);
     const configured = await globalTeardownHarness(configuredData, { plan, routers });
+    const actual = await globalTeardownHarness(actualData);
+    const pending = [
+      { phase: "containers" as const, services: ["ssh-agent"], message: "Remove containers." },
+      { phase: "routes" as const, services: ["ssh-agent"], message: "Withdraw routes." },
+    ] as const;
+    await Effect.runPromise(
+      recordGlobalReconciliation({
+        revision: 7,
+        contributions: ["ssh-agent"],
+        servicesRemoved: [],
+        pending,
+      }).pipe(Effect.provide(actual.layer)),
+    );
 
     // When
     const result = await Effect.runPromise(
@@ -83,8 +120,8 @@ test.each([
       ),
     );
 
-    // Then: an installed router withdraws the discovered root's routes;
-    // with none installed, withdrawal is skipped with a warning.
+    // Then: an installed router withdraws the discovered root's routes and cleanup proof is recorded;
+    // with none installed, withdrawal is skipped with a warning and routes stay pending.
     expect(result.outcome).toBe("stopped");
     expect(configured.stoppedPlans).toEqual([plan]);
     expect(configured.destroyed).toEqual([]);
@@ -98,6 +135,8 @@ test.each([
       withdrawn ? "removeRoutes" : "message.warn",
       "post-global-stop",
     ]);
+    const receipt = await Effect.runPromise(readGlobalReconciliation().pipe(Effect.provide(actual.layer)));
+    expect(receipt.pending).toEqual(withdrawn ? [pending[0]] : pending);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -115,6 +154,20 @@ test("rebinds a router selected at bootstrap to the discovered root", async () =
     const actualRoot = AbsolutePath.make(join(actualData, "global"));
     const plan = globalPlanAt(actualRoot);
     const configured = await globalTeardownHarness(configuredData, { plan });
+    const actual = await globalTeardownHarness(actualData);
+    const pending = [
+      { phase: "containers" as const, services: ["ssh-agent"], message: "Remove containers." },
+      { phase: "routes" as const, services: ["ssh-agent"], message: "Withdraw routes." },
+      { phase: "generation" as const, services: [], message: "Regenerate configuration." },
+    ] as const;
+    await Effect.runPromise(
+      recordGlobalReconciliation({
+        revision: 7,
+        contributions: ["ssh-agent"],
+        servicesRemoved: [],
+        pending,
+      }).pipe(Effect.provide(actual.layer)),
+    );
 
     // When
     await Effect.runPromise(
@@ -124,10 +177,12 @@ test("rebinds a router selected at bootstrap to the discovered root", async () =
       ),
     );
 
-    // Then: the router that withdraws was built for the discovered root.
+    // Then: the router that withdraws was built for the discovered root, and only its routes are proven clean.
     expect(configured.routeRoots).toEqual([actualRoot]);
     expect(configured.builtRoots).toEqual([join(configuredData, "global"), actualRoot]);
     expect(configured.routeOwners).toEqual([routeOwnerFromPlan(plan)]);
+    const receipt = await Effect.runPromise(readGlobalReconciliation().pipe(Effect.provide(actual.layer)));
+    expect(receipt.pending).toEqual([pending[0], pending[2]]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

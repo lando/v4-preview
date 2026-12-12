@@ -19,7 +19,8 @@ import {
 } from "@lando/sdk/test";
 import { Effect, Result, Stream } from "effect";
 import { installAndLoadGlobalPlan } from "../../src/global-app/catalog.ts";
-import { globalRebuild, globalStart } from "../../src/operations/global-lifecycle.ts";
+import { globalRebuild } from "../../src/operations/global-rebuild.ts";
+import { globalStart } from "../../src/operations/global-start.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 test.each(["unrecorded", "recorded", "retained sharing"] as const)(

@@ -59,6 +59,7 @@ import type { AdmittedApp } from "./app-activation.ts";
 import { applyAndObserveServices } from "./apply-observe.ts";
 import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
 import { collectPlanConnections, observeService, startedServices } from "./connection-collector.ts";
+import { ensureGlobalServicesRunning, requiredGlobalServicesForPlan } from "./ensure-global-services.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent } from "./events.ts";
 import { hasExactFileSyncSessionCoverage } from "./file-sync.ts";
 import {
@@ -69,11 +70,8 @@ import {
 } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { resolveFileSyncMountPlan } from "./file-sync-plan.ts";
-import {
-  ensureGlobalServicesRunning,
-  requiredGlobalServicesForPlan,
-  withGlobalConsumerAdmission,
-} from "./global-ensure.ts";
+import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
+import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
 import { convergeRemovedServices } from "./start-convergence.ts";
@@ -418,7 +416,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
         app: target.app,
         events,
         observations,
-        verifyAdmission: Effect.void,
+        verifyAdmission: verifyGlobalConsumerAdmission,
       });
       if (pendingStart !== undefined) yield* pendingStart.advance("record-apply-intent");
       const observed = yield* applyAndObserveServices({
@@ -432,7 +430,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
           complete: true,
           ...(environment === undefined ? {} : { environment }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
-          beforeApply: admitted.prepareUpgrade,
+          beforeApply: verifyGlobalConsumerAdmission.pipe(Effect.andThen(admitted.prepareUpgrade)),
         }),
         ...(pendingStart === undefined ? {} : { afterApply: pendingStart.complete }),
         prepareGpgHome: input.prepareGpgHome,

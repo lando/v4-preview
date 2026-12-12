@@ -24,7 +24,7 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
-import { removeGlobalResources } from "../../src/operations/global-lifecycle.ts";
+import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import {
   EngineRecords,

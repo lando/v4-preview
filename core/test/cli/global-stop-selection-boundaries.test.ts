@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalStop } from "@lando/engine/operations/global-lifecycle";
+import { globalStop } from "@lando/engine/operations/global-stop";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import {

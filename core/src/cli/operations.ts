@@ -68,14 +68,20 @@ export {
   type GlobalInstallResult,
   GlobalInstallResultSchema,
   globalInstall,
+  installAndLoadGlobalPlan,
 } from "@lando/engine/global-app/catalog";
 export * from "@lando/engine/operations/app-config-lint";
 export * from "@lando/engine/operations/check";
 export * from "@lando/engine/operations/config";
 export * from "@lando/engine/operations/destroy";
 export * from "@lando/engine/operations/exec";
-export * from "@lando/engine/operations/global-lifecycle";
+export * from "@lando/engine/operations/global-destroy";
+export * from "@lando/engine/operations/global-list";
 export * from "@lando/engine/operations/global-policy";
+export * from "@lando/engine/operations/global-rebuild";
+export * from "@lando/engine/operations/global-restart";
+export * from "@lando/engine/operations/global-start";
+export * from "@lando/engine/operations/global-stop";
 export * from "@lando/engine/operations/info";
 export * from "@lando/engine/operations/logs";
 export * from "@lando/engine/operations/logs-build";

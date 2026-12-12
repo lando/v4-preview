@@ -1,4 +1,4 @@
-import type { GlobalRestartResult } from "@lando/engine/operations/global-lifecycle";
+import type { GlobalRestartResult } from "@lando/engine/operations/global-restart";
 import { lifecycleLine, serviceRowsText } from "../service-summary";
 
 export const renderGlobalRestartResult = (result: GlobalRestartResult): string =>

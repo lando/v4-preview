@@ -3,7 +3,7 @@ import {
   type LoadObservedGlobalPlanError,
   loadObservedGlobalPlan,
 } from "@lando/engine/global-app/catalog";
-import { selectGlobalServices } from "@lando/engine/operations/global-lifecycle";
+import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import { infoForPlan } from "@lando/engine/operations/info";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {

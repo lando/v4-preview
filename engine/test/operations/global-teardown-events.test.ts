@@ -28,7 +28,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Stream } from "effect";
-import { executeGlobalTeardown } from "../../src/operations/global-lifecycle.ts";
+import { executeGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test.each(["applied", "orphans", "owned", "absent"] as const)(

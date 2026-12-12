@@ -1,4 +1,4 @@
-import { GLOBAL_POLICY_VERSION, GlobalPolicy } from "@lando/engine/global-app/placement";
+import { GLOBAL_POLICY_VERSION, GlobalPolicy } from "@lando/engine/global-app/enablement";
 import { INCLUDE_LOCKFILE_VERSION, LockEntriesSchema } from "@lando/landofile/include-lockfile";
 import { Schema } from "effect";
 import {
@@ -9,6 +9,11 @@ import {
   RESOURCE_OWNERSHIP_VERSION,
   ResourceOwnershipInventory,
 } from "../../container-runtime/src/resource-ownership.ts";
+import {
+  GLOBAL_RECONCILIATION_VERSION,
+  GlobalReconciliationState,
+  pendingOperations,
+} from "../../engine/src/global-app/reconciliation.ts";
 import {
   HOST_CHANGE_RECEIPTS_VERSION,
   hostChangeReceiptTransitions,
@@ -239,6 +244,13 @@ export const INTERNAL_PERSISTED_STORES = [
     lifecycle: { fields: { phase: pendingStartTransitions } },
   },
   {
+    id: "global-reconciliation",
+    schema: GlobalReconciliationState,
+    version: GLOBAL_RECONCILIATION_VERSION,
+    source: { file: "engine/src/global-app/reconciliation.ts", schema: "GlobalReconciliationState" },
+    lifecycle: { obligations: pendingOperations },
+  },
+  {
     id: "mutagen-session-ledger",
     schema: SessionLedger,
     version: SESSION_LEDGER_VERSION,
@@ -285,7 +297,7 @@ export const INTERNAL_PERSISTED_STORES = [
     id: "global-policy",
     schema: GlobalPolicy,
     version: GLOBAL_POLICY_VERSION,
-    source: { file: "engine/src/global-app/placement.ts", schema: "GlobalPolicy" },
+    source: { file: "engine/src/global-app/enablement.ts", schema: "GlobalPolicy" },
     lifecycle: "none",
   },
   {

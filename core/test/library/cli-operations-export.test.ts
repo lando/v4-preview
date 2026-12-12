@@ -57,12 +57,12 @@ describe("@lando/core/cli/operations package export", () => {
   test("exposes engine global lifecycle operations alongside CLI renderers", async () => {
     const operations = await import("@lando/core/cli/operations");
     const modules = await Promise.all([
-      import("@lando/engine/operations/global-lifecycle"),
-      import("@lando/engine/operations/global-lifecycle"),
-      import("@lando/engine/operations/global-lifecycle"),
-      import("@lando/engine/operations/global-lifecycle"),
-      import("@lando/engine/operations/global-lifecycle"),
-      import("@lando/engine/operations/global-policy"),
+      import("@lando/engine/operations/global-start"),
+      import("@lando/engine/operations/global-stop"),
+      import("@lando/engine/operations/global-restart"),
+      import("@lando/engine/operations/global-rebuild"),
+      import("@lando/engine/operations/global-destroy"),
+      import("@lando/engine/operations/global-list"),
     ]);
     const [start, stop, restart, rebuild, destroy, list] = modules;
     expect(operations.globalStart).toBe(start.globalStart);

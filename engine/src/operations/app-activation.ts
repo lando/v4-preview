@@ -4,7 +4,6 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { requireSelectableRouter } from "../global-app/routing.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -27,6 +26,7 @@ import { type DataUpgrade, assessDataVersions, publishDataUpgradeNotices } from 
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
+import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";

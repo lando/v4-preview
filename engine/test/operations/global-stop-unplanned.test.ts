@@ -8,7 +8,7 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { stopGlobalResources } from "../../src/operations/global-lifecycle.ts";
+import { stopGlobalResources } from "../../src/operations/global-teardown-resources.ts";
 import { harness, id, plan, root } from "./global-stop-selection-fixture.ts";
 
 const legacy = {

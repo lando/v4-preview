@@ -3,7 +3,7 @@ import {
   type GlobalDestroyResult,
   GlobalDestroyResultSchema,
   globalDestroy,
-} from "@lando/engine/operations/global-lifecycle";
+} from "@lando/engine/operations/global-destroy";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { renderGlobalDestroyResult } from "../../../commands/meta/global-destroy";

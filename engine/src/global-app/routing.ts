@@ -1,6 +1,6 @@
 import { ownsAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
-import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
-import { GlobalAppError, ProxyApplyError, ProxySetupError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { type GlobalAppError, ProxyApplyError } from "@lando/sdk/errors";
 import { type AppPlanBase, type RoutePlan, type ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import {
   type ProviderError,
@@ -13,32 +13,9 @@ import { Context, Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
+import { withGlobalRoutePublication } from "./activation-scope.ts";
 
 export type GlobalRouterStartupPlan = Pick<AppPlanBase, "services" | "router" | "requires">;
-
-export type GlobalRoutePublication =
-  | { readonly kind: "withdrawn" }
-  | { readonly kind: "no-router" }
-  | { readonly kind: "replaced"; readonly routes: ReadonlyArray<RoutePlan> };
-
-/** Fail with the router selection reason before mutation when a routed plan has no selectable router. */
-export const requireSelectableRouter = Effect.fn("GlobalRouting.requireSelectableRouter")(function* (
-  plan: AppPlanBase,
-): Effect.fn.Return<void, ProxySetupError, RouterService> {
-  if (!routerEnabled(plan) || plan.routes.length === 0) return;
-  const unavailable = unavailableRouterReason(yield* RouterService);
-  if (unavailable === undefined) return;
-  return yield* Effect.fail(
-    new ProxySetupError({
-      message: unavailable.message,
-      proxyId: unavailable.proxyId,
-      remediation: unavailable.remediation,
-    }),
-  );
-});
-
-export const requireSelectableGlobalRouter = (plan: AppPlanBase, services: ReadonlySet<string>) =>
-  requireSelectableRouter({ ...plan, routes: plan.routes.filter((route) => services.has(route.service)) });
 
 export const appliedGlobalRouterStartupPlan = (
   plan: Pick<AppPlanBase, "router" | "requires">,
@@ -63,7 +40,8 @@ const GlobalRouterStartupPlanObserver = Context.Reference<
   ((plan: GlobalRouterStartupPlan) => Effect.Effect<void>) | undefined
 >("@lando/engine/GlobalRouterStartupPlanObserver", { defaultValue: () => undefined });
 
-export const recordGlobalRouterStartupPlan = Effect.fn("GlobalRouting.recordRouterStartupPlan")(function* (
+/** Record applied services before readiness or route publication can fail. */
+export const recordGlobalRouterStartupPlan = Effect.fn("GlobalApp.recordRouterStartupPlan")(function* (
   plan: GlobalRouterStartupPlan,
 ) {
   const observer = yield* GlobalRouterStartupPlanObserver;
@@ -75,20 +53,35 @@ export const withGlobalRouterStartupPlanObserver = <A, E, R>(
   observer: (plan: GlobalRouterStartupPlan) => Effect.Effect<void>,
 ): Effect.Effect<A, E, R> => body.pipe(Effect.provideService(GlobalRouterStartupPlanObserver, observer));
 
-export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalRouting.revalidateAppliedRouter")(
-  function* (plan: GlobalRouterStartupPlan | undefined) {
-    const router = yield* RouterService;
-    const backing = plan === undefined ? [] : routerBackingServices(plan, router.id);
-    if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name))) {
-      yield* router.revalidateStartup;
-    }
-  },
-);
+/** Revalidate only the router actually admitted and applied by this operation. */
+export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalApp.revalidateAppliedRouter")(function* (
+  plan: GlobalRouterStartupPlan | undefined,
+) {
+  const router = yield* RouterService;
+  const backing = plan === undefined ? [] : routerBackingServices(plan, router.id);
+  if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name)))
+    yield* router.revalidateStartup;
+});
 
+type GlobalRouteWithdrawal = { readonly kind: "withdrawn" } | { readonly kind: "no-router" };
+export type GlobalRoutePublication =
+  | GlobalRouteWithdrawal
+  | { readonly kind: "replaced"; readonly routes: ReadonlyArray<RoutePlan> };
+
+/** Restart settles its receipt before publication releases the claim to policy changes. */
+export const GlobalRoutePublicationRecorder = Context.Reference<
+  ((outcome: GlobalRoutePublication) => Effect.Effect<void, GlobalAppError>) | undefined
+>("@lando/engine/GlobalRoutePublicationRecorder", { defaultValue: () => undefined });
+
+/**
+ * Withdraw the global app's route definition without router setup. Only the unavailable router's own
+ * reason (no router installed, so nothing was published) is silent; an installed router's failure
+ * fails the command while the applied services stay up.
+ */
 export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function* (
   router: RouterServiceShape,
   plan: AppPlanBase,
-): Effect.fn.Return<{ readonly kind: "withdrawn" } | { readonly kind: "no-router" }, ProxyApplyError> {
+): Effect.fn.Return<GlobalRouteWithdrawal, ProxyApplyError> {
   const reason = unavailableRouterReason(router);
   return yield* router.removeRoutes(routeOwnerFromPlan(plan)).pipe(
     Effect.as({ kind: "withdrawn" } as const),
@@ -109,89 +102,49 @@ export const withdrawGlobalRoutes = Effect.fn("GlobalRoutes.withdraw")(function*
   );
 });
 
+/**
+ * Replace the global route file only after all selected groups succeed, retaining active owned siblings.
+ */
 export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
   router: RouterServiceShape,
   provider: Pick<RuntimeProviderShape, "list">,
   plan: AppPlanBase,
-  outcome: { readonly started: ReadonlySet<string>; readonly failed: ReadonlySet<string> },
+  outcome: {
+    readonly started: ReadonlySet<string>;
+    readonly failed: ReadonlySet<string>;
+  },
+  beforeRoutes?: Effect.Effect<void, GlobalAppError>,
 ): Effect.fn.Return<GlobalRoutePublication | undefined, ProxyApplyError | ProviderError | GlobalAppError> {
   if (outcome.failed.size > 0) return;
-  if (plan.routes.length === 0 || !routerEnabled(plan)) return yield* withdrawGlobalRoutes(router, plan);
-  const { started } = outcome;
-  const observed = plan.routes.some((route) => !started.has(route.service))
-    ? yield* provider.list({ app: plan.id })
-    : [];
-  const active = new Set(
-    observed
-      .filter((service) => ownsAppliedGlobalService(plan, service) && isActiveRunStatus(service.status))
-      .map((service) => service.service),
-  );
-  const routes = plan.routes.filter((route) => started.has(route.service) || active.has(route.service));
-  if (routes.length === 0) return yield* withdrawGlobalRoutes(router, plan);
-  yield* router.applyRoutes(routes, routeOwnerFromPlan(plan));
-  return { kind: "replaced", routes } as const;
-});
-
-/** Partition global services into connected dependency components so independent services isolate failures. */
-export const serviceGroups = (
-  services: ReadonlyArray<ServicePlan>,
-  bindings: ReadonlyArray<readonly [string, string]> = [],
-): ReadonlyArray<ReadonlyArray<ServicePlan>> => {
-  const byName = new Map(services.map((service) => [service.name, service]));
-  const bound = new Map<string, Set<string>>();
-  for (const [left, right] of bindings) {
-    if (left === right) continue;
-    const leftSet = bound.get(left) ?? new Set<string>();
-    leftSet.add(right);
-    bound.set(left, leftSet);
-    const rightSet = bound.get(right) ?? new Set<string>();
-    rightSet.add(left);
-    bound.set(right, rightSet);
-  }
-  const remaining = new Set(services.map((service) => service.name));
-  const groups: Array<ReadonlyArray<ServicePlan>> = [];
-  for (const service of services) {
-    if (!remaining.has(service.name)) continue;
-    const members = new Set([service.name]);
-    remaining.delete(service.name);
-    for (const name of members) {
-      for (const candidate of services) {
-        if (!remaining.has(candidate.name)) continue;
-        if (
-          candidate.dependsOn.some((dep) => dep.service === name) ||
-          byName.get(name)?.dependsOn.some((dep) => dep.service === candidate.name) ||
-          bound.get(String(name))?.has(String(candidate.name))
-        ) {
-          members.add(candidate.name);
-          remaining.delete(candidate.name);
-        }
+  const withdraw = withdrawGlobalRoutes(router, plan);
+  return yield* withGlobalRoutePublication(
+    Effect.gen(function* () {
+      if (plan.routes.length === 0 || !routerEnabled(plan)) {
+        yield* beforeRoutes ?? Effect.void;
+        // A route-free or router-disabled plan must not leave previously published hostnames live.
+        return yield* withdraw;
       }
-    }
-    groups.push(services.filter((candidate) => members.has(candidate.name)));
-  }
-  return groups;
-};
-
-export const globalServiceGroupError = <E>(
-  operation: "start" | "rebuild",
-  outcome: {
-    readonly services: ReadonlyArray<ServicePlan>;
-    readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
-  },
-): GlobalAppError | E | undefined => {
-  const firstFailure = outcome.failures[0];
-  if (firstFailure === undefined) return undefined;
-  if (outcome.services.length === 0) return firstFailure.error;
-  const failed = outcome.failures.flatMap((failure) => failure.names);
-  const running = outcome.services.map((service) => service.name);
-  return new GlobalAppError({
-    operation,
-    message: `Global ${failed.length === 1 ? "service" : "services"} ${failed.join(", ")} failed to ${operation}; ${running.join(", ")} ${running.length === 1 ? "is" : "are"} running.`,
-    remediation:
-      causeRemediation(firstFailure.error) ??
-      (operation === "start"
-        ? "Fix the error above, then run `lando global:start` to retry the global services. Run `lando doctor` if the failure persists."
-        : "Fix the error above, then run `lando global:rebuild`. Run `lando doctor` if the failure persists."),
-    cause: firstFailure.error,
-  });
-};
+      const { started } = outcome;
+      const observed = plan.routes.some((route) => !started.has(route.service))
+        ? yield* provider.list({ app: plan.id })
+        : [];
+      const active = new Set(
+        observed
+          .filter((service) => ownsAppliedGlobalService(plan, service) && isActiveRunStatus(service.status))
+          .map((service) => service.service),
+      );
+      const routes = plan.routes.filter((route) => started.has(route.service) || active.has(route.service));
+      yield* beforeRoutes ?? Effect.void;
+      if (routes.length === 0) {
+        // An empty selection removes the definition; it never publishes an empty route set.
+        return yield* withdraw;
+      }
+      yield* router.applyRoutes(routes, routeOwnerFromPlan(plan));
+      return { kind: "replaced", routes } as const;
+    }).pipe(
+      Effect.tap((outcome) =>
+        Effect.flatMap(GlobalRoutePublicationRecorder, (record) => record?.(outcome) ?? Effect.void),
+      ),
+    ),
+  );
+});

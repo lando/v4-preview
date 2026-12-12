@@ -1,11 +1,7 @@
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
-import {
-  globalServiceGroupError,
-  publishGlobalRoutes,
-  routerBackingServices,
-  serviceGroups,
-} from "../global-app/routing.ts";
+import { publishGlobalRoutes, routerBackingServices } from "../global-app/routing.ts";
+import { globalServiceGroupError, serviceGroups } from "../operations/global-service-groups.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
 import { reconcileRouterAppNetworks } from "./router-networks.ts";
 import type { GlobalGroups } from "./startup-completion.ts";
@@ -58,11 +54,16 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     yield* reconcileNetworks;
     return yield* Effect.fail(error);
   }
-  if (request.beforeRoutes !== undefined) yield* request.beforeRoutes;
-  yield* publishGlobalRoutes(request.router, provider, outcome.builtPlan, {
-    started: new Set(completed.services.map((service) => service.name)),
-    failed: new Set(),
-  });
+  yield* publishGlobalRoutes(
+    request.router,
+    provider,
+    outcome.builtPlan,
+    {
+      started: new Set(completed.services.map((service) => service.name)),
+      failed: new Set(),
+    },
+    request.beforeRoutes,
+  );
   yield* reconcileNetworks;
   return completed;
 });

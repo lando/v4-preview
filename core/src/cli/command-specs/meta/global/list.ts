@@ -2,7 +2,7 @@ import {
   type GlobalListResult,
   GlobalListResultSchema,
   globalList,
-} from "@lando/engine/operations/global-policy";
+} from "@lando/engine/operations/global-list";
 import { renderGlobalListResult } from "../../../commands/meta/global-list";
 import type { LandoCommandSpec } from "../../../spec/command-base";
 

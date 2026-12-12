@@ -13,12 +13,14 @@ import { Effect, Layer } from "effect";
 import {
   type GlobalRebuildError,
   type GlobalRebuildServices,
+  globalRebuild,
+} from "../../src/operations/global-rebuild.ts";
+import {
   type GlobalRestartError,
   type GlobalRestartServices,
-  globalRebuild,
   globalRestart,
-  globalStart,
-} from "../../src/operations/global-lifecycle.ts";
+} from "../../src/operations/global-restart.ts";
+import { globalStart } from "../../src/operations/global-start.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 

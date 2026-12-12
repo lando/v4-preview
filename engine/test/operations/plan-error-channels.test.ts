@@ -9,9 +9,6 @@ import type {
   DataTreeOwnershipCapabilityError,
   DebuggerHostUnavailableError,
   EventError,
-  FileIoError,
-  FileNotFoundError,
-  FilePermissionError,
   FileSyncSelectionError,
   GlobalAppError,
   GlobalDistConflictError,
@@ -38,6 +35,7 @@ import type {
   SecretStoreUnavailableError,
   ServiceNotReadyError,
   StateStoreError,
+  ToolingExecError,
   TunnelProviderUnavailableError,
 } from "@lando/sdk/errors";
 import type {
@@ -52,7 +50,7 @@ import type {
 import type { Effect } from "effect";
 import type { LoadGlobalPlanError, globalInstall } from "../../src/global-app/catalog.ts";
 import type { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
-import type { EnsureGlobalServicesError } from "../../src/operations/global-ensure.ts";
+import type { EnsureGlobalServicesError } from "../../src/operations/ensure-global-services.ts";
 import type { OrphanTeardownError } from "../../src/operations/orphan-teardown.ts";
 import type { RemoteSyncCommandError } from "../../src/operations/remote.ts";
 import type { ShareListCommandError } from "../../src/operations/share.ts";
@@ -143,7 +141,7 @@ type ExpectedEnsureGlobalServicesError =
   | CapabilityError
   | PublicationUnsupportedError
   | EventError
-  | FileIoError
+  | FileSystemError
   | GlobalAppError
   | GlobalDistConflictError
   | GlobalLandofilePathConflictError
@@ -160,7 +158,8 @@ type ExpectedEnsureGlobalServicesError =
   | ProviderUnavailableError
   | SecretNotFoundError
   | SecretStoreUnavailableError
-  | SecretReferenceInvalidError;
+  | SecretReferenceInvalidError
+  | ToolingExecError;
 
 type LegacyRemoteSyncCommandError =
   | import("@lando/sdk/errors").AppDataIdentityError
@@ -257,7 +256,7 @@ describe("Engine plan-carrying error channels", () => {
         | import("@lando/sdk/errors").CaError
         | DebuggerHostUnavailableError
         | ServiceNotReadyError
-        | Exclude<LoadGlobalPlanError, FileNotFoundError | FilePermissionError>
+        | LoadGlobalPlanError
         | BuildError
         | GlobalDistConflictError
         | GlobalLandofilePathConflictError
@@ -267,6 +266,7 @@ describe("Engine plan-carrying error channels", () => {
         | SecretNotFoundError
         | SecretStoreUnavailableError
         | SecretReferenceInvalidError
+        | ToolingExecError
         | Effect.Error<ReturnType<typeof globalInstall>>
         | AppResolveError
         | StateStoreError

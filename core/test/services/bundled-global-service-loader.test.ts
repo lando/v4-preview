@@ -2,15 +2,15 @@ import { describe, expect, test } from "bun:test";
 import "../../src/runtime/engine-composition.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  GlobalServiceModuleLoader,
-  PendingGlobalServiceContribution,
-} from "@lando/engine/global-app/catalog";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import {
   bundledFirstGlobalServiceLoader,
   makeBundledFirstGlobalServiceLoader,
 } from "@lando/engine/services/bundled-global-service-loader";
+import type {
+  GlobalServiceModuleLoader,
+  PendingGlobalServiceContribution,
+} from "@lando/engine/services/global-services";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";

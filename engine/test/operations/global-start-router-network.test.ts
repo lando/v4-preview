@@ -3,7 +3,7 @@ import { RouterService } from "@lando/sdk/services";
 import { TestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
 
-import { globalStart } from "../../src/operations/global-lifecycle.ts";
+import { globalStart } from "../../src/operations/global-start.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 test.each([
