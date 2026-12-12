@@ -24,6 +24,8 @@ func fakeContribComposer(args []string, env map[string]string) int {
 		}
 		if env["LANDO_TEST_COMPOSER_MODE"] != "missing-stage-json" {
 			writeFakeJSON(filepath.Join(stage, "composer.json"), map[string]any{
+				"minimum-stability": "stable",
+				"prefer-stable":     true,
 				"require": map[string]string{
 					"drupal/core-recommended": "^11.2", "drupal/core-composer-scaffold": "^11.2",
 					"drupal/core-project-message": "^11.2", "acme/root": "^1",

@@ -178,8 +178,9 @@ const contribDrushMixed12Constraint = "^13.8 || ^14@dev"
 // contribDrushConstraint maps a Drupal core constraint to a Drush range.
 // Drupal 10 and 11 keep site:install on ^12.5 || ^13.8. Any constraint that
 // can select Drupal 12 uses ^14@dev, unioned with ^13.8 when 10 or 11 is
-// also allowed, so Composer can still pick Drupal 12. Unparseable values
-// and majors outside 10-12 fall back to the 10/11 pin rather than *.
+// also allowed, so Composer can still pick Drupal 12. Unparseable OR clauses
+// are ignored. A constraint with no parseable 10, 11, or 12 major falls
+// back to the 10/11 pin rather than *.
 func contribDrushConstraint(core string) string {
 	majors, ok := contribCoreKnownMajors(core)
 	if !ok || (!majors[10] && !majors[11] && !majors[12]) {
@@ -203,13 +204,14 @@ func contribComposerHasDevStability(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var fields map[string]json.RawMessage
+	var fields struct {
+		MinimumStability string `json:"minimum-stability"`
+		PreferStable     bool   `json:"prefer-stable"`
+	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return false, fmt.Errorf("Could not read %s: %w", path, err)
 	}
-	_, hasMin := fields["minimum-stability"]
-	_, hasPrefer := fields["prefer-stable"]
-	return hasMin && hasPrefer, nil
+	return fields.MinimumStability == "dev" && fields.PreferStable, nil
 }
 
 func applyContribDrushStability(path, drush string) error {
@@ -228,21 +230,93 @@ func setContribComposerDevStability(path string) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("Could not read %s: %w", path, err)
 	}
+	output := data
+	min, hasMin := fields["minimum-stability"]
+	if hasMin {
+		var minVal string
+		if err := json.Unmarshal(min, &minVal); err != nil {
+			return fmt.Errorf("Could not read %s: %w", path, err)
+		}
+		if minVal == "stable" {
+			replaced, err := replaceJSONObjectFieldValue(output, "minimum-stability", `"dev"`)
+			if err != nil {
+				return fmt.Errorf("Could not update %s: %w", path, err)
+			}
+			output = replaced
+		}
+	}
 	var add [][2]string
-	if _, ok := fields["minimum-stability"]; !ok {
+	if !hasMin {
 		add = append(add, [2]string{"minimum-stability", `"dev"`})
 	}
 	if _, ok := fields["prefer-stable"]; !ok {
 		add = append(add, [2]string{"prefer-stable", "true"})
 	}
-	if len(add) == 0 {
+	if len(add) > 0 {
+		inserted, err := insertJSONObjectFields(output, add)
+		if err != nil {
+			return fmt.Errorf("Could not update %s: %w", path, err)
+		}
+		output = inserted
+	}
+	if bytes.Equal(output, data) {
 		return nil
 	}
-	output, err := insertJSONObjectFields(data, add)
-	if err != nil {
-		return fmt.Errorf("Could not update %s: %w", path, err)
-	}
 	return replaceFileAtomically(path, output)
+}
+
+// replaceJSONObjectFieldValue copies data and replaces one top-level field's
+// value, keeping authored key order and original bytes of every other field.
+func replaceJSONObjectFieldValue(data []byte, key, valueJSON string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, errors.New("composer.json is not an object")
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, ok := keyTok.(string)
+		if !ok {
+			return nil, errors.New("composer.json is not an object")
+		}
+		if name != key {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		i := int(dec.InputOffset())
+		for i < len(data) && data[i] != ':' {
+			i++
+		}
+		if i >= len(data) {
+			return nil, errors.New("composer.json is not an object")
+		}
+		i++
+		for i < len(data) && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r') {
+			i++
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return nil, err
+		}
+		end := int(dec.InputOffset())
+		var out bytes.Buffer
+		out.Grow(len(data) - (end - i) + len(valueJSON))
+		out.Write(data[:i])
+		out.WriteString(valueJSON)
+		out.Write(data[end:])
+		return out.Bytes(), nil
+	}
+	return nil, fmt.Errorf("missing %s", key)
 }
 
 // insertJSONObjectFields copies data and inserts missing top-level fields
@@ -325,16 +399,21 @@ func contribCoreKnownMajors(constraint string) (map[int]bool, bool) {
 	if len(clauses) == 0 {
 		return nil, false
 	}
+	parsed := false
 	for _, clause := range clauses {
 		low, high, ok := contribClauseMajorBounds(clause)
 		if !ok {
-			return nil, false
+			continue
 		}
+		parsed = true
 		for major := 10; major <= 12; major++ {
 			if low <= major && high > major {
 				majors[major] = true
 			}
 		}
+	}
+	if !parsed {
+		return nil, false
 	}
 	return majors, true
 }
@@ -392,12 +471,15 @@ func contribConstraintSeparator(r rune) bool {
 }
 
 var contribHyphenRange = regexp.MustCompile(`(?i)^v?(\d+)(?:\.\d+)*\s*-\s*v?(\d+)(?:\.\d+)*$`)
-var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)(?:\.\d+)*(?:\.[*x])?$`)
+var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)(?:\.\d+)*(?:\.[*x])?(?:-dev)?$`)
 
 func contribTokenMajorRange(token string) (low, high int, ok bool) {
 	token = strings.TrimSpace(token)
 	if token == "*" {
 		return 0, 1000, true
+	}
+	if strings.EqualFold(token, "dev-main") {
+		return 12, 13, true
 	}
 	m := contribConstraintToken.FindStringSubmatch(token)
 	if m == nil {

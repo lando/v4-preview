@@ -195,6 +195,14 @@ func TestContribDrushConstraint(t *testing.T) {
 		{"^9", drupalDrushConstraint},
 		{"^13", drupalDrushConstraint},
 		{"8.x-1.0", drupalDrushConstraint},
+		{"12.x-dev", contribDrushDrupal12Constraint},
+		{"11.x-dev", drupalDrushConstraint},
+		{"12.0.x-dev", contribDrushDrupal12Constraint},
+		{"dev-main", contribDrushDrupal12Constraint},
+		{"^12 || !=11", contribDrushDrupal12Constraint},
+		{"^11 || dev-main", contribDrushMixed12Constraint},
+		{"^11 || !=12", drupalDrushConstraint},
+		{"!=11", drupalDrushConstraint},
 	} {
 		t.Run(tc.core, func(t *testing.T) {
 			if got := contribDrushConstraint(tc.core); got != tc.want {
@@ -335,16 +343,14 @@ func TestDrupalContribSyncConvergesAfterResumingWithNewInputs(t *testing.T) {
 func assertContribDrushStability(t *testing.T, f *scaffoldFixture, wantDev bool) {
 	t.Helper()
 	manifest := readFakeJSON(filepath.Join(f.appRoot, "composer.json"))
-	_, hasMin := manifest["minimum-stability"]
-	_, hasPrefer := manifest["prefer-stable"]
 	if wantDev {
 		if manifest["minimum-stability"] != "dev" || manifest["prefer-stable"] != true {
 			t.Fatalf("Drupal 12 site missing stability flags: %v", manifest)
 		}
 		return
 	}
-	if hasMin || hasPrefer {
-		t.Fatalf("Drupal 10/11 site should not set stability flags: %v", manifest)
+	if manifest["minimum-stability"] == "dev" {
+		t.Fatalf("Drupal 10/11 site should not set minimum-stability to dev: %v", manifest)
 	}
 }
 
@@ -481,5 +487,39 @@ func TestSetContribComposerDevStabilityIsSurgical(t *testing.T) {
 	}
 	if string(kept) != authored {
 		t.Fatalf("overwrote authored stability keys:\n%s", kept)
+	}
+
+	template := `{
+  "name": "drupal/recommended-project",
+  "description": "a <b> & c > d",
+  "minimum-stability": "stable",
+  "prefer-stable": true,
+  "require": {
+    "drupal/core": "^12"
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := setContribComposerDevStability(path); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = string(rewritten)
+	if strings.Contains(text, `"minimum-stability": "stable"`) || !strings.Contains(text, `"minimum-stability": "dev"`) {
+		t.Fatalf("did not rewrite template stable to dev: %s", text)
+	}
+	if !strings.Contains(text, `"prefer-stable": true`) {
+		t.Fatalf("lost prefer-stable: %s", text)
+	}
+	if strings.Contains(text, `\u003c`) || !strings.Contains(text, `"description": "a <b> & c > d"`) {
+		t.Fatalf("HTML-escaped rewritten composer.json: %s", text)
+	}
+	if !strings.HasPrefix(text, "{\n  \"name\": \"drupal/recommended-project\",") {
+		t.Fatalf("did not keep template key order: %s", text)
 	}
 }
