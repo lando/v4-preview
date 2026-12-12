@@ -74,6 +74,14 @@ const collectRun = async (repo: string, runId: number): Promise<CollectedRun> =>
   };
 };
 
+/** Reports read from disk describe the checked-out commit, or the current Actions run. */
+const localRun = (asOfMs: number): CollectedRun => ({
+  workflow: "local",
+  id: Number(process.env.GITHUB_RUN_ID ?? 0),
+  createdAtMs: asOfMs,
+  headSha: process.env.GITHUB_SHA ?? "HEAD",
+});
+
 const collectDailyRuns = async (repo: string, asOfMs: number, windowDays: number) => {
   const runs: CollectedRun[] = [];
   const notes: string[] = [];
@@ -117,49 +125,58 @@ export const buildCiSkipReport = async (
 ): Promise<CiSkipReport> => {
   const owners = owningSelections(await collectTestInventory(), TEST_SELECTIONS);
   const { runs, notes, complete } =
-    "runId" in scope
-      ? { runs: [await collectRun(repo, scope.runId)], notes: [], complete: true }
-      : await collectDailyRuns(repo, asOfMs, scope.windowDays);
+    "windowDays" in scope
+      ? await collectDailyRuns(repo, asOfMs, scope.windowDays)
+      : {
+          runs: ["runId" in scope ? await collectRun(repo, scope.runId) : localRun(asOfMs)],
+          notes: [],
+          complete: true,
+        };
 
   const ledger = emptySkipLedger();
   const unread: number[] = [];
   let reports = 0;
-  await mapBounded(runs, DOWNLOAD_CONCURRENCY, async (run) => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-skip-report-"));
-    try {
-      await gh(
-        [
-          "run",
-          "download",
-          String(run.id),
-          "--repo",
-          repo,
-          "--pattern",
-          `${TEST_RESULTS_ARTIFACT_PREFIX}*`,
-          "--dir",
-          dir,
-        ],
-        { timeoutMs: 300_000 },
-      );
-      for (const path of await readdir(dir, { recursive: true })) {
-        const owner = resultsOwner(basename(path));
-        if (owner === undefined) continue;
-        recordReport(ledger, run, owner, parseJUnitReport(await Bun.file(join(dir, path)).text()));
-        reports++;
-      }
-    } catch (error) {
-      if (!(error instanceof GitHubCliError)) throw error;
-      console.error(`Skipping run ${run.id}: ${error.message}`);
-      unread.push(run.id);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+  const readReports = async (dir: string, run: CollectedRun): Promise<void> => {
+    for (const path of await readdir(dir, { recursive: true })) {
+      const owner = resultsOwner(basename(path));
+      if (owner === undefined) continue;
+      recordReport(ledger, run, owner, parseJUnitReport(await Bun.file(join(dir, path)).text()));
+      reports++;
     }
-  });
+  };
+  if ("resultsDir" in scope) await readReports(scope.resultsDir, runs[0] as CollectedRun);
+  else
+    await mapBounded(runs, DOWNLOAD_CONCURRENCY, async (run) => {
+      const dir = await mkdtemp(join(tmpdir(), "lando-skip-report-"));
+      try {
+        await gh(
+          [
+            "run",
+            "download",
+            String(run.id),
+            "--repo",
+            repo,
+            "--pattern",
+            `${TEST_RESULTS_ARTIFACT_PREFIX}*`,
+            "--dir",
+            dir,
+          ],
+          { timeoutMs: 300_000 },
+        );
+        await readReports(dir, run);
+      } catch (error) {
+        if (!(error instanceof GitHubCliError)) throw error;
+        console.error(`Skipping run ${run.id}: ${error.message}`);
+        unread.push(run.id);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
   if (reports === 0)
     throw new CiTimingReportError(
-      "runId" in scope
-        ? `Run ${scope.runId} has no test results.`
-        : "No test results on main in the window; report not published.",
+      "windowDays" in scope
+        ? "No test results on main in the window; report not published."
+        : `${"runId" in scope ? `Run ${scope.runId}` : scope.resultsDir} has no test results.`,
     );
   if (unread.length > 0)
     notes.push(

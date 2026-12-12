@@ -211,6 +211,14 @@ To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a
 LANDO_TEST_RESULTS_DIR=$PWD/.local/test-results bun run test:selection library
 ```
 
+On a pull request, the advisory `untested-changes` job reads every report in the run and adds a warning on each test your change added or edited that no job ran. A typical cause is a `test.skipIf` whose prerequisite no job provides. The job never blocks the merge. To run the same check before you push, point it at local reports:
+
+```bash
+GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --results .local/test-results --changed-since origin/main
+```
+
+It compares the working tree with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
+
 `.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that runs a selection; `check:test-ownership` reports `RESULTS_NOT_UPLOADED` until you do:
 
 ```yaml
@@ -421,7 +429,7 @@ To preview the report without touching the issue:
 GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --print
 ```
 
-The report goes to stdout and a one-line count to stderr. Add `--window-days <n>` to read a different number of days, `--run <run id>` to read one run, or `--json <path>` to also write the report as JSON.
+The report goes to stdout and a one-line count to stderr. Add `--window-days <n>` to read a different number of days, `--run <run id>` to read one run, `--results <dir>` to read reports on disk, `--changed-since <rev>` to keep only tests on lines changed since that revision, or `--json <path>` to also write the report as JSON.
 
 ## Tell a skipped gate from a failed one
 
