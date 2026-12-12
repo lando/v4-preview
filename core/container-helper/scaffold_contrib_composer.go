@@ -211,7 +211,7 @@ func contribComposerHasDevStability(path string) (bool, error) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return false, fmt.Errorf("Could not read %s: %w", path, err)
 	}
-	return fields.MinimumStability == "dev" && fields.PreferStable, nil
+	return strings.EqualFold(fields.MinimumStability, "dev"), nil
 }
 
 func applyContribDrushStability(path, drush string) error {
@@ -237,7 +237,7 @@ func setContribComposerDevStability(path string) error {
 		if err := json.Unmarshal(min, &minVal); err != nil {
 			return fmt.Errorf("Could not read %s: %w", path, err)
 		}
-		if minVal == "stable" {
+		if !strings.EqualFold(minVal, "dev") {
 			replaced, err := replaceJSONObjectFieldValue(output, "minimum-stability", `"dev"`)
 			if err != nil {
 				return fmt.Errorf("Could not update %s: %w", path, err)
@@ -448,6 +448,9 @@ func contribClauseMajorBounds(clause string) (low, high int, ok bool) {
 	low, high = 0, 1000
 	found := false
 	for _, token := range strings.FieldsFunc(clause, contribConstraintSeparator) {
+		if strings.HasPrefix(token, "!=") {
+			continue
+		}
 		tokenLow, tokenHigh, tokenOK := contribTokenMajorRange(token)
 		if !tokenOK {
 			return 0, 0, false
@@ -471,7 +474,7 @@ func contribConstraintSeparator(r rune) bool {
 }
 
 var contribHyphenRange = regexp.MustCompile(`(?i)^v?(\d+)(?:\.\d+)*\s*-\s*v?(\d+)(?:\.\d+)*$`)
-var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)(?:\.\d+)*(?:\.[*x])?(?:-dev)?$`)
+var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)(?:\.\d+)*(?:\.[*x])?(?:-(?:dev|alpha|beta|rc)[0-9.]*)?$`)
 
 func contribTokenMajorRange(token string) (low, high int, ok bool) {
 	token = strings.TrimSpace(token)
@@ -479,6 +482,7 @@ func contribTokenMajorRange(token string) (low, high int, ok bool) {
 		return 0, 1000, true
 	}
 	if strings.EqualFold(token, "dev-main") {
+		// core-recommended's main branch is 12.x today; revisit when it is 13.
 		return 12, 13, true
 	}
 	m := contribConstraintToken.FindStringSubmatch(token)

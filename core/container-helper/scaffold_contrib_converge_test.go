@@ -203,6 +203,11 @@ func TestContribDrushConstraint(t *testing.T) {
 		{"^11 || dev-main", contribDrushMixed12Constraint},
 		{"^11 || !=12", drupalDrushConstraint},
 		{"!=11", drupalDrushConstraint},
+		{"^12 !=12.0.1", contribDrushDrupal12Constraint},
+		{">=11 !=11.2", contribDrushMixed12Constraint},
+		{"^12.0-beta1", contribDrushDrupal12Constraint},
+		{"12.0.0-rc1", contribDrushDrupal12Constraint},
+		{">=12.0.0-alpha1", contribDrushDrupal12Constraint},
 	} {
 		t.Run(tc.core, func(t *testing.T) {
 			if got := contribDrushConstraint(tc.core); got != tc.want {
@@ -485,8 +490,15 @@ func TestSetContribComposerDevStabilityIsSurgical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(kept) != authored {
-		t.Fatalf("overwrote authored stability keys:\n%s", kept)
+	raised := string(kept)
+	if !strings.Contains(raised, `"minimum-stability": "dev"`) || strings.Contains(raised, `"minimum-stability": "alpha"`) {
+		t.Fatalf("did not raise authored alpha to dev: %s", raised)
+	}
+	if !strings.Contains(raised, `"prefer-stable": false`) {
+		t.Fatalf("overwrote authored prefer-stable false: %s", raised)
+	}
+	if !strings.Contains(raised, `"description": "keep me"`) {
+		t.Fatalf("lost authored description: %s", raised)
 	}
 
 	template := `{
@@ -522,4 +534,18 @@ func TestSetContribComposerDevStabilityIsSurgical(t *testing.T) {
 	if !strings.HasPrefix(text, "{\n  \"name\": \"drupal/recommended-project\",") {
 		t.Fatalf("did not keep template key order: %s", text)
 	}
+}
+
+func TestDrupalContribSyncPreferStableFalseDoesNotRetriggerUpdate(t *testing.T) {
+	f := newContribFixture(t)
+	contribTestMount(t, f, "module", "example", "type: module\n")
+	runContribSync(t, f, "^12")
+	assertContribDrushStability(t, f, true)
+	site := filepath.Join(f.appRoot, "composer.json")
+	manifest := readFakeJSON(site)
+	manifest["prefer-stable"] = false
+	writeFakeJSON(site, manifest)
+	clearContribCalls(t, f)
+	runContribSync(t, f, "^12")
+	assertContribCalls(t, f)
 }
