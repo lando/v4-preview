@@ -1091,7 +1091,13 @@ Do not run this purge scenario on a workstation or shared runtime. Isolated Land
 
 ## Platform acceptance
 
-Compile smoke is not acceptance. Each of the three live workflows covers all six compile targets: `platform-readiness` runs `lando setup` and `lando doctor`, `drupal-journey` exercises Drupal, and `rails-journey` exercises Rails. Darwin and Windows cells are self-hosted `lando-virt` jobs. A missing runner is an error, not a skip. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
+Compile smoke is not acceptance. Each of these workflows covers all six compile targets:
+
+- Live `lando setup` and `lando doctor` run in `platform-readiness`.
+- The Drupal canonical journey runs in `drupal-journey`.
+- The Rails canonical journey runs in `rails-journey`.
+
+Darwin and Windows cells use self-hosted `lando-virt` jobs, where a missing runner is an error, not a skip. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 
