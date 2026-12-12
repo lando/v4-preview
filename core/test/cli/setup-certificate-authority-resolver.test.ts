@@ -15,8 +15,8 @@ import {
 } from "@lando/sdk/services";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { type Context, Effect } from "effect";
-import { planCaHostChanges, runCaSetupStep } from "../../src/cli/command-specs/meta/setup-ca-step.ts";
-import type { SetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
+import { planCaHostChanges, runCaSetupStep } from "../../src/cli/commands/setup/setup-ca-step.ts";
+import type { SetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 import type { SetupReadinessStep } from "../../src/cli/commands/setup-readiness.ts";
 import { makeTestEventService } from "../../src/testing/test-runtime-events.ts";
 

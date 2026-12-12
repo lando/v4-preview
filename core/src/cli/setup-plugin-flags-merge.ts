@@ -15,16 +15,16 @@ import { type BooleanFlag, Flags, type OptionFlag } from "./spec/metadata";
 
 export { SetupFlagCollisionError };
 
-type OclifSetupFlag = BooleanFlag<boolean | undefined> | OptionFlag<string | undefined>;
+type SetupFlag = BooleanFlag<boolean | undefined> | OptionFlag<string | undefined>;
 
 export interface MergedSetupFlags {
   /** Contributed flags keyed by flag name, ready to spread into command flags. */
-  readonly flags: Record<string, OclifSetupFlag>;
+  readonly flags: Record<string, SetupFlag>;
   /** Flag name → contributing plugin package. */
   readonly ownership: ReadonlyMap<string, string>;
 }
 
-const pluginSetupFlagToOclif = (flag: PluginSetupFlagContribution): OclifSetupFlag => {
+const pluginSetupFlagToCli = (flag: PluginSetupFlagContribution): SetupFlag => {
   if (flag.type === "boolean") {
     return Flags.boolean({
       ...(flag.description === undefined ? {} : { description: flag.description }),
@@ -53,10 +53,10 @@ export const mergeSetupPluginFlags = (
   );
   if (collision !== undefined) throw collision;
 
-  const flags: Record<string, OclifSetupFlag> = {};
+  const flags: Record<string, SetupFlag> = {};
   const ownership = new Map<string, string>();
   for (const { plugin, flag } of contributions) {
-    flags[flag.name] = pluginSetupFlagToOclif(flag);
+    flags[flag.name] = pluginSetupFlagToCli(flag);
     ownership.set(flag.name, plugin);
   }
 

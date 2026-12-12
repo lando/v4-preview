@@ -408,7 +408,7 @@ For a narrowing or an unproven change, bump the version and implement the migrat
 
 `core/test/build/persisted-store-registration.test.ts` keeps that registry complete. It finds every durable bucket spec in shipped source, meaning an object literal with `key`, `schema`, and `version` whose `root` is not `"userCache"`, and fails with `file:line` until the spec is registered through its entry's `source` or listed with a reason in `UNREGISTERED_DURABLE_BUCKETS`. An entry that no longer matches a spec fails too. Each registered store declares `lifecycle` as a `defineTransitions` table, an obligation table, `"observed"`, `"none"`, or a map from enum field paths to those declarations. The test fails when a `status`, `phase`, or `state` enum sits in a `"none"` store or outside the field map, and when a table never names a value the schema can store.
 
-That fixture is the job's only porcelain path; modifying, deleting, or regenerating it as untracked fails the gate. The SDK schema and command-result schema trees, including both indexes, are ignored derived outputs validated by regeneration and semantic comparison rather than by git status. The job regenerates the command reference (`bun run codegen:command-registry-manifest` then `bun run codegen:command-reference`) and verifies `docs/reference/commands.mdx` with `git diff --exit-code`. It then regenerates the Compose key matrix (`bun run codegen:compose-key-matrix`) and applies the same check to `docs/reference/compose-key-matrix.mdx`. Other focused codegen checks run `bun run codegen:bundled-plugins`, `bun run codegen:bundled-recipes`, and `bun run codegen:mutagen-versions`.
+That fixture is the job's only porcelain path; modifying, deleting, or regenerating it as untracked fails the gate. The SDK schema and command-result schema trees, including both indexes, are ignored derived outputs validated by regeneration and semantic comparison rather than by git status. The job regenerates the command reference (`bun run codegen:command-reference`) and verifies `docs/reference/commands.mdx` with `git diff --exit-code`. It then regenerates the Compose key matrix (`bun run codegen:compose-key-matrix`) and applies the same check to `docs/reference/compose-key-matrix.mdx`. Other focused codegen checks run `bun run codegen:bundled-plugins`, `bun run codegen:bundled-recipes`, and `bun run codegen:mutagen-versions`.
 
 ## Update the paired Tomcat catalog
 
@@ -675,7 +675,6 @@ bun run --filter='@lando/container-runtime' build
 bun run --filter='@lando/state-store' build
 bun run --filter='@lando/landofile' build
 bun run --filter='@lando/core' typecheck
-bun run --filter='@lando/core' build:manifest
 ```
 
 Packaging plan: `@lando/sdk`, `@lando/container-runtime`, `@lando/state-store`, `@lando/landofile`, `@lando/core`, and each bundled plugin package are published to the npm `dev` tag at the same `4.0.0-dev.N` version. The manual orchestrator rewrites temporary checkout `workspace:*` dependency ranges to that exact dev version before the dry-run and real publish.
@@ -973,7 +972,7 @@ On scheduled nightly runs on `main`, `report-failure` waits for every other job 
 
 ## Nightly source-store acceptance
 
-The nightly workflow runs compiled source-store acceptance on `linux-x64`, `darwin-arm64`, and `windows-x64`. Each `source-store-acceptance-<platform>` job downloads the current run's container helper, rebuilds the command registry manifest, compiles that platform's CLI the same way `build-<platform>` does in `ci`, points `LANDO_TEST_COMPILED_CLI` at the binary (including the Windows `.exe`), and runs `core/test/build/source-store-acceptance.integration.test.ts`. Every job checks `git --version`; the Windows job also requires `git-http-backend` under `git --exec-path` because the suite serves bare repos through Git's CGI backend. The ownership inventory assigns this suite to the nightly source-store jobs, so PR unit shards exclude it.
+The nightly workflow runs compiled source-store acceptance on `linux-x64`, `darwin-arm64`, and `windows-x64`. Each `source-store-acceptance-<platform>` job downloads the current run's container helper, compiles that platform's CLI the same way `build-<platform>` does in `ci`, points `LANDO_TEST_COMPILED_CLI` at the binary (including the Windows `.exe`), and runs `core/test/build/source-store-acceptance.integration.test.ts`. Every job checks `git --version`; the Windows job also requires `git-http-backend` under `git --exec-path` because the suite serves bare repos through Git's CGI backend. The ownership inventory assigns this suite to the nightly source-store jobs, so PR unit shards exclude it.
 
 ## Provider matrix
 

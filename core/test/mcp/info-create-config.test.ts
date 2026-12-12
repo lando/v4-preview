@@ -20,8 +20,8 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
-import { builtInCommandCatalog } from "../../src/cli/built-in-command-registry.ts";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
 import { emptyConfigServiceLayer } from "../cli/agent-env-test-config.ts";
 
@@ -85,9 +85,9 @@ const infoLayer = Layer.mergeAll(
 
 const deps: McpDispatchDeps = {
   registry: new Map(
-    mcpRegistryFromBuiltIns(
-      Object.values(builtInCommandCatalog).filter(({ spec }) => spec.id === "app:info"),
-    ).commandEntries.map((entry) => [entry.spec.id, entry] as const),
+    mcpRegistryFromBuiltIns(loadedBuiltIns.filter(({ spec }) => spec.id === "app:info")).commandEntries.map(
+      (entry) => [entry.spec.id, entry] as const,
+    ),
   ),
   effective: new Set(["app:info"]),
   allowlistSource: "defaults",

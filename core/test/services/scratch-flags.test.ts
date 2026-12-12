@@ -38,7 +38,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Stream } from "effect";
-import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
+import { appsScratchStartSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 

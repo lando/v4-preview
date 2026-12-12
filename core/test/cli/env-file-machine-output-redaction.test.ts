@@ -7,8 +7,8 @@ import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Effect, Layer, Schema } from "effect";
 
-import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app/config/index.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
+import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { appConfigRedactionTokens } from "../../src/cli/commands/app-config.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";

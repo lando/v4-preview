@@ -4,10 +4,10 @@ import { MessageWarnEvent } from "@lando/sdk/events";
 import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { EventService, StreamFrameSink } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
+import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { preCommandOutputMode } from "../../src/cli/failure-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { connections } from "./connection-fixtures";
 
 const infoResult = {
@@ -350,14 +350,14 @@ describe("documentOutput keeps a command's own document on success only", () => 
 
 describe("the two document exceptions are declared and justified", () => {
   test("exactly app:config and app:config:translate opt out, each with a reason", () => {
-    const declared = builtInCommandEntries
-      .filter((entry) => entry.spec.documentOutput !== undefined)
-      .map((entry) => entry.spec.id)
+    const declared = loadedBuiltIns
+      .filter(({ spec }) => spec.documentOutput !== undefined)
+      .map(({ spec }) => spec.id)
       .toSorted();
 
     expect(declared).toEqual(["app:config", "app:config:translate"]);
-    for (const entry of builtInCommandEntries) {
-      const declaration = entry.spec.documentOutput;
+    for (const { spec } of loadedBuiltIns) {
+      const declaration = spec.documentOutput;
       if (declaration === undefined) continue;
       expect(declaration.format).toBe("yaml");
       expect(declaration.reason.length).toBeGreaterThan(40);

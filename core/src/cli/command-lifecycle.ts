@@ -14,7 +14,7 @@ import type { CommandCompletion } from "@lando/sdk/schema";
 import { EventService, type LandoEvent, Logger, OnlineAcquisition } from "@lando/sdk/services";
 import { Cause, Clock, Context, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
-import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
+import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
 import { summarizeInvocationArgv, summarizeInvocationRecord } from "./invocation-summary";
 
 export interface CliInvocationSnapshot {
@@ -206,16 +206,12 @@ export const runCommandLifecycle: <A, E, R>(
     }
     return outcome;
   },
-  (body, _command, options) => {
-    const catalog: Readonly<
-      Record<string, { readonly spec: { readonly id: string; readonly onlineAcquisition?: true } }>
-    > = COMMAND_REGISTRY_MANIFEST.commands;
-    return body.pipe(
+  (body, _command, options) =>
+    body.pipe(
       Effect.provideService(
         OnlineAcquisition,
-        catalog[options.invocation.commandId]?.spec.onlineAcquisition === true,
+        BUILT_IN_COMMAND_META_BY_ID[options.invocation.commandId]?.onlineAcquisition === true,
       ),
-    );
-  },
+    ),
   withCommandEventService,
 );

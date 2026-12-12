@@ -627,14 +627,13 @@ test("a post-answer budget replaces a startup sleep that was set later", async (
   await Effect.runPromise(
     Effect.gen(function* () {
       const tick = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
-      const gate = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const dispatchWrite = yield* Deferred.make<void>();
       const wrote = yield* Deferred.make<void>();
-      const pending = Stream.unwrap(Deferred.succeed(wrote, undefined).pipe(Effect.as(Stream.never)));
-      const exec = mssqlExec({ databaseExists: false, writeResponse: pending });
+      const exec = mssqlExec({ databaseExists: false, writeResponse: Stream.never });
       let answering = false;
       let refusals = 0;
       let calls = 0;
-      let atWrite = false;
       const attempt = yield* Effect.forkChild(
         gated({
           execStream: (target, options) => {
@@ -645,11 +644,13 @@ test("a post-answer budget replaces a startup sleep that was set later", async (
             // The proof and the catalog read answer at once; everything after them is the write
             // path, which the test starts late enough that the client's own call bound outlives
             // the credential budget.
-            if (calls++ < 2) return exec(target, options);
-            atWrite = true;
+            const call = calls++;
+            if (call === 0)
+              return Stream.unwrap(Deferred.await(answer).pipe(Effect.as(exec(target, options))));
+            if (call === 1) return exec(target, options);
             return Stream.unwrap(
               Deferred.succeed(wrote, undefined).pipe(
-                Effect.andThen(Deferred.await(gate)),
+                Effect.andThen(Deferred.await(dispatchWrite)),
                 Effect.as(exec(target, options)),
               ),
             );
@@ -671,17 +672,19 @@ test("a post-answer budget replaces a startup sleep that was set later", async (
       expect(refusals).toBeGreaterThanOrEqual(140);
       expect(yield* Clock.currentTimeMillis).toBeGreaterThan(32_000);
       expect(attempt.pollUnsafe()).toBeUndefined();
-      // One real answer, then a write that starts 20 seconds later and never finishes.
+      // Hold the first answer until the clock stops, then keep it fixed until the write is ready.
+      // Watching the write and sampling the clock afterwards can measure from a later instant.
       answering = true;
-      for (let step = 0; step < 40 && !atWrite; step++) {
+      for (let step = 0; step < 40 && calls === 0; step++) {
         yield* tick;
         yield* TestClock.adjust("250 millis");
       }
-      if (!atWrite) throw new TypeError("The answer never reached the write");
+      if (calls === 0) throw new TypeError("The startup probe never reached the first answer");
       const answeredAt = yield* Clock.currentTimeMillis;
-      yield* advanceTo(answeredAt + 20_000);
-      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.succeed(answer, undefined);
       yield* Deferred.await(wrote);
+      yield* advanceTo(answeredAt + 20_000);
+      yield* Deferred.succeed(dispatchWrite, undefined);
       // The family budget starts at the answer, so 31 seconds later the attempt is still pending
       // even though `expiry` had been sleeping until the far away startup ceiling.
       yield* advanceTo(answeredAt + 31_000);

@@ -68,31 +68,14 @@ const providerLayers = [
 
 const tunnelLayer = Layer.succeed(TunnelService, TunnelService.of(TestTunnelService.service));
 
-const isCommandSpec = (
-  value: unknown,
-): value is {
-  readonly id: string;
-  readonly bootstrap: string;
-  readonly flags?: Record<string, unknown>;
-  readonly resultSchema?: unknown;
-  readonly topLevelAlias?: unknown;
-} =>
-  typeof value === "object" &&
-  value !== null &&
-  "id" in value &&
-  typeof (value as { readonly id?: unknown }).id === "string";
-
 describe("share command skeleton", () => {
   test("registers app share command specs with result schemas and share flags", async () => {
-    const modules = await Promise.all([
-      import("../../src/cli/command-specs/app/share.ts"),
-      import("../../src/cli/command-specs/app/share/list.ts"),
-      import("../../src/cli/command-specs/app/share/stop.ts"),
-    ]);
+    const { shareSpec, shareListSpec, shareStopSpec } = await import(
+      "../../src/cli/command-specs/app-share.ts"
+    );
 
-    const specs = modules.map((mod) => Object.values(mod).find((value) => isCommandSpec(value)));
-    expect(specs, "every share command module must export a LandoCommandSpec").not.toContain(undefined);
-    expect(specs.map((spec) => spec?.id)).toEqual(["app:share", "app:share:list", "app:share:stop"]);
+    const specs = [shareSpec, shareListSpec, shareStopSpec];
+    expect(specs.map((spec) => spec.id)).toEqual(["app:share", "app:share:list", "app:share:stop"]);
     expect(specs[0]?.topLevelAlias).toBe(true);
     const topLevelAliasIncludes = (value: unknown, alias: string): boolean =>
       value === alias || (Array.isArray(value) && value.includes(alias));

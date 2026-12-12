@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyGlobalPolicy, globalPolicyBucket, readGlobalPolicy } from "@lando/engine/global-app/enablement";
-import { withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { withGlobalMutation } from "@lando/engine/global-app/placement";
 import { APP_LOCK_HOLDERS_ENV } from "@lando/engine/operations/app-mutation-lock";
 import {
   captureGlobalConsumerAdmission,

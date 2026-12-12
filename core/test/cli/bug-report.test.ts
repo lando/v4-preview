@@ -18,8 +18,8 @@ import {
   renderJsonBugReport,
   renderPlainBugReport,
 } from "../../src/cli/bug-report.ts";
-import { commandErrorMessage } from "../../src/cli/compiled-session.ts";
-import { dimBugReportDetails } from "../../src/cli/diagnostic-text.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
+import { dimBugReportDetails } from "../../src/cli/diagnostic-report.ts";
 
 const CACHE_ROOT = "/tmp/lando-test-cache";
 

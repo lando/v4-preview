@@ -12,9 +12,9 @@ import { canonicalIdFromRelativePath } from "@lando/landofile/bun-sh-discovery";
 import type { ToolingCommandUnavailableError } from "@lando/sdk/errors";
 import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
-import type { HelpTokenResolution } from "./help-command-descriptor";
-import type { TypeableName } from "./help-names";
+import type { TypeableName } from "./cold-help";
 import type { PluginCommandRow } from "./plugin-command-catalog";
+import type { HelpTokenResolution } from "./token-resolution";
 import type { ToolingMetadataStatus, ToolingRebuildFailure } from "./tooling-cache-status";
 
 /** The task a token names, if any task could hold it: a bare name, or `app:<name>`. */

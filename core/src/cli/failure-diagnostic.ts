@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import { CliInvocation } from "../runtime/invocation-context";
 
 const FAILURE_TAGS = [
   "ProviderUnavailableError",
@@ -177,3 +178,9 @@ export const failureEvidenceFor = (error: unknown): FailureEvidence => {
       : {}),
   };
 };
+
+/** The `LANDO_DEBUG_CAUSE_CHAIN=1` diagnostic line for a run's primary failure, or nothing. */
+export const failureEvidenceLine = Effect.fnUntraced(function* (error: unknown) {
+  if ((yield* CliInvocation).env.LANDO_DEBUG_CAUSE_CHAIN !== "1") return undefined;
+  return `${FAILURE_EVIDENCE_PREFIX}${JSON.stringify(failureEvidenceFor(error))}`;
+});

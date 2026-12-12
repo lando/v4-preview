@@ -6,42 +6,45 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { infoOptionsFromInput } from "../../src/cli/command-specs/app/info.ts";
-import { logsFollowFromInput, logsOptionsFromInput } from "../../src/cli/command-specs/app/logs.ts";
-import { rebuildOptionsFromInput } from "../../src/cli/command-specs/app/rebuild.ts";
-import { initOptionsFromInput } from "../../src/cli/command-specs/apps/init.ts";
-import { appsListPathFromInput } from "../../src/cli/command-specs/apps/list.ts";
-import { keepVolumesFromInput } from "../../src/cli/command-specs/apps/scratch/destroy.ts";
-import { pruneFromInput } from "../../src/cli/command-specs/apps/scratch/gc.ts";
-import { scratchLogsOptionsFromInput } from "../../src/cli/command-specs/apps/scratch/logs.ts";
-import { globalConfigFormatFromInput } from "../../src/cli/command-specs/meta/global/config.ts";
-import { globalDestroyOptionsFromInput } from "../../src/cli/command-specs/meta/global/destroy.ts";
-import { globalLogsOptionsFromInput } from "../../src/cli/command-specs/meta/global/logs.ts";
-import { globalPolicyOptionsFromInput } from "../../src/cli/command-specs/meta/global/policy-input.ts";
-import { globalStartOptionsFromInput } from "../../src/cli/command-specs/meta/global/start.ts";
+import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta";
 import {
+  bindCommandPositionals,
+  flagDefinitionsForCommand,
+  parseCommandTokens,
+  validateCommandCliFlags,
+} from "../../src/cli/command-input";
+import { logsFollowFromInput, logsOptionsFromInput } from "../../src/cli/command-specs/app-exec.ts";
+import { infoOptionsFromInput, rebuildOptionsFromInput } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { appsListPathFromInput } from "../../src/cli/command-specs/apps.ts";
+import { initOptionsFromInput } from "../../src/cli/command-specs/apps-init.ts";
+import {
+  keepVolumesFromInput,
+  pruneFromInput,
+  scratchLogsOptionsFromInput,
+} from "../../src/cli/command-specs/apps-scratch.ts";
+import { shellenvShellFromInput, uninstallOptionsFromInput } from "../../src/cli/command-specs/meta-basic.ts";
+import {
+  globalConfigFormatFromInput,
+  globalDestroyOptionsFromInput,
+  globalLogsOptionsFromInput,
+  globalPolicyOptionsFromInput,
+  globalStartOptionsFromInput,
   globalStatusFormatFromInput,
   globalStatusOptionsFromInput,
-} from "../../src/cli/command-specs/meta/global/status.ts";
-import { shellenvShellFromInput } from "../../src/cli/command-specs/meta/shellenv.ts";
-import { uninstallOptionsFromInput } from "../../src/cli/command-specs/meta/uninstall.ts";
-import { splitCommandTokens } from "../../src/cli/command-tokens";
+} from "../../src/cli/command-specs/meta-global.ts";
 import {
   scratchIdFromInput,
   scratchListFormatFromInput,
   scratchStartOptionsFromInput,
 } from "../../src/cli/commands/scratch.ts";
-import {
-  bindCommandPositionals,
-  commandEntries,
-  flagDefinitionsForCommand,
-  parseCommandTokens,
-} from "../../src/cli/compiled-argv";
-import { specOwnerPolicy, toolingPolicy } from "../../src/cli/flag-claims";
-import { flagDefinitionsByToken } from "../../src/cli/flag-tokens";
-import { validateCommandCliFlags } from "../../src/cli/flag-value-validation";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors";
+import {
+  flagDefinitionsByToken,
+  specOwnerPolicy,
+  splitCommandTokens,
+  toolingPolicy,
+} from "../../src/cli/invocation-parse";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
 
 const appserver = ServiceName.make("appserver");
@@ -59,7 +62,7 @@ const compiledInput = (
 
 describe("registry short-option differential", () => {
   const commands = [
-    ...commandEntries.map(([, spec]) => ({ spec, definitions: flagDefinitionsForCommand(spec) })),
+    ...BUILT_IN_COMMAND_META.map((spec) => ({ spec, definitions: flagDefinitionsForCommand(spec) })),
     ...BUNDLED_COMMAND_DESCRIPTORS.map((spec) => ({ spec, definitions: spec.flags })),
   ];
   for (const { spec, definitions } of commands) {

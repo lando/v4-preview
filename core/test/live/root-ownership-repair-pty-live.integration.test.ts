@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { HostChangeId } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { SetupResultSchema } from "../../src/cli/command-specs/meta/setup-inputs";
 import { DoctorReportSchema } from "../../src/cli/commands/doctor-contract";
+import { SetupResultSchema } from "../../src/cli/commands/setup/setup-inputs";
 import {
   ANNOUNCEMENT,
   CONSENT,

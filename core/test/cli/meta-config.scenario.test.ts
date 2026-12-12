@@ -7,7 +7,7 @@ import { GlobalConfigSources } from "@lando/engine/services/config";
 import type { GlobalConfig } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
 
-import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { GlobalConfigResultSchema } from "../../src/cli/commands/meta/global-config-result.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";

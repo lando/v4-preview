@@ -45,7 +45,7 @@ export const invocationCwdRule = {
   carveOuts: {
     files: [
       // CLI parser ingress, standalone host adapter, and host-native provider preflight capture.
-      "core/src/cli/command-specs/apps/init.ts",
+      "core/src/cli/command-specs/apps-init.ts",
       "engine/src/services/host-execution-context.ts",
       "plugins/provider-lando/src/rootless-preflight.ts",
     ],
