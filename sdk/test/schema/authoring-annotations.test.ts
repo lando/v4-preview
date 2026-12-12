@@ -5,7 +5,11 @@ import { deprecateSchema, getSchemaDeprecation } from "../../src/schema/deprecat
 import { getJsonSchema } from "../../src/schema/json-schema.ts";
 import { getJsonSchemaWithDeprecations } from "../../src/schema/json-schema-deprecations.ts";
 import { getLayerMergeRule } from "../../src/schema/layer-merge.ts";
-import { propertyNameRecordProjection } from "../../src/schema/property-name-check.ts";
+import {
+  indexedPropertyNameCheck,
+  propertyNameCheckedRecord,
+  propertyNameRecordProjection,
+} from "../../src/schema/property-name-check.ts";
 
 const authoringSchemas = {
   LandofileAuthoringShape: Public.LandofileAuthoringShape,
@@ -125,5 +129,32 @@ test("a branch deprecation survives nested union flattening without marking its 
       { type: "boolean" },
       { type: "null" },
     ],
+  });
+});
+
+test("checked record aliases keep their notices and merge rules off the shared definition", () => {
+  const record = propertyNameCheckedRecord(
+    Schema.Record(Schema.String, Schema.String),
+    indexedPropertyNameCheck(/^x-/, "Expected an x- key.").annotate({ identifier: "Extras" }),
+  );
+  const fieldNotice = { since: "4.1.0", severity: "warn", note: "Use current." } as const;
+  const schemaNotice = { ...fieldNotice, note: "Use the new record format." };
+  const schema = Schema.Struct({
+    old: Public.deprecateField(Schema.optionalKey(record), fieldNotice),
+    legacy: Public.layerMerge(Public.deprecateSchema(record, schemaNotice), { kind: "replace" }),
+    current: record,
+  });
+
+  const artifact = Public.getJsonSchemaWithDeprecations(schema);
+
+  const ref = { $ref: "#/$defs/Extras" };
+  expect(artifact).toHaveProperty("required", ["legacy", "current"]);
+  expect(artifact.properties).toEqual({
+    old: { allOf: [ref], deprecated: true, "x-deprecation": fieldNotice },
+    legacy: { ...ref, deprecated: true, "x-deprecation": schemaNotice, "x-lando-merge": { kind: "replace" } },
+    current: ref,
+  });
+  expect(artifact.$defs).toEqual({
+    Extras: { type: "object", propertyNames: { pattern: "^x-" }, additionalProperties: { type: "string" } },
   });
 });

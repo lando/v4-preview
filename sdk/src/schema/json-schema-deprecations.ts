@@ -226,24 +226,25 @@ const makeJsonInputAst = () => {
           context,
         );
         break;
-      case "Declaration": {
-        const projection = propertyNameRecordProjection(rawAst);
-        if (projection === undefined) {
+      default: {
+        const projection = AST.isDeclaration(rawAst) ? propertyNameRecordProjection(rawAst) : undefined;
+        if (projection !== undefined) {
+          const metadata = { ...AST.resolve(rawAst), ...annotations };
+          const carried = Object.fromEntries(
+            Object.entries(metadata).filter(([key]) => NATIVE_ANNOTATION_KEYS.has(key)),
+          );
+          // Keep per-use metadata on a transparent wrapper so aliases share one record definition.
           result =
-            annotations === rawAst.annotations && context === rawAst.context
-              ? rawAst
-              : Schema.make<Schema.Codec<unknown>>(rawAst).annotate(annotations ?? {}).ast;
-        } else {
-          const input = Schema.make<Schema.Codec<unknown>>(visit(projection, inherited, promoteKey));
-          result = AST.isOptional(rawAst) ? Schema.optionalKey(input).ast : input.ast;
+            Object.keys(carried).length === 0 && context === undefined
+              ? visit(projection)
+              : new AST.Suspend(() => visit(projection), carried, undefined, undefined, context);
+          break;
         }
-        break;
-      }
-      default:
         result =
           annotations === rawAst.annotations && context === rawAst.context
             ? rawAst
             : Schema.make<Schema.Codec<unknown>>(rawAst).annotate(annotations ?? {}).ast;
+      }
     }
 
     if (canMemo) plainMemo.set(rawAst, result);
