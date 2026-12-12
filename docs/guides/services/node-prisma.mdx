@@ -9,7 +9,7 @@ tags: [docs, node, prisma, postgres, migrations, service]
 
 Add Prisma 7 to a Node service, commit your migrations, and let `lando start` apply them to the Postgres service every time.
 
-You need Lando 4 with a [ready provider](../setup/provider-auto-setup.mdx) and network access to download packages. You don't need Node or Postgres on your host. Prisma 7 needs Node 22.18 or later, and the app below runs its TypeScript directly, which Node 24 does without a build step, so the Landofile uses `node:24`.
+You need Lando 4 with a [ready provider](../setup/provider-auto-setup.mdx) and network access to download packages. You don't need Node or Postgres on your host. Prisma 7 needs Node 20.19, 22.12, or 24 and later. The app below runs its TypeScript directly, which Node 22.18 and later does without a build step, so the Landofile uses `node:24`.
 
 Run the commands from the app directory on your host. Use a new directory and a disposable database: `migrate dev` and `migrate reset` change the database.
 
@@ -141,6 +141,8 @@ Open the `web` URL from `lando info`. It returns a JSON array with one note whos
 
 On a fresh clone, `lando start` alone gets you here: it installs packages, generates the client, and applies every committed migration.
 
+Add `generated/` and `node_modules` to your `.gitignore`, so a clone starts without them.
+
 ## Change the schema
 
 Add a field to the model in `prisma/schema.prisma`:
@@ -244,11 +246,14 @@ lando npx prisma migrate reset --force
     </Step>
     <Hidden reason="Recreate the empty volumes of a fresh clone">
       <Step name="reset-volumes">
+        <Run command="lando exec web -- rm -rf /app/generated" />
+        <Verify command="lando exec web -- test -d /app/generated/prisma" expectExit={1} />
         <Run command="lando destroy -y --volumes" />
       </Step>
     </Hidden>
     <Step name="fresh-clone">
       <Run command="lando start" />
+      <Verify command="lando exec web -- test -d /app/generated/prisma" />
       <Fetch url="{{route:web}}/ready" expect={{ status: 200, body: { regex: "ok" } }} />
       <Verify command="lando psql -c 'SELECT count(*) FROM _prisma_migrations'" expect={{ stdout: { regex: "\\b2\\b" } }} />
     </Step>
