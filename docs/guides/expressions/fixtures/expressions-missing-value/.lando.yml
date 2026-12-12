@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@tooling.probe.cmds.0
 name: expressions-missing-value
 primary: app
 services:

@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.app
 name: node-package-manager-range
 primary: app
 services:

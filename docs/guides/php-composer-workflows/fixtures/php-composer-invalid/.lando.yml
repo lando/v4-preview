@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.appserver.composer
 name: php-composer-invalid
 primary: appserver
 services:

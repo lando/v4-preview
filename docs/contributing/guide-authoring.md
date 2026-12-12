@@ -513,6 +513,13 @@ them locally, so finish these steps from the repository root before you push:
    fixture that can't compose when it fails with the error tag step 1
    recorded, and the schema parity test reads the marker.
 
+   If the full Landofile decodes but deliberately fails `lando app:config:lint`,
+   use `# lando-lint: expect-invalid app:config:lint <rule>@<path>` instead.
+   List each distinct error rule and dot-separated field path, separated by
+   spaces. Use `@.` for a finding without a field path. The fixture must
+   still pass schema checks, and the parity suite fails if its error rule
+   or field path changes.
+
 3. Run the `guide-fixtures` selection. Require exit status 0 and a positive
    test count.
 

@@ -11,7 +11,7 @@ import type { ProviderCapabilities, ProviderId } from "@lando/sdk/schema";
 import { PathsService, PluginRegistry } from "@lando/sdk/services";
 import { makeTestCertificateAuthority, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
-import { expectInvalidReason } from "../../../scripts/guides/fixture-marker.ts";
+import { expectInvalidMarker } from "../../../scripts/guides/fixture-marker.ts";
 import { classifyFixtureLandofileName } from "../../../scripts/lint-guides-yaml-fixtures.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
@@ -21,15 +21,22 @@ const fixtures = [
   ...new Bun.Glob("docs/guides/**/fixtures/**/.lando*.{yml,yaml}").scanSync({ cwd: root, dot: true }),
 ].sort();
 const catalog = Plugins.layerWith({ user: false, app: false });
-const projectFiles = Layer.merge(BunFileSystem.layer, Layer.succeed(PathsService, makeLandoPaths()));
+const defaultPaths = makeLandoPaths();
 const parityFixtures = new Set<string>();
 
 for (const fixture of fixtures) {
   const path = resolve(root, fixture);
   if (classifyFixtureLandofileName(basename(path)) !== "full") continue;
-  // The guide linter checks that authored invalid markers still fail native validation.
-  if (expectInvalidReason(await Bun.file(path).text()) !== undefined) continue;
-  const hasTypeScriptForm = await Bun.file(resolve(dirname(path), ".lando.ts")).exists();
+  const marker = expectInvalidMarker(await Bun.file(path).text());
+  if (marker?.stage === "schema") continue;
+  const cwd = dirname(path);
+  const hasTypeScriptForm = await Bun.file(resolve(cwd, ".lando.ts")).exists();
+  // The embedding scenario supplies this fixture's checked-in user profile as its configuration root.
+  const paths =
+    fixture === "docs/guides/includes-and-lockfile/fixtures/user-profile-demo/.lando.yml"
+      ? makeLandoPaths({ userConfRoot: resolve(cwd, "profile-home") })
+      : defaultPaths;
+  const projectFiles = Layer.merge(BunFileSystem.layer, Layer.succeed(PathsService, paths));
   const { lint, declaration } = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
@@ -37,7 +44,7 @@ for (const fixture of fixtures) {
         readonly provider: ProviderId;
         readonly capabilities: ProviderCapabilities | undefined;
       }> = [];
-      const lint = yield* appConfigLint({ cwd: dirname(path) }).pipe(
+      const lint = yield* appConfigLint({ cwd }).pipe(
         Effect.provideService(PluginRegistry, {
           ...registry,
           declaredProviderCapabilities: (provider, platform) => {
@@ -52,6 +59,22 @@ for (const fixture of fixtures) {
       return { lint, declaration: declarations[0] };
     }).pipe(Effect.provide(catalog), Effect.provide(projectFiles), Effect.provide(testStateStoreLayer)),
   );
+  if (marker?.stage === "app-lint" || (Result.isSuccess(lint) && !lint.success.valid)) {
+    const label =
+      marker === undefined ? "unmarked guide fixture passes lint" : "guide fixture fails lint as expected";
+    test(`${label}: ${fixture}`, () => {
+      if (Result.isFailure(lint)) throw lint.failure;
+      const failures = lint.success.violations.filter((issue) => issue.severity === "error");
+      const violations = failures.map(({ rule, path }) => `${rule}@${path.join(".") || "."}`);
+      expect(
+        { valid: lint.success.valid, violations: [...new Set(violations)].sort() },
+        failures
+          .map(({ rule, path, message }) => `${rule} at ${path.join(".") || "."}: ${message}`)
+          .join("\n"),
+      ).toEqual({ valid: marker === undefined, violations: [...(marker?.violations ?? [])].sort() });
+    });
+    continue;
+  }
   if (hasTypeScriptForm) {
     test(`lint rejects a YAML/TypeScript form conflict: ${fixture}`, () => {
       expect(lint).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileFormConflictError" } });
@@ -68,27 +91,16 @@ for (const fixture of fixtures) {
     continue;
   }
 
-  if (Result.isSuccess(lint)) {
-    if (!lint.success.valid) continue;
-    // Offline planning is possible only when the selected provider declares capabilities.
-    if (
-      declaration?.capabilities === undefined &&
-      lint.success.skipped?.some(
-        (skip) => skip.stage === "planning" && skip.reason === "capabilities-undeclared",
-      )
-    )
-      continue;
-    parityFixtures.add(fixture);
-  }
+  if (Result.isSuccess(lint)) parityFixtures.add(fixture);
 
   test(`lint-clean guide fixture plans: ${fixture}`, async () => {
     if (Result.isFailure(lint)) throw lint.failure;
     const planned = await withCwd(
-      dirname(path),
+      cwd,
       () =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const snapshot = yield* lintLandofileSnapshot({ cwd: dirname(path) });
+            const snapshot = yield* lintLandofileSnapshot({ cwd });
             if (snapshot.resolved === undefined)
               throw new Error(`${fixture}: valid lint has no resolved Landofile`);
             const capabilities = declaration?.capabilities;
@@ -112,10 +124,11 @@ for (const fixture of fixtures) {
               ),
             ),
             Effect.provide(catalog),
+            Effect.provide(projectFiles),
             Effect.provide(testStateStoreLayer),
           ),
         ),
-      [dirname(path)],
+      [cwd],
     );
     expect(
       Result.isSuccess(planned),

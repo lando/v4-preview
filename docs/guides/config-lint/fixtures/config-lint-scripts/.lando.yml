@@ -1,1 +1,2 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@. script.front-matter@wrapper script.host-shell@.
 name: lint-scripts-demo
