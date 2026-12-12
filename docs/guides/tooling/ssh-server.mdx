@@ -1,0 +1,225 @@
+---
+id: ssh-server
+provider: test
+platforms: [linux, darwin, win32, wsl]
+timeout: 60000
+tags: [docs, tooling, ssh, sshd, rsync, sftp, phpstorm]
+---
+
+# Connect to a service over SSH
+
+Add an `sshd` service to your Landofile when a tool needs a real SSH server: a PhpStorm remote interpreter, Tinkerwell, rsync, or sftp. [`lando ssh`](../cli/ssh.mdx) opens a shell through Lando, not over SSH, so those tools can't use it.
+
+This page sets it up for a PHP app on a stock `php` service. Run the commands from the app directory on your host.
+
+## Add the sshd service
+
+Add the `sshd` service and the `post-start` event to `.lando.yml`. Here they sit next to the app's own `appserver`:
+
+```yaml fixture="ssh-demo/.lando.yml"
+name: ssh-demo
+primary: appserver
+services:
+  appserver:
+    type: php:8.4
+  sshd:
+    type: php:8.4
+    via: cli
+    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    ports:
+      - 127.0.0.1:2222:22
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-server rsync && rm -rf /var/lib/apt/lists/*
+          user: root
+        - run: printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/lando.conf && echo 'cd /app' > /etc/profile.d/zz-app-dir.sh && usermod --shell /bin/bash www-data
+          user: root
+events:
+  post-start:
+    - cmd: chmod go-w ~ && install -D -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys && chmod 700 ~/.ssh
+      service: sshd
+```
+
+What each part does:
+
+- `sshd` uses the same PHP image as `appserver` with no web server (`via: cli`), and it mounts your app at `/app` like every service that runs your code. Give it the same `type:` as your app's PHP service, and any extensions you add there, so a remote interpreter runs the PHP your site runs. Every stock `php` image is Debian-based, so the same build steps work on other PHP versions.
+- `command:` runs sshd in the foreground as the service's main process. Lando starts, stops, and restarts it with the app, and `lando logs` shows its output.
+- `127.0.0.1:2222:22` publishes the SSH port on your host's loopback address only, at a port that stays the same across restarts. Other devices on your network can't reach it. Give each app its own host port.
+- The [root build steps](../services/build-steps.mdx) install OpenSSH and rsync, turn off password and keyboard-interactive login and root login, start login shells in `/app`, and give `www-data` a login shell. The stock image ships `www-data` with `/usr/sbin/nologin`, which sshd won't start a session for.
+- The `post-start` event copies your public keys into the home of `www-data`, the account `lando exec` uses, on every `lando start`. sshd ignores `authorized_keys` when the home, `~/.ssh`, or the file can be written by other accounts, and Lando creates the home writable by its group, so the step removes that write bit and sets `700` and `600`.
+
+You log in as `www-data`, so files you write over SSH get the same owner as files `lando exec` writes. On Linux with the default provider, they belong to your host user; [Who owns your app files](../services/file-ownership.mdx) covers the other setups.
+
+## Add your public key
+
+sshd accepts only keys listed in `.lando/ssh/authorized_keys`. Put the public keys from your SSH agent there:
+
+```sh
+mkdir -p .lando/ssh
+ssh-add -L > .lando/ssh/authorized_keys
+```
+
+If you don't use an agent, copy a public key file instead, such as `cp ~/.ssh/id_ed25519.pub .lando/ssh/authorized_keys`. Only ever copy the `.pub` file. Add one key per line. After you change the file, run `lando start` to copy it in again.
+
+Then start the app:
+
+```sh
+lando start
+```
+
+The first start takes longer while Lando builds the `sshd` image and installs OpenSSH.
+
+## Add a host entry
+
+Paste this into `~/.ssh/config` on your host, so `ssh-demo` works as a host name in every SSH tool. Lando never edits that file.
+
+```text fixture="ssh-demo/ssh_config"
+Host ssh-demo
+  HostName 127.0.0.1
+  Port 2222
+  User www-data
+  StrictHostKeyChecking no
+  UserKnownHostsFile /dev/null
+  LogLevel ERROR
+```
+
+`ssh-demo` is a name you pick; use your app's name. `StrictHostKeyChecking` and `UserKnownHostsFile` turn off host key checks for this entry only, and `LogLevel ERROR` hides the warning SSH prints about that. The host key lives in the `sshd` image, so it changes whenever Lando rebuilds the image, and the port listens on loopback only, so a remembered key would only produce mismatch errors. If your key file isn't one SSH tries by default, add an `IdentityFile` line.
+
+Open a shell:
+
+```sh
+ssh ssh-demo
+```
+
+You land in `/app` as `www-data`. Run a single command the same way:
+
+```sh
+ssh ssh-demo php -v
+```
+
+An SSH session gets sshd's login environment, not the service's. PHP and Composer are on its `PATH`, but Lando's `LANDO_*` variables and the rest of the service environment, such as `COMPOSER_CACHE_DIR`, aren't set. Run a command that needs them with `lando exec` instead.
+
+## Copy files with rsync or sftp
+
+Your app directory is already mounted at `/app`, so you don't need rsync to edit code. rsync over SSH is useful when you rehearse a deploy script that ships a build to a server. This copies `public/` into `deploy-test` in the `www-data` home, `/var/www`, which Lando keeps across rebuilds. `--delete` removes files in `deploy-test` that aren't in `public/`, so point it only at a directory you can lose:
+
+```sh
+rsync -av --delete public/ ssh-demo:deploy-test/
+ssh ssh-demo ls deploy-test
+```
+
+sftp uses the same host entry. This copies a file back to your app directory:
+
+```sh
+sftp ssh-demo:deploy-test/release.txt release-copy.txt
+```
+
+## Connect PhpStorm or Tinkerwell
+
+Create an SSH connection in the tool with host `127.0.0.1`, port `2222`, user `www-data`, and your key or SSH agent for authentication. Then use these values:
+
+- PHP executable: `/usr/local/bin/php`
+- Project path or path mapping: your app directory on the host maps to `/app`
+
+## `lando ssh` or an SSH server
+
+Use `lando ssh` for your own terminal. It needs no setup and runs with the service's environment, but only the Lando CLI can open it. Use the `sshd` service when another program has to connect by SSH, such as an IDE, rsync, or sftp.
+
+## Fix "Permission denied (publickey)"
+
+Read sshd's own reason in the service log:
+
+```sh
+lando logs --service sshd
+```
+
+- `Authentication refused: bad ownership or modes for directory /var/www` means the home or `~/.ssh` is writable by other accounts again. Run `lando start`, which runs the `post-start` step and fixes the modes.
+- `Connection closed by authenticating user www-data` with no `Accepted publickey` line means sshd didn't find the key you offered. Check that `.lando/ssh/authorized_keys` lists a key from `ssh-add -L`, then run `lando start` to copy it in.
+
+If `lando start` says host port `2222` is already in use, another app or program has it. Pick a free port in both `ports:` and your host entry.
+
+## Next
+
+- [Open a shell in a service](../cli/ssh.mdx)
+- [Run build steps as root or as your app user](../services/build-steps.mdx)
+- [Debug PHP with Xdebug in PhpStorm](./xdebug-phpstorm.mdx)
+
+<Guide>
+  <Scenario id="sshd-service-plan" render={false} reason="The sshd service plans on the stock PHP CLI image with a loopback-only fixed port and the key event">
+    <Step name="plan">
+      <UseFixture name="ssh-demo" />
+      <Verify command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sshd\":\\{[\\s\\S]*\"via\":\"cli\"[\\s\\S]*\"published\":2222,\"host_ip\":\"127\\.0\\.0\\.1\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\[\\{\"cmd\":\"chmod go-w ~ && install -D -m 600 /app/\\.lando/ssh/authorized_keys" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="sshd-service-live" layer="e2e" tags={["@smoke"]} timeout={600000} render={false} reason="Prove key-only SSH login on the loopback port, the /app login directory, php over SSH, rsync and sftp through the documented host entry, and the sshd log">
+    <Step name="fixture">
+      <UseFixture name="ssh-demo" />
+    </Step>
+    <Hidden reason="Stand in for the reader's own key: generate a throwaway key in the app directory and never touch the host ~/.ssh">
+      <Step name="test-key">
+        <Run command={`lando app:config:set tooling.test-key '{"service":":host","cmds":["mkdir -p .lando/ssh","ssh-keygen -q -t ed25519 -N \\"\\" -C lando-guide-test -f test-key","ssh-keygen -q -t ed25519 -N \\"\\" -C lando-guide-other -f other-key","cp test-key.pub .lando/ssh/authorized_keys"]}' --type json`} />
+        <Run command="lando test-key" />
+      </Step>
+    </Hidden>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Run the documented host commands through host tasks, with the pasted host entry read from the fixture copy and the throwaway key">
+      <Step name="host-tasks">
+        <Run command={`lando app:config:set tooling.ssh-login '{"service":":host","cmd":"echo pwd | ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo"}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-php '{"service":":host","cmds":["ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo id -un","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo php -v","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo command -v php composer"]}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-env '{"service":":host","cmd":"ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo env"}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-rsync '{"service":":host","cmds":["rsync -av --delete public/ ssh-demo:deploy-test/","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo ls deploy-test"]}' --type json`} />
+        <Run command="lando app:config:set tooling.ssh-rsync.env.RSYNC_RSH 'ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes'" />
+        <Run command={`lando app:config:set tooling.ssh-sftp '{"service":":host","cmds":["sftp -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo:deploy-test/release.txt release-copy.txt","cat release-copy.txt"]}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-other-key '{"service":":host","cmd":"ssh -F ssh_config -i other-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo true"}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-password '{"service":":host","cmd":"ssh -F ssh_config -o PubkeyAuthentication=no -o BatchMode=yes ssh-demo true"}' --type json`} />
+      </Step>
+    </Hidden>
+    <Step name="login">
+      <Verify command="lando ssh-login" expect={{ stdout: { regex: "(?:^|\\n)/app\\s*$" } }} />
+      <Verify command="lando ssh-php" expect={{ stdout: { regex: "(?:^|\\n)www-data\\n[\\s\\S]*PHP 8\\.4\\.[\\s\\S]*\\n/usr/local/bin/php\\n/usr/local/bin/composer\\s*$" } }} />
+    </Step>
+    <Hidden reason="Password and keyboard-interactive login are off: sshd offers only publickey, and its effective config says so">
+      <Step name="key-only">
+        <Verify command="lando ssh-password" expectExit={255} expect={{ stderr: { regex: "Permission denied \\(publickey\\)" } }} />
+        <Verify command="lando exec sshd --user root -- sshd -T" expect={{ stdout: { regex: "(?=[\\s\\S]*\\npasswordauthentication no\\n)(?=[\\s\\S]*\\nkbdinteractiveauthentication no\\n)(?=[\\s\\S]*\\npermitrootlogin no\\n)" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #3419: SSH sessions get sshd's environment, with no LANDO_ variables and sshd's default PATH, and Lando creates the home group-writable">
+      <Step name="session-environment">
+        <Verify command="lando ssh-env" expect={{ stdout: { regex: "^(?![\\s\\S]*(?:LANDO_|COMPOSER_CACHE_DIR))[\\s\\S]*(?:^|\\n)PATH=/usr/local/bin:/usr/bin:/bin" } }} />
+        <Verify command="lando exec appserver -- stat -c %a /var/www" expect={{ stdout: { regex: "^770\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="rsync">
+      <Verify command="lando ssh-rsync" expect={{ stdout: { regex: "release\\.txt[\\s\\S]*\\nrelease\\.txt\\s*$" } }} />
+      <Verify command="lando ssh-sftp" expect={{ stdout: { regex: "release 1" } }} />
+    </Step>
+    <Hidden reason="Files rsync writes over SSH belong to www-data, the account lando exec uses">
+      <Step name="rsync-owner">
+        <Verify command="lando exec sshd -- stat -c %U /var/www/deploy-test/release.txt" expect={{ stdout: { regex: "^www-data\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="logs">
+      <Verify command="lando logs --service sshd" expect={{ stdout: { regex: "Accepted publickey for www-data" } }} />
+    </Step>
+    <Hidden reason="The two log lines the fix section names: an unknown key, then a home other accounts can write, which lando start repairs">
+      <Step name="log-diagnostics">
+        <Verify command="lando ssh-other-key" expectExit={255} expect={{ stderr: { regex: "Permission denied \\(publickey\\)" } }} />
+        <Verify command="lando logs --service sshd" expect={{ stdout: { regex: "Connection closed by authenticating user www-data" } }} />
+        <Run command="lando exec sshd -- chmod g+w /var/www" />
+        <Verify command="lando ssh-login" expectExit={255} />
+        <Verify command="lando logs --service sshd" expect={{ stdout: { regex: "Authentication refused: bad ownership or modes for directory /var/www" } }} />
+        <Run command="lando start" />
+        <Verify command="lando ssh-login" expect={{ stdout: { regex: "(?:^|\\n)/app\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
