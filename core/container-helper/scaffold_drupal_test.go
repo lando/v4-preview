@@ -108,6 +108,155 @@ func TestDrupalScaffoldResumesWithoutRestaging(t *testing.T) {
 	}
 }
 
+func writeFakePHP(t *testing.T, fixture *scaffoldFixture, version string) {
+	t.Helper()
+	writeFakeExecutable(t, filepath.Join(fixture.binDir, "php"), "#!/bin/sh\nprintf '%s\\n' '"+version+"'\n")
+}
+
+func TestDrupalScaffoldRequiresCurrentDrushOnSupportedMajors(t *testing.T) {
+	for _, major := range []string{"10", "11"} {
+		t.Run(major, func(t *testing.T) {
+			fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+			if code := fixture.run(t, "drupal-scaffold", major, "web", "--testing=false"); code != 0 {
+				t.Fatalf("drupal-scaffold %s exited %d: %s", major, code, fixture.stderr.String())
+			}
+			found := false
+			for _, call := range fixture.calls(t) {
+				if strings.Contains(call, "drush/drush:"+drupalSupportedDrushConstraint) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("Drupal %s did not require drush/drush:%s: %v", major, drupalSupportedDrushConstraint, fixture.calls(t))
+			}
+		})
+	}
+}
+
+func TestDrupalScaffoldRejectsDrupal12WhenPHPIsTooOld(t *testing.T) {
+	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+	writeFakePHP(t, fixture, "8.4")
+	if code := fixture.run(t, "drupal-scaffold", "12", "web", "--testing=false"); code == 0 {
+		t.Fatal("Drupal 12 on PHP 8.4 was accepted")
+	}
+	message := fixture.stderr.String()
+	if !strings.Contains(message, "PHP 8.5 or newer") || !strings.Contains(message, "PHP 8.4") || !strings.Contains(message, "recipe.options.php") {
+		t.Fatalf("PHP floor diagnostic was missing: %s", message)
+	}
+	if len(fixture.calls(t)) != 0 {
+		t.Fatalf("PHP floor failure reached Composer: %v", fixture.calls(t))
+	}
+	fixture.assertNoScaffoldState(t)
+}
+
+func TestDrupalScaffoldRequiresDrush14DevOnDrupal12(t *testing.T) {
+	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+	writeFakePHP(t, fixture, "8.5")
+	if code := fixture.run(t, "drupal-scaffold", "12", "web", "--testing=false"); code != 0 {
+		t.Fatalf("drupal-scaffold 12 exited %d: %s", code, fixture.stderr.String())
+	}
+	calls := fixture.calls(t)
+	foundDrush := false
+	foundStability := false
+	foundPreferStable := false
+	for _, call := range calls {
+		if strings.Contains(call, "drush/drush:"+drupal12DrushConstraint) {
+			foundDrush = true
+		}
+		if call == "config minimum-stability dev" {
+			foundStability = true
+		}
+		if call == "config prefer-stable true" {
+			foundPreferStable = true
+		}
+		if strings.Contains(call, "drush/drush:"+drupalSupportedDrushConstraint) {
+			t.Fatalf("Drupal 12 required the Drupal 10/11 Drush constraint: %v", calls)
+		}
+	}
+	if !foundDrush {
+		t.Fatalf("Drupal 12 did not require drush/drush:%s: %v", drupal12DrushConstraint, calls)
+	}
+	if !foundStability || !foundPreferStable {
+		t.Fatalf("Drupal 12 did not set Composer dev stability: %v", calls)
+	}
+	data, err := os.ReadFile(filepath.Join(fixture.appRoot, "composer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project struct {
+		MinimumStability string `json:"minimum-stability"`
+		PreferStable     bool   `json:"prefer-stable"`
+	}
+	if err := json.Unmarshal(data, &project); err != nil {
+		t.Fatal(err)
+	}
+	if project.MinimumStability != "dev" || !project.PreferStable {
+		t.Fatalf("staged composer.json stability = %+v", project)
+	}
+}
+
+func TestDrupalScaffoldDoesNotChangeComposerStabilityOnSupportedMajors(t *testing.T) {
+	for _, major := range []string{"10", "11"} {
+		t.Run(major, func(t *testing.T) {
+			fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+			if code := fixture.run(t, "drupal-scaffold", major, "web", "--testing=false"); code != 0 {
+				t.Fatalf("drupal-scaffold %s exited %d: %s", major, code, fixture.stderr.String())
+			}
+			for _, call := range fixture.calls(t) {
+				if strings.Contains(call, "minimum-stability") || strings.Contains(call, "prefer-stable") {
+					t.Fatalf("Drupal %s changed Composer stability: %v", major, fixture.calls(t))
+				}
+			}
+		})
+	}
+}
+
+func TestDrushConstraintForDrupalMajor(t *testing.T) {
+	for _, major := range []string{"10", "11", "13"} {
+		got, err := drushConstraintForDrupalMajor(major)
+		if err != nil || got != drupalSupportedDrushConstraint {
+			t.Fatalf("Drupal %s constraint = %q (%v), want %s", major, got, err, drupalSupportedDrushConstraint)
+		}
+	}
+	got, err := drushConstraintForDrupalMajor("12")
+	if err != nil || got != drupal12DrushConstraint {
+		t.Fatalf("Drupal 12 constraint = %q (%v), want %s", got, err, drupal12DrushConstraint)
+	}
+}
+
+func TestDrushConstraintNeedsDevStability(t *testing.T) {
+	if drushConstraintNeedsDevStability(drupalSupportedDrushConstraint) {
+		t.Fatal("stable Drush constraint requested Composer dev stability")
+	}
+	if !drushConstraintNeedsDevStability("^14@dev") {
+		t.Fatal("^14@dev did not request Composer dev stability")
+	}
+}
+
+func TestPHPVersionAtLeast(t *testing.T) {
+	for _, testCase := range []struct {
+		version string
+		minimum string
+		want    bool
+	}{
+		{version: "8.5", minimum: "8.5", want: true},
+		{version: "8.5.14", minimum: "8.5", want: true},
+		{version: "8.6", minimum: "8.5", want: true},
+		{version: "8.4", minimum: "8.5", want: false},
+		{version: "8.4.10", minimum: "8.5", want: false},
+		{version: "7.4", minimum: "8.5", want: false},
+	} {
+		got, err := phpVersionAtLeast(testCase.version, testCase.minimum)
+		if err != nil || got != testCase.want {
+			t.Fatalf("phpVersionAtLeast(%q, %q) = %v (%v), want %v", testCase.version, testCase.minimum, got, err, testCase.want)
+		}
+	}
+	if _, err := phpVersionAtLeast("eight", "8.5"); err == nil {
+		t.Fatal("phpVersionAtLeast accepted a non-numeric version")
+	}
+}
+
 func TestDrupalCmsScaffoldRunsThePinnedSequence(t *testing.T) {
 	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "cms"})
 

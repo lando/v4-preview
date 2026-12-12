@@ -61,10 +61,10 @@ describe("published recipe option tables", () => {
     expect(LANDO3_RECIPE_OPTION_MAPS.get("drupal")).toEqual({
       recipeId: "drupal",
       options: {
-        drupal: { kind: "enum", values: ["11", "10"] },
+        drupal: { kind: "enum", values: ["11", "10", "12"] },
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
         webserver: { kind: "enum", values: ["apache", "nginx"] },
-        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16"] },
+        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
         composer: { kind: "enum", values: ["2", "2.7.7"] },
         webroot: { kind: "string" },
       },
@@ -162,7 +162,7 @@ describe("recipe classification", () => {
       reason: "hoster",
     });
   });
-  test.each(["drupal7", "drupal8", "drupal9", "drupal12", "drupal010"])(
+  test.each(["drupal7", "drupal8", "drupal9", "drupal010", "drupal12"])(
     "rejects unavailable major %s",
     (id) => {
       expect(classifyRecipe(entries(`recipe: ${id}\n`).get("recipe"))).toEqual({

@@ -102,7 +102,30 @@ describe("the decomposed drupal Landofile on the native load path", () => {
     });
   });
 
-  test("carries a nondefault drupal major into the resolved scaffold command", async () => {
+  test("resolves recipe.drupal in the scaffold command", async () => {
+    await withEncodedApp({ ...drupalDefaults, drupal: "10", php: "8.4" }, async (appRoot) => {
+      const landofile = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+      const services = landofile.document.services as Record<string, Record<string, unknown>>;
+      const appserverBuild = services.appserver?.build as {
+        app?: ReadonlyArray<{ run?: string }>;
+      };
+      expect(appserverBuild?.app).toEqual([
+        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+      ]);
+    });
+    await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
+      const landofile = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+      const services = landofile.document.services as Record<string, Record<string, unknown>>;
+      const appserverBuild = services.appserver?.build as {
+        app?: ReadonlyArray<{ run?: string }>;
+      };
+      expect(appserverBuild?.app).toEqual([
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
+      ]);
+    });
+  });
+
+  test("keeps the testing scaffold flag from init when local recipe options change", async () => {
     await withEncodedApp({ ...drupalDefaults, drupal: "10", php: "8.4" }, async (appRoot) => {
       await writeFile(
         join(appRoot, ".lando.local.yml"),
@@ -118,7 +141,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=false' },
       ]);
       expect(tooling["drupal-scaffold"]).toBeUndefined();
       expect(tooling.phpunit).toBeUndefined();

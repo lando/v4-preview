@@ -182,7 +182,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `lemp` | Nginx + PHP + MariaDB | `recipes/lemp/README.mdx` | Shipped |
 | `wordpress` | WordPress (PHP + MariaDB, WP-CLI) | `recipes/wordpress/README.mdx` | Shipped |
 | `wordpress-plugin` | WordPress plugin or theme (nested mount, volume WordPress site, PHPUnit) | `recipes/wordpress-plugin/README.mdx` | Shipped |
-| `drupal` | Drupal 11 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal/README.mdx` | Shipped |
+| `drupal` | Drupal (PHP + MariaDB/Postgres, Drush; default 11) | `recipes/drupal/README.mdx` | Shipped |
 | `drupal-cms` | Drupal CMS 2 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal-cms/README.mdx` | Shipped |
 | `drupal-contrib` | Drupal contrib extension (nested mount, volume Drupal site, PHPUnit) | `recipes/drupal-contrib/README.mdx` | Shipped |
 | `backdrop` | Backdrop CMS (Apache PHP + MariaDB, Bee) | `recipes/backdrop/README.mdx` | Shipped |

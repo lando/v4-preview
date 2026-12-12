@@ -18,7 +18,7 @@ lando start
 lando phpunit --version
 ```
 
-Check that `lando phpunit --version` prints a PHPUnit version. With testing enabled, the recipe adds Chrome with 2 GB of shared memory and the `lando phpunit` task. The first start installs `drupal/core-dev` and prepares writable test directories. Drupal 10, Drupal 11, and Drupal CMS 2 templates don't declare `drupal/core-dev` by default.
+Check that `lando phpunit --version` prints a PHPUnit version. With testing enabled, the recipe adds Chrome with 2 GB of shared memory and the `lando phpunit` task. The first start installs `drupal/core-dev` and prepares writable test directories. Drupal 10, Drupal 11, Drupal 12, and Drupal CMS 2 templates don't declare `drupal/core-dev` by default. For Drupal 12, pass `--answer=drupal=12` with PHP 8.5 or newer.
 
 For Drupal CMS, select `--recipe drupal-cms` and run `lando start` the same way. If you chose `--answer=webroot=docroot`, use `docroot` in place of `web` in the test paths below. You can skip site install: browser tests create their own temporary sites. Keep Chrome on the app network and don't publish its ports.
 
@@ -212,7 +212,7 @@ lando phpunit --filter testLoginPageInChrome web/modules/custom/hello
 - `SIMPLETEST_BASE_URL` is the HTTP address both the test runner and Chromium use. `http://appserver:{{ service.port }}` reaches Apache on its planned listen port. If you use nginx, point it at the edge service with `http://edge:{{ services.edge.port }}` instead of PHP-FPM.
 - `SIMPLETEST_DB` selects the local test database. Drupal's Kernel and browser tests use separate table prefixes. The recipe's MariaDB defaults are user `lando`, password `lando`, and a database named after the app.
 - `BROWSERTEST_OUTPUT_DIRECTORY` selects where browser tests save HTML snapshots. Keep its absolute path in step with your webroot and the writable directory you created.
-- `MINK_DRIVER_ARGS_WEBDRIVER` sets the browser, Chrome options, and Selenium URL. Keep `"w3c":true` for Drupal 11; its test base class otherwise selects the old protocol. See [Drupal's W3C testing guidance](https://www.drupal.org/node/3460567).
+- `MINK_DRIVER_ARGS_WEBDRIVER` sets the browser, Chrome options, and Selenium URL. Keep `"w3c":true` for Drupal 11 and 12; the test base class otherwise selects the old protocol. See [Drupal's W3C testing guidance](https://www.drupal.org/node/3460567).
 
 The `chrome` service uses Selenium's [standalone Chromium image](https://github.com/SeleniumHQ/docker-selenium), pinned to a dated tag to avoid unexpected browser updates. `shm_size: 2gb` supplies the shared memory Selenium recommends. `appMount: false` keeps your project out of the browser container, and `home: false` disables Lando's managed home for this third-party image. WebDriver stays on the app network at `http://chrome:4444`; no host port is needed.
 

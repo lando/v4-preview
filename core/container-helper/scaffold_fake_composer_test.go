@@ -43,7 +43,7 @@ func runFakeComposer(args []string) int {
 	if command == "run-script" && len(positional) > 0 {
 		logLine += " " + positional[0]
 	}
-	if command == "require" || (command == "config" && len(positional) > 0 && strings.HasPrefix(positional[0], "allow-plugins.")) {
+	if command == "require" || (command == "config" && len(positional) > 0 && (strings.HasPrefix(positional[0], "allow-plugins.") || positional[0] == "minimum-stability" || positional[0] == "prefer-stable")) {
 		logLine += " " + strings.Join(arguments, " ")
 	}
 	if logPath := env["LANDO_TEST_COMPOSER_LOG"]; logPath != "" {
@@ -152,6 +152,30 @@ func fakeDrupalComposer(command, workingDir string, arguments []string, mode str
 				return 2
 			}
 		}
+		return 0
+	case "config":
+		if workingDir == "" {
+			return 2
+		}
+		positional := make([]string, 0, len(arguments))
+		for _, argument := range arguments {
+			if !strings.HasPrefix(argument, "--") {
+				positional = append(positional, argument)
+			}
+		}
+		if len(positional) != 2 {
+			return 2
+		}
+		root := readFakeJSON(filepath.Join(workingDir, "composer.json"))
+		switch positional[0] {
+		case "minimum-stability":
+			root["minimum-stability"] = positional[1]
+		case "prefer-stable":
+			root["prefer-stable"] = positional[1] == "true"
+		default:
+			return 2
+		}
+		writeFakeJSON(filepath.Join(workingDir, "composer.json"), root)
 		return 0
 	case "require":
 		if workingDir == "" {
