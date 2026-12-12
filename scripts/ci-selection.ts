@@ -86,12 +86,13 @@ const affectsProviders = (path: string): boolean =>
   path === "docs/guides/tooling/db-creds-apply.mdx" ||
   path.startsWith("docs/guides/db-creds-apply/fixtures/mssql/") ||
   path === ".github/workflows/ci.yml" ||
+  path.startsWith(".github/actions/") ||
   TEST_SELECTIONS.some(
     (selection) =>
       selection.jobs.some(({ job }) => job === "provider-integration-linux-x64-runner") &&
       selectionMatches(selection, path),
   ) ||
-  /^scripts\/(?:_ci-selection-workflow|build-ci-workflow|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
+  /^scripts\/(?:ci-prepull-images|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
     path,
   );
 

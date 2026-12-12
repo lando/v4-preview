@@ -1,0 +1,124 @@
+name: Setup CI
+description: Configure Lando CI environment (isolated roots, timing, Bun, dependencies, codegen, container helper, binary).
+
+inputs:
+  isolate-roots:
+    description: Export runner-temp Lando root directories to GITHUB_ENV
+    default: 'false'
+  isolate-roots-prefix:
+    description: Optional subdirectory prefix under RUNNER_TEMP for isolated roots
+    default: ''
+  timing:
+    description: Record CI_JOB_STARTED_AT epoch timestamp in GITHUB_ENV
+    default: 'false'
+  install:
+    description: Run bun install --frozen-lockfile
+    default: 'true'
+  install-args:
+    description: Extra arguments appended to bun install --frozen-lockfile
+    default: ''
+  codegen:
+    description: Run bun run codegen
+    default: 'false'
+  container-helper:
+    description: Download container-helper artifact and restore executable bits
+    default: 'false'
+  compile-target:
+    description: Bun compile target (e.g. bun-linux-x64) to build compiled binary
+    default: ''
+  compile-outfile:
+    description: Output binary path relative to workspace (e.g. dist/lando)
+    default: ''
+  compile-all-os:
+    description: Run bun install --frozen-lockfile --os='*' --cpu='*' before compiling
+    default: 'false'
+  download-binary:
+    description: Platform artifact suffix (e.g. linux-x64) to download lando-<platform> to dist/
+    default: ''
+  download-binary-name:
+    description: Binary filename inside dist/ (e.g. lando or lando-windows-x64.exe)
+    default: 'lando'
+
+runs:
+  using: composite
+  steps:
+    # GITHUB_ENV keeps setup, test preloads, CLI children, and teardown on the same roots.
+    - name: Isolate Lando roots
+      if: inputs.isolate-roots == 'true'
+      shell: bash
+      env:
+        PREFIX: ${{ inputs.isolate-roots-prefix }}
+      run: |
+        base="$RUNNER_TEMP${PREFIX:+/$PREFIX}"
+        echo "LANDO_USER_CONF_ROOT=$base/lando-conf" >> "$GITHUB_ENV"
+        echo "LANDO_USER_DATA_ROOT=$base/lando-data" >> "$GITHUB_ENV"
+        echo "LANDO_USER_CACHE_ROOT=$base/lando-cache" >> "$GITHUB_ENV"
+        echo "LANDO_SYSTEM_PLUGIN_ROOT=$base/lando-system-plugins" >> "$GITHUB_ENV"
+
+    - name: Mark job start
+      if: inputs.timing == 'true'
+      shell: bash
+      run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+    # On Windows the restored executable can land on a different drive than HOME, so no-cache stays true.
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+        no-cache: true
+
+    - name: Install dependencies
+      if: inputs.install == 'true'
+      shell: bash
+      env:
+        INSTALL_ARGS: ${{ inputs.install-args }}
+      run: |
+        # shellcheck disable=SC2086
+        bun install --frozen-lockfile $INSTALL_ARGS
+
+    - name: Regenerate derived sources
+      if: inputs.codegen == 'true'
+      shell: bash
+      run: bun run codegen
+
+    - name: Download container helper
+      if: inputs.container-helper == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: container-helper
+        path: core/container-helper/dist
+
+    - name: Restore container helper permissions
+      if: inputs.container-helper == 'true'
+      shell: bash
+      run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
+
+    - name: Download binary artifact
+      if: inputs.download-binary != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: lando-${{ inputs.download-binary }}
+        path: dist
+
+    - name: Restore binary executable bit
+      if: inputs.download-binary != ''
+      shell: bash
+      env:
+        BINARY_NAME: ${{ inputs.download-binary-name }}
+      run: chmod +x "dist/$BINARY_NAME"
+
+    - name: Build compiled binary
+      if: inputs.compile-target != ''
+      shell: bash
+      env:
+        COMPILE_TARGET: ${{ inputs.compile-target }}
+        COMPILE_OUTFILE: ${{ inputs.compile-outfile }}
+        COMPILE_ALL_OS: ${{ inputs.compile-all-os }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$COMPILE_OUTFILE")"
+        if [ "$COMPILE_ALL_OS" = "true" ]; then
+          bun install --frozen-lockfile --os='*' --cpu='*'
+        fi
+        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
+        bun run scripts/build-compiled-binary.ts --target "$COMPILE_TARGET" --outfile "./$COMPILE_OUTFILE" --version "$VERSION" --minify --sourcemap=external

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Emits the generated command-reference page from the command registry manifest.
+ * Emits the command reference from built-in metadata and bundled plugin specs.
  *
  * Universal machine-output flags are injected into every command by the adapter;
  * the page documents them once in the preamble instead of repeating them per command.

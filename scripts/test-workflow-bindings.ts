@@ -5,38 +5,148 @@ import { type ContributorTestPreset, type TestSelection, UNIT_SHARD_COUNT } from
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
 
+interface WorkflowStep {
+  readonly run: string;
+  readonly enabled: boolean;
+}
+
 interface WorkflowJob {
-  readonly steps: readonly { readonly run: string; readonly enabled: boolean }[];
+  readonly steps: readonly WorkflowStep[];
   readonly shards: readonly number[];
 }
-const parseJobs = (source: string): ReadonlyMap<string, WorkflowJob> => {
-  const parsed: unknown = Bun.YAML.parse(source);
-  const jobs = record(record(parsed)?.jobs);
-  return new Map(
-    Object.entries(jobs ?? {}).map(([id, value]) => {
-      const job = record(value);
-      const steps = job?.steps;
-      const shards = record(record(job?.strategy)?.matrix)?.shard;
-      return [
-        id,
-        {
-          steps: Array.isArray(steps)
-            ? steps.flatMap((step: unknown) => {
-                const entry = record(step);
-                return typeof entry?.run === "string"
-                  ? [{ run: entry.run, enabled: entry.if !== false && entry.if !== "false" }]
-                  : [];
-              })
-            : [],
-          shards:
-            Array.isArray(shards) &&
-            shards.every((value: unknown): value is number => typeof value === "number")
-              ? shards
-              : [],
-        },
-      ];
-    }),
+
+const substituteInputs = (text: string, inputs: Readonly<Record<string, string>>): string =>
+  text.replace(/\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}/gu, (match, name: string) =>
+    Object.hasOwn(inputs, name) ? (inputs[name] ?? "") : match,
   );
+
+const stepConditionEnabled = (condition: unknown, inputs?: Readonly<Record<string, string>>): boolean => {
+  if (condition === false || condition === "false") return false;
+  if (typeof condition !== "string" || inputs === undefined) return true;
+  // Evaluate simple `inputs.<name> != ''` or `inputs.<name> == '<value>'` guards inside reusable templates.
+  for (const match of condition.matchAll(/\binputs\.([A-Za-z0-9_-]+)\s*(!=|==)\s*'([^']*)'/gu)) {
+    const [, name, op, expected] = match;
+    if (name === undefined || expected === undefined || !Object.hasOwn(inputs, name)) continue;
+    const actual = inputs[name] ?? "";
+    const satisfied = op === "==" ? actual === expected : actual !== expected;
+    if (!satisfied && !condition.includes("||")) return false;
+  }
+  return true;
+};
+
+const stringifyInputValues = (
+  defaults: Readonly<Record<string, unknown>> | undefined,
+  overrides: Readonly<Record<string, unknown>> | undefined,
+): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(defaults ?? {})) {
+    const def = record(value)?.default;
+    result[key] = def === undefined || def === null ? "" : String(def);
+  }
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    result[key] = value === undefined || value === null ? "" : String(value);
+  }
+  return result;
+};
+
+const loadActionSteps = async (
+  workflowsRoot: string,
+  uses: string,
+  withRecord: Readonly<Record<string, unknown>> | undefined,
+): Promise<readonly WorkflowStep[]> => {
+  if (!uses.startsWith("./.github/actions/")) return [];
+  const relativeActionDir = uses.slice("./.github/actions/".length);
+  const actionPath = resolve(workflowsRoot, "..", "actions", relativeActionDir, "action.yml");
+  const file = Bun.file(actionPath);
+  if (!(await file.exists())) return [];
+  const parsed = record(Bun.YAML.parse(await file.text()));
+  const inputs = stringifyInputValues(record(parsed?.inputs), withRecord);
+  const rawSteps = record(parsed?.runs)?.steps;
+  if (!Array.isArray(rawSteps)) return [];
+  return rawSteps.flatMap((step: unknown): readonly WorkflowStep[] => {
+    const entry = record(step);
+    if (typeof entry?.run !== "string") return [];
+    return [
+      {
+        run: substituteInputs(entry.run, inputs),
+        enabled: stepConditionEnabled(entry.if, inputs),
+      },
+    ];
+  });
+};
+
+const parseRawSteps = async (
+  workflowsRoot: string,
+  rawSteps: unknown,
+  inputs?: Readonly<Record<string, string>>,
+): Promise<readonly WorkflowStep[]> => {
+  if (!Array.isArray(rawSteps)) return [];
+  const collected: WorkflowStep[] = [];
+  for (const step of rawSteps) {
+    const entry = record(step);
+    if (entry === undefined) continue;
+    const enabled = stepConditionEnabled(entry.if, inputs);
+    if (typeof entry.run === "string") {
+      collected.push({
+        run: inputs === undefined ? entry.run : substituteInputs(entry.run, inputs),
+        enabled,
+      });
+    } else if (enabled && typeof entry.uses === "string" && entry.uses.startsWith("./.github/actions/")) {
+      const actionSteps = await loadActionSteps(workflowsRoot, entry.uses, record(entry.with));
+      collected.push(...actionSteps);
+    }
+  }
+  return collected;
+};
+
+const parseWorkflowDocuments = async (
+  root: string,
+): Promise<ReadonlyMap<string, Readonly<Record<string, unknown>>>> => {
+  const docs = new Map<string, Readonly<Record<string, unknown>>>();
+  for await (const path of new Bun.Glob("*.{yml,yaml}").scan({ cwd: root, onlyFiles: true })) {
+    const parsed = record(Bun.YAML.parse(await Bun.file(resolve(root, path)).text()));
+    if (parsed !== undefined) docs.set(path, parsed);
+  }
+  return docs;
+};
+
+const resolveJobs = async (
+  root: string,
+  docs: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+  doc: Readonly<Record<string, unknown>>,
+): Promise<ReadonlyMap<string, WorkflowJob>> => {
+  const jobs = record(doc.jobs);
+  const resolved = new Map<string, WorkflowJob>();
+  for (const [id, value] of Object.entries(jobs ?? {})) {
+    const job = record(value);
+    const shards = record(record(job?.strategy)?.matrix)?.shard;
+    let steps: readonly WorkflowStep[] = [];
+    if (typeof job?.uses === "string" && job.uses.startsWith("./.github/workflows/")) {
+      const targetName = job.uses.slice("./.github/workflows/".length);
+      const targetDoc = docs.get(targetName);
+      if (targetDoc !== undefined) {
+        const callInputs = record(record(record(targetDoc.on)?.workflow_call)?.inputs);
+        const inputs = stringifyInputValues(callInputs, record(job.with));
+        const targetJobs = record(targetDoc.jobs);
+        const expanded: WorkflowStep[] = [];
+        for (const targetJobValue of Object.values(targetJobs ?? {})) {
+          const targetJob = record(targetJobValue);
+          expanded.push(...(await parseRawSteps(root, targetJob?.steps, inputs)));
+        }
+        steps = expanded;
+      }
+    } else {
+      steps = await parseRawSteps(root, job?.steps);
+    }
+    resolved.set(id, {
+      steps,
+      shards:
+        Array.isArray(shards) && shards.every((entry: unknown): entry is number => typeof entry === "number")
+          ? shards
+          : [],
+    });
+  }
+  return resolved;
 };
 
 const invokes = (run: string, command: readonly string[]): boolean => {
@@ -57,9 +167,10 @@ export const checkWorkflowBindings = async (
     readonly presets: readonly ContributorTestPreset[];
   },
 ): Promise<readonly TestOwnershipIssue[]> => {
+  const docs = await parseWorkflowDocuments(root);
   const workflows = new Map<string, ReadonlyMap<string, WorkflowJob>>();
-  for await (const path of new Bun.Glob("*.{yml,yaml}").scan({ cwd: root, onlyFiles: true })) {
-    workflows.set(path, parseJobs(await Bun.file(resolve(root, path)).text()));
+  for (const [path, doc] of docs) {
+    workflows.set(path, await resolveJobs(root, docs, doc));
   }
   const issues: TestOwnershipIssue[] = [];
   for (const [workflow, jobs] of workflows) {
@@ -70,7 +181,7 @@ export const checkWorkflowBindings = async (
             code: "RAW_BUN_TEST",
             paths: [workflow, job],
             remediation:
-              "Declare the files in scripts/test-selections.ts and replace raw Bun tests in the workflow generator with bun run test:selection <id>.",
+              "Declare the files in scripts/test-selections.ts and replace raw Bun tests in .github/workflows/ with bun run test:selection <id>.",
           });
       }
       for (const preset of presets) {
@@ -88,7 +199,7 @@ export const checkWorkflowBindings = async (
           issues.push({
             code: "WORKFLOW_PRESET",
             paths: [preset.id, workflow, job],
-            remediation: "Remove the contributor preset from the workflow generator and run bun run codegen.",
+            remediation: "Remove the contributor preset from the workflow in .github/workflows/.",
           });
       }
     }
@@ -112,7 +223,7 @@ export const checkWorkflowBindings = async (
           code: "UNBOUND_SELECTION",
           paths: [selection.id, workflow, job],
           remediation:
-            "Add the declared runner step in the workflow generator and run bun run codegen, or correct its job binding in scripts/test-selections.ts.",
+            "Add the declared runner step to the workflow in .github/workflows/, or correct its job binding in scripts/test-selections.ts.",
         });
     }
   }
@@ -129,7 +240,7 @@ export const checkWorkflowBindings = async (
     issues.push({
       code: "UNBOUND_SELECTION",
       paths: ["unit", "ci.yml", "unit-tests-linux-x64-shard"],
-      remediation: `Run bun run test:unit:shard with matrix.shard equal to 1..${UNIT_SHARD_COUNT} in scripts/build-ci-workflow.ts, then run bun run codegen.`,
+      remediation: `Run bun run test:unit:shard with matrix.shard equal to 1..${UNIT_SHARD_COUNT} in .github/workflows/ci.yml.`,
     });
   return issues;
 };
