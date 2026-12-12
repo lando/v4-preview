@@ -181,10 +181,20 @@ func TestContribDrushConstraint(t *testing.T) {
 		{"^11", drupalDrushConstraint},
 		{"^11.5", drupalDrushConstraint},
 		{"^10.3 || ^11", drupalDrushConstraint},
-		{"^11 || ^12", drupalDrushConstraint},
 		{"^12", contribDrushDrupal12Constraint},
 		{">=12", contribDrushDrupal12Constraint},
-		{"^13", "*"},
+		{"^11 || ^12", contribDrushMixed12Constraint},
+		{"^11 | ^12", contribDrushMixed12Constraint},
+		{"^11|^12", contribDrushMixed12Constraint},
+		{"11 - 12", contribDrushMixed12Constraint},
+		{"11-12", contribDrushMixed12Constraint},
+		{">=11", contribDrushMixed12Constraint},
+		{">11", contribDrushMixed12Constraint},
+		{">=10", contribDrushMixed12Constraint},
+		{"*", contribDrushMixed12Constraint},
+		{"^9", drupalDrushConstraint},
+		{"^13", drupalDrushConstraint},
+		{"8.x-1.0", drupalDrushConstraint},
 	} {
 		t.Run(tc.core, func(t *testing.T) {
 			if got := contribDrushConstraint(tc.core); got != tc.want {
@@ -193,6 +203,9 @@ func TestContribDrushConstraint(t *testing.T) {
 			desired, err := desiredContribRequirements(tc.core, empty, empty, none)
 			if err != nil || desired.Require["drush/drush"] != tc.want || desired.Require["drupal/core-recommended"] != tc.core {
 				t.Fatalf("desired = %+v, err = %v, want drush %q at core %q", desired, err, tc.want, tc.core)
+			}
+			if contribComposerNeedsDevStability(tc.want) != strings.Contains(tc.want, "@dev") {
+				t.Fatalf("needsDevStability(%q) mismatch", tc.want)
 			}
 		})
 	}
@@ -378,15 +391,95 @@ func TestDrupalContribSyncSetsDevStabilityWhenSwitchingToDrupal12(t *testing.T) 
 	assertContribDrushStability(t, f, true)
 }
 
-func TestDrupalContribSyncMixed11And12KeepsDrupal11Drush(t *testing.T) {
+func TestDrupalContribSyncMixed11And12UsesDrushUnion(t *testing.T) {
 	f := newContribFixture(t)
 	contribTestMount(t, f, "module", "example", "type: module\n")
 	if code := f.run(t, contribSyncCommand, "module", "example", "^11 || ^12"); code != 0 {
 		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
 	}
 	site, err := readContribComposer(f.appRoot)
-	if err != nil || site.Require["drush/drush"] != drupalDrushConstraint {
+	if err != nil || site.Require["drush/drush"] != contribDrushMixed12Constraint {
 		t.Fatalf("mixed 11+12 Drush = %q (%v)", site.Require["drush/drush"], err)
 	}
-	assertContribDrushStability(t, f, false)
+	assertContribDrushStability(t, f, true)
+}
+
+func TestDrupalContribSyncLeavesDevStabilityWhenSwitchingToDrupal11(t *testing.T) {
+	f, _ := completedContrib(t, `{}`)
+	runContribSync(t, f, "^12")
+	assertContribDrushStability(t, f, true)
+	runContribSync(t, f, "^11")
+	site, err := readContribComposer(f.appRoot)
+	if err != nil || site.Require["drush/drush"] != drupalDrushConstraint {
+		t.Fatalf("switched Drush = %q (%v)", site.Require["drush/drush"], err)
+	}
+	assertContribDrushStability(t, f, true)
+}
+
+func TestSetContribComposerDevStabilityIsSurgical(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "composer.json")
+	original := `{
+  "name": "drupal/example",
+  "description": "a <b> & c > d",
+  "require": {
+    "drupal/core": "^11"
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := setContribComposerDevStability(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got)
+	if strings.Contains(text, `\u003c`) || strings.Contains(text, `\u003e`) || strings.Contains(text, `\u0026`) {
+		t.Fatalf("HTML-escaped composer.json: %s", text)
+	}
+	if !strings.Contains(text, `"description": "a <b> & c > d"`) {
+		t.Fatalf("did not keep authored description: %s", text)
+	}
+	if !strings.HasPrefix(text, "{\n  \"name\": \"drupal/example\",") {
+		t.Fatalf("did not keep authored key order: %s", text)
+	}
+	if !strings.Contains(text, `"minimum-stability": "dev"`) || !strings.Contains(text, `"prefer-stable": true`) {
+		t.Fatalf("missing stability keys: %s", text)
+	}
+	first := append([]byte(nil), got...)
+	if err := setContribComposerDevStability(path); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
+		t.Fatalf("rewrote composer.json when stability keys already existed:\n%s\n%s", first, second)
+	}
+
+	authored := `{
+  "name": "drupal/example",
+  "minimum-stability": "alpha",
+  "prefer-stable": false,
+  "description": "keep me"
+}
+`
+	if err := os.WriteFile(path, []byte(authored), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := setContribComposerDevStability(path); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(kept) != authored {
+		t.Fatalf("overwrote authored stability keys:\n%s", kept)
+	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,39 +173,29 @@ func desiredContribRequirements(constraint string, site, extension contribCompos
 }
 
 const contribDrushDrupal12Constraint = "^14@dev"
+const contribDrushMixed12Constraint = "^13.8 || ^14@dev"
 
-// contribDrushByDrupalMajor is the managed Drush constraint for each Drupal
-// major the recipe's drupal option can select. A 12-only core constraint uses
-// ^14@dev; Drush 13 cannot install on Drupal 12 because of symfony/yaml.
-var contribDrushByDrupalMajor = []struct {
-	major      int
-	constraint string
-}{
-	{10, drupalDrushConstraint},
-	{11, drupalDrushConstraint},
-	{12, contribDrushDrupal12Constraint},
-}
-
+// contribDrushConstraint maps a Drupal core constraint to a Drush range.
+// Drupal 10 and 11 keep site:install on ^12.5 || ^13.8. Any constraint that
+// can select Drupal 12 uses ^14@dev, unioned with ^13.8 when 10 or 11 is
+// also allowed, so Composer can still pick Drupal 12. Unparseable values
+// and majors outside 10-12 fall back to the 10/11 pin rather than *.
 func contribDrushConstraint(core string) string {
-	var drush string
-	for _, entry := range contribDrushByDrupalMajor {
-		if !contribCoreAllowsMajor(core, entry.major) {
-			continue
-		}
-		if entry.major < 12 {
-			// Mixed 11+12 keeps the Drupal 11 pin so site:install still works.
-			return entry.constraint
-		}
-		drush = entry.constraint
+	majors, ok := contribCoreKnownMajors(core)
+	if !ok || (!majors[10] && !majors[11] && !majors[12]) {
+		return drupalDrushConstraint
 	}
-	if drush == "" {
-		return "*"
+	if majors[12] {
+		if majors[10] || majors[11] {
+			return contribDrushMixed12Constraint
+		}
+		return contribDrushDrupal12Constraint
 	}
-	return drush
+	return drupalDrushConstraint
 }
 
 func contribComposerNeedsDevStability(drush string) bool {
-	return drush == contribDrushDrupal12Constraint
+	return strings.Contains(drush, "@dev")
 }
 
 func contribComposerHasDevStability(path string) (bool, error) {
@@ -212,14 +203,13 @@ func contribComposerHasDevStability(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var fields struct {
-		MinimumStability string `json:"minimum-stability"`
-		PreferStable     bool   `json:"prefer-stable"`
-	}
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return false, fmt.Errorf("Could not read %s: %w", path, err)
 	}
-	return fields.MinimumStability == "dev" && fields.PreferStable, nil
+	_, hasMin := fields["minimum-stability"]
+	_, hasPrefer := fields["prefer-stable"]
+	return hasMin && hasPrefer, nil
 }
 
 func applyContribDrushStability(path, drush string) error {
@@ -238,51 +228,150 @@ func setContribComposerDevStability(path string) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("Could not read %s: %w", path, err)
 	}
-	dev, err := json.Marshal("dev")
-	if err != nil {
-		return err
+	var add [][2]string
+	if _, ok := fields["minimum-stability"]; !ok {
+		add = append(add, [2]string{"minimum-stability", `"dev"`})
 	}
-	prefer, err := json.Marshal(true)
-	if err != nil {
-		return err
+	if _, ok := fields["prefer-stable"]; !ok {
+		add = append(add, [2]string{"prefer-stable", "true"})
 	}
-	fields["minimum-stability"] = dev
-	fields["prefer-stable"] = prefer
-	output, err := json.MarshalIndent(fields, "", "    ")
-	if err != nil {
-		return err
+	if len(add) == 0 {
+		return nil
 	}
-	return replaceFileAtomically(path, append(output, '\n'))
+	output, err := insertJSONObjectFields(data, add)
+	if err != nil {
+		return fmt.Errorf("Could not update %s: %w", path, err)
+	}
+	return replaceFileAtomically(path, output)
+}
+
+// insertJSONObjectFields copies data and inserts missing top-level fields
+// before the closing brace, keeping authored key order and original bytes.
+func insertJSONObjectFields(data []byte, fields [][2]string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, errors.New("composer.json is not an object")
+	}
+	empty := !dec.More()
+	for dec.More() {
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	closeBrace := int(dec.InputOffset()) - 1
+	if closeBrace < 0 || closeBrace >= len(data) || data[closeBrace] != '}' {
+		return nil, errors.New("composer.json is not an object")
+	}
+	prefix := bytes.TrimRight(data[:closeBrace], " \t\r\n")
+	indent := composerJSONIndent(data)
+	var out bytes.Buffer
+	out.Write(prefix)
+	if !empty {
+		out.WriteByte(',')
+	}
+	out.WriteByte('\n')
+	for i, field := range fields {
+		fmt.Fprintf(&out, "%s%s: %s", indent, strconv.Quote(field[0]), field[1])
+		if i < len(fields)-1 {
+			out.WriteByte(',')
+		}
+		out.WriteByte('\n')
+	}
+	out.WriteByte('}')
+	out.Write(data[closeBrace+1:])
+	return out.Bytes(), nil
+}
+
+func composerJSONIndent(data []byte) string {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		j := i + 1
+		for j < len(data) && (data[j] == ' ' || data[j] == '\t') {
+			j++
+		}
+		if j > i+1 {
+			return string(data[i+1 : j])
+		}
+	}
+	return "    "
 }
 
 func contribCoreAllowsMajor(constraint string, major int) bool {
-	constraint = strings.TrimSpace(constraint)
-	if constraint == "" || constraint == "*" {
-		return true
-	}
-	for _, clause := range strings.Split(constraint, "||") {
-		low, high := contribClauseMajorBounds(clause)
-		if low <= major && high > major {
-			return true
-		}
-	}
-	return false
+	majors, ok := contribCoreKnownMajors(constraint)
+	return ok && majors[major]
 }
 
-func contribClauseMajorBounds(clause string) (low, high int) {
-	low, high = 0, 1000
+func contribCoreKnownMajors(constraint string) (map[int]bool, bool) {
+	constraint = strings.TrimSpace(constraint)
+	majors := map[int]bool{}
+	if constraint == "" || constraint == "*" {
+		for _, major := range []int{10, 11, 12} {
+			majors[major] = true
+		}
+		return majors, true
+	}
+	clauses := contribOrClauses(constraint)
+	if len(clauses) == 0 {
+		return nil, false
+	}
+	for _, clause := range clauses {
+		low, high, ok := contribClauseMajorBounds(clause)
+		if !ok {
+			return nil, false
+		}
+		for major := 10; major <= 12; major++ {
+			if low <= major && high > major {
+				majors[major] = true
+			}
+		}
+	}
+	return majors, true
+}
+
+func contribOrClauses(constraint string) []string {
+	var clauses []string
+	for _, part := range strings.Split(constraint, "|") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			clauses = append(clauses, part)
+		}
+	}
+	return clauses
+}
+
+func contribClauseMajorBounds(clause string) (low, high int, ok bool) {
 	clause = strings.TrimSpace(clause)
 	if i := strings.IndexByte(clause, '@'); i >= 0 {
 		clause = strings.TrimSpace(clause[:i])
 	}
 	if clause == "" || clause == "*" {
-		return
+		return 0, 1000, true
 	}
+	if m := contribHyphenRange.FindStringSubmatch(clause); m != nil {
+		left, errLeft := strconv.Atoi(m[1])
+		right, errRight := strconv.Atoi(m[2])
+		if errLeft != nil || errRight != nil || right < left {
+			return 0, 0, false
+		}
+		return left, right + 1, true
+	}
+	low, high = 0, 1000
 	found := false
 	for _, token := range strings.FieldsFunc(clause, contribConstraintSeparator) {
-		tokenLow, tokenHigh, ok := contribTokenMajorRange(token)
-		if !ok {
-			continue
+		tokenLow, tokenHigh, tokenOK := contribTokenMajorRange(token)
+		if !tokenOK {
+			return 0, 0, false
 		}
 		found = true
 		if tokenLow > low {
@@ -292,17 +381,18 @@ func contribClauseMajorBounds(clause string) (low, high int) {
 			high = tokenHigh
 		}
 	}
-	if !found {
-		return 0, 1000
+	if !found || low >= high {
+		return 0, 0, false
 	}
-	return
+	return low, high, true
 }
 
 func contribConstraintSeparator(r rune) bool {
 	return r == ',' || r == ' ' || r == '\t'
 }
 
-var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)`)
+var contribHyphenRange = regexp.MustCompile(`(?i)^v?(\d+)(?:\.\d+)*\s*-\s*v?(\d+)(?:\.\d+)*$`)
+var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|=)?v?(\d+)(?:\.\d+)*(?:\.[*x])?$`)
 
 func contribTokenMajorRange(token string) (low, high int, ok bool) {
 	token = strings.TrimSpace(token)
