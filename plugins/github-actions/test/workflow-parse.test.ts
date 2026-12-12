@@ -39,64 +39,76 @@ it("parses action metadata using the pinned public action schema", async () => {
   expect(isMapping(parsed.token)).toBe(true);
 });
 
-// Run every reader fixture supported upstream, keeping reusable resolution and
-// experimental syntax explicitly outside this pure single-file adapter.
+// Compare the single-file reader with upstream, including its known divergences.
 import { readFileSync, readdirSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 
-const corpus = new URL("./fixtures/actions-language/workflows/", import.meta.url);
-const unsupported = new Set(
-  readFileSync(
-    new URL("./fixtures/actions-language/workflow-upstream-unsupported.txt", import.meta.url),
-    "utf8",
-  ).split(/\r?\n/),
+const corpus = new URL("./fixtures/actions-language/", import.meta.url);
+const workflows = new URL("workflows/", corpus);
+const upstreamUnsupported = new Set(
+  readFileSync(new URL("workflow-upstream-unsupported.txt", corpus), "utf8").split(/\r?\n/).filter(Boolean),
 );
+// These upstream rejection cases are admitted by Lando's reader. The other
+// negative cases can exercise Lando's rejection even without diagnostic parity.
+const acceptedUpstreamErrors = new Set([
+  "errors-anchor-tag.yml",
+  "errors-matrix-empty-vector.yml",
+  "errors-max-depth.yml",
+  "errors-max-file-size.yml",
+  "errors-max-result-size.yml",
+  "errors-step-run-exceeds-length.yml",
+  "errors-step-uses-syntax.yml",
+  "errors-yaml-invalid-style.yml",
+]);
 it("preserves the attributed upstream corpus bytes", () => {
-  const root = new URL("./fixtures/actions-language/", import.meta.url);
-  const entries = readFileSync(new URL("SHA256SUMS", root), "utf8").trim().split("\n");
+  const entries = readFileSync(new URL("SHA256SUMS", corpus), "utf8").trim().split("\n");
   expect(entries.length).toBe(225);
   for (const entry of entries) {
     const [expected, path] = entry.split("  ");
     if (path === undefined) throw new Error("invalid fixture checksum manifest");
-    expect(new Bun.CryptoHasher("sha256").update(readFileSync(new URL(path, root))).digest("hex")).toBe(
+    expect(new Bun.CryptoHasher("sha256").update(readFileSync(new URL(path, corpus))).digest("hex")).toBe(
       expected ?? "",
     );
   }
 });
-for (const file of readdirSync(corpus).sort()) {
-  const docs = readFileSync(new URL(file, corpus), "utf8").split(/\r?\n---\r?\n/);
+const workflowFiles = readdirSync(workflows).sort();
+for (const file of workflowFiles) {
+  const docs = readFileSync(new URL(file, workflows), "utf8").split(/\r?\n---\r?\n/);
+  // These fixtures have additional input documents for the upstream resolver.
+  if (docs.length > 3) continue;
   const options = parseYaml(docs[0] ?? "") as { "experimental-features"?: unknown; skip?: string[] };
-  const reason = unsupported.has(file)
-    ? "upstream-unsupported"
-    : file.includes("reusable")
-      ? "external-reusable-resolution"
-      : options?.["experimental-features"] !== undefined
-        ? "experimental-feature"
-        : undefined;
-  if (reason !== undefined) {
-    it.skip(`upstream reader ${reason} ${file}`, () => {});
-    continue;
-  }
-  it(`upstream reader ${file}`, async () => {
+  const experimental = options?.["experimental-features"] !== undefined;
+  const expected = JSON.parse(docs.at(-1) ?? "{}") as { errors?: unknown[]; jobs?: unknown[] };
+  const diverges =
+    expected.errors === undefined
+      ? experimental || upstreamUnsupported.has(file)
+      : upstreamUnsupported.has(file) && acceptedUpstreamErrors.delete(file);
+  it(`upstream reader ${diverges ? "differs from the upstream oracle for " : ""}${file}`, async () => {
     const input = docs[1];
     if (input === undefined) throw new Error("missing corpus input");
-    const expected = JSON.parse(docs[docs.length - 1] ?? "{}") as { errors?: unknown[]; jobs?: unknown[] };
     const result = await Effect.runPromise(Effect.result(parseWorkflowLanguage("ci.yml", input)));
     if (expected.errors !== undefined) {
-      expect(result._tag).toBe("Failure");
+      expect(result._tag).toBe(diverges ? "Success" : "Failure");
       return;
     }
-    expect(result._tag).toBe("Success");
-    if (result._tag === "Success") {
-      const actual = JSON.parse(JSON.stringify(result.success.workflow)) as Record<string, unknown>;
-      const includeEvents =
-        options?.skip?.some((x) => x.toLowerCase() === "go") &&
-        options?.skip?.some((x) => x.toLowerCase() === "c#");
-      const { events, ...withoutEvents } = actual;
-      expect(includeEvents ? actual : withoutEvents).toEqual(expected);
+    if (result._tag === "Failure") {
+      expect(diverges, result.failure.code).toBe(true);
+      return;
     }
+    const actual = JSON.parse(JSON.stringify(result.success.workflow)) as Record<string, unknown>;
+    const includeEvents =
+      options?.skip?.some((x) => x.toLowerCase() === "go") &&
+      options?.skip?.some((x) => x.toLowerCase() === "c#");
+    const { events, ...withoutEvents } = actual;
+    const projected = includeEvents ? actual : withoutEvents;
+    if (diverges) expect(projected).not.toEqual(expected);
+    else expect(projected).toEqual(expected);
   });
 }
+it("keeps upstream exclusion names in the corpus and local exceptions on upstream rejection cases", () => {
+  expect([...upstreamUnsupported].filter((file) => !workflowFiles.includes(file))).toEqual([]);
+  expect([...acceptedUpstreamErrors]).toEqual([]);
+});
 
 import { data } from "@actions/expressions";
 import { BasicExpressionToken } from "@actions/workflow-parser/templates/tokens/basic-expression-token";

@@ -87,16 +87,24 @@ for (const file of readdirSync(fixtures).sort()) {
   for (const [name, rows] of Object.entries(cases))
     for (const [index, row] of rows.entries()) {
       const title = `upstream ${file} ${name} ${index}`;
-      if (row.options?.skip?.includes("typescript")) {
-        it.skip(title, () => {});
-        continue;
-      }
       it(title, async () => {
         const context =
           row.contexts === undefined
             ? new data.Dictionary()
             : (JSON.parse(JSON.stringify(row.contexts), data.reviver) as data.Dictionary);
         const result = await Effect.runPromise(Effect.result(evaluateExpression(row.expr, context, source)));
+        if (row.options?.skip?.includes("typescript")) {
+          // The upstream diagnostic is not a TypeScript oracle; Lando exposes
+          // a bounded syntax or resource-limit code instead.
+          const kind = row.err?.kind;
+          if (kind !== "parsing" && kind !== "evaluation")
+            throw new Error(`${title}: unknown TypeScript exclusion category ${kind}`);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { code: kind === "parsing" ? "expression-syntax" : "expression-limit" },
+          });
+          return;
+        }
         if (row.err !== undefined) {
           expect(result._tag).toBe("Failure");
           return;

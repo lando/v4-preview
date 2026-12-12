@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.load@services.appserver.schedule.0.name
 name: schedule-demo
 primary: appserver
 services:

@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.php.command.2 landofile.expression@services.raw.command.1
 name: broken-service-ports
 services:
   raw:

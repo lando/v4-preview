@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.cache.command.2
 name: expressions-own-port-read
 services:
   cache:

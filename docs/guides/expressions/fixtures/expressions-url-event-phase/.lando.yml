@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.tooling@events.pre-start.0.cmd
 name: url-event-phase
 primary: web
 services:

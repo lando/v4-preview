@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint healthcheck.execution-target@services.app.healthcheck
 name: wait-native-host-invalid
 services:
   app:

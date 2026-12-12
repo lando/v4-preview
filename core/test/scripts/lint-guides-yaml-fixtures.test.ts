@@ -22,6 +22,20 @@ describe("fixture Landofile invalid expectations", () => {
       expected: [],
     },
     {
+      name: "a valid schema with an app lint expectation is left for parity",
+      content:
+        "# lando-lint: expect-invalid app:config:lint landofile.service@services.web.type\nname: demo\nservices:\n  web:\n    type: unknown\n",
+      expected: [],
+    },
+    {
+      name: "an app lint expectation cannot waive schema errors",
+      content:
+        "# lando-lint: expect-invalid app:config:lint landofile.service@services.web.type\nname: demo\nservices:\n  web:\n    notARealServiceKey: true\n",
+      expected: [
+        "docs/guides/probe/fixtures/app/.lando.yml:1:1: guide.fixture.landofile-invalid: services.web.notARealServiceKey: Expected no excess property",
+      ],
+    },
+    {
       name: "marked valid input reports a stale expectation",
       content:
         "# lando-lint: expect-invalid demonstrate an unknown service key\nname: demo\nservices:\n  web:\n    image: nginx\n",

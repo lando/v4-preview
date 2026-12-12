@@ -5,7 +5,7 @@ import { compileRecipeSource } from "@lando/sdk/recipes";
 import { BuildBlock, RecipeManifest, getJsonSchema } from "@lando/sdk/schema";
 import { LandofileStandardSchema, RecipeManifestStandardSchema } from "@lando/sdk/schema/standard";
 import { Arbitrary, Effect, Result, Schema } from "effect";
-import { expectInvalidReason } from "../../../scripts/guides/fixture-marker.ts";
+import { expectInvalidMarker } from "../../../scripts/guides/fixture-marker.ts";
 import { EnvironmentAssignment } from "../../src/schema/environment-input.ts";
 import {
   authoringVerdicts,
@@ -373,7 +373,7 @@ async function loadCorpus() {
       // A document the Landofile parser refuses never reaches a schema stage.
       const parsed = Effect.runSync(Effect.result(parseLandofile({ file: id, cwd: "/", content })));
       if (Result.isFailure(parsed)) return [];
-      const authoring = expectInvalidReason(content) === undefined;
+      const authoring = expectInvalidMarker(content)?.stage !== "schema";
       return [
         {
           id,
